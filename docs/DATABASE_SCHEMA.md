@@ -21,3 +21,9 @@
 迁移：锁定上游版本，检测已有 schema，使用 SQLite backup API 或关闭所有连接后复制完整一致备份（不得只复制活跃 WAL 数据库主文件）；在事务中创建扩展表、填充 UUID 和默认元数据；失败回滚，日志不泄露内容，备份可恢复。应用升级需要可重复执行；旧版兼容性以回归为准，不承诺任意降级。禁止在两台设备共享同一数据库路径。检查 foreign_keys、事务边界及现有删除 trigger 的交互。同步事件、对象与 outbox 原子提交；远端应用禁止重新生成本地事件。持久化本地序号，恢复备份时防止复用旧设备身份+序号。
 
 本地清理仅删本地历史/缓存；全局删除单独确认并记录 tombstone。大小/数量限制、缓存淘汰和日志压缩明确配置。密钥通过 DPAPI 保护，不写入普通设置表明文。源应用标题可能含敏感信息，默认不跨设备发送，允许关闭采集。
+
+## 实验性实现（第二轮）
+
+`DK/Storage/migrations/001.sql` 已实现 version、clip_metadata、devices、sync_events、sync_outbox、sync_cursors、tombstones 七张扩展表及 outbox 索引。只供测试或经备份的离线副本使用；尚非正式迁移工具。调用者必须启用 foreign_keys、检测 schema/version、管理一致性备份并在失败时 rollback。无 UUID 回填、元数据完整列、组/缩略图/设置、ACK 缺口、原子捕获事务或生产队列。测试中的未授权 peer 仅用于验证表约束，不表示允许向它发送内容。真实 Ditto DB 与其内嵌 SQLite 兼容性 NOT RUN。
+
+`DK/Adapters/HistoryReader.h` 为独立 SQLite C API 只读查询，不写原库，读取 Main.lID/mText/bIsGroup，按 ID 降序分页、按大小写敏感字面量子串检索摘要，返回最多 200 条。预览截为 512 字符。当前 ID 顺序不等于 Ditto clipOrder 或 sticky 排序；尚未集成服务、UI、FTS5、格式和粘贴。生产构建须复用或协调上游 SQLite，不能盲目引入第二份 SQLite 实现。详见验收记录。

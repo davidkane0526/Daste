@@ -16,4 +16,4 @@
 
 ## 第一个开发任务
 
-导入锁定版本的 Ditto，记录上游 SHA 和构建依赖；构建 Release x64，运行原始捕获/粘贴测试；记录空闲/展开资源。然后建立 DK/Adapters 与 DK/UI/Renderer 的最小骨架，用实际 Win32 HWND + Direct2D 渲染验证。此仓库当前仅设计文档，不能假设任何源码或可执行文件已存在。
+导入锁定版本的 Ditto，记录上游 SHA 和构建依赖；构建 Release x64，运行原始捕获/粘贴测试；记录空闲/展开资源。然后建立 DK/Adapters 与 DK/UI/Renderer 的最小骨架，用实际 Win32 HWND + Direct2D 渲染验证。仓库已有固定子模块、原生探针和若干独立模块；实际实现与验收状态以 ROADMAP.md 和 ACCEPTANCE_TEST.md 为准，不假设任何 Windows 可执行文件已存在。

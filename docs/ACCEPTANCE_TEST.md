@@ -56,3 +56,16 @@
 | P01 | NOT RUN | 无实测资源/长时运行数据 |
 
 没有编译或发布 Windows EXE。上述两项独立单测不计入产品级验收通过项。
+
+### 第二轮：实际执行（2026-11-30）
+
+Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。直接 Git clone 仍因 DNS 不可用失败。通过 GitHub 文件 SHA 核对，以下四个测试相关文件与本地已测试字节一致。CMake 新增测试注册已写入，整仓 CMake 配置与 Windows 构建尚未执行。
+
+| ID | 状态 | 实际证据 |
+| --- | --- | --- |
+| UNIT-03 | PASS | `c++ -std=c++20 -Wall -Wextra -Werror HistoryReaderTest.cpp -lsqlite3 -o reader` 后运行测试库；分页、中文、字面量 `%_`、注入式输入、NULL、排除分组、越界和不存在文件拒绝通过 |
+| INT-01 | PASS | `python tests/integration/MigrationTest.py DK/Storage/migrations/001.sql`；重复执行、Main/Data 保留、事务回滚、origin 序号唯一、外键拒绝及 outbox 重启保留通过 |
+| D01/D02 | NOT RUN | 无真实用户 DB；备份执行器和 UUID 回填未实现 |
+| C01-C05/S01-S07 | NOT RUN | 只读模块与 schema fixture 不替代 Windows 粘贴和网络端到端验收 |
+
+测试提交：`03efec53626c674f7c79bbfa143b1e25c5d97840`。文件 blob：HistoryReader.h `46200abf5cf015e71736fbae6bafb88168f2ae5a`；HistoryReaderTest.cpp `fb6b32168b6128c2360e3cc7d1aafd396347a1b9`；001.sql `23b3da38a3cdc18aaee655462fcb22071df20402`；MigrationTest.py `0d98911ce2a0122b18a1f5c3379552d0ea34693c`。
