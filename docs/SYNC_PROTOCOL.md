@@ -98,3 +98,9 @@ TextWire.h 是实验性 P0 单格式子协议（不同于通用 ClipPayload 容�
 WindowsIdentity.h 提供 BCryptGenRandom 随机 ID、CryptHashCertificate2 计算完整 DER 证书 SHA-256（非 SPKI；现有 public_key_fingerprint 字段暂保存此值）、用户级 DPAPI blob helper。证书/私钥生成及持久化未实现，DPAPI 未应用于 SQLite 或密钥。SchannelHandshake.h 使用调用者提供的证书和已独立确认的预期 pin，TLS 1.2 token 握手（TLS 1.3 未实现），双端请求互认证、stream、机密性；协商后检查协议/强度/证书/指纹与本地证书一致。手动证书验证依赖精确预配 DER pin，不替代一般 PKI 信任。状态机保留不完整输入与 extra 长度信息；需要外部实现缓冲、超时、最终 token 发送及失败关闭，当前无应用数据 API。未编译、未实测，不能声称已实现可用 TLS。必须补齐证书生命周期、真实配对、Winsock、EncryptMessage/DecryptMessage、证书及错误场景测试、撤销检查与真实导入后 ACK；在此之前不开放端口或传输内容。
 
 Windows API 参考：https://learn.microsoft.com/en-us/windows/win32/secauthn/querycontextattributes--schannel 、 https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgenrandom 、 https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata 。
+
+## 第九轮：增量重组及 Windows 传输候选
+
+TextStream.h 逐步接收已解密 bytes，先验证固定帧头，再缓冲单条有界消息。返回已消费长度，调用方保留剩余数据，继续处理粘连帧。非法消息永久闭锁；断开时 cleanEnd 判定是否有未完成帧。UNIT-07 sanitizer PASS。
+
+WindowsTcp.h 仅为原始 TLS token/record 的候选底层，使用数字 IPv4/IPv6、非阻塞 socket、绝对 deadline、部分发送和失败关闭；仅提供 loopback listener 用于合成测试，不开放 LAN 端口。SchannelHandshake.h 新增 beginRecords/seal/open：必须先完成已 pin 的双向握手、发送最后 token、复查当前信任与授权；调用者布尔值不构成认证本身。限制单记录与密文输入大小，处理 incomplete/extra、拒绝重新协商，失败后不得继续使用；不返回 SSPI 原始 context。尚无完整 TLS driver（握手/record 与 TCP 整合、关闭通知、撤销、真正配对及网络 ACK），Windows 源码未编译/运行，不能投入生产。严禁原始 TCP 直接发送剪贴板内容。无真实 LAN/Tailscale listener、无运行时同步开关。

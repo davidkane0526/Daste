@@ -51,3 +51,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第七轮补充文本发送调度、冻结载荷重试与最终确认后的清理（INT-06 PASS）；网络层仍关闭。
 
 第八轮新增文本消息 wire 编解码与最终 ACK 匹配（UNIT-06 PASS）；新增 CNG/DPAPI/Schannel 握手候选源码（Windows NOT RUN）。未启用网络或应用数据传输。
+
+第九轮新增文本流增量重组（UNIT-07 ASan/UBSan PASS）、Windows TCP 与 Schannel 记录层候选源码（NOT RUN）。仍未建立实际 TLS 数据通道或开放网络。

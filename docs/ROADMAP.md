@@ -26,7 +26,7 @@
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
   - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；新增文本 wire 协议与 Schannel 握手候选源码；真实捕获事务、认证验收、隐私策略、完整传输未完成；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息共十二项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息及文本流重组共十三项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -144,3 +144,12 @@
 - [ ] 远端 Ditto 导入、实际同步调度、自动捕获与主程序整合尚未完成。
 
 产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收；累计 12 项独立测试记录 PASS。Windows 专属代码未计入通过测试。
+
+### 第九轮实施记录
+
+- [x] TextStream 有界增量重组：任意分段、粘连多帧、异常头部/消息失败闭锁、1 MiB 载荷；UNIT-07 在 Linux C++20 + ASan/UBSan 实际执行 PASS。
+- [ ] Windows TCP 候选：非阻塞数字 IPv4/IPv6 连接、绝对截止时间、部分写入处理、EOF、仅 loopback listener 及合成数据测试；源码已提交，Windows NOT RUN。无 LAN listener。
+- [ ] Schannel TLS record 候选：已验证握手后查询 stream sizes、EncryptMessage/DecryptMessage、extra/不完整输入、拒绝 renegotiation、授权失败关闭；Windows 编译和真实握手/记录测试 NOT RUN。无 TLS 驱动、证书生成、真实配对及生产调用者。
+- [ ] 远端 Ditto 入库、生产调度、自动捕获及主程序集成未完成；无应用网络启用。
+
+产品级 17 项仍为 10 PARTIAL、7 NOT STARTED、0 完整验收；累计 13 项独立测试记录 PASS（历史记录保留）。

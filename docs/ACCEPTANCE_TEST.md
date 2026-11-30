@@ -137,3 +137,13 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | 双向握手及 TLS record / S01–S07 | NOT RUN | 无真实证书、Windows 或双设备；握手候选无 socket 与应用数据接口。 |
 
 UNIT-06 本地 Git blob：TextWire.h `9767e6d4d3f54509d7cb9eff9be16032bd26b186`；TextWireTest.cpp `db5eb24a23b72366d135a3ac451726f0290254db`。未执行整仓 CMake 或 MSBuild，未生成 EXE。
+
+### 第九轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| UNIT-07 | PASS | Linux `g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined TextStreamTest.cpp -o streamtest && ./streamtest` 退出 0，所有单切分点、连续两帧、异常头/内容闭锁、1 MiB 分段重组通过，无 sanitizer 报告。 |
+| WindowsTcpTest | NOT RUN | 新增 loopback 合成 token 收发、EOF、非法地址源码；无 Windows SDK。 |
+| TLS record / S01–S07 | NOT RUN | 新增 record API 但无真实证书、握手、加密链路或主程序调用。 |
+
+UNIT-07 本地 Git blob：TextStream.h `b5a51cc30f9d1a413e3be1bcc31cad01ebe47797`；TextStreamTest.cpp `d79a73c6ae2fdf6ed202a8093d5682607a320b74`；依赖 TextWire.h `9767e6d4d3f54509d7cb9eff9be16032bd26b186`。Git ls-remote 仍因 DNS 失败；未执行整仓 CMake 或 Windows 编译，未生成 EXE。

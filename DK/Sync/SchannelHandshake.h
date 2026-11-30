@@ -6,15 +6,19 @@
 #include <security.h>
 #include <schannel.h>
 #include <utility>
+#include <algorithm>
+#include <cstring>
 #pragma comment(lib,"secur32.lib")
 namespace dk::sync::win {
-// Token-level TLS 1.2 mutual-certificate handshake candidate. No socket or app-data API.
+// Experimental TLS 1.2 handshake and record primitives. No socket ownership.
 // Caller owns transport deadlines, token buffering and sending the final token.
 // A completed handshake still requires a current PeerStore trust check before app data.
 class SchannelHandshake {
  CredHandle cred_{}; CtxtHandle ctx_{}; PCCERT_CONTEXT cert_=nullptr;
  bool server_,started_=false,done_=false,failed_=false;
  std::string pin_;
+ SecPkgContext_StreamSizes sizes_{};
+ bool records_=false;
  bool verify(){
   SecPkgContext_ConnectionInfo info{};
   if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_CONNECTION_INFO,&info)!=SEC_E_OK || info.dwProtocol!=(server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT) || info.dwCipherStrength<128)return false;
@@ -61,6 +65,65 @@ public:
   Step result{done_?State::Complete:State::Continue,consumed,{}};
   if(out.cbBuffer){auto p=static_cast<const std::uint8_t*>(out.pvBuffer);result.token.assign(p,p+out.cbBuffer);}return result;
  }
- // Intentionally no access to raw context or application data until record layer is implemented.
+ // Call only after final handshake token has been sent and current peer trust checked.
+ // The caller must revalidate consent and peer trust for each operation; false permanently closes this context.
+ bool beginRecords(bool authorized){
+  if(!authorized||!done_||failed_||records_){failed_=true;return false;}
+  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_STREAM_SIZES,&sizes_)!=SEC_E_OK||
+     !sizes_.cbMaximumMessage||sizes_.cbMaximumMessage>16384||
+     sizes_.cbHeader>65536||sizes_.cbTrailer>65536){failed_=true;return false;}
+  records_=true;return true;
+ }
+ std::size_t maxPlaintext() const noexcept {return records_&&!failed_?sizes_.cbMaximumMessage:0;}
+ std::optional<std::vector<std::uint8_t>> seal(std::span<const std::uint8_t> plain,bool authorized){
+  if(!authorized||!records_||failed_||plain.empty()||plain.size()>sizes_.cbMaximumMessage){failed_=true;return {};}
+  std::vector<std::uint8_t> buf(sizes_.cbHeader+plain.size()+sizes_.cbTrailer);
+  std::memcpy(buf.data()+sizes_.cbHeader,plain.data(),plain.size());
+  SecBuffer b[4]{{sizes_.cbHeader,SECBUFFER_STREAM_HEADER,buf.data()},
+    {static_cast<ULONG>(plain.size()),SECBUFFER_DATA,buf.data()+sizes_.cbHeader},
+    {sizes_.cbTrailer,SECBUFFER_STREAM_TRAILER,buf.data()+sizes_.cbHeader+plain.size()},
+    {0,SECBUFFER_EMPTY,nullptr}};
+  SecBufferDesc desc{SECBUFFER_VERSION,4,b};
+  if(EncryptMessage(&ctx_,0,&desc,0)!=SEC_E_OK){SecureZeroMemory(buf.data(),buf.size());failed_=true;return {};}
+  std::vector<std::uint8_t> result;
+  for(int i=0;i<3;++i){
+   if(b[i].cbBuffer){
+    auto p=static_cast<const std::uint8_t*>(b[i].pvBuffer);
+    if(!p){failed_=true;return {};}
+    result.insert(result.end(),p,p+b[i].cbBuffer);
+   }
+  }
+  return result;
+ }
+ enum class RecordState{NeedInput,Plaintext,Closed,Failed};
+ struct Record{RecordState state;std::size_t consumed;std::vector<std::uint8_t> plain;};
+ Record open(std::span<const std::uint8_t> encrypted,bool authorized){
+  if(!authorized||!records_||failed_||encrypted.size()>256*1024){failed_=true;return {RecordState::Failed,0,{}};}
+  if(encrypted.empty())return {RecordState::NeedInput,0,{}};
+  std::vector<std::uint8_t> buf(encrypted.begin(),encrypted.end());
+  struct Wipe{std::vector<std::uint8_t>& v;~Wipe(){if(!v.empty())SecureZeroMemory(v.data(),v.size());}} wipe{buf};
+  SecBuffer b[4]{{static_cast<ULONG>(buf.size()),SECBUFFER_DATA,buf.data()},
+    {0,SECBUFFER_EMPTY,nullptr},{0,SECBUFFER_EMPTY,nullptr},{0,SECBUFFER_EMPTY,nullptr}};
+  SecBufferDesc desc{SECBUFFER_VERSION,4,b};
+  auto rc=DecryptMessage(&ctx_,&desc,0,nullptr);
+  if(rc==SEC_E_INCOMPLETE_MESSAGE)return {RecordState::NeedInput,0,{}};
+  if(rc==SEC_I_CONTEXT_EXPIRED){failed_=true;return {RecordState::Closed,0,{}};}
+  // Reject renegotiation and all unexpected statuses.
+  if(rc!=SEC_E_OK){failed_=true;return {RecordState::Failed,0,{}};}
+  std::size_t extra=0;bool seenExtra=false,seenData=false;
+  std::vector<std::uint8_t> plain;
+  for(const auto& v:b){
+   if(v.BufferType==SECBUFFER_EXTRA){
+    if(seenExtra||v.cbBuffer>=buf.size()){failed_=true;return {RecordState::Failed,0,{}};}
+    seenExtra=true;extra=v.cbBuffer;
+   }else if(v.BufferType==SECBUFFER_DATA){
+    if(seenData||v.cbBuffer>sizes_.cbMaximumMessage||(v.cbBuffer&&!v.pvBuffer)){failed_=true;return {RecordState::Failed,0,{}};}
+    seenData=true;
+    if(v.cbBuffer){auto p=static_cast<const std::uint8_t*>(v.pvBuffer);plain.assign(p,p+v.cbBuffer);}
+   }
+  }
+  if(!seenData){failed_=true;return {RecordState::Failed,0,{}};}
+  return {RecordState::Plaintext,buf.size()-extra,std::move(plain)};
+ }
 };
 }
