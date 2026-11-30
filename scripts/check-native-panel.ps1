@@ -13,7 +13,7 @@ public static class DasteWindowCheck {
  private delegate bool EnumProc(IntPtr hwnd,IntPtr arg);
  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder cls,int max);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd,string name);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  public static IntPtr FindPanel(uint processId) {
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p!=processId)return true;
@@ -49,8 +49,8 @@ try {
      [uint32]$ownerPid=0
      [void][DasteWindowCheck]::GetWindowThreadProcessId($hwnd,[ref]$ownerPid)
      $rect=New-Object DasteWindowCheck+RECT
-     if($ownerPid -eq $proc.Id -and [DasteWindowCheck]::IsWindowVisible($hwnd) -and [DasteWindowCheck]::GetClientRect($hwnd,[ref]$rect) -and $rect.Right -gt 200 -and $rect.Bottom -gt 100){
-       $ok=$true;Write-Host "PASS: actual integrated DasteEmbeddedHistory window, PID=$ownerPid, client=$($rect.Right)x$($rect.Bottom)";break
+     if($ownerPid -eq $proc.Id -and [DasteWindowCheck]::IsWindowVisible($hwnd) -and [DasteWindowCheck]::GetClientRect($hwnd,[ref]$rect) -and $rect.Right -gt 200 -and $rect.Bottom -gt 100 -and [DasteWindowCheck]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -gt 0){
+       $ok=$true;Write-Host "PASS: actual integrated DasteEmbeddedHistory window and completed Direct2D render, PID=$ownerPid, client=$($rect.Right)x$($rect.Bottom)";break
      }
    }
    Start-Sleep -Milliseconds 250

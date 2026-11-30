@@ -73,3 +73,5 @@ Alpha 3 first Windows build and registered tests passed but visible native panel
 Alpha 4 UI: responsive toolbar, 150 ms horizontal card scroll, consistent animated hit testing, bounded Direct2D bitmap cache. Local geometry fixture PASS; actual Windows UI and release pending. All prior release gates remain.
 
 Alpha 3 已实际发布：Windows 19/19 CTest PASS，实际集成程序可见窗口 smoke PASS。Alpha 4 编译/发布请求 #46464025620 已启动，尚未确认结果。
+
+Alpha 4 已发布（20/20 CTest、真实窗口启动通过）。Alpha 5 新增设置页、开关动画、卡片类型标签和成功绘制门禁；本地动画控制器测试通过，Windows 发布待确认。

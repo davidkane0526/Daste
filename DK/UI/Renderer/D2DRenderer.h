@@ -28,7 +28,14 @@ public:
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
           return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
         };
-        return make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)&&make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)&&make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_);
+        if(!make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_))return false;
+        for(auto* format:{label_.Get(),heading_.Get()}){
+          format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+          DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+          Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
+          if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
+        }
+        return true;
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
     void discard() { clearBitmaps();brush_.Reset(); target_.Reset(); }

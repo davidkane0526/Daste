@@ -217,3 +217,9 @@
 
 - [x] Alpha 3 retry 46462759258 已通过全部发布门禁，原版/集成版编译成功、19/19 CTest PASS，实际 DasteEmbeddedHistory 可见窗口 983×386；v0.1.0-alpha.3 实际 Release 与 ZIP 已核实。交互/视觉仍未完整验收。
 - [ ] Alpha 4 实际 Windows run 46464025620 已启动，结果待确认。
+
+### Alpha 5
+
+- [x] Alpha 4 实际 Windows run 46464025620 完成：20/20 CTest PASS，原版/集成版编译及真实可见窗口 PASS，v0.1.0-alpha.4 ZIP 已核实。
+- [x] 160/120 ms 动画控制器 C++17 ASan/UBSan 单元测试 PASS。
+- [ ] 面板设置页、打开关闭动画、卡片类型标识、DirectWrite 省略及增强绘制门禁源码已实现，真实 Windows 验证待确认。Acrylic、来源图标、拖拽多选仍待开发。

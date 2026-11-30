@@ -1,0 +1,25 @@
+#pragma once
+#include <cstdint>
+namespace dk {
+class PanelTransition {
+ int distance_=0;
+ std::uint64_t start_=0;
+ bool running_=false,closing_=false;
+public:
+ void begin(int distance,std::uint64_t now,bool closing,bool enabled) noexcept{
+  distance_=distance>0?distance:0;start_=now;closing_=closing;running_=enabled&&distance_>0;
+ }
+ bool active()const noexcept{return running_;}
+ bool closing()const noexcept{return closing_;}
+ void cancel()noexcept{running_=false;closing_=false;distance_=0;}
+ int offset(std::uint64_t now)noexcept{
+  const auto duration=closing_?120u:160u;
+  if(!running_)return closing_?distance_:0;
+  auto elapsed=now>=start_?now-start_:0;
+  if(elapsed>=duration){running_=false;return closing_?distance_:0;}
+  float t=static_cast<float>(elapsed)/duration;
+  float q=1.f-t;
+  return static_cast<int>(distance_*(closing_?t*t:q*q*q)+0.5f);
+ }
+};
+}

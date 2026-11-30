@@ -70,3 +70,7 @@ UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon 
 ### Alpha 4 responsive layout and motion
 
 PanelGeometry shares render and input geometry; below 930 DIP the toolbar wraps to two rows, keeping search and all navigation visible. Horizontal navigation uses a 150 ms cubic easing controller, matching hit tests to the animated card positions; jumps >4 cards or disabled Windows client-area animations snap, timer runs only while active. Cache Direct2D thumbnails per page by clip ID (separate detail key), LRU ≤32 bitmaps / 4 MiB BGRA estimate, invalidated on page/detail change or device loss; no GPU-memory performance claims. Independent layout/motion test PASS Linux C++17 ASan/UBSan. Windows rendering and actual UI interactions pending. No change to sync or source tracking; source app identity not yet captured reliably. No Acrylic or open/close animation claimed.
+
+### Alpha 5 UI
+
+原生面板内独立设置页（主题、动画持久化、核心设置入口）；160/120 ms 打开/关闭位移动画，遵循 Windows 动画/高对比设置；粘贴立即关闭以保护目标焦点。类型图形标签、单行省略，来源未知时明确标示。真实可见窗口门禁新增 Direct2D 成功结束绘制且完成加载的状态检查；不等于完整视觉验收。PanelTransitionTest 本地 C++17 ASan/UBSan PASS；Windows 新交互未执行。
