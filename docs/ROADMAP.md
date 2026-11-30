@@ -179,3 +179,8 @@
 - [x] 读取 Daste 失败 job 141877657869：1614 errors、66 warnings；全工程强制 C++20 导致 MSVC 严格模式与旧 MFC/ATL 源码冲突。日志中的 C3861/C4596/C2440/C2664/C2665/C2059 多为旧源码兼容性问题。
 - [x] 修正 stage_daste.py：保留固定 Ditto CP_Main 工程的 C++17 及原有 PCH/编译选项，嵌入式面板所用头文件不要求 C++20；独立 CMake 测试/同步模块仍采用 C++20。不修改 vendor 或屏蔽诊断。修改 workflow 文件以请求一次新 HEAD 构建；不启用日常 push 自动构建。
 - [ ] 修正后 Windows Daste 编译结果待确认；真实 GUI、剪贴板、TLS、双机与发布验收仍 NOT RUN。
+
+### Alpha 发行交付
+
+- [x] 根据用户要求新增 v0.1.0-alpha.1 发布门禁及预览说明。仅同一提交所有 Windows 构建/注册测试成功后上传 Daste 集成版 ZIP（不是上游原版 artifact）、源码与校验清单，并创建 prerelease；无日常自动发布。
+- [ ] 首次实际 Release / 可下载产物尚待确认；GUI、真实剪贴板、性能、网络与双设备仍未完整验收。

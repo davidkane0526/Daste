@@ -180,3 +180,7 @@ UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d413
 | 修正后的 Daste | NOT CONFIRMED | 移除 stage 脚本的全工程 stdcpp20 替换，保留原版 stdcpp17；请求新 workflow，尚无结果 |
 
 首轮构建不含 95732d3 的 INT-07；不得将旧 commit 的 Windows 测试作为最新 HEAD 的全量验收。真实剪贴板、GUI、双向 TLS、双设备同步仍 NOT RUN。
+
+### Alpha 发布门禁
+
+已配置 `publish-alpha1` job，依赖同一 run 的 native-tests 和 ditto-build 两个 job（含原版/集成版矩阵）；下载的必须是 Daste 集成 artifact，源码 SHA 及 exe hash 校验后打包并创建预发布，附 GPL 对应源码。只有明确 release 标记或手动 publish_alpha1 输入才运行。当前只记录发布请求，实际 Release/资产 NOT CONFIRMED，不声称 GUI 或生产同步已验收。
