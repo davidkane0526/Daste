@@ -74,3 +74,7 @@ Winsock TCP + Schannel TLS 1.2/1.3（按 OS 支持），CNG 生成设备密钥�
 `DK/Sync/Outbox.h` 使用调用方拥有的单 worker SQLite 连接与 v1 schema。仅支持 CLIP_CREATE 元数据（type=4）；调用方必须先提供真实用户授权和隐私判断，`allowed=false` 不写入。事件和初次 outbox 插入在单事务；相同事件仅接受相同字段，不重复入队；同 origin 序号不同 event ID 拒绝。只为 trust_state=1 的非来源设备入队；due/retry/ACK 每次检查信任状态。重试按调用方提供的毫秒时间，1 秒指数增长到 300 秒，attempts 饱和为 10；ACK 只清除该 peer 的已安排尝试的具体 event，不更新连续游标。
 
 这不是安全传输或完整同步系统：调用者必须在真正发送时再次检查授权并验证 TLS 身份及远端事务 ACK；目前没有实际发送调用者。撤销只阻断队列操作，不清除旧队列，重新配对策略未实现；不得在生产环境直接重新设 trust_state=1。无 payload、接收应用、持久序号分配、隐私规则、历史回填、游标缺口或跨设备验证。独立 fixture INT-03 PASS；S01–S07 NOT RUN。
+
+## 第五轮：二进制格式载荷
+
+`DK/Sync/ClipPayload.h` 的 body 为 BE uint32 格式数，随后每项 BE uint32 名称长度、BE uint32 数据长度、名称字节与原始数据。总长度最多 16 MiB，非空格式、去重、拒绝未知或文件格式、严格消费整帧；允许 CF_UNICODETEXT/CF_TEXT/CF_DIB/CF_DIBV5/PNG/HTML Format/Rich Text Format。只验证容器结构，不验证实际文本、图片、HTML 或 RTF 内容，不解码、不执行、不写入系统剪贴板；测试字节是合成 fixture。Ditto 的实际格式名称映射、规范化 SHA-256、分块、接收应用及 TLS 均待实现。UNIT-05 PASS。

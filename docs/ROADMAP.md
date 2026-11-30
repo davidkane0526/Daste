@@ -20,13 +20,13 @@
 - [ ] 原生 Direct2D 窗口、底部虚拟横向卡片。
   - **PARTIAL** — Win32 + Direct2D HWND 探针和虚拟卡片源码；Linux 布局单测 PASS；Windows/DXGI 未验证。
 - [ ] Ditto 服务封装、热键、焦点恢复、文本/图片/HTML/RTF 格式回归。
-  - **PARTIAL** — DTO、服务契约及基于锁定版 Main schema 的只读查询已实现；SQLite fixture PASS；真实 Ditto 集成、热键、焦点、格式回归 NOT RUN。
+  - **PARTIAL** — DTO、服务契约及基于锁定版 Main schema 的只读查询已实现；SQLite fixture PASS；新增同进程原生面板、Ditto 热键路由与焦点校验源码；Windows 构建、真实格式回归 NOT RUN。
 - [ ] 搜索、删除、复制、自动粘贴、错误反馈。
-  - **PARTIAL** — 已实现只读历史分页、字面量搜索、参数边界及异常反馈；Linux SQLite fixture PASS。新增独立只读原生 HistoryProbe 源码（搜索框、异步查询、卡片绑定）；Windows NOT RUN；删除、复制、自动粘贴尚未实现。
+  - **PARTIAL** — 已实现只读历史分页、字面量搜索、参数边界及异常反馈；Linux SQLite fixture PASS。新增独立只读原生 HistoryProbe 源码（搜索框、异步查询、卡片绑定）；新增嵌入式面板调用 CProcessPaste / CClipIDs::DeleteIDs，原格式复制、受守卫粘贴和删除源码；Windows NOT RUN。
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
-  - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；真实捕获事务、认证、隐私策略、传输未实现；双机 NOT RUN。
+  - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；真实捕获事务、认证、隐私策略、传输未实现；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 共七项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码共八项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -105,3 +105,13 @@
 - [ ] 真实捕获/隐私策略、原子 payload 应用、认证 ACK、持久序号分配、游标缺口、TLS/配对：未实现；不开放网络。
 
 产品级 17 项：9 PARTIAL、8 NOT STARTED、0 完整验收。本轮增加 1 项通过的独立集成测试，累计记录 7 项。
+
+### 第五轮实施记录
+
+- [ ] Ditto 进程内原生面板：新增 opt-in 热键入口、真实 DB 只读卡片、复制、原格式/纯文本粘贴、删除确认、双击、F12 回退源码；Windows 编译及运行 NOT RUN。
+- [ ] 构建整合：独立 pinned worktree、受限源码替换、复用上游 SQLite 与 MFC；已检查七处补丁锚点，修正非唯一 UAC 注释；实际 staging、MSBuild NOT RUN（本地 github.com DNS 失败）。
+- [x] CLIP_CREATE 多格式二进制载荷编解码：UNIT-05 PASS，允许列表、字节保留、截断、重复、异常长度、未知格式、16 MiB 边界。
+- [ ] 同步真实格式提取、摘要哈希、接收事务、TLS、配对：未实现。
+- [ ] 真实 Windows 焦点恢复及粘贴回归（包括 UAC、IME、竞争条件）、旧 Ditto 自动发送隔离及数据迁移：尚未验收。新原生面板默认关闭，须显式设置 DASTE_NATIVE_PANEL=1。
+
+产品级 17 项仍为 9 PARTIAL / 8 NOT STARTED / 0 完整验收。详见 [嵌入式集成](EMBEDDED_PANEL.md)；历史轮次记录保留当时状态。

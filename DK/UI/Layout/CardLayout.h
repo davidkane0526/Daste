@@ -11,9 +11,9 @@ struct CardLayout {
     }
     void normalize(float viewport) noexcept {
         if (!count) { first=selected=0; return; }
-        selected=std::min(selected,count-1);
+        selected=(std::min)(selected,count-1);
         const auto n=std::max<std::size_t>(1,visible(viewport));
-        first=std::min(first,count>n?count-n:0);
+        first=(std::min)(first,count>n?count-n:0);
         if (selected<first) first=selected;
         if (selected-first>=n) first=selected-n+1;
     }

@@ -41,3 +41,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第三轮新增 LatestQuery 有界异步查询、非破坏性快照迁移、独立只读 HistoryProbe（Windows NOT RUN）。如 CMake 找到 SQLite3，Windows 可尝试构建 `DasteHistoryProbe`，以显式数据库路径启动；仅摘要浏览/检索，不执行粘贴或修改数据库。详见 [第三轮记录](docs/ROADMAP.md)。
 
 第四轮新增独立元数据 outbox（原子入队、去重、重试、逐事件 ACK 与信任筛选，SQLite fixture PASS）及只读 HistoryProbe 游标分页源码（每页 100 条，PgUp/PgDn，Windows NOT RUN）。仍无真实同步或粘贴功能。
+
+第五轮新增 Ditto 同进程原生面板（实验性，默认关闭）及上游 worktree 集成构建脚本、剪贴板格式载荷编解码单测。Windows 尚未编译。操作见 [嵌入式面板](docs/EMBEDDED_PANEL.md)。

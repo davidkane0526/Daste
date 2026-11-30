@@ -99,6 +99,12 @@ float clientWidth(HWND hwnd) {
 void action(HWND hwnd, int command, bool plain=false) {
  if(busy || loading || layout.selected>=page.rows.size()) return;
  const auto id=page.rows[layout.selected].id;
+ try {
+   auto current=CGetSetOptions::GetDBPath();
+   if(path!=utf8(std::wstring_view(current.GetString(),current.GetLength()))) {
+     status=L"Database changed; reopen panel"; InvalidateRect(hwnd,nullptr,FALSE); return;
+   }
+ } catch(...) { status=L"Database unavailable"; InvalidateRect(hwnd,nullptr,FALSE); return; }
  busy=true;
  if(command==2) {
    if(MessageBoxW(hwnd,L"Delete this history entry from this device?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
@@ -106,7 +112,7 @@ void action(HWND hwnd, int command, bool plain=false) {
      else status=L"Delete failed";
    }
  } else if(command==1) {
-   status=dk::ditto::copy(id,plain)?L"Copied using Ditto":L"Copy failed";
+   status=dk::ditto::copy(id,plain)?L"Ditto reported clipboard load":L"Copy failed";
  } else {
    if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)) {
      status=L"Original target unavailable; use Ctrl+C";

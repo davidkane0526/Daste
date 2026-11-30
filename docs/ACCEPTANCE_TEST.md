@@ -91,3 +91,14 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | S01–S07 | NOT RUN | 无网络、真实 payload、认证、配对及双机；INT-03 不是端到端同步验收 |
 
 代码提交 `755da06e926f0fe99dc3c4a488bf5027267746c2`；测试文件与本地 Git blob 校验一致：Outbox.h `9d497bb99ff21b932a83439c4b314791952c4992`、OutboxTest.cpp `5fce71ed6ec17d1548f76e780bb93deeaa6ae95b`、001.sql `23b3da38a3cdc18aaee655462fcb22071df20402`。整仓 CMake 与 Windows 构建本轮未运行。
+
+### 第五轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| UNIT-05 | PASS | Linux `c++ -std=c++20 -Wall -Wextra -Werror ClipPayloadTest.cpp -o cliptest`，运行退出码 0；往返字节、所有截断前缀、尾部垃圾、未知名称、重复、空数据、16 MiB 上限通过 |
+| Upstream patch anchors | STATIC CHECK | 已查固定 Ditto 源文件；原 UAC 注释有三处，替换为含粘贴日志的唯一锚点；非编译测试 |
+| Staging / MSBuild / C01–C05 / U01–U03 | NOT RUN | Git clone/ls-remote DNS 失败；无 Windows 或实际剪贴板环境 |
+| S01–S07 | NOT RUN | 编解码不等同于格式安全验证、接收应用、身份认证或网络传输 |
+
+本轮实际本地 Git blob：ClipPayload.h `c93c8aa764ce8385c572343011c71f36631d0809`；ClipPayloadTest.cpp `93b4331ad7c9cfadfbc104d41ce2b7612341afde`。未生成 Windows EXE。
