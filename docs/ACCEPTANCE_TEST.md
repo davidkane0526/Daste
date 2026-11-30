@@ -157,3 +157,13 @@ UNIT-07 本地 Git blob：TextStream.h `b5a51cc30f9d1a413e3be1bcc31cad01ebe47797
 | Windows 证书生成/加载、真实 TLS、S01–S07 | NOT RUN | 未执行 PowerShell、MSVC 或真实 Schannel；无双设备。 |
 
 UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d4132dd`；SecureChannelTest.cpp `fbee5e225a7c16a3f0e4db71587f0df61598343a`。Git ls-remote 仍因 DNS 失败；无整仓构建或 EXE。
+
+### 第十一轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| INT-07 | PASS | Linux g++ C++20 `-Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie`，SQLite 3.46.1；OfflineTextImportTest + 实际 001/002/003/004 迁移 SQL，退出 0；合成 Main/Data 结构，实际 TextInbox::receive、授权、指纹、载荷匹配、原子回滚、UTF-8 摘要和 UTF-16LE BLOB、来源、重复及 tombstone/本地删除不复活通过。 |
+| Windows build validation | NOT CONFIRMED | `656ac3370c06e86bd3a0f9fa83f7f4810e2037fe` 已推送首次触发配置，当前连接无可确认的运行记录（状态列表为空，通用 fetch 不允许 Actions endpoint）。不宣称已开始或已通过。 |
+| Real Ditto import / S01–S07 / C01–C05 | NOT RUN | 无真实数据库及交互会话，离线 fixture 不等于 Windows 验收。 |
+
+实际测试文件 Git blob：OfflineTextImport.h `cf7d50e45a8b7acfa6eaf88409a5ac2772569249`；OfflineTextImportTest.cpp `aca1463d7cbb5b644befcf20b92bf12d7e5eb6d8`；004_applied.sql `c750a4339f5266110963ffd8ab064fed84be7c96`；TextInbox.h `cc6beb8ef531dbccf5052514c11c8c21f3f3a19d`；001 `23b3da38a3cdc18aaee655462fcb22071df20402`、002 `d80ae5c30f70b2f5b1923c3345a62c417bd7fbee`、003 `aadf2d2ccd0865afe088a97cceeab3c01b248587`。整仓本地 CMake 未执行，git ls-remote DNS 失败；无 EXE 已确认。

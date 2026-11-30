@@ -26,7 +26,7 @@
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
   - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；新增文本 wire 协议与 Schannel 握手候选源码；真实捕获事务、认证验收、隐私策略、完整传输未完成；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息及文本流重组及会话驱动合成 fixture 共十四项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息及文本流重组及会话驱动合成 fixture 及离线入库共十五项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -163,3 +163,12 @@
 - [ ] 真实配对、证书续期、负向握手、最终 ACK、接收实际入库、生产服务与 UI 集成仍未完成。网络默认不启用。
 
 产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收。累计 14 项独立测试记录 PASS；UNIT-08 为合成驱动测试，不作为真实网络通过项。
+
+### 第十一轮实施记录
+
+- [x] 用户要求开始 GitHub Windows 编译验证；新增按 workflow 文件变更首次触发及手动触发的 Windows 托管 runner 构建任务，不对日常代码推送持续构建；已提交 `656ac3370c06e86bd3a0f9fa83f7f4810e2037fe`，未确认 Actions run 或编译结果。
+- [x] OfflineTextImport 离线测试入库：核对固定 Ditto Main/Data 结构，逐条授权及信任记录复查，隔离记录完整匹配，Main/Data/metadata/receipt 原子写入，Unicode 摘要、原始 BLOB、来源标记、去重及本地删除后不复活，INT-07 C++20/SQLite + ASan/UBSan PASS。
+- [ ] 直接 SQL 仅为离线 fixture 候选，CRC/排序/缓存/删除触发器等真实 Ditto 行为未验证；尚未调用主程序、真实用户 DB 或系统剪贴板。最终网络 ACK 与 TextDelivery 联动、真实迁移、配额清理仍未完成。
+- [ ] Windows 构建结果及 GUI/双机验证尚未获得。Actions 首次任务使用前一提交的代码快照，当前 HEAD 的新增测试需手动 Run workflow 再构建。
+
+产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收；累计 15 项独立测试记录 PASS。

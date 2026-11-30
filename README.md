@@ -55,3 +55,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第九轮新增文本流增量重组（UNIT-07 ASan/UBSan PASS）、Windows TCP 与 Schannel 记录层候选源码（NOT RUN）。仍未建立实际 TLS 数据通道或开放网络。
 
 第十轮新增会话驱动（UNIT-08 合成 fixture PASS）、WindowsTextSession、显式测试证书生成与本机 TLS 测试入口（Windows NOT RUN）。仍未开启生产同步网络。
+
+第十一轮新增离线文本历史导入候选（INT-07 PASS，非真实 Ditto DB）和 GitHub Actions Windows x64 按需构建验证。Actions 页面选择 Windows build validation → Run workflow → main，首次配置提交也会请求运行；日常代码变更不会触发。运行成功后构建输出通过 Actions artifact 获取，非正式 Release；未确认运行或编译结果。

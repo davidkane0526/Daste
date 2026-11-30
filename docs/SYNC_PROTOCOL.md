@@ -114,3 +114,7 @@ WindowsCertificate 从 CurrentUser/My 按 DER SHA-256 pin 查找未过期、具�
 ### Windows 本机验证入口（未执行）
 
 在隔离测试用户下执行 `scripts/new-daste-certificate.ps1 -DeviceId testA` 和 `-DeviceId testB`，分别记录 CertificatePin；配置 CMake + Visual Studio SDK 后构建 windows_tls_loopback_test，显式传入两个 pin。仅 loopback、合成文本、隔离 ACK，无 Main/Data 写入或系统剪贴板操作。不要使用正式身份；不安装到 Root。测试完成后由用户管理测试证书及关联私钥；没有自动清理。真实负向证书/中间人、撤销期间 I/O、关闭通知、重连、LAN/Tailscale、真实入库 ACK 等仍需测试。未启用生产网络。
+
+## 第十一轮：离线文本导入候选
+
+OfflineTextImport::apply 在显式授权、当前信任记录及 DER pin 一致、隔离记录 event/origin/seq/object/payload 完全匹配后，在一个事务中写入固定 Ditto schema 的 Main/Data、来源 metadata（sync_policy=0）及 dk_text_applied 事务回执。以严格 UTF-16LE bytes 生成有界 UTF-8 摘要、原始格式 BLOB 和 CRC32 候选，不触碰系统剪贴板，不生成转发事件；重复回执不重建已本地删除的记录。拒绝 tombstone 或对象 ID 冲突。INT-07 在合成表结构和实际迁移 SQL 上 PASS；未验证上游 CRC/排序、真实 DB、实际删除 trigger、UI refresh 或原生 OLE。该适配器只用于离线备份测试，不得接入运行中的 Ditto 或自动应用；Applied/Duplicate 是本地事务结果，实际 final ACK 尚未接入会话和发送队列。隔离 payload 继续保留以验证重复事件，尚无累计配额/过期策略。
