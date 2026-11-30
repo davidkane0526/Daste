@@ -40,3 +40,19 @@
 | P01 | 一万条记录、高频复制和搜索、大图、72h | 资源预算与稳定性有报告 |
 
 每个测试保留环境、版本/commit、步骤、实际结果和日志（脱敏）。状态为 PASS / FAIL / NOT RUN，不将静态检查或 mock 标为真实验收。P0 必须通过实际 Windows 捕获/粘贴、授权双机同步及隐私门禁。发布前验证安装/卸载/便携模式、许可证及源代码提供义务。
+
+## 2026-11-30 实际执行记录
+
+环境：Linux x86_64 执行容器，C++20 编译器；无 Windows/MFC/Ditto GUI/双设备。GitHub API 可访问，容器直接 Git clone DNS 失败。
+
+| ID | 状态 | 结果 |
+| --- | --- | --- |
+| UNIT-01 | PASS | CardLayout.h + CardLayoutTest.cpp 以 c++ -std=c++20 -Wall -Wextra -Werror 编译运行，空列表、导航、越界、缩放断言通过 |
+| UNIT-02 | PASS | Frame.h + FrameTest.cpp 同样编译运行，版本、类型、长度、元数据、chunk 上限、完整性断言通过 |
+| C01/C02/C03/C04/C05 | NOT RUN | 缺少 Windows 上游构建和 Ditto 适配 |
+| U01/U02/U03 | NOT RUN | 缺少 Windows 交互及设备丢失测试环境 |
+| S01/S02/S03/S04/S05/S06/S07 | NOT RUN | 无实际同步连接；UNIT-02 不等于 S06 端到端通过 |
+| D01/D02 | NOT RUN | 无真实 Ditto DB 迁移实现 |
+| P01 | NOT RUN | 无实测资源/长时运行数据 |
+
+没有编译或发布 Windows EXE。上述两项独立单测不计入产品级验收通过项。

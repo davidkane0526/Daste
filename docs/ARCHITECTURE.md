@@ -1,6 +1,6 @@
 # Daste 总体架构 v0.1
 
-状态：设计基线，未实现。Daste 是 Windows-only、local-first 剪贴板管理器。参考 Paste 的交互，不复制其专有素材。底层复用 Ditto（GPL-3.0），新增 C++20 原生 UI 与多设备同步。Windows 10/11 x64，优先 Windows 11；最低 OS build 在基线构建后确定。安装版和便携版，中英双语，不依赖浏览器或大型 UI runtime。
+状态：设计基线，部分独立模块已实现；真实 Ditto 集成尚未完成。实际状态以 ROADMAP.md 为准。Daste 是 Windows-only、local-first 剪贴板管理器。参考 Paste 的交互，不复制其专有素材。底层复用 Ditto（GPL-3.0），新增 C++20 原生 UI 与多设备同步。Windows 10/11 x64，优先 Windows 11；最低 OS build 在基线构建后确定。安装版和便携版，中英双语，不依赖浏览器或大型 UI runtime。
 
 ## 分层架构
 
@@ -68,7 +68,9 @@ public:
 
 DTO 包含稳定 ID、类型、摘要、时间、来源设备/应用、收藏状态、格式摘要；二进制原文按需读取。接口实现可异步，UI 通过任务队列和 HWND 消息接收完成通知，取消过期搜索。UI/粘贴保持正确 COM apartment，OLE 调用通过拥有它的线程；DB 专用写队列或遵循现有锁与连接模型，不跨线程裸共享连接；缩略图、网络在工作线程，关闭时取消和 join。异步命令有错误、超时与取消结果。EventBus 发布 ClipAdded/Updated/Deleted、GroupChanged、SyncStateChanged 等事件。
 
-## 目录规划（并非已经存在的代码）
+## 目录规划（仅部分已存在）
+
+上游现固定为 `vendor/Ditto` Git 子模块，以下示意中的上游目录和解决方案均位于该子模块内。
 
 ```text
 Daste/

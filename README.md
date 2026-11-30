@@ -1,6 +1,6 @@
 # Daste
 
-轻量级 Windows 原生剪贴板管理器（规划阶段）。
+轻量级 Windows 原生剪贴板管理器（初期开发）。
 
 Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪贴板引擎，以 [Paste](https://pasteapp.io/) 的卡片式交互为设计参考，使用 Direct2D 重构 UI，并支持多台 Windows 设备之间的安全剪贴板同步。
 
@@ -25,7 +25,13 @@ Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪
 
 ## 当前状态
 
-仅架构与设计规划，尚未导入 Ditto 源码、实现功能或编译测试。首项任务是固定 Ditto 上游版本并验证原版构建。计划基于 GPL-3.0 进行派生开发，导入上游时保留许可证、版权声明及历史；不复制 Paste 的专有代码、品牌或素材。
+已固定 Ditto Git 子模块并提交原版构建脚本、原生 UI 探针、卡片布局、服务契约和协议头解析。两个独立 C++20 单元测试在 Linux 实际通过。Windows 原版及探针构建、真实剪贴板与双设备同步未验证；没有可发布产品。基于 GPL-3.0，保留上游许可证、版权与历史，不复制 Paste 的专有代码、品牌或素材。
+
+- [逐项开发状态与结果](docs/ROADMAP.md)
+- [Ditto 锁定及原版构建](docs/UPSTREAM.md)
+- [原生 UI 探针](docs/UI_PROBE.md)
+
+Windows 构建须先初始化子模块：`git submodule update --init --recursive`。
 
 ## Upstream / reference
 
