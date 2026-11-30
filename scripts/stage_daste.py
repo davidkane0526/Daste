@@ -38,15 +38,9 @@ def stage(checkout):
     edit('src/ExternalWindowTracker.cpp','void ExternalWindowTracker::SendPaste(bool activateTarget)\n{','void ExternalWindowTracker::SendPaste(bool activateTarget, HWND expectedTarget, HWND expectedFocus)\n{\n    auto stillFocused = [&]() {\n        if(!expectedTarget) return true;\n        GUITHREADINFO info = {}; info.cbSize = sizeof(info);\n        return IsWindow(expectedTarget) && IsWindow(expectedFocus) && ::GetForegroundWindow()==expectedTarget && GetGUIThreadInfo(GetWindowThreadProcessId(expectedTarget,NULL), &info) && info.hwndFocus==expectedFocus;\n    };\n    if(!stillFocused()) return;')
     edit('src/ExternalWindowTracker.cpp',"//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));","if(expectedTarget && pasteAsAdmin) return;\n\t//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));")
     edit('src/ExternalWindowTracker.cpp','send.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);','if(!stillFocused()) return;\n\t\tsend.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);')
-    # Upstream projects may use older language modes. Set C++20 for CP_Main.
-    project=checkout/'CP_Main.vcxproj'
-    data=project.read_bytes()
-    import re
-    data,n=re.subn(rb'<LanguageStandard>[^<]+</LanguageStandard>',b'<LanguageStandard>stdcpp20</LanguageStandard>',data)
-    if not n:
-        data=replace_once(data,'</Project>','  <ItemDefinitionGroup><ClCompile><LanguageStandard>stdcpp20</LanguageStandard></ClCompile></ItemDefinitionGroup>\n</Project>')
-    # Explicit link libraries via pragma in header, no project references added.
-    changes[project]=data
+    # The pinned CP_Main uses C++17 and MSVC's legacy conformance mode.
+    # EmbeddedHistory and its transitive headers are C++17-compatible.
+    # Do not change the project/PCH language mode; standalone CMake modules remain C++20.
     shutil.copytree(ROOT/'DK',checkout/'DK')
     for path,data in changes.items():
         path.write_bytes(data)

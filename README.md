@@ -57,3 +57,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第十轮新增会话驱动（UNIT-08 合成 fixture PASS）、WindowsTextSession、显式测试证书生成与本机 TLS 测试入口（Windows NOT RUN）。仍未开启生产同步网络。
 
 第十一轮新增离线文本历史导入候选（INT-07 PASS，非真实 Ditto DB）和 GitHub Actions Windows x64 按需构建验证。Actions 页面选择 Windows build validation → Run workflow → main，首次配置提交也会请求运行；日常代码变更不会触发。运行成功后构建输出通过 Actions artifact 获取，非正式 Release；未确认运行或编译结果。
+
+首次 Windows Actions #1：原版 Ditto Release x64 PASS，Windows 注册测试 16/16 PASS；Daste 集成版 FAIL。已修正 staging 工程的 C++20 强制升级（保留 Ditto C++17），请求一次重编译；集成版结果待确认。详见验收记录。

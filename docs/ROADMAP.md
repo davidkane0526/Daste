@@ -16,7 +16,7 @@
 ## P0 核心可用
 
 - [ ] 固定上游并成功编译原版。
-  - **PARTIAL** — 上游 SHA 与 GPL 已锁定，子模块已提交；原版 Release x64 未编译，NOT RUN。
+  - **PARTIAL** — 上游 SHA 与 GPL 已锁定，子模块已提交；原版 Release x64 已编译 PASS（Windows Actions #1）；原版实际捕获/粘贴仍 NOT RUN。
 - [ ] 原生 Direct2D 窗口、底部虚拟横向卡片。
   - **PARTIAL** — Win32 + Direct2D HWND 探针和虚拟卡片源码；Linux 布局单测 PASS；Windows/DXGI 未验证。
 - [ ] Ditto 服务封装、热键、焦点恢复、文本/图片/HTML/RTF 格式回归。
@@ -169,6 +169,13 @@
 - [x] 用户要求开始 GitHub Windows 编译验证；新增按 workflow 文件变更首次触发及手动触发的 Windows 托管 runner 构建任务，不对日常代码推送持续构建；已提交 `656ac3370c06e86bd3a0f9fa83f7f4810e2037fe`，未确认 Actions run 或编译结果。
 - [x] OfflineTextImport 离线测试入库：核对固定 Ditto Main/Data 结构，逐条授权及信任记录复查，隔离记录完整匹配，Main/Data/metadata/receipt 原子写入，Unicode 摘要、原始 BLOB、来源标记、去重及本地删除后不复活，INT-07 C++20/SQLite + ASan/UBSan PASS。
 - [ ] 直接 SQL 仅为离线 fixture 候选，CRC/排序/缓存/删除触发器等真实 Ditto 行为未验证；尚未调用主程序、真实用户 DB 或系统剪贴板。最终网络 ACK 与 TextDelivery 联动、真实迁移、配额清理仍未完成。
-- [ ] Windows 构建结果及 GUI/双机验证尚未获得。Actions 首次任务使用前一提交的代码快照，当前 HEAD 的新增测试需手动 Run workflow 再构建。
+- [ ] 首次 Windows 构建结果已取得：upstream PASS、native-tests 16/16 PASS、daste FAIL；GUI/双机验证尚未执行。Actions 首次任务使用前一提交的代码快照，当前 HEAD 的新增测试需手动 Run workflow 再构建。
 
 产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收；累计 15 项独立测试记录 PASS。
+
+### Windows 首次编译纠错（2026-11-30）
+
+- [x] Actions run 46427356146（656ac33）：原版 Ditto Release x64 MSBuild 0 errors；native-tests CTest 16/16 PASS（包括 Windows TCP/安全 smoke tests，未执行真实双向 TLS 手动测试）。
+- [x] 读取 Daste 失败 job 141877657869：1614 errors、66 warnings；全工程强制 C++20 导致 MSVC 严格模式与旧 MFC/ATL 源码冲突。日志中的 C3861/C4596/C2440/C2664/C2665/C2059 多为旧源码兼容性问题。
+- [x] 修正 stage_daste.py：保留固定 Ditto CP_Main 工程的 C++17 及原有 PCH/编译选项，嵌入式面板所用头文件不要求 C++20；独立 CMake 测试/同步模块仍采用 C++20。不修改 vendor 或屏蔽诊断。修改 workflow 文件以请求一次新 HEAD 构建；不启用日常 push 自动构建。
+- [ ] 修正后 Windows Daste 编译结果待确认；真实 GUI、剪贴板、TLS、双机与发布验收仍 NOT RUN。

@@ -1,4 +1,5 @@
 name: Windows build validation
+# One-time retry: preserve pinned upstream C++17 mode; subsequent ordinary pushes do not run.
 on:
   workflow_dispatch:
   push:

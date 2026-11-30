@@ -167,3 +167,16 @@ UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d413
 | Real Ditto import / S01–S07 / C01–C05 | NOT RUN | 无真实数据库及交互会话，离线 fixture 不等于 Windows 验收。 |
 
 实际测试文件 Git blob：OfflineTextImport.h `cf7d50e45a8b7acfa6eaf88409a5ac2772569249`；OfflineTextImportTest.cpp `aca1463d7cbb5b644befcf20b92bf12d7e5eb6d8`；004_applied.sql `c750a4339f5266110963ffd8ab064fed84be7c96`；TextInbox.h `cc6beb8ef531dbccf5052514c11c8c21f3f3a19d`；001 `23b3da38a3cdc18aaee655462fcb22071df20402`、002 `d80ae5c30f70b2f5b1923c3345a62c417bd7fbee`、003 `aadf2d2ccd0865afe088a97cceeab3c01b248587`。整仓本地 CMake 未执行，git ls-remote DNS 失败；无 EXE 已确认。
+
+### 首次 Windows Actions 结果与修正
+
+实际 run：https://github.com/davidkane0526/Daste/actions/runs/46427356146 （commit 656ac3370c06e86bd3a0f9fa83f7f4810e2037fe）。
+
+| Job | 状态 | 证据 |
+| --- | --- | --- |
+| ditto-build (upstream) | PASS | 141877657273，MSBuild Release x64，0 errors，artifact 上传成功 |
+| native-tests | PASS | 141877657902，CMake Release 构建成功，CTest 16/16 PASS，5.89 s；Windows TCP/security smoke 已注册；证书双向 TLS loopback 手动测试未运行 |
+| ditto-build (daste) | FAIL | 141877657869，MSBuild 1614 errors / 66 warnings；未产生集成版 artifact |
+| 修正后的 Daste | NOT CONFIRMED | 移除 stage 脚本的全工程 stdcpp20 替换，保留原版 stdcpp17；请求新 workflow，尚无结果 |
+
+首轮构建不含 95732d3 的 INT-07；不得将旧 commit 的 Windows 测试作为最新 HEAD 的全量验收。真实剪贴板、GUI、双向 TLS、双设备同步仍 NOT RUN。
