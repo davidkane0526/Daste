@@ -1,0 +1,82 @@
+name: Windows build validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-build-on-demand.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-tests:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure tests
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'vcpkg installation root unavailable' }
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
+          if ($LASTEXITCODE) { throw 'SQLite dependency installation failed' }
+          cmake -S . -B build/native-tests -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'CMake configuration failed' }
+          cmake --build build/native-tests --config Release --parallel 4
+          if ($LASTEXITCODE) { throw 'Native targets failed to compile' }
+      - name: Run registered tests
+        shell: pwsh
+        run: ctest --test-dir build/native-tests -C Release --output-on-failure --no-tests=error
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-test-logs
+          path: build/native-tests/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 7
+
+  ditto-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [upstream, daste]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Locate MSBuild
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild unavailable' }
+          Split-Path $msbuild | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build Release x64
+        shell: pwsh
+        run: .\scripts\build-${{ matrix.variant }}.ps1
+      - name: Locate compiled executable and runtime files
+        shell: pwsh
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $root = if ($env:VARIANT -eq 'upstream') { 'vendor/Ditto' } else { 'build/daste-upstream' }
+          $exe = @(Get-ChildItem -Path $root -Recurse -File -Filter Ditto.exe | Where-Object { $_.FullName -match 'Release' })
+          if ($exe.Count -ne 1) { $exe | Select-Object -ExpandProperty FullName; throw 'Expected exactly one Release Ditto.exe' }
+          New-Item -ItemType Directory -Force 'build/artifact' | Out-Null
+          Copy-Item -Path (Join-Path $exe[0].DirectoryName '*') -Destination 'build/artifact' -Recurse
+          Copy-Item LICENSE 'build/artifact/LICENSE-Ditto.txt'
+          git rev-parse HEAD | Out-File 'build/artifact/source-commit.txt' -Encoding utf8
+          Get-FileHash 'build/artifact/Ditto.exe' -Algorithm SHA256 | Format-List | Out-File 'build/artifact/exe-sha256.txt' -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.variant }}-release-x64-build-output
+          path: build/artifact/
+          if-no-files-found: error
+          retention-days: 7
