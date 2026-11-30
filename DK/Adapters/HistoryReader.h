@@ -1,5 +1,7 @@
 #pragma once
+#ifndef DASTE_EMBEDDED_SQLITE
 #include <sqlite3.h>
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <memory>
