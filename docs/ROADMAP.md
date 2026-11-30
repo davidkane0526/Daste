@@ -200,3 +200,9 @@
 - [ ] 发布新增集成程序启动可见 DasteEmbeddedHistory HWND 冒烟门禁，隔离 portable profile；未执行确认。Alpha 3 发行需所有门禁通过。
 
 - [x] Alpha 3 本地 C++17/SQLite ASan+UBSan：DIB 回归、现有分组查询、原始 Unicode 文本及详情、既有筛选/分页测试通过，四个测试文件 Git blob 已核对。Windows 实际界面启动门禁、WIC 和发行待确认。
+
+### Alpha 3 UI 纠错与交互迭代
+
+- [x] 实际 Actions #6 / 46459215142：native-tests、原版编译 PASS；集成版 MSBuild PASS，真实可见窗口 smoke FAIL，未发布。
+- [ ] 启动路径与窗口验证修正候选：显式打开、独立顶级面板、进程窗口枚举/诊断；待真实 runner 重试，不降低发布门禁。
+- [ ] UI 源码：收藏保护/过滤、分组新建/移动、主题/设置、鼠标高亮和分页按钮；真实交互验收待执行。未扩展同步。

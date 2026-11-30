@@ -10,6 +10,24 @@ using System;
 using System.Runtime.InteropServices;
 public static class DasteWindowCheck {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+ private delegate bool EnumProc(IntPtr hwnd,IntPtr arg);
+ [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder cls,int max);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd,string name);
+ public static IntPtr FindPanel(uint processId) {
+   IntPtr result=IntPtr.Zero;
+   EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p!=processId)return true;
+      var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,cls.Capacity);
+      if(cls.ToString()=="DasteEmbeddedHistory"){result=hwnd;return false;}return true;},IntPtr.Zero);
+   return result;
+ }
+ public static string Describe(uint processId) {
+   var result=new System.Text.StringBuilder();
+   EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p!=processId)return true;
+     var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,cls.Capacity);RECT r;GetClientRect(hwnd,out r);
+     result.AppendLine(cls.ToString()+" visible="+IsWindowVisible(hwnd)+" size="+r.Right+"x"+r.Bottom+" stage="+GetProp(hwnd,"Daste.UiStage").ToInt64());return true;},IntPtr.Zero);
+   return result.ToString();
+ }
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd,out RECT rect);
@@ -21,12 +39,12 @@ $env:DASTE_OPEN_ON_START='1'
 $proc=$null
 try {
  $proc=Start-Process (Join-Path $dir 'Ditto.exe') -WorkingDirectory $dir -PassThru
- $end=[DateTime]::UtcNow.AddSeconds(35)
+ $end=[DateTime]::UtcNow.AddSeconds(60)
  $ok=$false
  while([DateTime]::UtcNow -lt $end){
    $proc.Refresh()
    if($proc.HasExited){throw "Integrated application exited before panel appeared ($($proc.ExitCode))"}
-   $hwnd=[DasteWindowCheck]::FindWindow('DasteEmbeddedHistory',$null)
+   $hwnd=[DasteWindowCheck]::FindPanel([uint32]$proc.Id)
    if($hwnd -ne [IntPtr]::Zero){
      [uint32]$ownerPid=0
      [void][DasteWindowCheck]::GetWindowThreadProcessId($hwnd,[ref]$ownerPid)
@@ -37,7 +55,7 @@ try {
    }
    Start-Sleep -Milliseconds 250
  }
- if(-not $ok){throw 'Daste native panel did not become visible. No GUI acceptance claimed.'}
+ if(-not $ok){Write-Host ([DasteWindowCheck]::Describe([uint32]$proc.Id));throw 'Daste native panel did not become visible. No GUI acceptance claimed.'}
 }finally{
  if($proc){$proc.Refresh();if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force}}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

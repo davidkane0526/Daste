@@ -33,6 +33,32 @@ inline bool copy(std::int64_t id,bool plain) {
     } catch(CException* ex) { if(ex) ex->Delete(); return false; }
       catch(...) { return false; }
 }
+// UI-thread mutations through the same pinned Ditto connection and group API.
+inline bool groupExists(std::int64_t id){
+    if(id<=0||id>INT_MAX||!theApp.m_db.IsDatabaseOpen())return false;
+    auto q=theApp.m_db.execQueryEx(_T("SELECT lID FROM Main WHERE lID=%d AND bIsGroup=1"),static_cast<int>(id));
+    return !q.eof();
+}
+inline std::int64_t createBoard(const CString& name){
+    try{if(name.IsEmpty()||name.GetLength()>128||!theApp.m_db.IsDatabaseOpen())return 0;
+        auto id=NewGroupID(-1,name);return groupExists(id)?id:0;
+    }catch(CException* ex){if(ex)ex->Delete();return 0;}catch(...){return 0;}
+}
+inline bool moveToBoard(std::int64_t id,std::int64_t dest){
+    try{if(!exists(id)||(dest!=-1&&!groupExists(dest)))return false;
+        CClipIDs ids;ids.Add(static_cast<int>(id));if(!ids.MoveTo(static_cast<long>(dest)))return false;
+        auto q=theApp.m_db.execQueryEx(_T("SELECT lParentID FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));
+        return !q.eof()&&q.getIntField(_T("lParentID"))==dest;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
+inline bool favorite(std::int64_t id,bool enabled){
+    try{if(!exists(id))return false;
+        auto value=enabled?static_cast<int>(CTime::GetCurrentTime().GetTime()):0;
+        theApp.m_db.execDMLEx(_T("UPDATE Main SET lDontAutoDelete=%d WHERE lID=%d AND bIsGroup=0"),value,static_cast<int>(id));
+        auto q=theApp.m_db.execQueryEx(_T("SELECT lDontAutoDelete FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));
+        return !q.eof()&&(q.getIntField(_T("lDontAutoDelete"))>0)==enabled;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
 inline bool remove(std::int64_t id) {
     try {
         if(!exists(id)) return false;

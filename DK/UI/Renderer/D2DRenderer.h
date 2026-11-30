@@ -43,7 +43,7 @@ public:
     }
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
     float width() const { return target_?target_->GetSize().width:0; }
-    void begin() { target_->BeginDraw(); target_->Clear(D2D1::ColorF(0x17191f)); }
+    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background)); }
     HRESULT end() { auto hr=target_->EndDraw(); if(FAILED(hr)) discard(); return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);

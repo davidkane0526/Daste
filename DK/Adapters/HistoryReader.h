@@ -16,7 +16,7 @@
 #include <utility>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
@@ -86,28 +86,29 @@ public:
         stmt.reset();out.image=preview(id,640);return out;
     }
     // Classification uses real stored formats; text/link is a summary-only heuristic.
-    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0){
+    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false){
         if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>5||board<0)throw std::invalid_argument("Invalid panel query");
         const char* sql=R"SQL(WITH clips AS (
-SELECT m.lID,m.mText,m.lDate,CASE
+SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,CASE
  WHEN EXISTS(SELECT 1 FROM Data d WHERE d.lParentID=m.lID AND d.strClipBoardFormat IN ('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2
  WHEN EXISTS(SELECT 1 FROM Data d WHERE d.lParentID=m.lID AND d.strClipBoardFormat='CF_HDROP') THEN 4
  WHEN lower(trim(coalesce(m.mText,''))) LIKE 'https://%' OR lower(trim(coalesce(m.mText,''))) LIKE 'http://%' THEN 3
  WHEN EXISTS(SELECT 1 FROM Data d WHERE d.lParentID=m.lID AND d.strClipBoardFormat IN ('HTML Format','Rich Text Format')) THEN 5
  ELSE 1 END AS kind
-FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?1=0 OR m.lID<?1) AND instr(coalesce(m.mText,''),?2)>0 AND (?5=0 OR m.lParentID=?5))
-SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind FROM clips WHERE (?4=0 OR kind=?4) ORDER BY lID DESC LIMIT ?3)SQL";
+FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?1=0 OR m.lID<?1) AND instr(coalesce(m.mText,''),?2)>0 AND (?5=0 OR m.lParentID=?5) AND (?6=0 OR coalesce(m.lDontAutoDelete,0)>0))
+SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite FROM clips WHERE (?4=0 OR kind=?4) ORDER BY lID DESC LIMIT ?3)SQL";
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
-        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));
+        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));
         PanelPage p;p.boards=boards();while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
-            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{}};
+            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0};
             if(item.kind==2)item.preview=preview(item.id);
             p.rows.push_back(std::move(item));
         }
-        if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");return p;
+        if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");
+        return p;
     }
     HistoryPage query(std::string_view text={},std::int64_t before=0,std::size_t limit=50) {
         if(text.size()>4096 || before<0 || !limit || limit>200) throw std::invalid_argument("Invalid history query");

@@ -62,3 +62,7 @@ UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon 
 ### Alpha 3
 
 新增 Windows WIC PNG 缩略图（8 MiB / 16 MP / 8192 边界，内存流）、Space 原始 Unicode 文本/较大图片预览（64 KiB/640 边界，native readonly EDIT）、卡片右键真实操作菜单、Pinboards 已有 Ditto 分组浏览（只读，最多 100）、滚轮跨页、搜索框 Escape/Tab/Down 路由及 IME 组合检查。发布包 portable marker 将设置/历史隔离，需新目录。新增真实集成进程可见 HWND 冒烟测试作为发布门禁，不是完整交互/截图验收。分组创建移动、来源图标、动画、Acrylic 等未完成。
+
+### Alpha 3 UI retry
+
+可见窗口门禁初次实际失败（run 46459215142），所有编译与 CTest PASS。修正候选：从进程顶级窗口枚举按 PID/窗口类定位（不依赖 PowerShell null title 封送）、增加失败诊断（仅类名/可见性/尺寸/阶段，不含剪贴板内容）、面板改为无隐藏 owner 的顶级工具窗、显式显示与打开请求、启动时序和重复启动路由。不能断言实际根因已解决。新增收藏保护/筛选（Ditto lDontAutoDelete）、真实新建分组（NewGroupID/GroupName）、移动分组（CClipIDs::MoveTo 后验证）、系统/浅色/深色主题及持久化、原有设置入口、卡片 hover、页按钮和 DWM 圆角提示。未实现真实 Acrylic，未修改同步。

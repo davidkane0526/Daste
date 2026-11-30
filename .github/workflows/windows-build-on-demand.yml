@@ -1,5 +1,5 @@
 name: Windows build validation
-# One-time Alpha 3 UI release with integrated window smoke; ordinary source pushes do not run.
+# Alpha 3 UI retry: real process window enumeration, favorites, pinboard actions and appearance; ordinary source pushes do not run.
 on:
   workflow_dispatch:
     inputs:
