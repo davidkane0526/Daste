@@ -208,3 +208,9 @@
 - [ ] UI 源码：收藏保护/过滤、分组新建/移动、主题/设置、鼠标高亮和分页按钮；真实交互验收待执行。未扩展同步。
 
 - [x] 收藏筛选及既有 UI 数据查询回归：本地 C++17/SQLite ASan/UBSan + Werror PASS，哈希核对一致。写入操作、主题及真实交互仍待验收。Windows retry #46462759258 已实际启动，待结果。
+
+### Alpha 4 UI implementation
+
+- [x] Shared responsive toolbar geometry and bounded scroll animation math: PanelGeometryTest C++17 ASan/UBSan PASS (360–1920 DIP, hit tests, interrupted motion, reduced motion, jumps).
+- [ ] Integrated two-row compact toolbar, DPI-scaled search placement, horizontal animation, clipped cards, bounded thumbnail LRU, actual Windows verification pending. No source app metadata fabricated; capture integration remains pending.
+- [ ] Alpha 4 release requested, still requires original/integrated Windows builds, registered tests and real visible-window startup gate. Does not overwrite Alpha 3.

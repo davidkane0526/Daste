@@ -66,3 +66,7 @@ UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon 
 ### Alpha 3 UI retry
 
 可见窗口门禁初次实际失败（run 46459215142），所有编译与 CTest PASS。修正候选：从进程顶级窗口枚举按 PID/窗口类定位（不依赖 PowerShell null title 封送）、增加失败诊断（仅类名/可见性/尺寸/阶段，不含剪贴板内容）、面板改为无隐藏 owner 的顶级工具窗、显式显示与打开请求、启动时序和重复启动路由。不能断言实际根因已解决。新增收藏保护/筛选（Ditto lDontAutoDelete）、真实新建分组（NewGroupID/GroupName）、移动分组（CClipIDs::MoveTo 后验证）、系统/浅色/深色主题及持久化、原有设置入口、卡片 hover、页按钮和 DWM 圆角提示。未实现真实 Acrylic，未修改同步。
+
+### Alpha 4 responsive layout and motion
+
+PanelGeometry shares render and input geometry; below 930 DIP the toolbar wraps to two rows, keeping search and all navigation visible. Horizontal navigation uses a 150 ms cubic easing controller, matching hit tests to the animated card positions; jumps >4 cards or disabled Windows client-area animations snap, timer runs only while active. Cache Direct2D thumbnails per page by clip ID (separate detail key), LRU ≤32 bitmaps / 4 MiB BGRA estimate, invalidated on page/detail change or device loss; no GPU-memory performance claims. Independent layout/motion test PASS Linux C++17 ASan/UBSan. Windows rendering and actual UI interactions pending. No change to sync or source tracking; source app identity not yet captured reliably. No Acrylic or open/close animation claimed.

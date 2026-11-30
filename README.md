@@ -69,3 +69,5 @@ Alpha 2 追加支持真实未压缩 DIB 缩略图，worker 有界解码，其他
 Alpha 2 已发布。Alpha 3 增加 WIC PNG、Space 较大预览、右键菜单、现有分组 Pinboards 浏览，使用独立 portable profile；新增实际集成进程可见窗口 smoke 发布门禁。Alpha 3 源码及发布请求已提交，结果待确认。
 
 Alpha 3 first Windows build and registered tests passed but visible native panel gate failed; no Alpha 3 issued. UI retry adds actual favorites and pinboard creation/move, appearance settings, card hover/page navigation and startup diagnostics. Publication still requires actual visible native window.
+
+Alpha 4 UI: responsive toolbar, 150 ms horizontal card scroll, consistent animated hit testing, bounded Direct2D bitmap cache. Local geometry fixture PASS; actual Windows UI and release pending. All prior release gates remain.

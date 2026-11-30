@@ -4,6 +4,8 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <string_view>
+#include <vector>
+#include <utility>
 #include "DibThumbnail.h"
 namespace dk {
 class D2DRenderer {
@@ -13,6 +15,11 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_;
+    struct CachedBitmap {std::int64_t key;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
+    std::vector<CachedBitmap> bitmaps_;
+    std::size_t bitmapBytes_=0;
+    static constexpr std::size_t bitmapBudget=4*1024*1024;
+
 public:
     bool initialize() {
         if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.ReleaseAndGetAddressOf()))) return false;
@@ -23,7 +30,8 @@ public:
         };
         return make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)&&make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)&&make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_);
     }
-    void discard() { brush_.Reset(); target_.Reset(); }
+    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
+    void discard() { clearBitmaps();brush_.Reset(); target_.Reset(); }
     bool ensure(HWND hwnd) {
         if(target_) return true;
         RECT rc{}; GetClientRect(hwnd,&rc);
@@ -51,11 +59,24 @@ public:
         target_->FillRoundedRectangle(r,brush_.Get());
         if(selected) { brush_->SetColor(D2D1::ColorF(0x80b6ff)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
     }
-    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect) {
+    void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
+    void popClip(){target_->PopAxisAlignedClip();}
+    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0) {
         if(!image.width||!image.height||image.bgra.size()!=std::size_t(image.width)*image.height*4)return false;
         Microsoft::WRL::ComPtr<ID2D1Bitmap> bmp;
-        auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
-        if(FAILED(target_->CreateBitmap(D2D1::SizeU(image.width,image.height),image.bgra.data(),image.width*4,props,bmp.GetAddressOf())))return false;
+        if(key){
+          auto it=std::find_if(bitmaps_.begin(),bitmaps_.end(),[&](const CachedBitmap& b){return b.key==key;});
+          if(it!=bitmaps_.end()){bmp=it->bitmap;std::rotate(it,it+1,bitmaps_.end());}
+        }
+        if(!bmp){
+          auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
+          if(FAILED(target_->CreateBitmap(D2D1::SizeU(image.width,image.height),image.bgra.data(),image.width*4,props,bmp.GetAddressOf())))return false;
+          auto bytes=image.bgra.size();
+          if(key&&bytes<=bitmapBudget){
+            while(!bitmaps_.empty()&&(bitmaps_.size()>=32||bitmapBytes_+bytes>bitmapBudget)){bitmapBytes_-=bitmaps_.front().bytes;bitmaps_.erase(bitmaps_.begin());}
+            try{bitmaps_.push_back({key,bytes,bmp});bitmapBytes_+=bytes;}catch(...){/* Rendering is still valid without caching. */}
+          }
+        }
         float scale=(std::min)((rect.right-rect.left)/image.width,(rect.bottom-rect.top)/image.height);
         float w=image.width*scale,h=image.height*scale;
         float x=(rect.left+rect.right-w)/2,y=(rect.top+rect.bottom-h)/2;
