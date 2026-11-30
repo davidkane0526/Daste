@@ -81,3 +81,13 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | C01-C05/S01-S07 | NOT RUN | 原生粘贴及网络尚未接入 |
 
 本轮两项测试文件、实现及依赖 SQL 已通过 Git blob SHA 对照，确认与本地测试文件一致。测试代码提交 `d9935ad8240df4b0d7174c8169ce4ed7f54d5fc4`。整仓 CMake 与 Windows 尚未执行；Linux Git clone DNS 不可用。
+
+### 第四轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| INT-03 | PASS | Linux `c++ -std=c++20 -Wall -Wextra -Werror -I DK/Sync tests/integration/OutboxTest.cpp -lsqlite3`；运行 v1 SQL fixture，退出码 0：拒绝无授权、来源设备/未授权/撤销设备不入队、重复事件不再入队、ID/序号冲突拒绝、队列写入失败回滚、重启保留、退避、错误 peer ACK 拒绝、重复 ACK 幂等、撤销后 due/retry/ACK 阻断 |
+| HistoryProbe 分页 | NOT RUN | 新增源码与代次校验；无 Windows 编译或交互环境 |
+| S01–S07 | NOT RUN | 无网络、真实 payload、认证、配对及双机；INT-03 不是端到端同步验收 |
+
+代码提交 `755da06e926f0fe99dc3c4a488bf5027267746c2`；测试文件与本地 Git blob 校验一致：Outbox.h `9d497bb99ff21b932a83439c4b314791952c4992`、OutboxTest.cpp `5fce71ed6ec17d1548f76e780bb93deeaa6ae95b`、001.sql `23b3da38a3cdc18aaee655462fcb22071df20402`。整仓 CMake 与 Windows 构建本轮未运行。

@@ -12,10 +12,16 @@
 namespace {
 dk::D2DRenderer renderer;
 dk::CardLayout layout;
-struct ViewPage { std::vector<std::wstring> summaries; bool more=false; };
-using Worker=dk::LatestQuery<std::string,ViewPage>;
+struct ViewRow { std::int64_t id; std::wstring summary; };
+struct ViewPage { std::vector<ViewRow> rows; bool more=false; };
+struct Request { std::string query; std::int64_t before=0; };
+using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
 ViewPage page;
+std::string query;
+std::vector<std::int64_t> cursors{0};
+bool loading=false;
+std::uint64_t activeGeneration=0;
 std::string path;
 std::wstring status=L"Loading...";
 HWND searchBox=nullptr;
@@ -37,21 +43,42 @@ std::wstring wide(std::string_view s) {
  if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),static_cast<int>(s.size()),out.data(),n)) return L"[Invalid UTF-8 summary]";
  return out;
 }
+void requestPage(HWND hwnd) {
+ if(!worker) return;
+ loading=true;
+ page={}; layout.count=layout.first=layout.selected=0; status=L"Searching...";
+ try { activeGeneration=worker->submit(Request{query,cursors.back()}); }
+ catch(...) { activeGeneration=0; loading=false; status=L"Cannot submit query"; }
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 void submit(HWND hwnd) {
  if(!worker || !searchBox) return;
  try {
    wchar_t buffer[1025]{};
    GetWindowTextW(searchBox,buffer,static_cast<int>(std::size(buffer)));
-   worker->submit(utf8(buffer)); page={}; layout.count=0; layout.first=layout.selected=0; status=L"Searching...";
- } catch(...) { page={}; layout.count=0; status=L"Invalid search"; }
- InvalidateRect(hwnd,nullptr,FALSE);
+   query=utf8(buffer); cursors.assign(1,0); requestPage(hwnd);
+ } catch(...) {
+   activeGeneration=0; loading=false; page={}; layout.count=0; status=L"Invalid search";
+   InvalidateRect(hwnd,nullptr,FALSE);
+ }
+}
+void navigatePage(HWND hwnd,bool next) {
+ if(loading) return;
+ if(next) {
+   if(!page.more || page.rows.empty() || cursors.size()>=10000) return;
+   cursors.push_back(page.rows.back().id);
+ } else {
+   if(cursors.size()<=1) return;
+   cursors.pop_back();
+ }
+ requestPage(hwnd);
 }
 void placeSearch(HWND hwnd) {
  if(!searchBox) return;
  RECT rc{}; GetClientRect(hwnd,&rc);
  int dpi=GetDpiForWindow(hwnd);
- int w=std::max(1,std::min(MulDiv(320,dpi,96),rc.right-MulDiv(32,dpi,96)));
- MoveWindow(searchBox,std::max(0,rc.right-w-MulDiv(16,dpi,96)),MulDiv(8,dpi,96),w,MulDiv(30,dpi,96),TRUE);
+ int w=std::max(1,std::min(MulDiv(320,dpi,96),static_cast<int>(rc.right)-MulDiv(32,dpi,96)));
+ MoveWindow(searchBox,std::max(0,static_cast<int>(rc.right)-w-MulDiv(16,dpi,96)),MulDiv(8,dpi,96),w,MulDiv(30,dpi,96),TRUE);
 }
 float clientWidth(HWND hwnd) {
  RECT r{}; GetClientRect(hwnd,&r);
@@ -66,11 +93,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
      if(!searchBox) return -1;
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
-     worker=std::make_unique<Worker>([dbPath=path](const std::string& q){
+     worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
-       auto result=reader.query(q,0,200);
+       auto result=reader.query(q.query,q.before,100);
        ViewPage out; out.more=result.more;
-       for(const auto& row:result.rows) out.summaries.push_back(wide(row.summary));
+       for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary)});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      submit(hwnd);
@@ -82,10 +109,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case queryDone:
    if(worker) {
      auto done=worker->take();
-     if(done) {
+     if(done && done->generation==activeGeneration) {
+       loading=false;
        if(done->value) {
-         page=std::move(*done->value); layout.count=page.summaries.size();
-         status=page.more?L"First 200 results; refine search":(page.summaries.empty()?L"No results":L"Read-only history");
+         page=std::move(*done->value); layout.count=page.rows.size();
+         status=L"Page "+std::to_wstring(cursors.size())+L" | "+std::to_wstring(page.rows.size())+L" records | PgUp/PgDn";
+         if(page.rows.empty()) status+=L" | No results";
+         if(page.more && cursors.size()>=10000) status+=L" | Page limit; refine search";
        } else { page={}; layout.count=0; status=L"Cannot read database"; }
        layout.normalize(clientWidth(hwnd)); InvalidateRect(hwnd,nullptr,FALSE);
      }
@@ -104,10 +134,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    switch(wp) {
    case VK_ESCAPE: DestroyWindow(hwnd); return 0;
    case 'F': if(GetKeyState(VK_CONTROL)&0x8000) { SetFocus(searchBox); return 0; } break;
+   case VK_PRIOR: navigatePage(hwnd,false); return 0;
+   case VK_NEXT: navigatePage(hwnd,true); return 0;
    case VK_LEFT: layout.move(-1,clientWidth(hwnd)); break;
    case VK_RIGHT: layout.move(1,clientWidth(hwnd)); break;
    case VK_HOME: layout.selected=0; layout.normalize(clientWidth(hwnd)); break;
-   case VK_END: layout.selected=page.summaries.empty()?0:page.summaries.size()-1; layout.normalize(clientWidth(hwnd)); break;
+   case VK_END: layout.selected=page.rows.empty()?0:page.rows.size()-1; layout.normalize(clientWidth(hwnd)); break;
    default: return DefWindowProc(hwnd,msg,wp,lp);
    }
    InvalidateRect(hwnd,nullptr,FALSE); return 0;
@@ -120,7 +152,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      auto pos=x-dk::CardLayout::inset;
      auto offset=static_cast<std::size_t>(pos/dk::CardLayout::step);
      auto i=layout.first+offset;
-     if(i<page.summaries.size() && pos-offset*dk::CardLayout::step<dk::CardLayout::width) {
+     if(i<page.rows.size() && pos-offset*dk::CardLayout::step<dk::CardLayout::width) {
        SetFocus(hwnd); layout.selected=i; layout.normalize(clientWidth(hwnd)); InvalidateRect(hwnd,nullptr,FALSE);
      }
    }
@@ -132,11 +164,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.begin();
      const float w=renderer.width();
      layout.normalize(w);
-     renderer.text(L"Daste | History (read only)",D2D1::RectF(16,10,w,42));
-     for(auto i=layout.first;i<page.summaries.size() && layout.x(i)<w;i++) {
+     renderer.text(L"Daste | History (read only)",D2D1::RectF(16,10,std::max(16.f,w-350.f),42));
+     for(auto i=layout.first;i<page.rows.size() && layout.x(i)<w;i++) {
        float x=layout.x(i);
        renderer.card(x,48,220,220,i==layout.selected);
-       renderer.text(page.summaries[i],D2D1::RectF(x+14,64,x+206,246));
+       renderer.text(page.rows[i].summary,D2D1::RectF(x+14,64,x+206,246));
      }
      renderer.text(status,D2D1::RectF(16,278,w,300),0xaab0bd);
      const auto hr=renderer.end();
@@ -172,7 +204,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
  MONITORINFO mi{}; mi.cbSize=sizeof(mi);
  if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi)) return 1;
  auto rc=mi.rcWork;
- auto hwnd=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Daste history probe",WS_POPUP,
+ auto hwnd=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Daste history probe",WS_POPUP|WS_CLIPCHILDREN,
    rc.left,rc.top,1,1,nullptr,nullptr,instance,nullptr);
  if(!hwnd) return 1;
  int w=(rc.right-rc.left)*98/100, h=MulDiv(310,GetDpiForWindow(hwnd),96);
