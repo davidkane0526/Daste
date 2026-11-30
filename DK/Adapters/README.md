@@ -1,0 +1,2 @@
+# Ditto adapter boundary
+No adapter implementation yet. Keep original capture/OLE/paste path in vendor/Ditto; no alternative clipboard capture or SendInput implementation in this probe. Map query, paste, copy and delete to the upstream services only after the original build is established. Keep MFC/OLE thread ownership, DB work off UI thread, target HWND validation, and legacy window fallback. The UI probe does not call the system clipboard or network.
