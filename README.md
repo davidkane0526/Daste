@@ -45,3 +45,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第五轮新增 Ditto 同进程原生面板（实验性，默认关闭）及上游 worktree 集成构建脚本、剪贴板格式载荷编解码单测。Windows 尚未编译。操作见 [嵌入式面板](docs/EMBEDDED_PANEL.md)。
 
 第六轮新增保守的 Unicode 文本读取和隔离接收模块（显式授权、信任记录/指纹匹配、幂等、1 MiB、独立 SQLite fixture PASS），仍未接入主程序或网络。详细状态见路线图。
+
+第七轮新增信任设备登记/撤销及单设备授权文本快照事务（INT-05 PASS）；实际证书、配对和 TLS 尚未接入，不开放同步网络。

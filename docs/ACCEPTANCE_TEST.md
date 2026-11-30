@@ -111,3 +111,13 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | S01–S07 / C01–C05 / D01 | NOT RUN | 未接入 TLS、主程序及真实数据；不声明网络身份验证或实际剪贴板成功。 |
 
 本地测试文件 Git blob：TextInbox.h `cc6beb8ef531dbccf5052514c11c8c21f3f3a19d`；TextInboxTest.cpp `7f722a2ea11b987b7f480c4a9ee68db107a562e1`；002_inbox.sql `d80ae5c30f70b2f5b1923c3345a62c417bd7fbee`。本轮整仓 CMake、MSBuild 未执行；Git ls-remote 仍因 DNS 失败。
+
+### 第七轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| INT-05 | PASS | Linux g++ C++20 `-Wall -Wextra -Werror`，SQLite 3.46.1；执行 PeerStoreTest + 001/002/003 SQL，退出 0。确认/指纹格式、重复 pin 与 ID、授权和来源拒绝、单 peer 入队、故障事务回滚、重启序号、撤销与拒绝直接再授权通过。 |
+| 64 MiB quota boundary | NOT RUN | 已有总量查询门禁，无专项边界用例。 |
+| S01–S07 / D01 / Windows | NOT RUN | 无真实配对、TLS、主程序同步或接收导入。 |
+
+测试文件本地 Git blob：PeerStore.h `e35c278254015c13d715388d0445899df9be957b`；PeerStoreTest.cpp `c2766b5b1d1bdced7c5915da8c1396a8c180d0ab`；003_peer.sql `aadf2d2ccd0865afe088a97cceeab3c01b248587`。依赖 TextInbox.h 和 001/002 与第六轮记录一致。
