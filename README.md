@@ -43,3 +43,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第四轮新增独立元数据 outbox（原子入队、去重、重试、逐事件 ACK 与信任筛选，SQLite fixture PASS）及只读 HistoryProbe 游标分页源码（每页 100 条，PgUp/PgDn，Windows NOT RUN）。仍无真实同步或粘贴功能。
 
 第五轮新增 Ditto 同进程原生面板（实验性，默认关闭）及上游 worktree 集成构建脚本、剪贴板格式载荷编解码单测。Windows 尚未编译。操作见 [嵌入式面板](docs/EMBEDDED_PANEL.md)。
+
+第六轮新增保守的 Unicode 文本读取和隔离接收模块（显式授权、信任记录/指纹匹配、幂等、1 MiB、独立 SQLite fixture PASS），仍未接入主程序或网络。详细状态见路线图。

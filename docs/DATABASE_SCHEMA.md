@@ -33,3 +33,7 @@
 `scripts/migrate_snapshot.py` 使用 SQLite backup API 将只读源库复制到独占新建的目标文件，再在目标执行 v1 SQL；拒绝已有目标、未知列、任何已有 dk_ schema，检查 quick_check、foreign_key_check 与版本。失败删除新副本；不替换原库，不声称支持既有 Daste 升级或 UUID 回填。请使用权限受限的目录并保护包含剪贴板明文的副本。Windows ACL、真实用户数据库及恢复验收 NOT RUN。
 
 `python scripts/migrate_snapshot.py <source.db> <new-copy.db>`
+
+### 实验性 v2 隔离表（第六轮）
+
+`002_inbox.sql` 为离线测试副本的手动扩展，新增 dk_text_inbox 和版本 2 记录。事件 UUID、对象 UUID、来源+序号均唯一。包含明文 UTF-16LE BLOB，需以私有目录权限保护；没有加密、累计配额和过期清理。不得在真实数据库启用。现有快照迁移脚本仍只支持 v1，尚未更新为生产 v2 迁移器；仅测试调用新脚本。隔离表中的记录不可直接粘贴。

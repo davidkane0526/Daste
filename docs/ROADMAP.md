@@ -26,7 +26,7 @@
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
   - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；真实捕获事务、认证、隐私策略、传输未实现；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码共八项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收共九项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -115,3 +115,12 @@
 - [ ] 真实 Windows 焦点恢复及粘贴回归（包括 UAC、IME、竞争条件）、旧 Ditto 自动发送隔离及数据迁移：尚未验收。新原生面板默认关闭，须显式设置 DASTE_NATIVE_PANEL=1。
 
 产品级 17 项仍为 9 PARTIAL / 8 NOT STARTED / 0 完整验收。详见 [嵌入式集成](EMBEDDED_PANEL.md)；历史轮次记录保留当时状态。
+
+### 第六轮实施记录
+
+- [x] 显式逐条授权后的单一 CF_UNICODETEXT 原始数据提取：SQLite fixture PASS，拒绝分组、未知记录、混合格式和无授权读取。
+- [x] 严格 UTF-16LE 校验与 1 MiB 限制；拒绝内部 NUL、孤立代理项及异常长度；INT-04 PASS。
+- [x] 独立接收隔离表：事务持久化、按事件 ID/来源序号/对象 ID 去重及冲突拒绝、信任状态及调用方验证指纹匹配；重启及撤销 fixture PASS。
+- [ ] 真实 Ditto 数据库格式读取、远端记录应用至 Main/Data、端到端 ACK、网络配对/TLS、哈希、生产迁移和配额未完成；无网络开启。
+
+产品级 17 项仍为 9 PARTIAL / 8 NOT STARTED / 0 完整验收。新增一项独立集成测试；真实 Windows 和双设备验收 NOT RUN。第六轮采用保守的 Unicode 单格式隔离接收，而非直接写入原剪贴板数据库。

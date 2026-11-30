@@ -102,3 +102,12 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | S01–S07 | NOT RUN | 编解码不等同于格式安全验证、接收应用、身份认证或网络传输 |
 
 本轮实际本地 Git blob：ClipPayload.h `c93c8aa764ce8385c572343011c71f36631d0809`；ClipPayloadTest.cpp `93b4331ad7c9cfadfbc104d41ce2b7612341afde`。未生成 Windows EXE。
+
+### 第六轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| INT-04 | PASS | Linux SQLite 3.46.1；`g++ -std=c++20 -Wall -Wextra -Werror TextInboxTest.cpp -lsqlite3 -o test`；`./test 002_inbox.sql fixture.db` 退出 0。UTF-16LE、授权读取、混合格式/分组拒绝、信任状态与指纹匹配、重复/冲突、重启、撤销、原 Main/Data 行数未变。使用合成 SQLite fixture，非真实 Ditto。 |
+| S01–S07 / C01–C05 / D01 | NOT RUN | 未接入 TLS、主程序及真实数据；不声明网络身份验证或实际剪贴板成功。 |
+
+本地测试文件 Git blob：TextInbox.h `cc6beb8ef531dbccf5052514c11c8c21f3f3a19d`；TextInboxTest.cpp `7f722a2ea11b987b7f480c4a9ee68db107a562e1`；002_inbox.sql `d80ae5c30f70b2f5b1923c3345a62c417bd7fbee`。本轮整仓 CMake、MSBuild 未执行；Git ls-remote 仍因 DNS 失败。

@@ -78,3 +78,7 @@ Winsock TCP + Schannel TLS 1.2/1.3（按 OS 支持），CNG 生成设备密钥�
 ## 第五轮：二进制格式载荷
 
 `DK/Sync/ClipPayload.h` 的 body 为 BE uint32 格式数，随后每项 BE uint32 名称长度、BE uint32 数据长度、名称字节与原始数据。总长度最多 16 MiB，非空格式、去重、拒绝未知或文件格式、严格消费整帧；允许 CF_UNICODETEXT/CF_TEXT/CF_DIB/CF_DIBV5/PNG/HTML Format/Rich Text Format。只验证容器结构，不验证实际文本、图片、HTML 或 RTF 内容，不解码、不执行、不写入系统剪贴板；测试字节是合成 fixture。Ditto 的实际格式名称映射、规范化 SHA-256、分块、接收应用及 TLS 均待实现。UNIT-05 PASS。
+
+## 第六轮：文本提取与隔离接收（实验性）
+
+`TextInbox.h` 仅接受明确逐条授权、单一 CF_UNICODETEXT 格式，保留符合严格 UTF-16LE（末尾 NUL、无内部 NUL、合法代理对）的原始字节，最多 1 MiB；多格式（含文本与图片）、文件或未知格式一律拒绝。接收需调用者提供已经通过真实传输认证的设备 ID 和指纹，且与数据库信任记录一致；模块不执行身份认证，只检查传入身份和记录。直连来源必须等于发送方，不允许转发。`Stored` 或 `Duplicate` 仅表示隔离表事务已提交；不得将其视作最终应用 ACK。隔离表不会修改 Main/Data 或系统剪贴板，不自动转发，亦无自动导入、加密存储、累计配额、捕获钩子或生产迁移。默认无生产调用者。真实 Ditto 格式兼容、内容哈希、TLS、设备配对和端到端验证仍未完成。INT-04 PASS。
