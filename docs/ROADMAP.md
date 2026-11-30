@@ -192,3 +192,9 @@
 - [ ] 发布 v0.1.0-alpha.2，保留 alpha.1，编译/测试门禁；实际发行待确认。不再增加同步底层直到主要 UI 可用。
 
 - [x] Alpha 2 DIB 解码器（C++17 ASan/UBSan fixture PASS：行填充、上下行方向、截断、非法头、降采样）；实际读取 Data/Direct2D 绘制、格式筛选 fixture 已新增，Windows 待验证。保持现有 220 DIP 卡宽，避免破坏布局测试。
+
+### Alpha 3 UI 实施
+
+- [x] Alpha 2 Release 已核实，tag 指向 5cce68502bbaa17e3db35a5d07492eb5982d83bd（发布门禁成功，真实 GUI 未验收）。
+- [ ] Alpha 3 源码：PNG 缩略图、较大图/Unicode 预览、右键动作、已有分组浏览、跨页及键盘路由。新增 WIC 和 DB fixtures，Windows 新版本未确认。
+- [ ] 发布新增集成程序启动可见 DasteEmbeddedHistory HWND 冒烟门禁，隔离 portable profile；未执行确认。Alpha 3 发行需所有门禁通过。

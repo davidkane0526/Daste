@@ -65,3 +65,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 Alpha 2 优先修复 UI：新卡片面板默认开启，启动脚本自动请求显示，热键、托盘、命令行 open 统一入口；新增彩色格式卡、时间与筛选。无有效外部粘贴目标时仍可浏览/复制。图片真实缩略图及完整 Paste 交互未完成。Alpha 2 发布需 Windows 构建和注册测试通过。
 
 Alpha 2 追加支持真实未压缩 DIB 缩略图，worker 有界解码，其他图像类型明示不可预览。DIB 独立边界测试 PASS，Windows UI/发行仍待确认。
+
+Alpha 2 已发布。Alpha 3 增加 WIC PNG、Space 较大预览、右键菜单、现有分组 Pinboards 浏览，使用独立 portable profile；新增实际集成进程可见窗口 smoke 发布门禁。Alpha 3 源码及发布请求已提交，结果待确认。

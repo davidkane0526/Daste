@@ -58,3 +58,7 @@ UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon 
 默认卡片面板（热键、托盘 Show、命令行 open，启动脚本请求打开），浏览与粘贴目标解耦，无有效外部焦点时不发送粘贴。实色深底/浅色内容卡、彩色格式标题、复制时间、实际格式分类筛选、搜索框、选择高亮、底部快捷键。图片仅类型占位（尚未解码），应用来源/Pinboards/动画/Acrylic/多选等未完成。新 UI 必须实际验收，不以 CTest 代替。
 
 追加：真实 DIB 缩略图从 Data 读取（单图 8 MiB 上限、尺寸 ≤8192、24/32 位 BI_RGB、缩略图最长边 160），worker 解码，每页最多 48 条；不支持的格式显示不可预览。新增 DIB 边界 fixture 本地 C++17 ASan/UBSan PASS；Windows 实际渲染和分类查询新 fixture 待验证。
+
+### Alpha 3
+
+新增 Windows WIC PNG 缩略图（8 MiB / 16 MP / 8192 边界，内存流）、Space 原始 Unicode 文本/较大图片预览（64 KiB/640 边界，native readonly EDIT）、卡片右键真实操作菜单、Pinboards 已有 Ditto 分组浏览（只读，最多 100）、滚轮跨页、搜索框 Escape/Tab/Down 路由及 IME 组合检查。发布包 portable marker 将设置/历史隔离，需新目录。新增真实集成进程可见 HWND 冒烟测试作为发布门禁，不是完整交互/截图验收。分组创建移动、来源图标、动画、Acrylic 等未完成。

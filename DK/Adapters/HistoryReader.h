@@ -3,6 +3,9 @@
 #include <sqlite3.h>
 #endif
 #include "../UI/Renderer/DibThumbnail.h"
+#ifdef _WIN32
+#include "../UI/Renderer/PngThumbnail.h"
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -14,7 +17,9 @@
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
 struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; };
-struct PanelPage { std::vector<PanelRow> rows; bool more=false; };
+struct Board { std::int64_t id; std::string title; };
+struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; };
+struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
 struct HistoryPage { std::vector<HistoryRow> rows; bool more=false; };
 // Worker-owned read-only connection, never shares Ditto's SQLite handle.
 class HistoryReader {
@@ -22,14 +27,24 @@ class HistoryReader {
     struct Finalize { void operator()(sqlite3_stmt* p) const { sqlite3_finalize(p); } };
     std::unique_ptr<sqlite3,Close> db_;
     static void check(int rc) { if(rc!=SQLITE_OK) throw std::runtime_error("History SQLite operation failed"); }
-    Thumbnail preview(std::int64_t id) {
+    Thumbnail preview(std::int64_t id,unsigned edge=160) {
         sqlite3_stmt* raw=nullptr;
-        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 40 AND 8388608 ORDER BY CASE strClipBoardFormat WHEN 'CF_DIB' THEN 0 ELSE 1 END LIMIT 2",-1,&raw,nullptr);
+        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData,strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5','PNG') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 33 AND 8388608 ORDER BY CASE strClipBoardFormat WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 ELSE 2 END LIMIT 3",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
             const auto n=sqlite3_column_bytes(raw,0);
             const auto* b=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0));
-            if(n>0){auto t=dibThumbnail(b,static_cast<std::size_t>(n));if(!t.bgra.empty())return t;}
+            if(n>0){
+                const auto* fmt=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));
+                if(!fmt)continue;
+                Thumbnail t;
+                if(std::string_view(fmt)=="PNG"){
+#ifdef _WIN32
+                    t=pngThumbnail(b,static_cast<std::size_t>(n),edge);
+#endif
+                }else t=dibThumbnail(b,static_cast<std::size_t>(n),edge);
+                if(!t.bgra.empty())return t;
+            }
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Image query failed");
         return {};
@@ -40,9 +55,39 @@ public:
         int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READONLY,nullptr);
         db_.reset(raw); check(rc); check(sqlite3_busy_timeout(raw,250));
     }
+    std::vector<Board> boards(){
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT lID,substr(coalesce(mText,''),1,128) FROM Main WHERE bIsGroup=1 AND lID>0 ORDER BY mText COLLATE NOCASE,lID LIMIT 100",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);std::vector<Board> out;
+        while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Board query failed");
+            out.push_back({sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1))});
+        }
+        if(rc!=SQLITE_DONE)throw std::runtime_error("Board query failed");
+        return out;
+    }
+    ClipDetail detail(std::int64_t id){
+        if(id<=0)throw std::invalid_argument("Invalid clip");
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(coalesce(mText,''),1,8192) FROM Main WHERE lID=?1 AND bIsGroup=0",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
+        rc=sqlite3_step(raw);if(rc==SQLITE_DONE)return {};if(rc!=SQLITE_ROW)throw std::runtime_error("Detail read failed");
+        auto s=reinterpret_cast<const char*>(sqlite3_column_text(raw,0));if(!s)throw std::runtime_error("Detail summary unavailable");
+        ClipDetail out;out.id=id;out.summary.assign(s,sqlite3_column_bytes(raw,0));stmt.reset();raw=nullptr;
+        rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(ooData,1,65536),length(ooData) FROM Data WHERE lParentID=?1 AND strClipBoardFormat='CF_UNICODETEXT' AND typeof(ooData)='blob' LIMIT 1",-1,&raw,nullptr);
+        stmt.reset(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));rc=sqlite3_step(raw);
+        if(rc==SQLITE_ROW){
+            auto b=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0));auto n=sqlite3_column_bytes(raw,0);bool ended=false;
+            auto unit=[&](int i){return char16_t(unsigned(b[i])|(unsigned(b[i+1])<<8));};
+            if(b)for(int i=0;i+1<n;i+=2){auto c=unit(i);if(!c){ended=true;break;}
+                if(c>=0xd800&&c<=0xdbff){if(i+3<n&&unit(i+2)>=0xdc00&&unit(i+2)<=0xdfff){out.text.push_back(c);out.text.push_back(unit(i+2));i+=2;}else out.text.push_back(u'\uFFFD');}
+                else out.text.push_back(c>=0xdc00&&c<=0xdfff?u'\uFFFD':c);
+            }
+            out.truncated=!ended&&sqlite3_column_int64(raw,1)>n;
+        }else if(rc!=SQLITE_DONE)throw std::runtime_error("Text preview failed");
+        stmt.reset();out.image=preview(id,640);return out;
+    }
     // Classification uses real stored formats; text/link is a summary-only heuristic.
-    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind){
-        if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>5)throw std::invalid_argument("Invalid panel query");
+    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0){
+        if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>5||board<0)throw std::invalid_argument("Invalid panel query");
         const char* sql=R"SQL(WITH clips AS (
 SELECT m.lID,m.mText,m.lDate,CASE
  WHEN EXISTS(SELECT 1 FROM Data d WHERE d.lParentID=m.lID AND d.strClipBoardFormat IN ('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2
@@ -50,12 +95,12 @@ SELECT m.lID,m.mText,m.lDate,CASE
  WHEN lower(trim(coalesce(m.mText,''))) LIKE 'https://%' OR lower(trim(coalesce(m.mText,''))) LIKE 'http://%' THEN 3
  WHEN EXISTS(SELECT 1 FROM Data d WHERE d.lParentID=m.lID AND d.strClipBoardFormat IN ('HTML Format','Rich Text Format')) THEN 5
  ELSE 1 END AS kind
-FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?1=0 OR m.lID<?1) AND instr(coalesce(m.mText,''),?2)>0)
+FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?1=0 OR m.lID<?1) AND instr(coalesce(m.mText,''),?2)>0 AND (?5=0 OR m.lParentID=?5))
 SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind FROM clips WHERE (?4=0 OR kind=?4) ORDER BY lID DESC LIMIT ?3)SQL";
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
-        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));
-        PanelPage p;while((rc=sqlite3_step(raw))==SQLITE_ROW){
+        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));
+        PanelPage p;p.boards=boards();while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
             PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{}};

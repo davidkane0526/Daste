@@ -21,9 +21,14 @@ int main(int argc,char** argv) {
     // Real stored-format classification; no live clipboard DB involved.
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lDate INTEGER DEFAULT 1700000000; CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB); INSERT INTO Main VALUES(6,'https://example.org',0,1700000001),(7,'picture',0,1700000002),(8,'file',0,1700000003),(9,'rich',0,1700000004); INSERT INTO Data VALUES(1,7,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000001020300'),(2,8,'CF_HDROP',NULL),(3,9,'HTML Format',NULL);",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lParentID INTEGER DEFAULT -1; UPDATE Main SET lParentID=3 WHERE lID=7; INSERT INTO Data VALUES(4,4,'CF_UNICODETEXT',X'41002D4E0000');",nullptr,nullptr,nullptr)==SQLITE_OK);
     assert(sqlite3_close(db)==SQLITE_OK);
     {
         dk::HistoryReader reader(path);
+        auto boards=reader.boards();assert(boards.size()==1&&boards[0].id==3);
+        auto group=reader.queryPanel({},0,20,0,3);assert(group.rows.size()==1&&group.rows[0].id==7);
+        auto detail=reader.detail(4);assert(detail.id==4&&detail.text==u"A\u4e2d"&&!detail.truncated);
+        assert(reader.detail(999).id==0&&reader.detail(7).image.width==1);
         auto images=reader.queryPanel({},0,20,2);assert(images.rows.size()==1&&images.rows[0].id==7&&images.rows[0].preview.width==1&&images.rows[0].preview.bgra[2]==3);
         auto links=reader.queryPanel({},0,20,3);assert(links.rows.size()==1&&links.rows[0].id==6&&links.rows[0].date==1700000001);
         assert(reader.queryPanel({},0,20,4).rows[0].id==8);
