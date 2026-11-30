@@ -71,3 +71,5 @@ Alpha 2 已发布。Alpha 3 增加 WIC PNG、Space 较大预览、右键菜单�
 Alpha 3 first Windows build and registered tests passed but visible native panel gate failed; no Alpha 3 issued. UI retry adds actual favorites and pinboard creation/move, appearance settings, card hover/page navigation and startup diagnostics. Publication still requires actual visible native window.
 
 Alpha 4 UI: responsive toolbar, 150 ms horizontal card scroll, consistent animated hit testing, bounded Direct2D bitmap cache. Local geometry fixture PASS; actual Windows UI and release pending. All prior release gates remain.
+
+Alpha 3 已实际发布：Windows 19/19 CTest PASS，实际集成程序可见窗口 smoke PASS。Alpha 4 编译/发布请求 #46464025620 已启动，尚未确认结果。

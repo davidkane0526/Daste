@@ -214,3 +214,6 @@
 - [x] Shared responsive toolbar geometry and bounded scroll animation math: PanelGeometryTest C++17 ASan/UBSan PASS (360–1920 DIP, hit tests, interrupted motion, reduced motion, jumps).
 - [ ] Integrated two-row compact toolbar, DPI-scaled search placement, horizontal animation, clipped cards, bounded thumbnail LRU, actual Windows verification pending. No source app metadata fabricated; capture integration remains pending.
 - [ ] Alpha 4 release requested, still requires original/integrated Windows builds, registered tests and real visible-window startup gate. Does not overwrite Alpha 3.
+
+- [x] Alpha 3 retry 46462759258 已通过全部发布门禁，原版/集成版编译成功、19/19 CTest PASS，实际 DasteEmbeddedHistory 可见窗口 983×386；v0.1.0-alpha.3 实际 Release 与 ZIP 已核实。交互/视觉仍未完整验收。
+- [ ] Alpha 4 实际 Windows run 46464025620 已启动，结果待确认。
