@@ -198,3 +198,5 @@
 - [x] Alpha 2 Release 已核实，tag 指向 5cce68502bbaa17e3db35a5d07492eb5982d83bd（发布门禁成功，真实 GUI 未验收）。
 - [ ] Alpha 3 源码：PNG 缩略图、较大图/Unicode 预览、右键动作、已有分组浏览、跨页及键盘路由。新增 WIC 和 DB fixtures，Windows 新版本未确认。
 - [ ] 发布新增集成程序启动可见 DasteEmbeddedHistory HWND 冒烟门禁，隔离 portable profile；未执行确认。Alpha 3 发行需所有门禁通过。
+
+- [x] Alpha 3 本地 C++17/SQLite ASan+UBSan：DIB 回归、现有分组查询、原始 Unicode 文本及详情、既有筛选/分页测试通过，四个测试文件 Git blob 已核对。Windows 实际界面启动门禁、WIC 和发行待确认。
