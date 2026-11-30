@@ -69,3 +69,15 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | C01-C05/S01-S07 | NOT RUN | 只读模块与 schema fixture 不替代 Windows 粘贴和网络端到端验收 |
 
 测试提交：`03efec53626c674f7c79bbfa143b1e25c5d97840`。文件 blob：HistoryReader.h `46200abf5cf015e71736fbae6bafb88168f2ae5a`；HistoryReaderTest.cpp `fb6b32168b6128c2360e3cc7d1aafd396347a1b9`；001.sql `23b3da38a3cdc18aaee655462fcb22071df20402`；MigrationTest.py `0d98911ce2a0122b18a1f5c3379552d0ea34693c`。
+
+### 第三轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| UNIT-04 | PASS | Linux `c++ -std=c++20 -Wall -Wextra -Werror -pthread -I DK/Services tests/unit/LatestQueryTest.cpp`；过期请求丢弃、最新结果、异常、停止后拒绝通过 |
+| INT-02 | PASS | Linux `python tests/integration/SnapshotTest.py scripts/migrate_snapshot.py DK/Storage/migrations/001.sql`；活跃 WAL 数据保留、源库未迁移、拒绝覆盖、失败清理、拒绝已有 Daste schema 通过 |
+| HistoryProbe Windows build/run | NOT RUN | 已编写原生窗口数据绑定与 EDIT 搜索，缺少 MSVC/Windows；没有真实截图或 EXE |
+| D01/D02 | NOT RUN | 测试库不是用户真实 Ditto DB；原位迁移和 UUID 回填尚未实现 |
+| C01-C05/S01-S07 | NOT RUN | 原生粘贴及网络尚未接入 |
+
+本轮两项测试文件、实现及依赖 SQL 已通过 Git blob SHA 对照，确认与本地测试文件一致。测试代码提交 `d9935ad8240df4b0d7174c8169ce4ed7f54d5fc4`。整仓 CMake 与 Windows 尚未执行；Linux Git clone DNS 不可用。

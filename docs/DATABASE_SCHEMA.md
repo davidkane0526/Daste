@@ -27,3 +27,9 @@
 `DK/Storage/migrations/001.sql` 已实现 version、clip_metadata、devices、sync_events、sync_outbox、sync_cursors、tombstones 七张扩展表及 outbox 索引。只供测试或经备份的离线副本使用；尚非正式迁移工具。调用者必须启用 foreign_keys、检测 schema/version、管理一致性备份并在失败时 rollback。无 UUID 回填、元数据完整列、组/缩略图/设置、ACK 缺口、原子捕获事务或生产队列。测试中的未授权 peer 仅用于验证表约束，不表示允许向它发送内容。真实 Ditto DB 与其内嵌 SQLite 兼容性 NOT RUN。
 
 `DK/Adapters/HistoryReader.h` 为独立 SQLite C API 只读查询，不写原库，读取 Main.lID/mText/bIsGroup，按 ID 降序分页、按大小写敏感字面量子串检索摘要，返回最多 200 条。预览截为 512 字符。当前 ID 顺序不等于 Ditto clipOrder 或 sticky 排序；尚未集成服务、UI、FTS5、格式和粘贴。生产构建须复用或协调上游 SQLite，不能盲目引入第二份 SQLite 实现。详见验收记录。
+
+## 第三轮：只迁移新快照
+
+`scripts/migrate_snapshot.py` 使用 SQLite backup API 将只读源库复制到独占新建的目标文件，再在目标执行 v1 SQL；拒绝已有目标、未知列、任何已有 dk_ schema，检查 quick_check、foreign_key_check 与版本。失败删除新副本；不替换原库，不声称支持既有 Daste 升级或 UUID 回填。请使用权限受限的目录并保护包含剪贴板明文的副本。Windows ACL、真实用户数据库及恢复验收 NOT RUN。
+
+`python scripts/migrate_snapshot.py <source.db> <new-copy.db>`

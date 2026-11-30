@@ -37,3 +37,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 
 - Ditto: https://github.com/sabrogden/Ditto
 - Paste: https://pasteapp.io/
+
+第三轮新增 LatestQuery 有界异步查询、非破坏性快照迁移、独立只读 HistoryProbe（Windows NOT RUN）。如 CMake 找到 SQLite3，Windows 可尝试构建 `DasteHistoryProbe`，以显式数据库路径启动；仅摘要浏览/检索，不执行粘贴或修改数据库。详见 [第三轮记录](docs/ROADMAP.md)。

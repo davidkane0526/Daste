@@ -22,11 +22,11 @@
 - [ ] Ditto 服务封装、热键、焦点恢复、文本/图片/HTML/RTF 格式回归。
   - **PARTIAL** — DTO、服务契约及基于锁定版 Main schema 的只读查询已实现；SQLite fixture PASS；真实 Ditto 集成、热键、焦点、格式回归 NOT RUN。
 - [ ] 搜索、删除、复制、自动粘贴、错误反馈。
-  - **PARTIAL** — 已实现只读历史分页、字面量搜索、参数边界及异常反馈；Linux SQLite fixture PASS。UI 接入、删除、复制、自动粘贴及真实 Windows 验证仍未实现。
+  - **PARTIAL** — 已实现只读历史分页、字面量搜索、参数边界及异常反馈；Linux SQLite fixture PASS。新增独立只读原生 HistoryProbe 源码（搜索框、异步查询、卡片绑定）；Windows NOT RUN；删除、复制、自动粘贴尚未实现。
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
   - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；生产事务写入、传输、配对、ACK、隐私门禁未实现；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头单测及新增历史查询、SQL 迁移 fixture 共四项记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移共六项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -64,8 +64,8 @@
 | --- | --- | --- |
 | 0 | PARTIAL | Git 子模块固定 Ditto、GPL、构建脚本已提交；Windows 原版构建、捕获、粘贴、资源测试 NOT RUN |
 | 1 | PARTIAL | Win32/D2D HWND/DirectWrite 探针源码；DPI 与 target recreate 路径；DXGI、WIC、实际 Windows 测试 NOT RUN |
-| 2 | PARTIAL | 卡片布局、导航及固定深色样例；布局单测 PASS；搜索、真实预览、主题与原生交互未完整 |
-| 3 | PARTIAL | 模型/服务接口、只读 SQLite 查询、实验性 SQL 迁移；两个新增 fixture PASS；真实 Ditto DB、捕获、粘贴、焦点及 UI 集成未接入 |
+| 2 | PARTIAL | 卡片布局、导航及固定深色样例；布局单测 PASS；独立 HistoryProbe 搜索与摘要绑定源码；Windows NOT RUN；真实预览、主题与原生交互未完整 |
+| 3 | PARTIAL | 模型/服务接口、只读 SQLite 查询、实验性 SQL 迁移；两个新增 fixture PASS；独立 HistoryProbe 接入只读服务源码；真实 Ditto DB、捕获、粘贴、焦点与生产 UI 未验证 |
 | 4 | PARTIAL | 协议头边界及持久化表 fixture PASS；生产队列、TLS、配对、LAN/Tailscale 未实现；不启用网络 |
 | 5 | NOT STARTED | 分组、设置、设备管理、冲突处理未实现 |
 | 6 | NOT STARTED | Windows 功能/性能/安装包验收 NOT RUN；无 Release |
@@ -85,3 +85,14 @@
 - [ ] 生产同步队列事务、身份验证、授权与隐私策略：未实现。
 
 当前 17 个产品级任务：9 项 PARTIAL、8 项 NOT STARTED、0 项完整验收。子任务勾选不代表产品验收。详见 [验收记录](ACCEPTANCE_TEST.md) 与 [数据库说明](DATABASE_SCHEMA.md)。
+
+### 第三轮实施记录
+
+- [x] 有界异步查询 worker：合并待处理请求、丢弃过期结果、异常与关闭，UNIT-04 PASS。
+- [x] 非破坏性 SQLite 快照迁移工具：WAL 一致性备份、拒绝覆盖、完整性/版本检查与失败清理，INT-02 PASS。
+- [ ] 原生只读 HistoryProbe：真实数据库路径参数、原生 EDIT、异步查询、摘要卡片、错误状态源码已提交；Windows 编译/运行 NOT RUN。最多展示 200 条，尚无连续加载；原版样例探针保留。
+- [ ] 正式原位迁移与 UUID 回填、Windows 验证未完成。
+- [ ] 原生复制/粘贴/删除、全局热键及目标焦点恢复仍未实现。
+- [ ] 生产同步队列及 TLS/配对尚未实现（本轮未推进）。
+
+17 项产品任务仍为 9 PARTIAL / 8 NOT STARTED / 0 完整验收；本轮两个子任务通过独立测试，不替代真实 Windows 验收。
