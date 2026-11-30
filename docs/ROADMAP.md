@@ -24,9 +24,9 @@
 - [ ] 搜索、删除、复制、自动粘贴、错误反馈。
   - **PARTIAL** — 已实现只读历史分页、字面量搜索、参数边界及异常反馈；Linux SQLite fixture PASS。新增独立只读原生 HistoryProbe 源码（搜索框、异步查询、卡片绑定）；新增嵌入式面板调用 CProcessPaste / CClipIDs::DeleteIDs，原格式复制、受守卫粘贴和删除源码；Windows NOT RUN。
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
-  - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；真实捕获事务、认证、隐私策略、传输未实现；双机 NOT RUN。
+  - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；新增文本 wire 协议与 Schannel 握手候选源码；真实捕获事务、认证验收、隐私策略、完整传输未完成；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理共十一项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息共十二项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -135,3 +135,12 @@
 - [ ] 实际证书生成、配对界面、Schannel、网络身份认证、真实网络 ACK 验证、接收隔离数据导入 Ditto、生产迁移仍未实现。没有网络启用。
 
 产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收。累计 11 项独立测试记录 PASS。设备管理条目从 NOT STARTED 转为 PARTIAL；安全同步仍未通过产品验收。
+
+### 第八轮实施记录
+
+- [x] 文本 wire 协议：固定 12 B 帧头、ASCII 有界 ID、序号、UTF-16LE 内容、1 MiB 边界、拒绝截断和错误类型，隔离与应用 ACK 分离及完整事件匹配；UNIT-06 PASS。
+- [ ] CNG 随机 ID、DER 证书 SHA-256 指纹及 DPAPI 用户级 blob 保护：源码实现、Windows smoke test 已添加，NOT RUN。
+- [ ] Schannel 双向证书 TLS 1.2 握手候选：输入/输出 token 上限、证书 pin/有效期、本地证书与协商属性检查；源码实现，Windows 编译、双端握手 NOT RUN。仍缺证书私钥生成及保存、配对、TCP I/O、TLS record 加密解密、会话撤销和真实应用 ACK；不启用网络。
+- [ ] 远端 Ditto 导入、实际同步调度、自动捕获与主程序整合尚未完成。
+
+产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收；累计 12 项独立测试记录 PASS。Windows 专属代码未计入通过测试。

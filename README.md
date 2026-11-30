@@ -49,3 +49,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 第七轮新增信任设备登记/撤销及单设备授权文本快照事务（INT-05 PASS）；实际证书、配对和 TLS 尚未接入，不开放同步网络。
 
 第七轮补充文本发送调度、冻结载荷重试与最终确认后的清理（INT-06 PASS）；网络层仍关闭。
+
+第八轮新增文本消息 wire 编解码与最终 ACK 匹配（UNIT-06 PASS）；新增 CNG/DPAPI/Schannel 握手候选源码（Windows NOT RUN）。未启用网络或应用数据传输。

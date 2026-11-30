@@ -127,3 +127,13 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | INT-06 | PASS | Linux g++ C++20 `-Wall -Wextra -Werror`，SQLite 3.46.1；TextDeliveryTest + 001/002/003 SQL，退出 0。冻结快照、拒绝错误指纹/暂停、退避、拒绝未发 ACK、重复 ACK、确认清理、撤销清理、其他设备队列保留、序号保留通过。 |
 
 本地 Git blob：TextDelivery.h `756920da81589c7ffb27f9819a12468b59ed98f7`；TextDeliveryTest.cpp `1995930fcba47f631fed552d01c78720fa0ae67a`。真实网络 ACK、实际入库及 Windows 仍 NOT RUN。
+
+### 第八轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| UNIT-06 | PASS | Linux `g++ -std=c++20 -Wall -Wextra -Werror TextWireTest.cpp -o wire`；运行退出 0。往返、截断前缀、尾部垃圾、非法长度/类型/ID/序号、ACK 阶段及对象/序号匹配、1 MiB 边界通过。 |
+| WindowsSecurityTest | NOT RUN | Windows SDK CNG/DPAPI/Schannel；新增 smoke test 源码，未执行。 |
+| 双向握手及 TLS record / S01–S07 | NOT RUN | 无真实证书、Windows 或双设备；握手候选无 socket 与应用数据接口。 |
+
+UNIT-06 本地 Git blob：TextWire.h `9767e6d4d3f54509d7cb9eff9be16032bd26b186`；TextWireTest.cpp `db5eb24a23b72366d135a3ac451726f0290254db`。未执行整仓 CMake 或 MSBuild，未生成 EXE。

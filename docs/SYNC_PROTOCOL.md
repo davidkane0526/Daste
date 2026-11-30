@@ -90,3 +90,11 @@ PeerStore 为实验性 worker 模块。approve 需要真实用户确认（目前
 ### 第七轮补充：TextDelivery
 
 该 worker-only 模块在事务内复查信任记录，选择一条到期的指定 peer 文本快照，更新退避后返回事件与字节。仅在调用方已验证最终应用 ACK 时 finish 才能删除指定队列项和无其他目标的 payload；保留事件序号。cleanup 可在撤销后显式清除孤立载荷，不是安全擦除，也不会自动运行。接收隔离表 Stored/Duplicate 不得当作最终 ACK；当前未实现真实入库，网络不得启用。历史 Outbox::acknowledge 不能直接用于新文本队列，应使用 TextDelivery::finish。INT-06 PASS；无 socket/TLS 会话及实际认证。
+
+## 第八轮：文本 wire 与 Schannel 握手候选
+
+TextWire.h 是实验性 P0 单格式子协议（不同于通用 ClipPayload 容器，尚未接入网络）。使用既有 12 字节 BE 帧头，类型 4/12；metadata 由三个 1 字节长度 + ASCII ID（event/origin/object，1–128 字节），8 字节 BE 序号（1..INT64_MAX），ACK 再加 1 字节 stage 构成。Create body 余下为严格 UTF-16LE（1 MiB），ACK 无 payload。stage=1 隔离接收，stage=2 最终应用；finalAck 要求 stage=2 及全部四个标识匹配。它不是认证验证，调用方必须绑定已认证 peer 与当前发出事件。UNIT-06 PASS。
+
+WindowsIdentity.h 提供 BCryptGenRandom 随机 ID、CryptHashCertificate2 计算完整 DER 证书 SHA-256（非 SPKI；现有 public_key_fingerprint 字段暂保存此值）、用户级 DPAPI blob helper。证书/私钥生成及持久化未实现，DPAPI 未应用于 SQLite 或密钥。SchannelHandshake.h 使用调用者提供的证书和已独立确认的预期 pin，TLS 1.2 token 握手（TLS 1.3 未实现），双端请求互认证、stream、机密性；协商后检查协议/强度/证书/指纹与本地证书一致。手动证书验证依赖精确预配 DER pin，不替代一般 PKI 信任。状态机保留不完整输入与 extra 长度信息；需要外部实现缓冲、超时、最终 token 发送及失败关闭，当前无应用数据 API。未编译、未实测，不能声称已实现可用 TLS。必须补齐证书生命周期、真实配对、Winsock、EncryptMessage/DecryptMessage、证书及错误场景测试、撤销检查与真实导入后 ACK；在此之前不开放端口或传输内容。
+
+Windows API 参考：https://learn.microsoft.com/en-us/windows/win32/secauthn/querycontextattributes--schannel 、 https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptgenrandom 、 https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata 。
