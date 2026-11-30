@@ -86,3 +86,7 @@ Winsock TCP + Schannel TLS 1.2/1.3（按 OS 支持），CNG 生成设备密钥�
 ## 第七轮：信任与单设备文本发送事务
 
 PeerStore 为实验性 worker 模块。approve 需要真实用户确认（目前由调用方布尔值表达），仅登记新 ID 和小写 64 位十六进制 SHA-256 证书指纹；不覆盖已知身份，也不允许撤销后直接重信任。这里仅匹配指纹字符串，不生成或验证证书，不是 TLS 认证。revoke 原子删除对应 peer 的 outbox 和游标并设撤销状态；已存在的明文 payload 不删除。queueText 明确指定唯一目标 peer，检查已知指纹和逐条批准，拒绝 metadata 标记为外部来源的记录，事务内获取单一 Unicode BLOB、分配该 origin 的 max(seq)+1、保存事件/载荷/outbox；保留事件日志才能确保序号不复用。origin 与 UUID 暂由可信本地调用方分配；不能接收任意网络输入。逻辑时钟目前等于本地序号，不用于冲突收敛。发送快照累计限 64 MiB（边界未测），没有自动清理、配额恢复、payload 读取传输或 ACK 后销毁；不要启用生产同步。后续需要证书绑定、实际身份生成、会话撤销、真实源标记、清理、配对 UI、网络层及远端导入。INT-05 PASS。
+
+### 第七轮补充：TextDelivery
+
+该 worker-only 模块在事务内复查信任记录，选择一条到期的指定 peer 文本快照，更新退避后返回事件与字节。仅在调用方已验证最终应用 ACK 时 finish 才能删除指定队列项和无其他目标的 payload；保留事件序号。cleanup 可在撤销后显式清除孤立载荷，不是安全擦除，也不会自动运行。接收隔离表 Stored/Duplicate 不得当作最终 ACK；当前未实现真实入库，网络不得启用。历史 Outbox::acknowledge 不能直接用于新文本队列，应使用 TextDelivery::finish。INT-06 PASS；无 socket/TLS 会话及实际认证。

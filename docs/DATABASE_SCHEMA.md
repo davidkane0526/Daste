@@ -41,3 +41,5 @@
 ### 实验性 v3 发送载荷表
 
 003_peer.sql 新增 dk_text_payloads，event_uuid 外键关联 dk_sync_events，存储明确授权的 UTF-16LE 快照（1 MiB/项）。PeerStore 仅对新发送快照施加 64 MiB 累计上限；尚无专项边界验证。撤销删除对应 outbox 与游标，但保留事件和 payload；后续需清理策略且不能复用旧序号。无生产迁移、无加密保护、无 ACK 清理。仅用于备份测试副本，快照迁移脚本仍为 v1。
+
+补充：TextDelivery::finish 在确认后清除无待发引用的 payload，cleanup 可显式清理撤销后的孤立快照；保留事件元数据，逻辑删除不等于 SQLite 物理安全擦除。生产调度、真实 ACK、清理策略仍未接入。

@@ -121,3 +121,9 @@ Linux x86_64；系统 SQLite 3.46.1（C++ 链接）；Python sqlite3 fixture。�
 | S01–S07 / D01 / Windows | NOT RUN | 无真实配对、TLS、主程序同步或接收导入。 |
 
 测试文件本地 Git blob：PeerStore.h `e35c278254015c13d715388d0445899df9be957b`；PeerStoreTest.cpp `c2766b5b1d1bdced7c5915da8c1396a8c180d0ab`；003_peer.sql `aadf2d2ccd0865afe088a97cceeab3c01b248587`。依赖 TextInbox.h 和 001/002 与第六轮记录一致。
+
+| 第七轮补充 | 状态 | 实际结果 |
+| --- | --- | --- |
+| INT-06 | PASS | Linux g++ C++20 `-Wall -Wextra -Werror`，SQLite 3.46.1；TextDeliveryTest + 001/002/003 SQL，退出 0。冻结快照、拒绝错误指纹/暂停、退避、拒绝未发 ACK、重复 ACK、确认清理、撤销清理、其他设备队列保留、序号保留通过。 |
+
+本地 Git blob：TextDelivery.h `756920da81589c7ffb27f9819a12468b59ed98f7`；TextDeliveryTest.cpp `1995930fcba47f631fed552d01c78720fa0ae67a`。真实网络 ACK、实际入库及 Windows 仍 NOT RUN。
