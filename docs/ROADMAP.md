@@ -223,3 +223,5 @@
 - [x] Alpha 4 实际 Windows run 46464025620 完成：20/20 CTest PASS，原版/集成版编译及真实可见窗口 PASS，v0.1.0-alpha.4 ZIP 已核实。
 - [x] 160/120 ms 动画控制器 C++17 ASan/UBSan 单元测试 PASS。
 - [ ] 面板设置页、打开关闭动画、卡片类型标识、DirectWrite 省略及增强绘制门禁源码已实现，真实 Windows 验证待确认。Acrylic、来源图标、拖拽多选仍待开发。
+
+- [ ] 独立 UI 截图证据任务：已发布 Alpha 4 ZIP SHA256 校验，隔离 portable profile，禁用剪贴板接收和联网选项，先创建空库再注入六条合成历史，PrintWindow 只截取目标 HWND，拒绝空白结果。源码已提交，runner 是否支持实际截图待确认，不影响 Alpha 5 独立编译。

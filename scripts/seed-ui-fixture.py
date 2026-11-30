@@ -1,0 +1,38 @@
+"""Seed a fresh disposable GitHub Windows runner database only."""
+import os, sqlite3, struct, sys, time, zlib
+from pathlib import Path
+
+def seed(folder):
+    root=Path(os.environ["RUNNER_TEMP"]).resolve()
+    folder=Path(folder).resolve()
+    if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():
+        raise ValueError("Expected disposable runner profile")
+    files=list(folder.glob("Ditto*.db"))
+    if len(files)!=1 or files[0].is_symlink():
+        raise ValueError("Expected one fresh local Ditto database")
+    db=sqlite3.connect(files[0].as_uri()+"?mode=rw",uri=True)
+    try:
+        with db:
+            if db.execute("SELECT count(*) FROM Main").fetchone()[0] or db.execute("SELECT count(*) FROM Data").fetchone()[0]:
+                raise ValueError("Expected empty database; refusing to capture unexpected history")
+            now=int(time.time())
+            def clip(text,fmt,payload,favorite=False):
+                row=db.execute("INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) VALUES(?,?,0,?,?,0,-1,'',?,0,0,?,-2147483647,-2147483647,0,0)",(now,text,now if favorite else 0,zlib.crc32(payload),now+db.execute("SELECT count(*) FROM Main").fetchone()[0],now))
+                db.execute("INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(?,?,?)",(row.lastrowid,fmt,payload))
+            def text(s,favorite=False):clip(s,"CF_UNICODETEXT",(s+"\0").encode("utf-16-le"),favorite)
+            text("Design notes\nA native clipboard history built for Windows.")
+            text("Meeting notes\nReview the experiment and export figures.",True)
+            text("https://example.org/research")
+            w,h=120,72
+            pixels=bytearray()
+            for y in range(h):
+                for x in range(w):pixels.extend((min(255,80+x),min(255,90+y*2),min(255,200-x),255))
+            dib=struct.pack("<IiiHHIIiiII",40,w,h,1,32,0,len(pixels),0,0,0,0)+pixels
+            clip("Illustration - synthetic sample","CF_DIB",dib)
+            text("Hello from Daste\nClipboard history, organized at a glance.")
+            text("Project checklist\nNative UI\nImage previews\nKeyboard navigation")
+            assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6
+    finally:
+        db.close()
+
+if __name__=="__main__":seed(sys.argv[1])
