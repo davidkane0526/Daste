@@ -1,0 +1,96 @@
+# Daste 总体架构 v0.1
+
+状态：设计基线，未实现。Daste 是 Windows-only、local-first 剪贴板管理器。参考 Paste 的交互，不复制其专有素材。底层复用 Ditto（GPL-3.0），新增 C++20 原生 UI 与多设备同步。Windows 10/11 x64，优先 Windows 11；最低 OS build 在基线构建后确定。安装版和便携版，中英双语，不依赖浏览器或大型 UI runtime。
+
+## 分层架构
+
+```mermaid
+flowchart TD
+  UI[Win32 Direct2D UI] --> S[Application Services]
+  S --> A[Ditto Adapters]
+  S --> Y[Sync Engine]
+  A --> C[Ditto clipboard core]
+  C --> DB[(SQLite)]
+  Y --> DB
+  Y --> N[Winsock Schannel LAN Tailscale]
+  UI --> R[DirectWrite WIC D3D11 DXGI DWM]
+```
+
+单进程、多线程、事件驱动。初期保留 MFC 的 App、消息循环和高级设置，新增无边框 HistoryWindow。界面层禁止直接操作 SQLite 或剪贴板。Ditto 不是独立 SDK，不假设可直接链接；采用渐进式 adapter，减少上游 diff。保留旧面板作为调试和故障回退，待回归通过后再移除。
+
+## 模块和依赖
+
+| 模块 | 职责 |
+| --- | --- |
+| App | 生命周期、窗口注册、托盘、全局快捷键、设置 |
+| UI | HistoryWindow / PreviewWindow / SettingsWindow / DeviceWindow |
+| Renderer | D2D 1.1、DWrite、WIC、D3D11、DXGI、设备丢失恢复 |
+| Services | ClipService、PasteService、SearchService、GroupService、PreviewService、SettingsService |
+| Adapters | DittoCoreAdapter、DittoPasteAdapter、DittoEventAdapter |
+| Sync | SyncEngine、Protocol、Queue、ConflictResolver、Discovery、DeviceManager、SecureTransport |
+| Storage | ClipRepository、SearchIndex、Migration、ThumbnailCache |
+| Platform/Security | Win32、COM、DPI、权限、Schannel、CNG、DPAPI |
+| Models/EventBus | 不可变 DTO、错误结果、跨线程事件 |
+
+## Ditto 原有模块处置
+
+| 文件 | 策略 |
+| --- | --- |
+| ClipboardViewer.cpp / CopyThread.cpp | 保留捕获、去重；增加来源元数据和同步事件钩子 |
+| Clip.cpp / OleClipSource.cpp | 保留原格式、OLE 序列化及还原 |
+| ProcessPaste.cpp | 包装为 PasteService，复用 CProcessPaste |
+| ExternalWindowTracker.cpp / HotKeys.cpp | 保留，适配新窗口焦点及热键 |
+| MainFrm.cpp / QuickPaste.cpp | 接入 HistoryWindow，旧入口可回退 |
+| QPasteWnd.cpp / QPasteWndThread.cpp | 抽取 FillList、OpenID、OpenSelection 及分组/搜索逻辑；不可直接删除 |
+| QListCtrl.cpp | 不用于新历史面板，暂保留旧面板 |
+| DatabaseUtilities.cpp | 保留 Main/Data/Types，新增可版本化迁移 |
+| Server.cpp / Client.cpp / AutoSendToClientThread.cpp | 审查原网络协议；保留旧模式兼容，独立新同步引擎，避免重复发送 |
+| Options*.cpp / Theme.cpp | 初期保留高级设置，逐步接入新主题 |
+| CP_Main.cpp/.h | 管理现有 theApp 全局对象依赖，逐步缩小耦合 |
+
+上游参考：https://github.com/sabrogden/Ditto/tree/master/src 。先锁定具体 commit SHA，记录构建环境和许可证，不以浮动 master 作为发布基线。
+
+## 服务契约（示意，待实现）
+
+```cpp
+class IClipboardService {
+public:
+    virtual ~IClipboardService() = default;
+    virtual ClipPage Query(const QueryOptions&) = 0;
+    virtual ClipDetails GetClip(ClipId) = 0;
+    virtual Result Paste(ClipId, PasteMode) = 0;
+    virtual Result CopyToClipboard(ClipId) = 0;
+    virtual Result Delete(ClipId) = 0;
+    virtual Result Pin(ClipId, GroupId) = 0;
+    virtual Result Edit(ClipId, const ClipContent&) = 0;
+};
+```
+
+DTO 包含稳定 ID、类型、摘要、时间、来源设备/应用、收藏状态、格式摘要；二进制原文按需读取。接口实现可异步，UI 通过任务队列和 HWND 消息接收完成通知，取消过期搜索。UI/粘贴保持正确 COM apartment，OLE 调用通过拥有它的线程；DB 专用写队列或遵循现有锁与连接模型，不跨线程裸共享连接；缩略图、网络在工作线程，关闭时取消和 join。异步命令有错误、超时与取消结果。EventBus 发布 ClipAdded/Updated/Deleted、GroupChanged、SyncStateChanged 等事件。
+
+## 目录规划（并非已经存在的代码）
+
+```text
+Daste/
+  src/ Shared/ Addins/         # Ditto 上游
+  CP_Main.vcxproj CP_Main_10.sln
+  DK/
+    App/                       # Application, AppContext, AppController
+    UI/
+      Renderer/                # D2DRenderer, TextRenderer, ImageRenderer
+      Controls/ Layout/ Animation/ Theme/
+      Windows/                 # HistoryWindow, PreviewWindow, SettingsWindow, DeviceWindow
+    Services/                  # ClipboardService, PasteService, SearchService, GroupService, PreviewService
+    Adapters/                  # DittoCoreAdapter, DittoPasteAdapter, DittoEventAdapter
+    Sync/                      # SyncEngine, SyncProtocol, SyncQueue, ConflictResolver, DeviceDiscovery, DeviceManager, SecureTransport
+    Storage/                   # ClipRepository, SearchIndex, Migration, ThumbnailCache
+    Platform/ Security/ Models/ Utils/
+  assets/ icons/ themes/ locales/  # 具体放置在 assets 下
+  tests/ unit/ integration/ clipboard/ sync/ performance/ # 具体放置在 tests 下
+  docs/
+  AGENTS.md
+  LICENSE
+  README.md
+```
+
+构建：Visual Studio/MSVC + MSBuild，沿用现有解决方案和依赖，新增模块可独立测试；先确认原版支持的工具集/SDK、NuGet 与 MFC 组件再固定。Release x64；最终按需生成安装版与便携版，不创建常驻 Web 服务。保留上游版权和 GPL-3.0 义务。文档中的性能及阶段估算仅为目标。

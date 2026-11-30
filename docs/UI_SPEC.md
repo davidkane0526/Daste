@@ -1,0 +1,54 @@
+# 原生 UI / 交互规范
+
+## 主面板
+
+参考 Paste 的体验，原创视觉资产。快捷键触发屏幕底部横向卡片面板，顶部 History / Pinboards / 添加分组，右侧设备在线状态、搜索、设置；中部卡片横向滚动；底部快捷键提示、记录数及同步状态；右键菜单含粘贴、复制、收藏、编辑、删除、发送设备。扩展面板提供大图、文本详情、属性和编辑。单击选择，双击或 Enter 粘贴，Esc 关闭。
+
+```text
+┌──────────────────────────────────────────────────────────────────┐
+│ History   Research   Code   +        3 devices  [Search]  Settings│
+│ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐        │
+│ │ Text    │ │ Code    │ │ Image   │ │ Link    │ │ File    │  ...   │
+│ │ preview │ │ preview │ │ preview │ │ preview │ │ preview │        │
+│ │ app time│ │ app time│ │ app time│ │ app time│ │ app time│        │
+│ └─────────┘ └─────────┘ └─────────┘ └─────────┘ └─────────┘        │
+│ ← → Navigate    Enter Paste    Space Preview    Esc Close        │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+默认工作区宽度 98%，高度 300 DIP（可调整），卡片 220×220 DIP，间距 12 DIP，圆角 10 DIP。弹出/收起约 160/120 ms；支持关闭动画、浅色/深色/高对比度、系统主题。卡片类型为纯文本、图片、代码、URL、文件、富文本 HTML/RTF。显示摘要、复制时间、来源应用和设备、尺寸/字数；代码与链接是表现层分类，不替代原始格式。来源未知时明确显示未知；网页预览不默认联网。提供收藏、多选、排序拖拽、分组、筛选。文件路径跨设备不可直接粘贴为有效文件。
+
+## 键盘
+
+| 操作 | 默认 |
+| --- | --- |
+| 呼出 | Ctrl + 反引号（可自定义、检测冲突） |
+| 导航 | 左/右，Home/End |
+| 搜索 | 直接输入 / Ctrl+F |
+| 粘贴 | Enter |
+| 纯文本粘贴 | Shift+Enter |
+| 仅复制 | Ctrl+C（搜索框有焦点时遵循编辑操作） |
+| 预览 | Space |
+| 多选 | Ctrl+点击 / Shift+点击 |
+| 快速粘贴 | Ctrl+1–9 |
+| 编辑 | F2 |
+| 收藏 | Ctrl+D |
+| 删除 | Delete |
+| 分类 | Ctrl+Tab |
+| 关闭 | Esc |
+
+输入法组合态优先处理，避免 Enter/Esc 被截获。默认记录呼出前目标 HWND/焦点，再激活面板；选择粘贴后隐藏、恢复焦点、调用 Ditto 原生粘贴，失败时提示而非误粘贴到其他应用。仅复制不主动发送 Ctrl+V。兼容高权限程序，不能绕过 UIPI；沿用已有合法提权机制或提示限制。
+
+## 渲染技术
+
+Win32 HWND + Direct2D 1.1 + D3D11/DXGI swap chain（验证合成窗口策略后启用），DirectWrite 排版，WIC 图片解码，DWM 支持的系统 Acrylic 背景；低版本 Windows、远程桌面和禁用透明时回退实色。必要时使用 DirectComposition，动画按需逐帧刷新，不自行屏幕采样模糊。支持 WARP 软件回退与 D3D device lost 重建。Per-Monitor DPI Awareness V2，跟随当前目标显示器工作区，处理 WM_DPICHANGED、任务栏位置、分辨率切换、全屏、睡眠恢复。UI Automation 为控件提供可访问名称、选中状态、键盘操作。搜索采用原生 EDIT 或验证过的 TSF/IME 实现。
+
+## 轻量控件系统
+
+UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon / Button / SearchBox / TabBar / ContextMenu / Tooltip / VirtualCardList / ClipboardCard / PreviewPanel / AnimationController。优先复用 Win32 输入和菜单，不造通用 GUI 框架。统一布局、命中测试、焦点路由、主题令牌和状态。
+
+仅绘制可视卡片及少量预加载范围；分页、取消过期查询、LRU 缩略图缓存（可配置预算）、复用画刷和字形布局，原始图片按需读取。窗口隐藏时停止帧刷新，长期隐藏可释放 GPU 缓存；唤醒成本需测量。禁用后台持续轮询和动画。HTML/RTF 预览使用安全文本或受限渲染，禁止执行脚本、加载远程资源或自动打开链接。
+
+## UI 验收
+
+真实 Windows 环境检查焦点与粘贴、IME、键盘全流程、鼠标拖拽、可访问性、主题、100/125/150/200% DPI、双屏跨 DPI、任务栏各位置、休眠/锁屏及 RDP。示意图非实际截图；优先做原生可运行版本，而非网页 Demo。
