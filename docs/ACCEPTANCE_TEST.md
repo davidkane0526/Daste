@@ -147,3 +147,13 @@ UNIT-06 本地 Git blob：TextWire.h `9767e6d4d3f54509d7cb9eff9be16032bd26b186`�
 | TLS record / S01–S07 | NOT RUN | 新增 record API 但无真实证书、握手、加密链路或主程序调用。 |
 
 UNIT-07 本地 Git blob：TextStream.h `b5a51cc30f9d1a413e3be1bcc31cad01ebe47797`；TextStreamTest.cpp `d79a73c6ae2fdf6ed202a8093d5682607a320b74`；依赖 TextWire.h `9767e6d4d3f54509d7cb9eff9be16032bd26b186`。Git ls-remote 仍因 DNS 失败；未执行整仓 CMake 或 Windows 编译，未生成 EXE。
+
+### 第十轮：实际执行（2026-11-30）
+
+| ID | 状态 | 实际结果 |
+| --- | --- | --- |
+| UNIT-08 | PASS | Linux g++ C++20 `-Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie`，SecureChannelTest 退出 0；合成 Socket/FakeTls：分段握手、保留 extra、最后 token、记录重组、分块发送、拒绝授权、截断握手、写入失败、握手失败及撤销后关闭。不是密码学或真实网络测试。 |
+| WindowsTlsLoopbackTest | NOT RUN | 需要 Windows SDK 和两枚明确生成的测试证书；包含 1 MiB 合成消息和隔离 ACK，不触碰实际剪贴板。 |
+| Windows 证书生成/加载、真实 TLS、S01–S07 | NOT RUN | 未执行 PowerShell、MSVC 或真实 Schannel；无双设备。 |
+
+UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d4132dd`；SecureChannelTest.cpp `fbee5e225a7c16a3f0e4db71587f0df61598343a`。Git ls-remote 仍因 DNS 失败；无整仓构建或 EXE。

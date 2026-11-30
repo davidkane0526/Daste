@@ -26,7 +26,7 @@
 - [ ] 两设备 LAN 和 Tailscale 同步、显式配对、认证加密、去重、断线补传、隐私排除、大小限制。
   - **PARTIAL** — 有界协议头及实验性事件/outbox 持久化表约束、重启保留 fixture PASS；新增独立事件/outbox 原子写入、去重、退避、逐事件 ACK、信任状态筛选 fixture PASS；新增有界多格式编解码；新增文本 wire 协议与 Schannel 握手候选源码；真实捕获事务、认证验收、隐私策略、完整传输未完成；双机 NOT RUN。
 - [ ] 性能基线及最小实际测试记录。
-  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息及文本流重组共十三项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
+  - **PARTIAL** — 既有布局/协议头、历史查询、SQL 迁移、异步查询和快照迁移及 outbox fixture 及载荷编解码及文本隔离接收及设备信任/文本发送事务及文本调度清理及文本 wire 消息及文本流重组及会话驱动合成 fixture 共十四项独立测试记录 PASS；性能基线与实际 Windows 测试 NOT RUN。
 
 ## P1 产品级体验
 
@@ -153,3 +153,13 @@
 - [ ] 远端 Ditto 入库、生产调度、自动捕获及主程序集成未完成；无应用网络启用。
 
 产品级 17 项仍为 10 PARTIAL、7 NOT STARTED、0 完整验收；累计 13 项独立测试记录 PASS（历史记录保留）。
+
+### 第十轮实施记录
+
+- [x] 通用单 worker 会话驱动：握手分段、extra 缓冲、最后 token、记录分块收发、授权失败/异常/超时关闭；UNIT-08 合成 transport/record fixture PASS（ASan/UBSan），不是实际 TLS 验证。
+- [ ] WindowsTextSession：组合 Winsock/Schannel/TextStream，核对 Create/Ack 的方向及 origin，按操作复查调用方信任 gate；Windows NOT RUN。
+- [ ] Windows 证书管理：显式 PowerShell 生成 CurrentUser/My 非导出 CNG RSA 测试证书、双用途 EKU、SHA-256 DER pin、按 pin 加载有 CNG 私钥的证书；不添加 root trust、不替换既有身份；Windows NOT RUN。
+- [ ] 本机 TLS 测试入口：两证书、1 MiB 合成文本、隔离 ACK 及撤销；仅源码，未编译/执行；不启动生产服务。
+- [ ] 真实配对、证书续期、负向握手、最终 ACK、接收实际入库、生产服务与 UI 集成仍未完成。网络默认不启用。
+
+产品级 17 项：10 PARTIAL、7 NOT STARTED、0 完整验收。累计 14 项独立测试记录 PASS；UNIT-08 为合成驱动测试，不作为真实网络通过项。

@@ -104,3 +104,13 @@ Windows API 参考：https://learn.microsoft.com/en-us/windows/win32/secauthn/qu
 TextStream.h 逐步接收已解密 bytes，先验证固定帧头，再缓冲单条有界消息。返回已消费长度，调用方保留剩余数据，继续处理粘连帧。非法消息永久闭锁；断开时 cleanEnd 判定是否有未完成帧。UNIT-07 sanitizer PASS。
 
 WindowsTcp.h 仅为原始 TLS token/record 的候选底层，使用数字 IPv4/IPv6、非阻塞 socket、绝对 deadline、部分发送和失败关闭；仅提供 loopback listener 用于合成测试，不开放 LAN 端口。SchannelHandshake.h 新增 beginRecords/seal/open：必须先完成已 pin 的双向握手、发送最后 token、复查当前信任与授权；调用者布尔值不构成认证本身。限制单记录与密文输入大小，处理 incomplete/extra、拒绝重新协商，失败后不得继续使用；不返回 SSPI 原始 context。尚无完整 TLS driver（握手/record 与 TCP 整合、关闭通知、撤销、真正配对及网络 ACK），Windows 源码未编译/运行，不能投入生产。严禁原始 TCP 直接发送剪贴板内容。无真实 LAN/Tailscale listener、无运行时同步开关。
+
+## 第十轮：会话驱动与证书测试入口
+
+SecureChannel 组合 token transport 与 record provider，单 worker 持有 socket、SSPI 对象；最多 256 KiB 输入缓存、256 轮握手、绝对 deadline，发送最后 token 后才开启 records，分块密文发送和 extra 保留。信任 gate 失败或抛异常即关闭，发送/接收前后检查 gate；无法在阻塞 I/O 中即时中止，需生产取消机制。WindowsTextSession 绑定本地/远端 ID，Create origin 等于发送方，ACK origin 等于被确认事件来源；仍须匹配具体事件、验证真实应用提交，不得把 Quarantined 当最终 ACK。没有生产 DB 调用者。UNIT-08 使用合成记录 provider，仅验证控制流程，不证明 TLS。
+
+WindowsCertificate 从 CurrentUser/My 按 DER SHA-256 pin 查找未过期、具有可获取 CNG 私钥的证书。scripts/new-daste-certificate.ps1 是显式测试证书生成工具，CurrentUser/My、非导出 RSA 2048、SHA-256、自签、客户端/服务端 EKU，不添加受信任根、不覆盖既有 subject；不在安装或运行时自动执行。CNG provider 保管私钥，未使用 DPAPI 包装私钥；续期、撤销、删除及配对 UI 待实现。测试脚本及 Windows 代码均 NOT RUN。
+
+### Windows 本机验证入口（未执行）
+
+在隔离测试用户下执行 `scripts/new-daste-certificate.ps1 -DeviceId testA` 和 `-DeviceId testB`，分别记录 CertificatePin；配置 CMake + Visual Studio SDK 后构建 windows_tls_loopback_test，显式传入两个 pin。仅 loopback、合成文本、隔离 ACK，无 Main/Data 写入或系统剪贴板操作。不要使用正式身份；不安装到 Root。测试完成后由用户管理测试证书及关联私钥；没有自动清理。真实负向证书/中间人、撤销期间 I/O、关闭通知、重连、LAN/Tailscale、真实入库 ACK 等仍需测试。未启用生产网络。
