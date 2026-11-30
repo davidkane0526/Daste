@@ -190,3 +190,5 @@
 - [ ] 用户实际 Alpha 1 运行仍显示 Ditto。源码定位：新界面仅 hotkey 拦截且无有效目标即退回 legacy；托盘/CLI 入口绕过。改为新面板默认、入口覆盖、启动请求与 paste target 解耦；Windows 运行待验收。
 - [ ] 新视觉布局、彩色类型标题、时间、真实格式筛选、搜索和快捷提示已实现源码。真实图像缩略图、来源应用图标、Pinboards、动画、毛玻璃、交互验收仍未完成。
 - [ ] 发布 v0.1.0-alpha.2，保留 alpha.1，编译/测试门禁；实际发行待确认。不再增加同步底层直到主要 UI 可用。
+
+- [x] Alpha 2 DIB 解码器（C++17 ASan/UBSan fixture PASS：行填充、上下行方向、截断、非法头、降采样）；实际读取 Data/Direct2D 绘制、格式筛选 fixture 已新增，Windows 待验证。保持现有 220 DIP 卡宽，避免破坏布局测试。

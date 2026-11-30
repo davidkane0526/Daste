@@ -18,6 +18,19 @@ int main(int argc,char** argv) {
         assert(reader.query("' OR 1=1 --").rows.empty());
         bool rejected=false; try { reader.query({},0,201); } catch(const std::invalid_argument&) { rejected=true; } assert(rejected);
     }
+    // Real stored-format classification; no live clipboard DB involved.
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lDate INTEGER DEFAULT 1700000000; CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB); INSERT INTO Main VALUES(6,'https://example.org',0,1700000001),(7,'picture',0,1700000002),(8,'file',0,1700000003),(9,'rich',0,1700000004); INSERT INTO Data VALUES(1,7,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000001020300'),(2,8,'CF_HDROP',NULL),(3,9,'HTML Format',NULL);",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_close(db)==SQLITE_OK);
+    {
+        dk::HistoryReader reader(path);
+        auto images=reader.queryPanel({},0,20,2);assert(images.rows.size()==1&&images.rows[0].id==7&&images.rows[0].preview.width==1&&images.rows[0].preview.bgra[2]==3);
+        auto links=reader.queryPanel({},0,20,3);assert(links.rows.size()==1&&links.rows[0].id==6&&links.rows[0].date==1700000001);
+        assert(reader.queryPanel({},0,20,4).rows[0].id==8);
+        assert(reader.queryPanel({},0,20,5).rows[0].id==9);
+        assert(reader.queryPanel("picture",0,20,1).rows.empty());
+        auto p=reader.queryPanel({},0,2,0);assert(p.more&&p.rows.size()==2&&p.rows[0].id==9&&p.rows[1].id==8);
+    }
     std::filesystem::remove(path);
     bool rejected=false; try { dk::HistoryReader reader(path); } catch(const std::runtime_error&) { rejected=true; } assert(rejected && !std::filesystem::exists(path));
 }

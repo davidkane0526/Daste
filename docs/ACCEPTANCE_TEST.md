@@ -188,3 +188,5 @@ UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d413
 ### Alpha 2 UI 缺陷修复
 
 用户报告 alpha.1 仍显示 Ditto；确认源码原先只拦截 WM_HOTKEY 且依赖有效外部焦点。改动启动、托盘、open、hotkey 入口，默认新 UI；浏览与粘贴安全检查解耦。新增类型筛选与彩色卡片，未进行真实 GUI 测试。Alpha 2 新构建/发布尚未确认，不能声称通过。
+
+DIB thumbnail fixture：本地 g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie 实际执行 PASS；DibThumbnail.h Git blob b60a6c4bfa3febedc67f827e984f4597ca4ef142，DibThumbnailTest.cpp 8189a1481c0140af4c3ee97e987c58840dcd7ebf。仅验证解码器，不证明 GUI。扩展 HistoryReader fixture 和 Alpha 2 Windows 构建未确认。

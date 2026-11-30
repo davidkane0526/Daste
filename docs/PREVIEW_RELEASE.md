@@ -8,7 +8,7 @@ This is an unsigned, pre-release engineering build of the native Daste panel int
 
 - Preview scope: native Direct2D light content cards with type-colored headers, real format filters, timestamps, search and page navigation, experimental copy/paste/delete integration, legacy UI fallback.
 - Publication requires successful integrated and upstream Release x64 MSBuild jobs and registered native CTest tests on the same commit. It does **not** require or imply that interactive clipboard, GUI, focus restoration, DPI/IME, real mutual TLS or multi-device acceptance tests have passed.
-- Image format cards are currently labeled placeholders, not decoded thumbnails. Pinboards, source app icons, acrylic, animation, code-specific presentation, and image preview are still pending. No installer, production migrations, automatic update, complete branding, or production synchronization is included. No memory or performance claims are made.
+- Image cards show bounded thumbnails for supported uncompressed 24/32-bit DIB; unsupported formats display Preview unavailable. Pinboards, source app icons, acrylic, animation, code-specific presentation, PNG/complex bitmap support and full-size preview are still pending. No installer, production migrations, automatic update, complete branding, or production synchronization is included. No memory or performance claims are made.
 - Test only with a backup or disposable profile. Any paste target race or data incompatibility should be reported before normal use.
 
 ## Source and license

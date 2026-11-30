@@ -4,6 +4,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <string_view>
+#include "DibThumbnail.h"
 namespace dk {
 class D2DRenderer {
     using Factory=Microsoft::WRL::ComPtr<ID2D1Factory>;
@@ -49,6 +50,17 @@ public:
         brush_->SetColor(D2D1::ColorF(selected?0x354a65:0x292c34));
         target_->FillRoundedRectangle(r,brush_.Get());
         if(selected) { brush_->SetColor(D2D1::ColorF(0x80b6ff)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
+    }
+    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect) {
+        if(!image.width||!image.height||image.bgra.size()!=std::size_t(image.width)*image.height*4)return false;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap> bmp;
+        auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
+        if(FAILED(target_->CreateBitmap(D2D1::SizeU(image.width,image.height),image.bgra.data(),image.width*4,props,bmp.GetAddressOf())))return false;
+        float scale=(std::min)((rect.right-rect.left)/image.width,(rect.bottom-rect.top)/image.height);
+        float w=image.width*scale,h=image.height*scale;
+        float x=(rect.left+rect.right-w)/2,y=(rect.top+rect.bottom-h)/2;
+        target_->DrawBitmap(bmp.Get(),D2D1::RectF(x,y,x+w,y+h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        return true;
     }
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}

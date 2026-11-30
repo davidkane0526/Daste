@@ -1,5 +1,5 @@
 name: Windows build validation
-# One-time Alpha 2 UI integration release; ordinary source pushes do not run.
+# One-time Alpha 2 UI integration release with DIB previews and fixture tests; ordinary source pushes do not run.
 on:
   workflow_dispatch:
     inputs:

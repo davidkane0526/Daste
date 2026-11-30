@@ -2,6 +2,7 @@
 #ifndef DASTE_EMBEDDED_SQLITE
 #include <sqlite3.h>
 #endif
+#include "../UI/Renderer/DibThumbnail.h"
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -9,9 +10,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; };
 struct HistoryPage { std::vector<HistoryRow> rows; bool more=false; };
 // Worker-owned read-only connection, never shares Ditto's SQLite handle.
@@ -20,6 +22,18 @@ class HistoryReader {
     struct Finalize { void operator()(sqlite3_stmt* p) const { sqlite3_finalize(p); } };
     std::unique_ptr<sqlite3,Close> db_;
     static void check(int rc) { if(rc!=SQLITE_OK) throw std::runtime_error("History SQLite operation failed"); }
+    Thumbnail preview(std::int64_t id) {
+        sqlite3_stmt* raw=nullptr;
+        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 40 AND 8388608 ORDER BY CASE strClipBoardFormat WHEN 'CF_DIB' THEN 0 ELSE 1 END LIMIT 2",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
+        while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            const auto n=sqlite3_column_bytes(raw,0);
+            const auto* b=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0));
+            if(n>0){auto t=dibThumbnail(b,static_cast<std::size_t>(n));if(!t.bgra.empty())return t;}
+        }
+        if(rc!=SQLITE_DONE)throw std::runtime_error("Image query failed");
+        return {};
+    }
 public:
     explicit HistoryReader(const std::string& path) {
         sqlite3* raw=nullptr;
@@ -44,7 +58,9 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind FROM clips WH
         PanelPage p;while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
-            p.rows.push_back({sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3)});
+            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{}};
+            if(item.kind==2)item.preview=preview(item.id);
+            p.rows.push_back(std::move(item));
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");return p;
     }

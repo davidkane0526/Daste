@@ -22,7 +22,7 @@
 namespace dk_native {
 dk::D2DRenderer renderer;
 dk::CardLayout layout;
-struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; };
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; };
 struct ViewPage { std::vector<ViewRow> rows; bool more=false; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
@@ -161,9 +161,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      searchBrush=CreateSolidBrush(RGB(42,48,58));
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
-       auto result=reader.queryPanel(q.query,q.before,100,q.kind);
+       auto result=reader.queryPanel(q.query,q.before,48,q.kind);
        ViewPage out; out.more=result.more;
-       for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date)});
+       for(auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview)});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      submit(hwnd);
@@ -258,7 +258,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        renderer.label(row.time,D2D1::RectF(x+14,cardTop+32,right-12,cardTop+54),0xf0f4ff);
        if(k==2){
          renderer.rounded(D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-37),8,0xe2e8f0);
-         renderer.label(L"Image",D2D1::RectF(x+24,cardTop+115,right-24,cardBottom-40),0x5b6471,true);
+         if(!renderer.thumbnail(row.preview,D2D1::RectF(x+16,cardTop+73,right-16,cardBottom-41)))
+           renderer.label(L"Preview unavailable",D2D1::RectF(x+22,cardTop+111,right-22,cardBottom-40),0x5b6471);
          renderer.label(row.summary,D2D1::RectF(x+12,cardBottom-31,right-12,cardBottom-7),0x536174);
        }else{
          renderer.text(row.summary.empty()?L"(No text summary)":row.summary,D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-36),0x202735);
