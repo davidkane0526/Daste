@@ -11,14 +11,16 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_;
 public:
     bool initialize() {
         if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.ReleaseAndGetAddressOf()))) return false;
         if(FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
              reinterpret_cast<IUnknown**>(write_.ReleaseAndGetAddressOf())))) return false;
-        return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,16,L"en-US",text_.ReleaseAndGetAddressOf()));
+        auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
+          return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
+        };
+        return make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)&&make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)&&make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_);
     }
     void discard() { brush_.Reset(); target_.Reset(); }
     bool ensure(HWND hwnd) {
@@ -48,6 +50,10 @@ public:
         target_->FillRoundedRectangle(r,brush_.Get());
         if(selected) { brush_->SetColor(D2D1::ColorF(0x80b6ff)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
     }
+    void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
+    void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
+    void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
+    void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     void text(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb=0xe5e7eb) {
         brush_->SetColor(D2D1::ColorF(rgb));
         target_->DrawText(value.data(),static_cast<UINT32>(value.size()),text_.Get(),rect,brush_.Get(),

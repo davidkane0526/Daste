@@ -52,3 +52,7 @@ UIElement / Container / StackPanel / FlexPanel / ScrollPanel / TextBlock / Icon 
 ## UI 验收
 
 真实 Windows 环境检查焦点与粘贴、IME、键盘全流程、鼠标拖拽、可访问性、主题、100/125/150/200% DPI、双屏跨 DPI、任务栏各位置、休眠/锁屏及 RDP。示意图非实际截图；优先做原生可运行版本，而非网页 Demo。
+
+### Alpha 2 实施
+
+默认卡片面板（热键、托盘 Show、命令行 open，启动脚本请求打开），浏览与粘贴目标解耦，无有效外部焦点时不发送粘贴。实色深底/浅色内容卡、彩色格式标题、复制时间、实际格式分类筛选、搜索框、选择高亮、底部快捷键。图片仅类型占位（尚未解码），应用来源/Pinboards/动画/Acrylic/多选等未完成。新 UI 必须实际验收，不以 CTest 代替。

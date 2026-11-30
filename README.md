@@ -61,3 +61,5 @@ Windows 构建须先初始化子模块：`git submodule update --init --recursiv
 首次 Windows Actions #1：原版 Ditto Release x64 PASS，Windows 注册测试 16/16 PASS；Daste 集成版 FAIL。已修正 staging 工程的 C++20 强制升级（保留 Ditto C++17），请求一次重编译；集成版结果待确认。详见验收记录。
 
 首个 Alpha 发行版发布请求：`v0.1.0-alpha.1`。Windows build validation 仅在明确标记的发行提交或手动勾选 publish_alpha1 时发布；原版与集成版 MSBuild、当前提交的 CTest 全部成功后才打包实际集成版，附源码与 SHA256SUMS，标记 GitHub prerelease。不覆盖旧版本。发布前状态见 Actions 与 Releases；配置提交不等于已发布。
+
+Alpha 2 优先修复 UI：新卡片面板默认开启，启动脚本自动请求显示，热键、托盘、命令行 open 统一入口；新增彩色格式卡、时间与筛选。无有效外部粘贴目标时仍可浏览/复制。图片真实缩略图及完整 Paste 交互未完成。Alpha 2 发布需 Windows 构建和注册测试通过。

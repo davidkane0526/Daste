@@ -184,3 +184,7 @@ UNIT-08 本地 Git blob：SecureChannel.h `0ba847fc153120a7be3db8c0e05ef9a62d413
 ### Alpha 发布门禁
 
 已配置 `publish-alpha1` job，依赖同一 run 的 native-tests 和 ditto-build 两个 job（含原版/集成版矩阵）；下载的必须是 Daste 集成 artifact，源码 SHA 及 exe hash 校验后打包并创建预发布，附 GPL 对应源码。只有明确 release 标记或手动 publish_alpha1 输入才运行。当前只记录发布请求，实际 Release/资产 NOT CONFIRMED，不声称 GUI 或生产同步已验收。
+
+### Alpha 2 UI 缺陷修复
+
+用户报告 alpha.1 仍显示 Ditto；确认源码原先只拦截 WM_HOTKEY 且依赖有效外部焦点。改动启动、托盘、open、hotkey 入口，默认新 UI；浏览与粘贴安全检查解耦。新增类型筛选与彩色卡片，未进行真实 GUI 测试。Alpha 2 新构建/发布尚未确认，不能声称通过。

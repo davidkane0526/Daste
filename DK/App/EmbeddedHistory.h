@@ -17,18 +17,33 @@
 #include <memory>
 #include <stdexcept>
 #include <iterator>
+#include <ctime>
+#include <commctrl.h>
 namespace dk_native {
 dk::D2DRenderer renderer;
 dk::CardLayout layout;
-struct ViewRow { std::int64_t id; std::wstring summary; };
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; };
 struct ViewPage { std::vector<ViewRow> rows; bool more=false; };
-struct Request { std::string query; std::int64_t before=0; };
+struct Request { std::string query; std::int64_t before=0; int kind=0; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
 ViewPage page;
 std::string query;
 std::vector<std::int64_t> cursors{0};
 bool loading=false;
+int filter=0;
+HFONT searchFont=nullptr;
+HBRUSH searchBrush=nullptr;
+constexpr float cardTop=66,cardBottom=310,footerTop=326;
+constexpr const wchar_t* kinds[]={L"All",L"Text",L"Image",L"Link",L"File",L"Rich text"};
+constexpr UINT32 accents[]={0x64748b,0x3867c8,0x9059c4,0x158d85,0xb97633,0x536d9e};
+constexpr int tabWidth=83;
+std::wstring timeLabel(std::int64_t seconds){
+ if(seconds<=0)return L"Unknown time";
+ __time64_t value=seconds;tm t{};wchar_t buf[48]{};
+ if(_localtime64_s(&t,&value)!=0||!wcsftime(buf,std::size(buf),L"%b %d, %H:%M",&t))return L"Unknown time";
+ return buf;
+}
 std::uint64_t activeGeneration=0;
 std::string path;
 std::wstring status=L"Loading...";
@@ -59,7 +74,7 @@ void requestPage(HWND hwnd) {
  if(!worker) return;
  loading=true;
  page={}; layout.count=layout.first=layout.selected=0; status=L"Searching...";
- try { activeGeneration=worker->submit(Request{query,cursors.back()}); }
+ try { activeGeneration=worker->submit(Request{query,cursors.back(),filter}); }
  catch(...) { activeGeneration=0; loading=false; status=L"Cannot submit query"; }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -89,8 +104,8 @@ void placeSearch(HWND hwnd) {
  if(!searchBox) return;
  RECT rc{}; GetClientRect(hwnd,&rc);
  int dpi=GetDpiForWindow(hwnd);
- int w=(std::max)(1,(std::min)(MulDiv(320,dpi,96),static_cast<int>(rc.right)-MulDiv(32,dpi,96)));
- MoveWindow(searchBox,(std::max)(0,static_cast<int>(rc.right)-w-MulDiv(16,dpi,96)),MulDiv(8,dpi,96),w,MulDiv(30,dpi,96),TRUE);
+ int w=(std::max)(1,(std::min)(MulDiv(280,dpi,96),static_cast<int>(rc.right)-MulDiv(32,dpi,96)));
+ MoveWindow(searchBox,(std::max)(0,static_cast<int>(rc.right)-w-MulDiv(16,dpi,96)),MulDiv(13,dpi,96),w,MulDiv(34,dpi,96),TRUE);
 }
 float clientWidth(HWND hwnd) {
  RECT r{}; GetClientRect(hwnd,&r);
@@ -136,20 +151,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_CREATE:
    if(!renderer.initialize()) return -1;
    try {
-     searchBox=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
+     searchBox=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
         0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
      if(!searchBox) return -1;
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
+     SendMessageW(searchBox,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Search clipboard history"));
+     searchFont=CreateFontW(-MulDiv(15,GetDpiForWindow(hwnd),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+     if(searchFont) SendMessageW(searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(searchFont),TRUE);
+     searchBrush=CreateSolidBrush(RGB(42,48,58));
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
-       auto result=reader.query(q.query,q.before,100);
+       auto result=reader.queryPanel(q.query,q.before,100,q.kind);
        ViewPage out; out.more=result.more;
-       for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary)});
+       for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date)});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      submit(hwnd);
    } catch(...) { return -1; }
    return 0;
+ case WM_CTLCOLOREDIT:
+   if(reinterpret_cast<HWND>(lp)==searchBox && searchBrush){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,RGB(236,240,248));SetBkColor(dc,RGB(42,48,58));return reinterpret_cast<LRESULT>(searchBrush);}break;
  case WM_COMMAND:
    if(LOWORD(wp)==searchId && HIWORD(wp)==EN_CHANGE) { submit(hwnd); return 0; }
    break;
@@ -200,7 +221,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_LBUTTONDBLCLK:
  case WM_LBUTTONDOWN: {
    float scale=96.f/GetDpiForWindow(hwnd),x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
-   if(y>=48 && y<=268 && x>=dk::CardLayout::inset) {
+   if(y>=14 && y<=48 && x>=112 && x<112+6*tabWidth && x<clientWidth(hwnd)-310) {
+     filter=static_cast<int>((x-112)/tabWidth);cursors.assign(1,0);requestPage(hwnd);return 0;
+   }
+   if(y>=cardTop && y<=cardBottom && x>=dk::CardLayout::inset) {
      auto pos=x-dk::CardLayout::inset;
      auto offset=static_cast<std::size_t>(pos/dk::CardLayout::step);
      auto i=layout.first+offset;
@@ -217,13 +241,34 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.begin();
      const float w=renderer.width();
      layout.normalize(w);
-     renderer.text(L"Daste | History | F12: legacy",D2D1::RectF(16,10,(std::max)(16.f,w-350.f),42));
-     for(auto i=layout.first;i<page.rows.size() && layout.x(i)<w;i++) {
-       float x=layout.x(i);
-       renderer.card(x,48,220,220,i==layout.selected);
-       renderer.text(page.rows[i].summary,D2D1::RectF(x+14,64,x+206,246));
+     renderer.label(L"Daste",D2D1::RectF(20,12,105,46),0xffffff,true);
+     for(int k=0;k<6;++k){
+       float x=112.f+k*tabWidth;if(x+tabWidth>w-310)break;
+       if(k==filter)renderer.rounded(D2D1::RectF(x,12,x+tabWidth-5,46),8,0x39485e);
+       renderer.label(kinds[k],D2D1::RectF(x+9,17,x+tabWidth-6,44),k==filter?0xffffff:0xc0c8d4);
      }
-     renderer.text(status,D2D1::RectF(16,278,w,300),0xaab0bd);
+     renderer.rounded(D2D1::RectF(16,55,w-16,56),0,0x39404a);
+     for(auto i=layout.first;i<page.rows.size() && layout.x(i)<w;i++) {
+       const auto& row=page.rows[i];float x=layout.x(i),right=x+dk::CardLayout::width;
+       int k=row.kind>=1&&row.kind<=5?row.kind:1;
+       renderer.rounded(D2D1::RectF(x,cardTop,right,cardBottom),12,0xf3f5f8);
+       renderer.rounded(D2D1::RectF(x,cardTop,right,cardTop+56),12,accents[k]);
+       renderer.fill(D2D1::RectF(x,cardTop+43,right,cardTop+56),accents[k]);
+       renderer.label(kinds[k],D2D1::RectF(x+14,cardTop+8,right-12,cardTop+31),0xffffff,true);
+       renderer.label(row.time,D2D1::RectF(x+14,cardTop+32,right-12,cardTop+54),0xf0f4ff);
+       if(k==2){
+         renderer.rounded(D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-37),8,0xe2e8f0);
+         renderer.label(L"Image",D2D1::RectF(x+24,cardTop+115,right-24,cardBottom-40),0x5b6471,true);
+         renderer.label(row.summary,D2D1::RectF(x+12,cardBottom-31,right-12,cardBottom-7),0x536174);
+       }else{
+         renderer.text(row.summary.empty()?L"(No text summary)":row.summary,D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-36),0x202735);
+         renderer.label(L"Clipboard history",D2D1::RectF(x+14,cardBottom-29,right-12,cardBottom-6),0x637083);
+       }
+       if(i==layout.selected)renderer.outline(D2D1::RectF(x-2,cardTop-2,right+2,cardBottom+2),13,0x75a9ff,3);
+     }
+     if(page.rows.empty())renderer.text(loading?L"Loading clipboard history...":L"No clips match. Copy something or change the filter.",D2D1::RectF(22,145,w-22,230),0xc0c8d4);
+     renderer.label(status,D2D1::RectF(20,footerTop,w-20,footerTop+24),0xb7c2d0);
+     renderer.label(L"Enter  Paste    Shift+Enter  Plain text    Ctrl+C  Copy    Esc  Close    F12  Legacy",D2D1::RectF(20,footerTop+24,w-20,footerTop+48),0x8899ad);
      const auto hr=renderer.end();
      if(hr==D2DERR_RECREATE_TARGET) InvalidateRect(hwnd,nullptr,FALSE);
    } else {
@@ -234,7 +279,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) DestroyWindow(hwnd); return 0;
- case WM_DESTROY: worker.reset(); renderer.discard(); panel=nullptr; searchBox=nullptr; page={}; layout={}; return 0;
+ case WM_DESTROY: worker.reset(); renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={}; layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
@@ -243,17 +288,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 bool show(HWND owner) {
  if(legacy) return false;
  wchar_t value[8]{};
- if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)!=1 || value[0]!=L'1') return false;
+ if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
  if(panel && IsWindow(panel)) { if(!busy) DestroyWindow(panel); return true; }
  try {
    target=GetForegroundWindow(); targetPid=0; targetTid=GetWindowThreadProcessId(target,&targetPid);
    GUITHREADINFO info{}; info.cbSize=sizeof(info);
    targetFocus=targetTid && GetGUIThreadInfo(targetTid,&info)?info.hwndFocus:nullptr;
-   if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)) return false;
+   // Browsing does not require a paste target. Keep paste guard in action().
+   if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)) { targetFocus=nullptr; }
    auto dbPath=CGetSetOptions::GetDBPath();
    path=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
-   if(path.empty()) return false;
-   cursors.assign(1,0); query.clear(); page={}; layout={}; activeGeneration=0; loading=false;
+   if(path.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
+   filter=0; cursors.assign(1,0); query.clear(); page={}; layout={}; activeGeneration=0; loading=false;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
    cls.hCursor=LoadCursor(nullptr,IDC_ARROW); cls.style=CS_DBLCLKS;
@@ -263,12 +309,12 @@ bool show(HWND owner) {
    auto rc=mi.rcWork;
    panel=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Daste history",WS_POPUP|WS_CLIPCHILDREN,
      rc.left,rc.top,1,1,owner,nullptr,instance,nullptr);
-   if(!panel) { worker.reset(); return false; }
-   int w=(rc.right-rc.left)*98/100, h=MulDiv(310,GetDpiForWindow(panel),96);
-   SetWindowPos(panel,HWND_TOP,rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,w,h,SWP_SHOWWINDOW);
+   if(!panel) { worker.reset(); MessageBoxW(owner,L"Daste card panel could not be created. Fallback to legacy history.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
+   int w=(rc.right-rc.left)*98/100, h=MulDiv(386,GetDpiForWindow(panel),96);
+   SetWindowPos(panel,HWND_TOPMOST,rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,w,h,SWP_SHOWWINDOW);
    SetForegroundWindow(panel); SetFocus(panel); UpdateWindow(panel);
    return true;
- } catch(...) { if(panel) DestroyWindow(panel); return false; }
+ } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize. Legacy history will open instead.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
 }
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel); }
 }

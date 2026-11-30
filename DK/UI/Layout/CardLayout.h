@@ -3,7 +3,7 @@
 #include <cstddef>
 namespace dk {
 struct CardLayout {
-    static constexpr float width=220, gap=12, step=width+gap, inset=16;
+    static constexpr float width=236, gap=14, step=width+gap, inset=16;
     std::size_t count=0, first=0, selected=0;
     std::size_t visible(float viewport) const noexcept {
         if (viewport <= 2*inset) return 0;
