@@ -953,7 +953,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          auto fit=dk::aspectFit({area.left+3,area.top+3,area.right-3,area.bottom-3},row.preview.width,row.preview.height);
          if(row.preview.width&&fit.right>fit.left){
            auto frame=D2D1::RectF(fit.left-2,fit.top-2,fit.right+2,fit.bottom+2);
-           renderer.rounded(frame,4,palette.card);renderer.thumbnail(row.preview,area,row.id);renderer.outline(frame,4,palette.line,.75f);
+           renderer.rounded(frame,4,palette.card);renderer.thumbnail(row.preview,D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),row.id);renderer.outline(frame,4,palette.line,.75f);
          }else{
            renderer.rounded(area,9,palette.toolbar);
            renderer.centered(tr(L"Preview unavailable"),area,palette.cardMuted);

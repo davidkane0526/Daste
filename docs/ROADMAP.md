@@ -293,3 +293,5 @@
 
 - [x] Run 46595464312 required jobs succeeded, publication skipped; previous visual refinement and clear-query tests compiled and ran.
 - [ ] Current visual iteration: bounded owner-window icon fallback, clean executable basename, larger bounded 224px thumbnails, fitted image frames, text line spacing, concise size/keyboard metadata, theme-aware code/file styling, actual light/dark/empty screenshot gate. Windows verification pending. No visual acceptance claim.
+
+- [x] VisualMetricsTest local C++17 ASan/UBSan PASS, exact three Git blob hashes verified. Current Windows run 46596829809 started before the subsequent image-frame alignment and diverse synthetic screenshot ordering fix. Those small follow-up changes await next deliberate build; no intermediate release.

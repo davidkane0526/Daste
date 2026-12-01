@@ -2,7 +2,7 @@
 import os, sqlite3, struct, sys, time, zlib
 from pathlib import Path
 
-def seed(folder,extra=0,boards=False):
+def seed(folder,extra=0,boards=False,visual=False):
     if not 0<=extra<=100: raise ValueError('Invalid fixture size')
     root=Path(os.environ["RUNNER_TEMP"]).resolve()
     folder=Path(folder).resolve()
@@ -37,8 +37,22 @@ def seed(folder,extra=0,boards=False):
                     paths="C:\\DasteFixture\\example.txt\0C:\\DasteFixture\\report.pdf\0\0"
                     drop=struct.pack("<IiiII",20,0,0,0,1)+paths.encode("utf-16-le")
                     clip("Synthetic file preview","CF_HDROP",drop)
+                elif visual and i==1: text("def average(values):\n    return sum(values) / len(values)")
+                elif visual and i==2: text("\u7814\u7a76\u7b14\u8bb0\n\u53cc\u901a\u9053 PMU \u6d4b\u8bd5\uff0c\u4fdd\u7559\u539f\u59cb\u6570\u636e\u3002")
                 else: text("Synthetic page record %03d"%i)
             assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
+            if visual:
+                # Put diverse REAL stored fixture formats on first page without adding records.
+                # Keep all original sort keys unique, move chosen fixtures to the front.
+                chosen=[]
+                for prefix in ("Illustration - synthetic sample","https://example.org/research","def average(","\u7814\u7a76\u7b14\u8bb0","Synthetic file preview","Design notes"):
+                    row=db.execute("SELECT lID FROM Main WHERE mText LIKE ? AND bIsGroup=0",(prefix+"%",)).fetchone()
+                    if row: chosen.append(row[0])
+                ids=[r[0] for r in db.execute("SELECT lID FROM Main WHERE bIsGroup=0 ORDER BY clipOrder DESC,lID DESC")]
+                ranked=chosen+[x for x in ids if x not in chosen]
+                assert len(ranked)==len(set(ranked))==6+extra
+                for rank,ident in enumerate(reversed(ranked)):
+                    db.execute("UPDATE Main SET clipOrder=? WHERE lID=?",(now+rank,ident))
             if boards:
                 for name in ("A Research", "Z Empty"):
                     group=db.execute("INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) VALUES(?,?,0,0,0,1,-1,'',?,0,0,?,-2147483647,-2147483647,0,0)",(now,name,now,now)).lastrowid
@@ -49,4 +63,4 @@ def seed(folder,extra=0,boards=False):
     finally:
         db.close()
 
-if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards")
+if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")

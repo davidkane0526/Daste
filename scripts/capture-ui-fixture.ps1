@@ -251,7 +251,7 @@ function Stop-Panel {
 try {
  $null=Start-Panel
  Stop-Panel
- if($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
+ if($CaptureVariants -and $VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards visual}elseif($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
  if($LASTEXITCODE){throw 'Synthetic fixture failed'}
   $hwnd=Start-Panel
  if($VerifyInteractions -or $VerifyBoards){Verify-Panel $hwnd}
