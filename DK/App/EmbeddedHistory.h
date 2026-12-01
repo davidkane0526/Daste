@@ -168,7 +168,7 @@ void submit(HWND hwnd) {
    GetWindowTextW(searchBox,buffer,static_cast<int>(std::size(buffer)));
    query=utf8(buffer); cursors.assign(1,0); requestPage(hwnd);
  } catch(...) {
-   activeGeneration=0; loading=false; page={};selection.reset(0); layout.count=0; status=tr(L"Invalid search");
+   activeGeneration=0; loading=false;historyReady=false; page={};selection.reset(0); layout.count=0; status=tr(L"Invalid search");
    InvalidateRect(hwnd,nullptr,FALSE);
  }
 }
@@ -288,6 +288,7 @@ bool composing(HWND hwnd){
  auto imc=ImmGetContext(hwnd);if(!imc)return false;
  auto n=ImmGetCompositionStringW(imc,GCS_COMPSTR,nullptr,0);ImmReleaseContext(hwnd,imc);return n>0;
 }
+COLORREF winColor(std::uint32_t c);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
  if(msg==WM_KEYDOWN&&!composing(hwnd)){
    auto parent=GetParent(hwnd);
@@ -297,8 +298,8 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
  }
  if(id==searchId&&msg==WM_PAINT){
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
-   if(GetWindowTextLengthW(hwnd)==0&&!composing(hwnd)){
-     HDC dc=GetDC(hwnd);if(dc){RECT r{};GetClientRect(hwnd,&r);auto old=SelectObject(dc,searchFont?searchFont:GetStockObject(DEFAULT_GUI_FONT));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,winColor(palette.muted));
+   if(GetWindowTextLengthW(hwnd)==0&&!composing(hwnd)&&GetFocus()!=hwnd){
+     HDC dc=GetDC(hwnd);if(dc){RECT r{};GetClientRect(hwnd,&r);auto old=SelectObject(dc,searchFont?reinterpret_cast<HGDIOBJ>(searchFont):GetStockObject(DEFAULT_GUI_FONT));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,winColor(palette.muted));
        DrawTextW(dc,tr(L"Search clipboard history"),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);if(old)SelectObject(dc,old);ReleaseDC(hwnd,dc);}
    }return result;
  }
@@ -912,7 +913,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        const auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;
      }
-     renderer.rounded(D2D1::RectF(16,15,42,41),8,palette.selection);renderer.glyph(13,20,19,18,0xffffff);
+     renderer.rounded(D2D1::RectF(16,15,42,41),8,palette.selection);renderer.glyph(13,20,19,18,highContrast?palette.ink:0xffffff);
      renderer.medium(L"Daste",D2D1::RectF(49,20,106,43),palette.foreground);
      auto sr=g.search;auto searchShell=D2D1::RectF(sr.left,sr.top,sr.right,sr.bottom);renderer.rounded(searchShell,10,palette.search);renderer.outline(searchShell,10,GetFocus()==searchBox?palette.selection:palette.line,GetFocus()==searchBox?1.5f:1.f);
      renderer.glyph(5,sr.left+8,sr.top+9,17,palette.muted);if(!query.empty())renderer.glyph(6,sr.right-23,sr.top+10,15,palette.muted);
@@ -943,7 +944,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        renderer.rounded(D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),9,iconBg);
        if(!renderer.thumbnail(row.appIcon,D2D1::RectF(x+16,cardTop+16,x+40,cardTop+40),row.id,1))renderer.glyph(6+k,x+18,cardTop+18,20,accent);
-       renderer.medium(row.ownerExe.empty()?tr(kinds[k]):row.ownerExe,D2D1::RectF(x+53,cardTop+11,right-29,cardTop+30),palette.ink);
+       renderer.medium(row.ownerExe.empty()?std::wstring(tr(kinds[k])):row.ownerExe,D2D1::RectF(x+53,cardTop+11,right-29,cardTop+30),palette.ink);
        renderer.label(std::wstring(tr(kinds[k]))+L"  /  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+31,right-10,cardTop+52),palette.cardMuted);
        if(row.favorite)renderer.glyph(2,right-24,cardTop+12,15,highContrast?palette.ink:0xb78633);
        renderer.line(x+12,cardTop+57,right-12,cardTop+57,palette.line,.7f);
@@ -1017,7 +1018,7 @@ bool show(HWND owner,bool toggle=true) {
    auto dbPath=CGetSetOptions::GetDBPath();
    path=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
    if(path.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
-   boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;
+   boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;historyReady=false;toolbarHover=-1;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
    cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.style=CS_DBLCLKS;

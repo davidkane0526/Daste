@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -215,6 +215,14 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
    Rows $hwnd 48 'Layout changes retain current history'
+ }
+ if($VerifyVisual){
+   # Test the actual D2D clear-query hit region with no matching content.
+   if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
+   Rows $hwnd 0 'No-match search renders actual empty state'
+   Click-Dip $hwnd ($w-27) 30
+   Await-State { [DasteCapture]::GetText($search) -eq '' } 'Search clear icon clears native EDIT'
+   Rows $hwnd 48 'Clear icon restores actual history'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
