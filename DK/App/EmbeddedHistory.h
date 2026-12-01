@@ -16,6 +16,7 @@
 #include "../UI/Layout/PanelTransition.h"
 #include "../UI/Layout/PageSelection.h"
 #include "../UI/Layout/CardDrag.h"
+#include "../UI/Accessibility/PanelAccessible.h"
 #include <windowsx.h>
 #define DASTE_EMBEDDED_SQLITE 1
 #include "../Adapters/HistoryReader.h"
@@ -85,7 +86,8 @@ HWND panel=nullptr;
 HWND target=nullptr, targetFocus=nullptr;
 DWORD targetPid=0, targetTid=0;
 bool busy=false, legacy=false;
-constexpr UINT queryDone=WM_APP+1;
+constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42;
+ULONG_PTR accessSerial=0;
 constexpr int searchId=100;
 std::string utf8(std::wstring_view s) {
  if(s.empty()) return {};
@@ -125,19 +127,21 @@ void requestClose(HWND hwnd){
  transition.begin(MulDiv(24,GetDpiForWindow(hwnd),96),GetTickCount64(),true,true);
  if(!SetTimer(hwnd,transitionTimer,16,nullptr))DestroyWindow(hwnd);
 }
+void refreshAccess(HWND hwnd);
 void closePreview(HWND hwnd){
  if(!previewing)return;
- previewing=detailLoading=false;detail={};activeGeneration=0;renderer.clearBitmaps();resetMotion(hwnd);
+ previewing=detailLoading=false;detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
  if(previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;}
  if(searchBox)ShowWindow(searchBox,SW_SHOW);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
 void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();}
+void refreshAccess(HWND hwnd){if(++accessSerial==0)++accessSerial;SetPropW(hwnd,L"Daste.AccessToken",reinterpret_cast<HANDLE>(accessSerial));NotifyWinEvent(EVENT_OBJECT_REORDER,hwnd,OBJID_CLIENT,CHILDID_SELF);}
 void requestPage(HWND hwnd) {
  cancelDrag(hwnd);
  closePreview(hwnd);
  if(!worker) return;
- loading=true;RemovePropW(hwnd,L"Daste.RenderRows");
+ loading=true;refreshAccess(hwnd);RemovePropW(hwnd,L"Daste.RenderRows");
  page={};selection.reset(0); layout.count=layout.first=layout.selected=0;resetMotion(hwnd);renderer.clearBitmaps();hovered=static_cast<std::size_t>(-1);status=L"Searching...";
  try { activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites}); }
  catch(...) { activeGeneration=0; loading=false; status=L"Cannot submit query"; }
@@ -249,7 +253,7 @@ void requestPreview(HWND hwnd){
  if(previewing){closePreview(hwnd);return;}
  if(busy||loading||settingsOpen||transition.closing()||!worker||layout.selected>=page.rows.size())return;
  if(selection.size()!=1||!selection.contains(layout.selected)){status=L"Select one card to preview";InvalidateRect(hwnd,nullptr,FALSE);return;}
- try{resetMotion(hwnd);previewing=detailLoading=true;detail={};ShowWindow(searchBox,SW_HIDE);
+ try{resetMotion(hwnd);previewing=detailLoading=true;detail={};refreshAccess(hwnd);ShowWindow(searchBox,SW_HIDE);
      activeGeneration=worker->submit(Request{{},0,0,0,page.rows[layout.selected].id,false});
  }catch(...){closePreview(hwnd);return;}
  InvalidateRect(hwnd,nullptr,FALSE);
@@ -329,7 +333,7 @@ void moveBoard(HWND hwnd,POINT pt){
 }
 void closeSettings(HWND hwnd){
  if(!settingsOpen)return;
- settingsOpen=false;if(searchBox)ShowWindow(searchBox,SW_SHOW);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
+ settingsOpen=false;refreshAccess(hwnd);if(searchBox)ShowWindow(searchBox,SW_SHOW);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
 void changeSetting(HWND hwnd,int choice){
  if(choice>=0&&choice<=2){themeMode=choice;CGetSetOptions::SetProfileLong(_T("DasteAppearance"),themeMode);applyTheme(hwnd);}
@@ -339,7 +343,7 @@ void changeSetting(HWND hwnd,int choice){
 }
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
- resetMotion(hwnd);settingsOpen=true;settingsSelection=themeMode;
+ resetMotion(hwnd);settingsOpen=true;settingsSelection=themeMode;refreshAccess(hwnd);
  if(searchBox)ShowWindow(searchBox,SW_HIDE);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
 dk::PanelRect settingRect(float w,int choice){
@@ -374,12 +378,28 @@ void selectFilter(HWND hwnd){
  auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);DestroyMenu(menu);
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
 }
+void manageBoard(HWND hwnd,bool remove){
+ if(!board||busy||loading||!sameDatabase())return;
+ auto id=board;busy=true;bool ok=false;
+ if(remove){
+   if(MessageBoxW(hwnd,L"Delete this pinboard only if it is empty? No clips will be deleted.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
+     ok=dk::ditto::removeEmptyBoard(id);operationNotice=ok?L"Empty pinboard removed":L"Pinboard is not empty, in use, or unavailable";
+     if(ok){board=0;filter=0;favorites=false;}
+   }
+ }else{
+   try{CGroupName dialog(CWnd::FromHandle(hwnd));for(const auto& item:page.boards)if(item.id==id){dialog.m_csName=wide(item.title).c_str();break;}
+     if(dialog.DoModal()==IDOK){auto name=dialog.m_csName;name.Trim();ok=dk::ditto::renameBoard(id,name);operationNotice=ok?L"Pinboard renamed":L"Rename failed";}
+   }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ }
+ busy=false;cursors.assign(1,0);requestPage(hwnd);
+}
 void selectBoard(HWND hwnd){
  if(loading)return;
  auto boards=page.boards;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  AppendMenuW(menu,MF_STRING|((board==0&&!favorites)?MF_CHECKED:0),1100,L"All history");
  AppendMenuW(menu,MF_STRING,1250,L"+ New pinboard...");
+ if(board){AppendMenuW(menu,MF_STRING,1251,L"Rename current pinboard...");AppendMenuW(menu,MF_STRING,1252,L"Delete empty pinboard...");}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  for(std::size_t i=0;i<boards.size();++i){
     auto title=wide(boards[i].title);if(title.empty())title=L"Untitled board";
@@ -390,6 +410,7 @@ void selectBoard(HWND hwnd){
  POINT pt=menuPoint(hwnd,1);
  auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);DestroyMenu(menu);
  if(choice==1250){createBoard(hwnd);return;}
+ if(choice==1251||choice==1252){manageBoard(hwnd,choice==1252);return;}
  if(choice==1100||(choice>=1101&&choice-1101<boards.size())){favorites=false;board=choice==1100?0:boards[choice-1101].id;cursors.assign(1,0);requestPage(hwnd);}
 }
 std::size_t cardAt(HWND hwnd,float x,float y){
@@ -435,10 +456,45 @@ void cardMenu(HWND hwnd,POINT pt){
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;}
 }
+dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
+ dk::AccessibleSnapshot result;result.window=hwnd;result.message=accessibleAction;result.token=accessSerial;
+ auto dpi=GetDpiForWindow(hwnd);float scale=(dpi?dpi:96)/96.f;
+ auto pixels=[&](dk::PanelRect r){return RECT{LONG(r.left*scale),LONG(r.top*scale),LONG(r.right*scale),LONG(r.bottom*scale)};};
+ auto add=[&](LONG action,LONG role,LONG state,dk::PanelRect r,std::wstring name){result.items.push_back({action,role,state,pixels(r),std::move(name)});};
+ const auto w=clientWidth(hwnd);const auto g=geometry(hwnd);
+ if(settingsOpen){
+   const wchar_t* names[]={L"System appearance",L"Light appearance",L"Dark appearance",L"Smooth animations",L"Desktop Acrylic",L"Core clipboard settings"};
+   for(int i=0;i<6;++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingRect(w,i),names[i]);
+   result.focused=settingsSelection+1;
+ }else if(!previewing){
+   const wchar_t* names[]={L"History",L"Pinboards",L"Favorites",L"Filter",L"Settings"};
+   for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],names[i]);
+   if(!loading)for(std::size_t i=0;i<page.rows.size();++i){
+     const auto& row=page.rows[i];auto x=motion.x(i,dk::CardLayout::inset,dk::CardLayout::step);
+     LONG state=STATE_SYSTEM_SELECTABLE|STATE_SYSTEM_FOCUSABLE;if(selection.contains(i))state|=STATE_SYSTEM_SELECTED;
+     if(x+dk::CardLayout::width<=dk::CardLayout::inset||x>=w-dk::CardLayout::inset)state|=STATE_SYSTEM_OFFSCREEN;
+     std::wstring name=std::wstring(kinds[row.kind])+L": "+row.summary.substr(0,100);
+     add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,dk::CardLayout::inset),g.cardTop,(std::min)(x+dk::CardLayout::width,w-dk::CardLayout::inset),g.cardBottom},std::move(name));
+     if(i==layout.selected)result.focused=static_cast<LONG>(result.items.size());
+   }
+ }else add(-110,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,{16,8,w-16,50},L"Back to history");
+ return result;
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  switch(msg) {
+ case WM_GETOBJECT:
+   if(static_cast<LONG>(lp)==OBJID_CLIENT){try{return dk::accessibleResult(wp,accessSnapshot(hwnd));}catch(...){return 0;}}break;
+ case accessibleAction: {
+   if(wp!=accessSerial||busy||transition.closing()||drag.armed())return 0;
+   LONG id=static_cast<LONG>(lp);
+   if(settingsOpen){if(id<=-101&&id>=-106)changeSetting(hwnd,-101-id);return 0;}
+   if(previewing){if(id==-110)closePreview(hwnd);return 0;}
+   if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;}return 0;}
+   if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
+ }
  case WM_CREATE:
    if(!renderer.initialize()) return -1;
+   refreshAccess(hwnd);
    try {
      searchBox=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
         0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
@@ -470,7 +526,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      auto done=worker->take();
      if(done && done->generation==activeGeneration) {
        if(previewing){detailLoading=false;if(done->value){detail=std::move(done->value->detail);showPreviewText(hwnd);}else detail={};InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-       loading=false;
+       loading=false;refreshAccess(hwnd);
        if(done->value) {
          page=std::move(*done->value); layout.count=page.rows.size();selection.reset(page.rows.size());
          status=(favorites?std::wstring(L"Favorites | Page "):std::wstring(L"History | Page "))+std::to_wstring(cursors.size())+L" | "+std::to_wstring(page.rows.size())+L" records | PgUp/PgDn";
@@ -497,7 +553,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    InvalidateRect(hwnd,nullptr,FALSE); return 0;
  }
  case WM_CHAR:
-   if(!previewing&&!settingsOpen&&!transition.closing()&&!drag.armed()&&searchBox&&wp>=32&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000)) {SetFocus(searchBox);SendMessageW(searchBox,EM_SETSEL,-1,-1);SendMessageW(searchBox,WM_CHAR,wp,lp);return 0;}break;
+   if(!previewing&&!settingsOpen&&!transition.closing()&&!drag.armed()&&searchBox&&wp>32&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000)) {SetFocus(searchBox);SendMessageW(searchBox,EM_SETSEL,-1,-1);SendMessageW(searchBox,WM_CHAR,wp,lp);return 0;}break;
  case WM_KEYDOWN:
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(transition.closing())return 0;
@@ -685,7 +741,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
@@ -709,7 +765,7 @@ bool show(HWND owner,bool toggle=true) {
    settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
-   cls.hCursor=LoadCursor(nullptr,IDC_ARROW); cls.style=CS_DBLCLKS;
+   cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.style=CS_DBLCLKS;
    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(2)));
    MONITORINFO mi{}; mi.cbSize=sizeof(mi);

@@ -253,3 +253,6 @@
 - [x] Alpha 8 run 46578215560 all four jobs successful; release gate passed. Actual icon capture and Acrylic visual effect still need acceptance.
 - [ ] Alpha 9 source implements native editing, properties, code cards, stored payload/summary metrics, native sorting, single-card guarded swap, direct search input, brand icons/version metadata and branded launcher. Expanded reader fixture includes exact swap SQL. Windows run not yet confirmed.
 - [ ] Remaining before unified acceptance: arbitrary insert/reflow and cross-page ordering; board rename/delete and accessible custom controls; richer format/file details; DPI/IME/multi-monitor/RDP, real clipboard and focus/drag actions, Acrylic/icon screenshot verification, final performance baseline; device controls dependent on actual safe sync, no fake status. Do not ask user to accept intermediate releases.
+
+- [x] Alpha 9 isolated SQLite 3.46.1 query/swap test PASS (sort, keyset, group, code, stale compare and sticky). GitHub run 46580691794 started; actual full Windows test pending at check.
+- [ ] Alpha 10 pinboard rename/empty inactive deletion, native MSAA snapshot and safe select/open, panel icon; build and accessibility acceptance pending. Full UIA fragments, multiselect accessibility, actual screen-reader test, arbitrary insertion reordering and cross-page reorder remain open.

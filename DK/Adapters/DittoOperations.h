@@ -60,6 +60,20 @@ inline std::int64_t createBoard(const CString& name){
         auto id=NewGroupID(-1,name);return groupExists(id)?id:0;
     }catch(CException* ex){if(ex)ex->Delete();return 0;}catch(...){return 0;}
 }
+inline bool renameBoard(std::int64_t id,const CString& name){
+    try{if(!groupExists(id)||name.IsEmpty()||name.GetLength()>128)return false;
+        auto st=theApp.m_db.compileStatement(_T("UPDATE Main SET mText=? WHERE lID=? AND bIsGroup=1"));
+        st.bind(1,static_cast<LPCTSTR>(name));st.bind(2,static_cast<int>(id));return st.execDML()==1;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
+inline bool removeEmptyBoard(std::int64_t id){
+    try{if(!groupExists(id)||theApp.m_GroupID==id||theApp.m_GroupDefaultID==id||theApp.GetActiveGroupId()==id)return false;
+        auto st=theApp.m_db.compileStatement(_T("DELETE FROM Main WHERE lID=? AND bIsGroup=1 AND NOT EXISTS(SELECT 1 FROM Main AS child WHERE child.lParentID=?)"));
+        st.bind(1,static_cast<int>(id));st.bind(2,static_cast<int>(id));
+        if(st.execDML()!=1)return false;
+        theApp.OnDeleteID(static_cast<long>(id));return true;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
 inline bool moveToBoard(std::int64_t id,std::int64_t dest){
     try{if(!exists(id)||(dest!=-1&&!groupExists(dest)))return false;
         CClipIDs ids;ids.Add(static_cast<int>(id));if(!ids.MoveTo(static_cast<long>(dest)))return false;

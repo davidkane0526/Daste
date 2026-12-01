@@ -85,3 +85,5 @@ Alpha 8: actual owner-window icons for new clips, Windows 11 Desktop Acrylic com
 Alpha 7 已通过发布门禁，Alpha 8 图标字节验证与 SQLite 独立测试 PASS，实际 Windows 构建 #46578215560 已启动，Acrylic 效果仍需人工视觉验证。
 
 Alpha 9 UI: native edit/properties, code cards, stored metadata, core order and guarded drag exchange, direct search, original Daste icon resources and branded launcher. User acceptance consolidated after UI completion; no sync expansion.
+
+Alpha 10 adds rename/delete empty pinboards, original panel icon and initial native MSAA accessibility support. Actual UIA/screen-reader and complete UI acceptance still open.
