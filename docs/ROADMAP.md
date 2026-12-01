@@ -298,3 +298,6 @@
 
 - [x] Run 46596829809 native-tests passed 27/27 including VisualMetrics; integrated jobs were still running when checked.
 - [ ] New visual iteration: exact vertical toolbar alignment, 120ms hover entry feedback respecting OS animation settings, settings hover/selection/chevrons/toggle indicators, four persisted Acrylic tint levels (40/58/72/86 percent) independent of enable flag, expanded CTest and actual tint INI gate. Windows run pending. Actual Acrylic visual effect and menu/dialog visual restyling remain unverified/incomplete.
+
+- [x] Run 46597513693 succeeded all required jobs; actual tint preference gate passed, three actual solid-path screenshots artifact 15462966333 (182506 bytes). Not visually reviewed.
+- [ ] Native menu owner drawing, explicit localized Task Dialog buttons/negative default and modal database recheck implemented. Added actual filter menu paint/cancel gate. Windows compile, accessibility, menu selection, dialog and visual acceptance pending. No sync or release changes.

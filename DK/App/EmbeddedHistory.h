@@ -8,6 +8,8 @@
 // Included once by staged Ditto MainFrm.cpp, after its PCH and before DEBUG_NEW.
 #include "../UI/Renderer/D2DRenderer.h"
 #include "../UI/Renderer/PanelTheme.h"
+#include "../UI/Renderer/NativeMenu.h"
+#include "../UI/Renderer/NativePrompt.h"
 #include "../../src/GroupName.h"
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
@@ -102,6 +104,15 @@ bool busy=false, legacy=false;
 constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42;
 ULONG_PTR accessSerial=0;
 constexpr int searchId=100;
+dk::NativeMenu* activeMenu=nullptr;
+UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
+ if(activeMenu||highContrast)return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
+ try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
+ return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
+}
+int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
+ return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"));
+}
 std::string utf8(std::wstring_view s) {
  if(s.empty()) return {};
  int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s.data(),static_cast<int>(s.size()),nullptr,0,nullptr,nullptr);
@@ -231,7 +242,7 @@ void showProperties(HWND hwnd){
  const auto& row=page.rows[layout.selected];
  std::wstring value=tr(L"Type: ");value+=tr(kinds[row.kind]);value+=L"\r\n";value+=tr(L"Copied: ");value+=row.time;value+=L"\r\n";value+=tr(L"Clipboard owner: ");value+=row.ownerExe.empty()?tr(L"Unknown"):row.ownerExe.c_str();value+=L"\r\n";value+=tr(L"Stored payload: ");value+=std::to_wstring(row.bytes)+L" bytes\r\n";value+=tr(L"Stored summary: ");value+=std::to_wstring(row.summaryChars)+tr(L" characters");value+=L"\r\n";value+=tr(L"Device: Local history");value+=L"\r\n";value+=tr(L"Synchronization: Not connected");
  if(row.preview.width)value+=L"\r\n"+std::wstring(tr(L"Image dimensions: "))+std::to_wstring(row.preview.originalWidth)+L" x "+std::to_wstring(row.preview.originalHeight);
- busy=true;MessageBoxW(hwnd,value.c_str(),tr(L"Daste - Clip properties"),MB_OK|MB_ICONINFORMATION);busy=false;
+ busy=true;prompt(hwnd,value.c_str(),tr(L"Daste - Clip properties"),MB_OK|MB_ICONINFORMATION);busy=false;
 }
 void action(HWND hwnd, int command, bool plain=false) {
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
@@ -251,7 +262,7 @@ void action(HWND hwnd, int command, bool plain=false) {
  } catch(...) { status=tr(L"Database unavailable"); InvalidateRect(hwnd,nullptr,FALSE); return; }
  busy=true;
  if(command==2) {
-   if(MessageBoxW(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
+   if(prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
      if(dk::ditto::remove(id)) requestPage(hwnd);
      else status=tr(L"Delete failed");
    }
@@ -350,7 +361,7 @@ void setFavorite(HWND hwnd,bool forceOn=false){
 void createBoard(HWND hwnd){
  if(busy||loading||previewing||!sameDatabase())return;
  busy=true;std::int64_t id=0;
- try{CGroupName dialog(CWnd::FromHandle(hwnd));if(dialog.DoModal()==IDOK){auto name=dialog.m_csName;name.Trim();if(!name.IsEmpty()&&name.GetLength()<=128)id=dk::ditto::createBoard(name);}}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ try{CGroupName dialog(CWnd::FromHandle(hwnd));if(dialog.DoModal()==IDOK&&sameDatabase()){auto name=dialog.m_csName;name.Trim();if(!name.IsEmpty()&&name.GetLength()<=128)id=dk::ditto::createBoard(name);}}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  busy=false;if(id>0){board=id;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);}
 }
 std::wstring menuTitle(const dk::Board& b){
@@ -364,7 +375,7 @@ void moveBoard(HWND hwnd,POINT pt){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  AppendMenuW(menu,MF_STRING,1200,tr(L"Ungrouped history"));
  for(std::size_t i=0;i<boards.size();++i)AppendMenuW(menu,MF_STRING,1201+i,menuTitle(boards[i]).c_str());
- busy=true;auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice!=1200&&(choice<1201||choice-1201>=boards.size()))return;
  if(!sameDatabase())return;
  auto dest=choice==1200?-1:boards[choice-1201].id;
@@ -397,11 +408,11 @@ int startupState(){
 }
 void toggleStartup(HWND hwnd){
  auto state=startupState();auto cmd=startupCommand();
- if(state==2||cmd.empty()){MessageBoxW(hwnd,tr(L"Another Daste startup entry exists or could not be read. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ if(state==2||cmd.empty()){prompt(hwnd,tr(L"Another Daste startup entry exists or could not be read. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
  HKEY key=nullptr;
  if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)return;
  LONG rc=state==1?RegDeleteValueW(key,L"Daste"):RegSetValueExW(key,L"Daste",0,REG_SZ,reinterpret_cast<const BYTE*>(cmd.c_str()),static_cast<DWORD>((cmd.size()+1)*sizeof(wchar_t)));
- RegCloseKey(key);if(rc!=ERROR_SUCCESS)MessageBoxW(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
+ RegCloseKey(key);if(rc!=ERROR_SUCCESS)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void resizePanelWidth(HWND hwnd){
  if(transition.active())settleTransition(hwnd);
@@ -417,7 +428,7 @@ void updateLanguage(HWND hwnd){
  SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));InvalidateRect(searchBox,nullptr,TRUE);
  refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
-bool confirmRetention(HWND hwnd){busy=true;bool ok=MessageBoxW(hwnd,tr(L"Changing automatic retention may permanently delete unprotected history. Continue?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;return ok;}
+bool confirmRetention(HWND hwnd){busy=true;bool ok=prompt(hwnd,tr(L"Changing automatic retention may permanently delete unprotected history. Continue?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;return ok;}
 int nextChoice(int current,const int* values,int count){for(int i=0;i<count;++i)if(values[i]>current)return values[i];return values[0];}
 void openCoreSettings(HWND hwnd){if(host&&IsWindow(host)){auto owner=host;DestroyWindow(hwnd);PostMessageW(owner,WM_COMMAND,ID_FIRST_OPTION,0);}}
 void changePrimaryHotkey(HWND hwnd){
@@ -428,15 +439,15 @@ void changePrimaryHotkey(HWND hwnd){
  for(int i=0;i<4;++i){auto label=CHotKey::GetHotKeyDisplayStatic(presets[i]);AppendMenuW(menu,MF_STRING|(key->GetKey()==presets[i]?MF_CHECKED:0),3000+i,label.GetString());}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,3004,tr(L"Advanced shortcuts..."));
  RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
- auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
+ auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
  busy=false;
  if(selected==3004){openCoreSettings(hwnd);return;}
  if(selected<3000||selected>3003)return;
  DWORD proposed=presets[selected-3000],old=key->GetKey();
  if(proposed==old&&key->IsRegistered())return;
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(other&&other!=key&&other->GetKey()==proposed){MessageBoxW(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
+ for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(other&&other!=key&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
  busy=true;bool wasRegistered=key->IsRegistered();
- if(wasRegistered&&!key->Unregister()){busy=false;MessageBoxW(hwnd,tr(L"Could not release the old shortcut."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ if(wasRegistered&&!key->Unregister()){busy=false;prompt(hwnd,tr(L"Could not release the old shortcut."),L"Daste",MB_OK|MB_ICONWARNING);return;}
  key->SetKey(proposed);
  bool ok=key->Register();
  if(ok)ok=key->SaveKey();
@@ -445,14 +456,14 @@ void changePrimaryHotkey(HWND hwnd){
    bool released=!key->IsRegistered()||key->Unregister();
    bool restored=false;
    if(released){key->SetKey(old);restored=(!wasRegistered||key->Register());}
-   busy=false;MessageBoxW(hwnd,tr(restored?L"Shortcut unavailable; previous setting restored.":L"Shortcut change failed; check current registration."),L"Daste",MB_OK|MB_ICONWARNING);
+   busy=false;prompt(hwnd,tr(restored?L"Shortcut unavailable; previous setting restored.":L"Shortcut change failed; check current registration."),L"Daste",MB_OK|MB_ICONWARNING);
  }else busy=false;
 }
 void toggleCapture(HWND hwnd){
  if(busy)return;
  const bool enable=!theApp.GetConnectCV();busy=true;
  auto prompt=enable?L"Resume saving new clipboard content on this device?":L"Pause clipboard capture? Existing history is retained.";
- if(MessageBoxW(hwnd,tr(prompt),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
+ if(prompt(hwnd,tr(prompt),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
  busy=false;
 }
 void databaseInfo(HWND hwnd){
@@ -460,7 +471,7 @@ void databaseInfo(HWND hwnd){
  std::wstring info=tr(L"Current database:");info+=L"\r\n";info+=db.GetString();
  info+=L"\r\n\r\n";info+=tr(L"History is stored locally. Changing the active database uses the existing core database manager.");
  busy=true;
- auto result=MessageBoxW(hwnd,info.c_str(),L"Daste",MB_OKCANCEL|MB_ICONINFORMATION|MB_DEFBUTTON2);
+ auto result=prompt(hwnd,info.c_str(),L"Daste",MB_OKCANCEL|MB_ICONINFORMATION|MB_DEFBUTTON2);
  busy=false;
  if(result==IDOK)openCoreSettings(hwnd);
 }
@@ -549,23 +560,24 @@ void drawSettings(float w,float h){
  renderer.label(tr(L"Tab switches page | Arrows select | Enter changes | Esc back"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
 }
 void selectFilter(HWND hwnd){
+ if(busy)return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,tr(kinds[k]));
  POINT pt=menuPoint(hwnd,3);
- auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);DestroyMenu(menu);
+ busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
 }
 void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  if(!id||busy||loading||!sameDatabase())return;
  busy=true;bool ok=false;
  if(remove){
-   if(MessageBoxW(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     ok=dk::ditto::removeEmptyBoard(id);operationNotice=ok?tr(L"Empty pinboard removed"):tr(L"Pinboard is not empty, in use, or unavailable");
+   if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
+     ok=sameDatabase()&&dk::ditto::removeEmptyBoard(id);operationNotice=ok?tr(L"Empty pinboard removed"):tr(L"Pinboard is not empty, in use, or unavailable");
      if(ok&&board==id){board=0;filter=0;favorites=false;}
    }
  }else{
    try{CGroupName dialog(CWnd::FromHandle(hwnd));for(const auto& item:page.boards)if(item.id==id){dialog.m_csName=wide(item.title).c_str();break;}
-     if(dialog.DoModal()==IDOK){auto name=dialog.m_csName;name.Trim();ok=dk::ditto::renameBoard(id,name);operationNotice=ok?tr(L"Pinboard renamed"):tr(L"Rename failed");}
+     if(dialog.DoModal()==IDOK&&sameDatabase()){auto name=dialog.m_csName;name.Trim();ok=dk::ditto::renameBoard(id,name);operationNotice=ok?tr(L"Pinboard renamed"):tr(L"Rename failed");}
    }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  }
  busy=false;cursors.assign(1,0);requestPage(hwnd);
@@ -681,7 +693,7 @@ void cardMenu(HWND hwnd,POINT pt){
      AppendMenuW(menu,MF_STRING|(allowed?0:MF_GRAYED),13,tr(L"Insert picked card after this"));
      AppendMenuW(menu,MF_STRING,14,tr(L"Cancel picked card"));}
  }
- busy=true;auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;}
 }
@@ -717,6 +729,8 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  switch(msg) {
+ case WM_MEASUREITEM:if(activeMenu&&activeMenu->measure(hwnd,reinterpret_cast<MEASUREITEMSTRUCT*>(lp)))return TRUE;break;
+ case WM_DRAWITEM:if(activeMenu&&activeMenu->draw(reinterpret_cast<DRAWITEMSTRUCT*>(lp))){SetPropW(hwnd,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return TRUE;}break;
  case WM_GETOBJECT:
    if(static_cast<LONG>(lp)==OBJID_CLIENT){try{return dk::accessibleResult(wp,accessSnapshot(hwnd));}catch(...){return 0;}}break;
  case accessibleAction: {
@@ -1031,7 +1045,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.MenuPainted");resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

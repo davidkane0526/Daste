@@ -226,6 +226,17 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetText($search) -eq '' } 'Search clear icon clears native EDIT'
    Rows $hwnd 48 'Clear icon restores actual history'
  }
+ if($VerifyVisual){
+   $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{480}
+   Click-Dip $hwnd $filterX $toolbarY
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.MenuPainted').ToInt64() -eq 1 } 'Native filter popup actually owner-drawn'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x1F,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot cancel menu'}
+   Start-Sleep -Milliseconds 250
+   if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Search unresponsive after cancel'}
+   Rows $hwnd 1 'Menu cancellation preserves responsive history'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot restore full history'}
+   Rows $hwnd 48 'Cancelled menu did not mutate history'
+ }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
 function Save-Window([IntPtr]$hwnd,[string]$destination){
