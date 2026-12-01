@@ -10,6 +10,7 @@
 #include "PreviewContent.h"
 #include "AcrylicLayer.h"
 #include "../Layout/VisualMetrics.h"
+#include "../Layout/UiStyle.h"
 namespace dk {
 class D2DRenderer {
     using Factory=Microsoft::WRL::ComPtr<ID2D1Factory>;
@@ -33,7 +34,7 @@ public:
              reinterpret_cast<IUnknown**>(write_.ReleaseAndGetAddressOf())))) return false;
         return typography(false);
     }
-    bool typography(bool chinese){
+    bool typography(bool chinese,const UiStyle& style=UiStyle{}){
         const wchar_t* family=L"Segoe UI";
         const wchar_t* locale=chinese?L"zh-CN":L"en-US";
         Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
@@ -42,9 +43,9 @@ public:
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
           return SUCCEEDED(write_->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,fmt.GetAddressOf()));
         };
-        if(!make(14,DWRITE_FONT_WEIGHT_NORMAL,body)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(13,DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
-        body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,chinese?23.f:21.f,chinese?17.f:16.f);
-        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code.GetAddressOf())))code=body;
+        if(!make(static_cast<float>(style.bodyFont),DWRITE_FONT_WEIGHT_NORMAL,body)||!make(static_cast<float>(style.labelFont),DWRITE_FONT_WEIGHT_NORMAL,label)||!make(static_cast<float>(style.headingFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(static_cast<float>(style.mediumFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
+        body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,static_cast<float>(style.bodyFont+(chinese?9:7)),static_cast<float>(style.bodyFont+(chinese?3:2)));
+        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(style.codeFont),L"en-US",code.GetAddressOf())))code=body;
         for(auto* format:{label.Get(),heading.Get(),medium.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
           DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
@@ -88,6 +89,7 @@ public:
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
+    void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(40,(std::min)(90,percent)))/100.f;}
     void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f)); }
     // A restrained edge highlight on the true composition path only. The DWM
     // backdrop remains visible; no wallpaper sampling or simulated blur.

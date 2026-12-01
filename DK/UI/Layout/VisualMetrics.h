@@ -4,9 +4,9 @@
 #include <string_view>
 namespace dk {
 inline constexpr int tintPercent(int v) noexcept{return v==40||v==58||v==72||v==86?v:72;}
-inline constexpr float hoverEase(std::uint64_t elapsed) noexcept{
- if(elapsed>=120)return 1.f;
- float t=1.f-static_cast<float>(elapsed)/120.f;return 1.f-t*t*t;
+inline constexpr float hoverEase(std::uint64_t elapsed,unsigned duration=120) noexcept{
+ if(elapsed>=duration)return 1.f;
+ float t=1.f-static_cast<float>(elapsed)/duration;return 1.f-t*t*t;
 }
 inline constexpr std::uint32_t blendRgb(std::uint32_t a,std::uint32_t b,float t) noexcept {
  if(t<0)t=0;if(t>1)t=1;

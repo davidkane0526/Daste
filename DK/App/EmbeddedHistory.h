@@ -19,6 +19,7 @@
 #pragma comment(lib,"dwmapi.lib")
 #include "../UI/Layout/CardLayout.h"
 #include "../UI/Layout/PanelGeometry.h"
+#include "../UI/Layout/UiConfigWatch.h"
 #include "../UI/Layout/PanelTransition.h"
 #include "../UI/Layout/PageSelection.h"
 #include "../UI/Layout/CardDrag.h"
@@ -41,6 +42,9 @@
 #include <commctrl.h>
 namespace dk_native {
 dk::D2DRenderer renderer;
+dk::UiStyle uiStyle;
+dk::UiConfigWatch uiWatch;
+unsigned uiRevision=0;std::string uiLastText;
 dk::CardLayout layout;
 dk::ScrollMotion motion;
 dk::WheelSteps wheelVertical,wheelHorizontal;
@@ -54,7 +58,7 @@ bool reorderBefore=true;
 struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;};
 PendingOrder pickedOrder;
 std::wstring operationNotice;
-constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504;
+constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505;
 dk::PanelTransition transition;
 RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
@@ -111,14 +115,14 @@ HWND panel=nullptr;
 HWND target=nullptr, targetFocus=nullptr;
 DWORD targetPid=0, targetTid=0;
 bool busy=false, legacy=false;
-constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42;
+constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42,uiReload=WM_APP+43;
 ULONG_PTR accessSerial=0;
 constexpr int searchId=100;
 dk::NativeMenu* activeMenu=nullptr;
 UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
  if(activeMenu||highContrast)return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
  RemovePropW(hwnd,L"Daste.MenuPainted");
- try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
+ try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
  return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
@@ -151,10 +155,10 @@ void resetVisual(HWND hwnd){KillTimer(hwnd,visualTimer);pageReveal.reset();selec
 void startVisualTimer(HWND hwnd){if(!SetTimer(hwnd,visualTimer,16,nullptr))resetVisual(hwnd);}
 void animateMotion(HWND hwnd){
  if(layout.selected!=visualSelection){
-   visualSelection=layout.selected;selectionReveal.begin(GetTickCount64(),animationsAllowed());
+   visualSelection=layout.selected;selectionReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);
    if(selectionReveal.active())startVisualTimer(hwnd);
  }
- motion.retarget(layout.first,GetTickCount64(),animationsAllowed());
+ motion.retarget(layout.first,GetTickCount64(),animationsAllowed(),uiStyle.scrollMs);
  if(motion.active()){if(!SetTimer(hwnd,animationTimer,16,nullptr))resetMotion(hwnd);}
  else KillTimer(hwnd,animationTimer);
  InvalidateRect(hwnd,nullptr,FALSE);
@@ -167,7 +171,8 @@ void requestClose(HWND hwnd){
  if(!animationsAllowed()){DestroyWindow(hwnd);return;}
  if(transition.active())settleTransition(hwnd);
  resetMotion(hwnd);GetWindowRect(hwnd,&restingRect);
- transition.begin(MulDiv(32,GetDpiForWindow(hwnd),96),GetTickCount64(),true,true);
+ transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(hwnd),96),GetTickCount64(),true,true,uiStyle.openMs,uiStyle.closeMs);
+ if(!transition.active()){DestroyWindow(hwnd);return;}
  if(!SetTimer(hwnd,transitionTimer,16,nullptr))DestroyWindow(hwnd);
 }
 void refreshAccess(HWND hwnd);
@@ -228,11 +233,11 @@ POINT menuPoint(HWND hwnd,std::size_t tab){
 }
 void rebuildPreviewFont(UINT dpi){
  if(!previewEdit||previewRich)return;
- auto font=CreateFontW(-MulDiv(15,dpi?dpi:96,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,previewKind==6?L"Consolas":language?L"Microsoft YaHei UI":L"Segoe UI");
+ auto font=CreateFontW(-MulDiv(uiStyle.editFont,dpi?dpi:96,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,previewKind==6?L"Consolas":language?L"Microsoft YaHei UI":L"Segoe UI");
  if(font){SendMessageW(previewEdit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);if(previewFont)DeleteObject(previewFont);previewFont=font;}
 }
 void rebuildEditFont(HWND hwnd,UINT dpi){
- auto font=CreateFontW(-MulDiv(15,dpi?dpi:96,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,language?L"Microsoft YaHei UI":L"Segoe UI");
+ auto font=CreateFontW(-MulDiv(uiStyle.editFont,dpi?dpi:96,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,language?L"Microsoft YaHei UI":L"Segoe UI");
  if(!font)return;
  if(searchBox)SendMessageW(searchBox,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
  rebuildPreviewFont(dpi);
@@ -340,7 +345,7 @@ COLORREF winColor(std::uint32_t c);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
  if(msg==WM_KEYDOWN&&!composing(hwnd)){
    auto parent=GetParent(hwnd);
-   if(wp==VK_ESCAPE||wp==VK_F12){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
+   if(wp==VK_ESCAPE||wp==VK_F12||(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
    if(wp==VK_TAB||(id==searchId&&wp==VK_DOWN)){SetFocus(parent);return 0;}
    if(id==searchId&&wp==VK_RETURN){SetFocus(parent);SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
  }
@@ -407,15 +412,32 @@ COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;
- darkAppearance=themeMode==2||(themeMode==0&&DarkAppWindows10Setting());palette=darkAppearance?dk::darkPanel:dk::lightPanel;
+ darkAppearance=themeMode==2||(themeMode==0&&DarkAppWindows10Setting());palette=darkAppearance?uiStyle.dark:uiStyle.light;
  if(high){
    auto rgb=[](int i){auto c=GetSysColor(i);return std::uint32_t(GetRValue(c))*65536u+std::uint32_t(GetGValue(c))*256u+GetBValue(c);};
    palette={rgb(COLOR_WINDOW),rgb(COLOR_BTNFACE),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOW),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOW)};
  }
- renderer.tint(acrylicTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance);
+ if(uiStyle.materialTint<0)renderer.tint(acrylicTint);else renderer.tintExact(uiStyle.materialTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance);
  if(searchBrush)DeleteObject(searchBrush);searchBrush=CreateSolidBrush(winColor(palette.search));
  if(previewRich&&high&&previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
  if(searchBox)InvalidateRect(searchBox,nullptr,TRUE);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
+}
+// Publish a complete validated snapshot only after text formats are ready.
+void reloadUiStyle(HWND hwnd,bool initial=false){
+ try{
+   std::string text;int read=uiWatch.read(text);dk::UiStyle candidate;
+   if(read!=1||!dk::parseUiStyle(text,candidate)){
+     SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(initial&&read==0?1:3)));return;
+   }
+   if(uiRevision&&text==uiLastText){SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(2));return;}
+   if(!renderer.typography(language==1,candidate)){SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(3));return;}
+   uiStyle=candidate;uiLastText.swap(text);if(++uiRevision==0)++uiRevision;
+   layout.outerInset=static_cast<float>(uiStyle.cardInset);layout.cardGap=static_cast<float>(uiStyle.cardGap);
+   layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);
+   rebuildEditFont(hwnd,GetDpiForWindow(hwnd));applyTheme(hwnd);placeSearch(hwnd);placePreview(hwnd);refreshAccess(hwnd);
+   SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(2));
+   InvalidateRect(hwnd,nullptr,FALSE);
+ }catch(...){SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(3));}
 }
 void setFavorite(HWND hwnd,bool forceOn=false){
  if(busy||loading||previewing||layout.selected>=page.rows.size()||!sameDatabase())return;
@@ -503,7 +525,7 @@ void endHeightResize(HWND hwnd){
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void updateLanguage(HWND hwnd){
- renderer.typography(language==1);rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
+ renderer.typography(language==1,uiStyle);rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
  SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));InvalidateRect(searchBox,nullptr,TRUE);
  refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -580,7 +602,7 @@ void changeSetting(HWND hwnd,int choice){
  }else{
    if(choice==0){const int values[]={386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,3);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
-   else if(choice==5){const int values[]={40,58,72,86};acrylicTint=nextChoice(acrylicTint,values,4);CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),acrylicTint);renderer.tint(acrylicTint);}
+   else if(choice==5){const int values[]={40,58,72,86};acrylicTint=nextChoice(acrylicTint,values,4);CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),acrylicTint);if(uiStyle.materialTint<0)renderer.tint(acrylicTint);else renderer.tintExact(uiStyle.materialTint);}
    else if(choice==2){panelWidthPercent=100;panelHeightDip=386;cardWidthDip=220;CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),386);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
@@ -590,9 +612,9 @@ void selectSettings(HWND hwnd){
  resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsPage=0;settingsSelection=0;refreshAccess(hwnd);
  setSearchVisible(hwnd,false);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
-float settingInset(float w){return dk::SettingsGeometry(w).edge;}
-dk::PanelRect settingRect(float w,int i){return dk::SettingsGeometry(w).tile(i);}
-dk::PanelRect settingTab(float w,int i){return dk::SettingsGeometry(w).tab(i);}
+float settingInset(float w){return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap)).edge;}
+dk::PanelRect settingRect(float w,int i){return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap)).tile(i);}
+dk::PanelRect settingTab(float w,int i){return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap)).tab(i);}
 std::wstring settingValue(int i){
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage==0){
@@ -625,8 +647,8 @@ void drawSettings(float w,float h){
  for(int i=0;i<6;++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    const bool readOnly=(settingsPage==1&&i==4)||(settingsPage==2&&i==5)||(settingsPage==3&&(i==3||i==4));
    const bool hot=i==settingHover&&!readOnly;
-   renderer.rounded(rect,10,hot&&!highContrast?dk::blendRgb(palette.card,palette.toolbar,.42f):palette.card);
-   renderer.insetOutline(rect,10,settingsSelection==i?palette.muted:palette.line,settingsSelection==i?1.15f:.75f);
+   renderer.rounded(rect,static_cast<float>(uiStyle.settingsRadius),hot&&!highContrast?dk::blendRgb(palette.card,palette.toolbar,.42f):palette.card);
+   renderer.insetOutline(rect,static_cast<float>(uiStyle.settingsRadius),settingsSelection==i?palette.muted:palette.line,settingsSelection==i?1.15f:.75f);
    const bool toggle=settingsPage==0&&(i==2||i==3);
    const float middle=(r.left+r.right)/2;
    if(r.right-r.left>=350){renderer.middle(settingName(i),D2D1::RectF(r.left+14,r.top,middle+24,r.bottom),palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+28,r.top,r.right-(toggle?54:32),r.bottom),palette.cardMuted);}
@@ -723,8 +745,8 @@ void drawBoards(float w,float h){
 }
 std::size_t cardAt(HWND hwnd,float x,float y){
  const auto g=geometry(hwnd);
- if(boardsOpen||previewing||settingsOpen||transition.closing()||loading||y<g.cardTop||y>g.cardBottom||x>=clientWidth(hwnd)-dk::CardLayout::inset)return static_cast<std::size_t>(-1);
- return motion.hit(x,page.rows.size(),dk::CardLayout::inset,layout.stride(),layout.cardWidth);
+ if(boardsOpen||previewing||settingsOpen||transition.closing()||loading||y<g.cardTop||y>g.cardBottom||x>=clientWidth(hwnd)-layout.outerInset)return static_cast<std::size_t>(-1);
+ return motion.hit(x,page.rows.size(),layout.outerInset,layout.stride(),layout.cardWidth);
 }
 bool pickCard(HWND hwnd,float x,float y,bool context=false){
  auto i=cardAt(hwnd,x,y);if(i>=page.rows.size())return false;
@@ -801,11 +823,11 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
    for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],tr(names[i]));
    if(!loading)for(std::size_t i=0;i<page.rows.size();++i){
-     const auto& row=page.rows[i];auto x=motion.x(i,dk::CardLayout::inset,layout.stride());
+     const auto& row=page.rows[i];auto x=motion.x(i,layout.outerInset,layout.stride());
      LONG state=STATE_SYSTEM_SELECTABLE|STATE_SYSTEM_FOCUSABLE;if(selection.contains(i))state|=STATE_SYSTEM_SELECTED;
-     if(x+layout.cardWidth<=dk::CardLayout::inset||x>=w-dk::CardLayout::inset)state|=STATE_SYSTEM_OFFSCREEN;
+     if(x+layout.cardWidth<=layout.outerInset||x>=w-layout.outerInset)state|=STATE_SYSTEM_OFFSCREEN;
      std::wstring name=std::wstring(tr(kinds[row.kind]))+L": "+row.summary.substr(0,100);
-     add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,dk::CardLayout::inset),g.cardTop,(std::min)(x+layout.cardWidth,w-dk::CardLayout::inset),g.cardBottom},std::move(name));
+     add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,layout.outerInset),g.cardTop,(std::min)(x+layout.cardWidth,w-layout.outerInset),g.cardBottom},std::move(name));
      if(i==layout.selected)result.focused=static_cast<LONG>(result.items.size());
    }
  }else add(-110,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,{16,8,w-16,50},L"Back to history");
@@ -838,6 +860,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));InvalidateRect(searchBox,nullptr,TRUE);
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),72)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),386));if(panelHeightDip<360||panelHeightDip>720)panelHeightDip=386;cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);updateLanguage(hwnd);applyTheme(hwnd);
+     uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
        ViewPage out;if(q.detailId){out.detail=reader.detail(q.detailId);return out;}
@@ -869,7 +892,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          if(!operationNotice.empty()){status=operationNotice;operationNotice.clear();}
        } else { page={}; selection.reset(0);layout.count=0; status=tr(L"Cannot read database");operationNotice.clear(); }
        layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);visualSelection=layout.selected;
-       if(historyReady&&!page.rows.empty()){pageReveal.begin(GetTickCount64(),animationsAllowed());if(pageReveal.active())startVisualTimer(hwnd);}
+       if(historyReady&&!page.rows.empty()){pageReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}
        InvalidateRect(hwnd,nullptr,FALSE);
      }
    }
@@ -878,9 +901,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_ERASEBKGND: return 1;
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
+ case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
  case WM_TIMER:
+   if(wp==uiReloadTimer){KillTimer(hwnd,uiReloadTimer);if(transition.closing())return 0;if(busy||resizingHeight||drag.armed()||transition.active()||(searchBox&&composing(searchBox))){SetTimer(hwnd,uiReloadTimer,250,nullptr);return 0;}reloadUiStyle(hwnd);return 0;}
    if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-   if(wp==hoverTimer){hoverStrength=animationsAllowed()?dk::hoverEase(GetTickCount64()-hoverStarted):1.f;if(hoverStrength>=1.f)KillTimer(hwnd,hoverTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(wp==hoverTimer){hoverStrength=animationsAllowed()?dk::hoverEase(GetTickCount64()-hoverStarted,uiStyle.hoverMs):1.f;if(hoverStrength>=1.f)KillTimer(hwnd,hoverTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==animationTimer){motion.update(GetTickCount64());if(!motion.active())KillTimer(hwnd,animationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==transitionTimer){auto offset=transition.offset(GetTickCount64());if(!transition.active()){if(transition.closing()){DestroyWindow(hwnd);return 0;}settleTransition(hwnd);return 0;}if(!SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+offset,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)){if(transition.closing())DestroyWindow(hwnd);else settleTransition(hwnd);}return 0;}break;
  case WM_DPICHANGED: {
@@ -902,6 +927,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!boardsOpen&&!previewing&&!settingsOpen&&!transition.closing()&&!drag.armed()&&searchBox&&wp>32&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000)) {SetFocus(searchBox);SendMessageW(searchBox,EM_SETSEL,-1,-1);SendMessageW(searchBox,WM_CHAR,wp,lp);return 0;}break;
  case WM_KEYDOWN:
    if(busy)return 0;
+   if(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000)){PostMessageW(hwnd,uiReload,0,0);return 0;}
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(transition.closing())return 0;
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));switch(wp){case VK_ESCAPE:closeBoards(hwnd);return 0;case VK_LEFT:moveBoardSelection(hwnd,-1);break;case VK_RIGHT:moveBoardSelection(hwnd,1);break;case VK_UP:moveBoardSelection(hwnd,-static_cast<int>(grid.columns));break;case VK_DOWN:moveBoardSelection(hwnd,static_cast<int>(grid.columns));break;case VK_PRIOR:moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));break;case VK_NEXT:moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));break;case VK_HOME:moveBoardSelection(hwnd,-101);break;case VK_END:moveBoardSelection(hwnd,101);break;case VK_RETURN:case VK_SPACE:openSelectedBoard(hwnd);break;case VK_F2:boardCommand(hwnd,3);break;case VK_DELETE:boardCommand(hwnd,4);break;default:break;}return 0;}
@@ -978,7 +1004,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
      auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
-     if(reorderTarget<page.rows.size())reorderBefore=x<motion.x(i,dk::CardLayout::inset,layout.stride())+layout.cardWidth/2;
+     if(reorderTarget<page.rows.size())reorderBefore=x<motion.x(i,layout.outerInset,layout.stride())+layout.cardWidth/2;
      if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
      if(drag.active())return 0;
    }
@@ -993,7 +1019,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!drag.armed())return 0;
    auto scale=96.f/GetDpiForWindow(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
    auto insertion=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
-   const bool before=insertion<page.rows.size()&&x<motion.x(insertion,dk::CardLayout::inset,layout.stride())+layout.cardWidth/2;
+   const bool before=insertion<page.rows.size()&&x<motion.x(insertion,layout.outerInset,layout.stride())+layout.cardWidth/2;
    const bool wasDrag=drag.active();auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
    if(destination==dk::CardDrop::favorites)setFavorite(hwnd,true);
    else if(destination==dk::CardDrop::boards)moveBoard(hwnd,menuPoint(hwnd,1));
@@ -1068,13 +1094,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      }
      renderer.rounded(D2D1::RectF(16,15,42,41),8,palette.selection);renderer.glyph(13,20,19,18,highContrast?palette.ink:0xffffff);
      renderer.middle(L"Daste",D2D1::RectF(49,12,106,46),palette.foreground);
-     auto sr=g.search;auto searchShell=D2D1::RectF(sr.left,sr.top,sr.right,sr.bottom);renderer.rounded(searchShell,10,palette.search);renderer.outline(searchShell,10,GetFocus()==searchBox?palette.selection:palette.line,GetFocus()==searchBox?1.5f:1.f);
+     auto sr=g.search;auto searchShell=D2D1::RectF(sr.left,sr.top,sr.right,sr.bottom);renderer.rounded(searchShell,static_cast<float>(uiStyle.searchRadius),palette.search);renderer.outline(searchShell,static_cast<float>(uiStyle.searchRadius),GetFocus()==searchBox?palette.selection:palette.line,GetFocus()==searchBox?1.5f:1.f);
      renderer.glyph(5,sr.left+8,sr.top+9,17,palette.muted);if(!query.empty())renderer.glyph(6,sr.right-23,sr.top+10,15,palette.muted);
      auto tab=[&](std::size_t index,std::wstring_view text,bool active){
        auto r=g.tabs[index];bool drop=(index==1&&dropTarget==dk::CardDrop::boards)||(index==2&&dropTarget==dk::CardDrop::favorites);
        auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
-       if(active||drop||toolbarHover==int(index))renderer.rounded(rect,9,(active||drop)&&!highContrast?palette.toolbar:dk::blendRgb(palette.bg,palette.toolbar,highContrast?1.f:hoverStrength));
-       if(drop||(active&&highContrast))renderer.outline(rect,9,palette.selection,1.5f);
+       if(active||drop||toolbarHover==int(index))renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),(active||drop)&&!highContrast?palette.toolbar:dk::blendRgb(palette.bg,palette.toolbar,highContrast?1.f:hoverStrength));
+       if(drop||(active&&highContrast))renderer.outline(rect,static_cast<float>(uiStyle.tabRadius),palette.selection,1.5f);
        if(r.right-r.left>=78){renderer.glyph(static_cast<int>(index),r.left+8,(r.top+r.bottom-16)/2,16,active?palette.selection:palette.muted);renderer.middle(text,D2D1::RectF(r.left+30,r.top,r.right-4,r.bottom),palette.foreground);}else renderer.centered(text,rect,palette.foreground);
      };
      tab(0,tr(L"History"),board==0&&!favorites);
@@ -1086,14 +1112,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      tab(4,tr(L"Settings"),false);
      renderer.rounded(D2D1::RectF(16,g.divider,w-16,g.divider+1),0,palette.line);
      const auto visualNow=GetTickCount64();const float reveal=pageReveal.value(visualNow),focusReveal=selectionReveal.value(visualNow);
-     renderer.pushClip(D2D1::RectF(dk::CardLayout::inset-5,cardTop-5,w-dk::CardLayout::inset+5,cardBottom+7));
-     for(auto i=motion.firstDraw();i<page.rows.size() && motion.x(i,dk::CardLayout::inset,layout.stride())<w;i++) {
-       const auto& row=page.rows[i];float x=motion.x(i,dk::CardLayout::inset,layout.stride()),right=x+layout.cardWidth;
+     renderer.pushClip(D2D1::RectF(layout.outerInset-5,cardTop-5,w-layout.outerInset+5,cardBottom+7));
+     for(auto i=motion.firstDraw();i<page.rows.size() && motion.x(i,layout.outerInset,layout.stride())<w;i++) {
+       const auto& row=page.rows[i];float x=motion.x(i,layout.outerInset,layout.stride()),right=x+layout.cardWidth;
        int k=row.kind>=1&&row.kind<=6?row.kind:1;
        auto rect=D2D1::RectF(x,cardTop,right,cardBottom);
-       if(!highContrast)renderer.shadow(rect,13,darkAppearance);
-       renderer.rounded(rect,13,highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,.84f+.16f*reveal));
-       renderer.insetOutline(rect,13,palette.line,0.75f);
+       if(!highContrast&&uiStyle.cardShadow)renderer.shadow(rect,static_cast<float>(uiStyle.cardRadius),darkAppearance);
+       renderer.rounded(rect,static_cast<float>(uiStyle.cardRadius),highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,.84f+.16f*reveal));
+       renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),palette.line,uiStyle.cardStroke/10.f);
        auto accent=highContrast?palette.ink:accents[k];
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),8,iconBg);renderer.glyph(6+k,x+18,cardTop+16,20,accent);}
@@ -1123,10 +1149,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        }
        if(selection.contains(i)){
          const float progress=highContrast||i!=visualSelection?1.f:focusReveal;
-         renderer.insetOutline(rect,13,i==layout.selected?dk::blendRgb(palette.line,palette.selection,.72f+.28f*progress):palette.selection,i==layout.selected?1.3f+.5f*progress:1.3f);
+         renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),i==layout.selected?dk::blendRgb(palette.line,palette.selection,.72f+.28f*progress):palette.selection,i==layout.selected?uiStyle.selectionStroke/10.f*(.72f+.28f*progress):uiStyle.selectionStroke/10.f*.72f);
        }
        else if(i==reorderTarget){float edge=reorderBefore?x-5:right+3;renderer.rounded(D2D1::RectF(edge,cardTop,edge+4,cardBottom),2,palette.selection);}
-       else if(i==hovered)renderer.insetOutline(rect,13,dk::blendRgb(palette.line,palette.muted,highContrast?1.f:hoverStrength*.65f),1.f);
+       else if(i==hovered)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),dk::blendRgb(palette.line,palette.muted,highContrast?1.f:hoverStrength*.65f),1.f);
        if(!motion.active()&&i>=layout.first&&i-layout.first<9&&i-layout.first<layout.visible(w)){
          renderer.rounded(D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),6,palette.toolbar);
          renderer.centered(std::to_wstring(i-layout.first+1),D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),palette.muted);
@@ -1150,7 +1176,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      float hintX=20;auto keyHint=[&](const wchar_t* key,const wchar_t* action,float keyWidth,float total){
        if(hintX+total>w-20)return;
        auto kr=D2D1::RectF(hintX,footerTop+27,hintX+keyWidth,footerTop+46);
-       renderer.rounded(kr,5,palette.toolbar);renderer.outline(kr,5,palette.line,.65f);renderer.centered(key,kr,palette.muted);
+       renderer.rounded(kr,static_cast<float>(uiStyle.keyRadius),palette.toolbar);renderer.outline(kr,static_cast<float>(uiStyle.keyRadius),palette.line,.65f);renderer.centered(key,kr,palette.muted);
        renderer.labelMiddle(tr(action),D2D1::RectF(hintX+keyWidth+6,footerTop+26,hintX+total-3,footerTop+46),palette.muted);
        hintX+=total;
      };
@@ -1158,7 +1184,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(w>=620){keyHint(L"F2",L"Edit",26,72);keyHint(L"Ctrl+1-9",L"Quick paste",67,155);}
      if(w>=850)renderer.labelMiddle(tr(L"Local history"),D2D1::RectF(w-122,footerTop+26,w-16,footerTop+46),palette.muted);
      const auto hr=renderer.end();
-     if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
+     if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.UiRevision",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiRevision+1)));SetPropW(hwnd,L"Daste.CardGap",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardGap)));SetPropW(hwnd,L"Daste.CardRadius",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiStyle.cardRadius)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.SelectedCard",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.empty()?0:layout.selected+1)));SetPropW(hwnd,L"Daste.ScrollSettled",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(motion.active()?0:1)));}
      if(FAILED(hr)){RemovePropW(hwnd,L"Daste.RenderRows");RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");}
      if(hr==D2DERR_RECREATE_TARGET) InvalidateRect(hwnd,nullptr,FALSE);
@@ -1171,7 +1197,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
@@ -1209,7 +1235,7 @@ bool show(HWND owner,bool toggle=true) {
    int w=(std::min)(static_cast<int>(rc.right-rc.left),(std::max)(static_cast<int>((rc.right-rc.left)*panelWidthPercent/100),MulDiv(320,GetDpiForWindow(panel),96))), h=(std::min)(static_cast<int>(rc.bottom-rc.top),MulDiv(panelHeightDip,GetDpiForWindow(panel),96));
    DWORD corner=2;DwmSetWindowAttribute(panel,33,&corner,sizeof(corner)); // Windows 11 round-corner hint; best effort.
    restingRect={rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,rc.left+(rc.right-rc.left-w)/2+w,rc.bottom};
-   transition.begin(MulDiv(32,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed());
+   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
    if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_SHOWWINDOW)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste preview",MB_OK|MB_ICONWARNING);return false;
    }

@@ -15,7 +15,7 @@ class NativeMenu {
  struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false;};
  std::vector<Entry> entries_;
  HFONT font_=nullptr;HBRUSH background_=nullptr;HMENU menu_=nullptr;
- UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};
+ UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
  std::vector<RECT> rows_;
  static COLORREF rgb(UINT32 v){return RGB((v>>16)&255,(v>>8)&255,v&255);}
@@ -87,7 +87,7 @@ class NativeMenu {
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
    }
    if(popupHeight_>mi.rcWork.bottom-mi.rcWork.top||popupWidth_>mi.rcWork.right-mi.rcWork.left)return false;
-   int top=px(6);for(auto& e:entries_){int height=px(e.separator?9:32);rows_.push_back(RECT{px(6),top,popupWidth_-px(6),top+height});top+=height;}
+   int top=px(6);for(auto& e:entries_){int height=px(e.separator?9:rowHeight_);rows_.push_back(RECT{px(6),top,popupWidth_-px(6),top+height});top+=height;}
    WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DROPSHADOW;
    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
    if(y+popupHeight_>mi.rcWork.bottom)y-=popupHeight_;
@@ -96,7 +96,7 @@ class NativeMenu {
    owner_=owner;popup_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"Daste menu",WS_POPUP,x,y,popupWidth_,popupHeight_,owner,nullptr,cls.hInstance,this);
    if(!popup_)return false;
    // A single window region matches the actual outer edge; no child white corner.
-   HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(12),px(12));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
+   HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){DestroyWindow(popup_);popup_=nullptr;return false;}
@@ -106,7 +106,8 @@ public:
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false){
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4){
+   fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
    theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))
      maxWidth_=(std::max)(px(160),(std::min)(px(410),int(mi.rcWork.right-mi.rcWork.left)-px(16)));
@@ -120,7 +121,7 @@ public:
      if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(original,i,label,512,MF_BYPOSITION))return false;item.label=label;}
      entries_.push_back(std::move(item));
    }
-   font_=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,chinese?L"Microsoft YaHei UI":L"Segoe UI");
+   font_=CreateFontW(-px(fontSize_),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,chinese?L"Microsoft YaHei UI":L"Segoe UI");
    background_=CreateSolidBrush(rgb(theme_.card));menu_=CreatePopupMenu();
    if(!font_||!background_||!menu_)return false;
    MENUINFO mi2{};mi2.cbSize=sizeof(mi2);mi2.fMask=MIM_BACKGROUND;mi2.hbrBack=background_;SetMenuInfo(menu_,&mi2);
@@ -139,7 +140,7 @@ public:
  }
  bool measure(HWND owner,MEASUREITEMSTRUCT* m){
    if(!m||m->CtlType!=ODT_MENU)return false;auto* item=entry(m->itemData);if(!item)return false;
-   m->itemHeight=px(item->separator?9:32);m->itemWidth=px(210);
+   m->itemHeight=px(item->separator?9:rowHeight_);m->itemWidth=px(210);
    if(!item->separator){
      HDC dc=GetDC(owner);if(dc){auto old=SelectObject(dc,font_);SIZE size{};GetTextExtentPoint32W(dc,item->label.c_str(),static_cast<int>(item->label.size()),&size);if(old)SelectObject(dc,old);ReleaseDC(owner,dc);
        m->itemWidth=(std::min)(maxWidth_,(std::max)(px(200),static_cast<int>(size.cx)+px(66)));}
@@ -154,7 +155,7 @@ public:
    else{
      bool disabled=(d->itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
      bool selected=(d->itemState&ODS_SELECTED)!=0&&!disabled;
-     if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(8),px(8));}
+     if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
      SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:item->id==5?0xb74646:theme_.ink));
      RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};
      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);

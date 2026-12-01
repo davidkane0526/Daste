@@ -33,9 +33,9 @@ struct PanelGeometry {
 };
 // Shared settings paint/hit-test geometry, centered and bounded on wide monitors.
 struct SettingsGeometry{
- float edge,usable;
- explicit SettingsGeometry(float w)noexcept:edge((std::max)(16.f,(w-1100.f)/2)),usable((std::max)(0.f,w-2*edge)){}
- PanelRect tile(int i)const noexcept{float step=usable/2,x=edge+(i%2)*step,y=103+(i/2)*77;return {x,y,x+step-8,y+58};}
+ float edge,usable,rowHeight,rowGap;
+ explicit SettingsGeometry(float w,float maxWidth=1100,float height=58,float gap=19)noexcept:edge((std::max)(16.f,(w-maxWidth)/2)),usable((std::max)(0.f,w-2*edge)),rowHeight(height),rowGap(gap){}
+ PanelRect tile(int i)const noexcept{float step=usable/2,x=edge+(i%2)*step,y=103+(i/2)*(rowHeight+rowGap);return {x,y,x+step-8,y+rowHeight};}
  PanelRect tab(int i)const noexcept{float step=usable/4;return {edge+i*step,55,edge+(i+1)*step-6,89};}
 };
 // Accumulate sub-notch trackpad/wheel deltas; never turn each partial event into a whole card.
@@ -50,16 +50,16 @@ public:
 };
 // Short bounded, demand-driven visual transition; no timer when settled.
 class VisualProgress {
- std::uint64_t start_=0;bool running_=false;
+ std::uint64_t start_=0;bool running_=false;unsigned duration_=160;
 public:
- void begin(std::uint64_t now,bool enabled) noexcept{start_=now;running_=enabled;}
+ void begin(std::uint64_t now,bool enabled,unsigned duration=160) noexcept{start_=now;running_=enabled;duration_=duration?duration:1;}
  void reset() noexcept{running_=false;}
  bool active() const noexcept{return running_;}
  float value(std::uint64_t now) noexcept{
   if(!running_)return 1.f;
   auto elapsed=now>=start_?now-start_:0;
-  if(elapsed>=160){running_=false;return 1.f;}
-  float t=static_cast<float>(elapsed)/160.f;return t*t*(3.f-2.f*t);
+  if(elapsed>=duration_){running_=false;return 1.f;}
+  float t=static_cast<float>(elapsed)/duration_;return t*t*(3.f-2.f*t);
  }
 };
 class ScrollMotion {
@@ -80,12 +80,12 @@ public:
   value_=(std::max)((std::min)(from_,target_),(std::min)((std::max)(from_,target_),from_+distance*(3*t2-2*t3)+slope_*(t3-2*t2+t)));
   velocity_=(distance*(6*t-6*t2)+slope_*(3*t2-4*t+1))/duration_;
  }
- void retarget(std::size_t first,std::uint64_t now,bool enabled) noexcept{
+ void retarget(std::size_t first,std::uint64_t now,bool enabled,unsigned duration=150) noexcept{
   update(now);float next=static_cast<float>(first);
   if(!enabled||std::abs(next-value_)>4.f){reset(first);return;}
   if(next==target_&&active_)return;
   if(next==value_){reset(first);return;}
-  from_=value_;target_=next;started_=now;duration_=150;
+  from_=value_;target_=next;started_=now;duration_=duration?duration:1;
   float distance=target_-from_;
   // Carry same-direction velocity across retargets, bounded for a monotonic cubic.
   slope_=distance*velocity_>0?distance*(std::min)(3.f,velocity_*duration_/distance):0.f;

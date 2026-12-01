@@ -318,3 +318,5 @@
 - [ ] Application icon deduplication: bounded per-application 64px SQLite dictionary (NOCASE basename), bounded capture-thread cache, shared page DTO and renderer cache, backwards-compatible legacy per-clip fallback. New writes no longer persist per-clip icon blobs. Existing legacy tables retained for rollback. Fixture assertions added; actual test/build pending.
 
 - [ ] Further visual pass: rounded native menu window with OS fallback, settings compact aligned value rows and shared geometry, full work-area width option, in-place Acrylic resize and revised real-window fixture coordinates. Windows build/interaction and pixel verification pending.
+
+- [ ] UI live-reload foundation: strict bounded JSON visual tokens, event-driven directory notification only during panel lifetime, atomic validation/last-good state, shared draw/hit geometry, native typography/menu/motion parameters and defaults. No clipboard writes or dependency runtime. Native build and real live-reload interaction pending.
