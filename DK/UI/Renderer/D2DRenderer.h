@@ -137,6 +137,10 @@ public:
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
+    void insetOutline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){
+      float half=stroke*.5f;rect.left+=half;rect.top+=half;rect.right-=half;rect.bottom-=half;
+      if(rect.right>rect.left&&rect.bottom>rect.top)outline(rect,(std::max)(0.f,radius-half),rgb,stroke);
+    }
     void shadow(D2D1_RECT_F rect,float radius,bool dark){
       for(int i=3;i>=1;--i){float d=float(i);brush_->SetColor(D2D1::ColorF(0x000000,dark?.045f:.025f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.5f,rect.right+d,rect.bottom+d*1.7f),radius+d,radius+d),brush_.Get());}
     }
@@ -172,6 +176,7 @@ public:
        case 13:box(5,5,19,21);box(9,2,15,7);seg(9,12,15,12);seg(9,16,15,16);break;
       }
     }
+    void labelMiddle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto old=label_->GetParagraphAlignment();label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetParagraphAlignment(old);}
     void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     void code(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink){
         if(value.empty())return;

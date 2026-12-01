@@ -9,10 +9,10 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   HWND root=GetAncestor(owner,GA_ROOT);DWORD actual=0;
   if(!root||!GetWindowThreadProcessId(root,&actual)||actual!=pid)return {};
   DWORD_PTR result=0;
-  auto responsive=SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
-  if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
+  auto responsive=SendMessageTimeoutW(root,WM_GETICON,ICON_BIG,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
   if(!result)result=GetClassLongPtrW(root,GCLP_HICON);
-  if(!result&&responsive)SendMessageTimeoutW(root,WM_GETICON,ICON_BIG,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  if(!result&&responsive)SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
   if(!result&&owner!=root){result=GetClassLongPtrW(owner,GCLP_HICONSM);if(!result)result=GetClassLongPtrW(owner,GCLP_HICON);}
   DWORD verified=0;GetWindowThreadProcessId(root,&verified);
   if(!result||verified!=pid)return {};

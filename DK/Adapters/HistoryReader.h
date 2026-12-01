@@ -66,7 +66,9 @@ class HistoryReader {
         return s;
     }
     Thumbnail appIcon(std::int64_t id){
-        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=4096",-1,&raw,nullptr);
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon_v2 WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=16384",-1,&raw,nullptr);
+        if(rc==SQLITE_OK&&sqlite3_bind_int64(raw,1,id)==SQLITE_OK&&sqlite3_step(raw)==SQLITE_ROW){std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));}
+        if(raw)sqlite3_finalize(raw);raw=nullptr;rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=4096",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);
         if(rc!=SQLITE_OK||sqlite3_bind_int64(raw,1,id)!=SQLITE_OK||sqlite3_step(raw)!=SQLITE_ROW)return {};
         return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
@@ -145,11 +147,11 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
         check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));
-        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();while((rc=sqlite3_step(raw))==SQLITE_ROW){
+        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
             PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8)};
-            if(item.kind==2)item.preview=preview(item.id,224);
+            if(item.kind==2){item.preview=preview(item.id,previewBytes<8*1024*1024?448:224);previewBytes+=item.preview.bgra.size();}
             if(hasOwner){item.ownerExe=ownerExe(item.id);if(!item.ownerExe.empty())item.appIcon=appIcon(item.id);}
             p.rows.push_back(std::move(item));
         }

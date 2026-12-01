@@ -16,6 +16,7 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Rich text",L"\u5bcc\u6587\u672c"},
 {L"Code",L"\u4ee3\u7801"},
 {L"Search clipboard history",L"\u641c\u7d22\u526a\u8d34\u677f\u5386\u53f2"},
+{L"Back to history",L"\u8fd4\u56de\u5386\u53f2"},
 {L"<  Back to history",L"\u2039 \u8fd4\u56de\u5386\u53f2"},
 {L"< Back",L"\u2039 \u8fd4\u56de"},
 {L"+ New",L"\u65b0\u5efa"},
