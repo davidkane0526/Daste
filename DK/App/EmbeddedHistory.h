@@ -537,7 +537,7 @@ void completeRemoteUi(HWND hwnd){
 }
 std::wstring nativeStatusText(){
  if(nativeAvailable>dk::remoteNative)return std::wstring(tr(L"Program update available"))+L" Alpha "+std::to_wstring(nativeAvailable);
- if(nativeAvailable<0)return tr(L"Program version not verified");
+ if(nativeAvailable<=0)return tr(L"Program version not verified");
  return tr(L"Program up to date");
 }
 const wchar_t* remoteStatusText(){

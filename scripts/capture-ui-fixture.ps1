@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese,[switch]$VerifyFocusDismiss)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -26,6 +26,8 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
  [DllImport("user32.dll",EntryPoint="IsWindowVisible")] public static extern bool Visible(IntPtr hwnd);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,string text,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr GetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
@@ -547,6 +549,26 @@ try {
    if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,1)) -ne '确定'){throw 'Core OK is not Chinese'}
    if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,2)) -ne '取消'){throw 'Core Cancel is not Chinese'}
    Write-Host 'PASS: actual core Chinese General page title and selected controls'
+ }
+ if($VerifyFocusDismiss){
+   Stop-Panel
+   $hwnd=Start-Panel
+   Rows $hwnd 48 'Native panel opened before focus-loss test'
+   [void][DasteCapture]::SetForegroundWindow($hwnd)
+   Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Daste is actual foreground window'
+   Add-Type -AssemblyName System.Windows.Forms
+   $external=New-Object System.Windows.Forms.Form
+   $external.Text='Daste focus fixture - external app'
+   $external.Width=320
+   $external.Height=120
+   try {
+     $external.Show()
+     $external.Activate()
+     [void][DasteCapture]::SetForegroundWindow($external.Handle)
+     [System.Windows.Forms.Application]::DoEvents()
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'Independent process owns actual foreground'
+     Await-State { -not [DasteCapture]::IsWindow($hwnd) -or -not [DasteCapture]::Visible($hwnd) } 'Daste dismisses on real external activation'
+   } finally { $external.Dispose() }
  }
 }finally{
  Stop-Panel

@@ -293,3 +293,6 @@ Alpha 16: new single-row footer geometry assertions cover alignment and non-over
 
 
 Alpha 17 fixture changes preserve previous checks, adapt settings/board coordinates, assert arbitrary 63% opacity input using real numeric dialog and persisted profile; debug runner disables startup writes and DB auto-discovery. Pure geometry and visual token assertions updated. Existing compatible DB adoption uses read-only schema gate; true pre-existing installed Ditto adoption, original Ditto reopening after Daste, external caret and each live material require further Windows tests. No PASS claimed at submission.
+
+
+Alpha 18: test stable program pointer parsing, numeric ordering inputs and fixed release URL. Existing UI-bundle checksum/schema tests retained. New Windows fixture requires actual foreground ownership transfer to a separate process window, then verifies panel dismissal; existing owned menu/dialog fixtures retained. Publication updates the native pointer only after checking the real published binary asset, with a CAS on the existing pointer blob. End-to-end release discovery and actual focus loss are not yet verified at submission.

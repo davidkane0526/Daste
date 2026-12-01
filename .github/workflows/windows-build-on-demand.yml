@@ -1,10 +1,10 @@
 name: Windows build validation
-# Alpha 17: material modes, common navigation, focus paste and existing database compatibility.
+# Alpha 18: independent native update discovery and focus-loss dismissal.
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha17:
-        description: 'Publish v0.1.0-alpha.17 after successful build and tests (never overwrite)'
+      publish_alpha18:
+        description: 'Publish v0.1.0-alpha.18 after successful build and tests (never overwrite)'
         type: boolean
         default: false
   push:
@@ -97,7 +97,7 @@ jobs:
       - name: Verify real history and Pinboards interaction
         if: matrix.variant == 'daste'
         shell: pwsh
-        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese
+        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese -VerifyFocusDismiss
       - uses: actions/upload-artifact@v4
         if: matrix.variant == 'daste'
         with:
@@ -112,16 +112,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-alpha17:
+  publish-alpha18:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha17]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha17))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha18]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha18))
     needs: [native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha17-publication
+      group: daste-alpha18-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -149,13 +149,13 @@ jobs:
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Ditto.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
           New-Item -ItemType Directory -Force build/release | Out-Null
           $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.17-win-x64.zip'
+          $zip = Join-Path $out 'Daste-v0.1.0-alpha.18-win-x64.zip'
           # Archive the integrated build output rather than the separate upstream artifact.
           & 7z a -tzip $zip "./build/release-payload/*"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
           & 7z t $zip
           if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.17-source.zip" HEAD
+          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.18-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
           & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
@@ -169,10 +169,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v0.1.0-alpha.17'
+          $tag = 'v0.1.0-alpha.18'
           & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 4) { throw 'Expected binary archive, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Daste v0.1.0-alpha.17 (Windows x64 preview)' --notes-file 'docs/PREVIEW_RELEASE.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Daste v0.1.0-alpha.18 (Windows x64 preview)' --notes-file 'docs/PREVIEW_RELEASE.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
+          # Advance the stable pointer only after the immutable binary asset exists.
+          # This also advertises prereleases, unlike the GitHub /releases/latest endpoint.
+          $releaseJson = & gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName,isDraft,assets
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify published release' }
+          $release = $releaseJson | ConvertFrom-Json
+          if ($release.isDraft -or $release.tagName -ne $tag -or -not ($release.assets | Where-Object { $_.name -eq "Daste-$tag-win-x64.zip" -and $_.size -gt 0 })) { throw 'Published native binary missing' }
+          $version = [int]($tag -replace '^v0\.1\.0-alpha\.','')
+          $pointer = 'ui/native-release.txt'
+          $api = "repos/$env:GITHUB_REPOSITORY/contents/$pointer"
+          $raw = & gh api "${api}?ref=main"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read stable release pointer' }
+          $current = $raw | ConvertFrom-Json
+          $old = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($current.content)).Trim()
+          if ($old -notmatch '^DASTE-NATIVE 1 (0|[1-9][0-9]{0,3})
+) { throw 'Invalid native pointer' }
+          if ([int]$Matches[1] -lt $version) {
+            $next = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("DASTE-NATIVE 1 $version`n"))
+            & gh api $api --method PUT -f "message=Advertise published native Alpha $version" -f 'branch=main' -f "sha=$($current.sha)" -f "content=$next"
+            if ($LASTEXITCODE -ne 0) { throw 'Release exists but channel pointer update failed' }
+          }
