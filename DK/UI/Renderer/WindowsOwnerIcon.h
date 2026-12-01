@@ -11,7 +11,7 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   HWND root=GetAncestor(owner,GA_ROOT);DWORD actual=0;
   if(!root||!GetWindowThreadProcessId(root,&actual)||actual!=pid)return {};
   DWORD_PTR result=0;
-  auto responsive=SendMessageTimeoutW(root,WM_GETICON,ICON_BIG,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  auto responsive=SendMessageTimeoutW(root,WM_GETICON,ICON_BIG,192,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
   if(!result)result=GetClassLongPtrW(root,GCLP_HICON);
   if(!result&&responsive)SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
   if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
@@ -29,12 +29,13 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   struct BitmapGuard{HBITMAP h;~BitmapGuard(){DeleteObject(h);}} bg{bitmap};
   HGDIOBJ old=SelectObject(dc,bitmap);if(!old||old==HGDI_ERROR)return {};
   struct SelectGuard{HDC d;HGDIOBJ o;~SelectGuard(){SelectObject(d,o);}} sg{dc,old};
+  std::memset(pixels,0,ownerIconBytes);
+  if(!DrawIconEx(dc,0,0,icon,ownerIconEdge,ownerIconEdge,0,nullptr,DI_NORMAL))return {};
+  GdiFlush();auto b=static_cast<const std::uint8_t*>(pixels);
+  std::vector<std::uint8_t> black(b,b+ownerIconBytes);
   std::memset(pixels,255,ownerIconBytes);
   if(!DrawIconEx(dc,0,0,icon,ownerIconEdge,ownerIconEdge,0,nullptr,DI_NORMAL))return {};
-  GdiFlush();
-  auto b=static_cast<const std::uint8_t*>(pixels);std::vector<std::uint8_t> out(b,b+ownerIconBytes);
-  for(std::size_t i=3;i<out.size();i+=4)out[i]=255;
-  return out;
+  GdiFlush();return iconAlpha(black.data(),b,ownerIconBytes);
  }catch(...){return {};}
 }
 // Capture thread only, bounded to 128 successful application names. A restart

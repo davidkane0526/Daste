@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 namespace dk {
-struct Thumbnail { unsigned width=0,height=0; std::vector<std::uint8_t> bgra; unsigned originalWidth=0,originalHeight=0; };
+struct Thumbnail { unsigned width=0,height=0; std::vector<std::uint8_t> bgra; unsigned originalWidth=0,originalHeight=0; bool premultiplied=false; };
 // Bounded uncompressed Windows DIB (BITMAPINFOHEADER/V4/V5, RGB24/32).
 // Ignore source alpha; unsupported/invalid layouts return an empty thumbnail.
 inline Thumbnail dibThumbnail(const std::uint8_t* data,std::size_t size,unsigned edge=160){
@@ -21,9 +21,19 @@ inline Thumbnail dibThumbnail(const std::uint8_t* data,std::size_t size,unsigned
  unsigned tw=w,th=h;
  if(w>edge||h>edge){if(w>=h){tw=edge;th=(std::max)(1u,unsigned(std::uint64_t(h)*edge/w));}else{th=edge;tw=(std::max)(1u,unsigned(std::uint64_t(w)*edge/h));}}
  Thumbnail out{tw,th,std::vector<std::uint8_t>(std::size_t(tw)*th*4),w,h};
- for(unsigned y=0;y<th;++y){auto sy=unsigned(std::uint64_t(y)*h/th);if(!top)sy=h-1-sy;
-  for(unsigned x=0;x<tw;++x){auto sx=unsigned(std::uint64_t(x)*w/tw);auto p=std::size_t(hsize+stride*sy+std::uint64_t(sx)*(bits/8));auto q=(std::size_t(y)*tw+x)*4;
-   out.bgra[q]=data[p];out.bgra[q+1]=data[p+1];out.bgra[q+2]=data[p+2];out.bgra[q+3]=255;}}
+ // Box average covers each source pixel once, avoiding nearest-neighbor
+ // aliasing of thin text/lines in screenshots. Source size is already bounded.
+ for(unsigned y=0;y<th;++y){
+  unsigned y0=unsigned(std::uint64_t(y)*h/th),y1=unsigned(std::uint64_t(y+1)*h/th);
+  for(unsigned x=0;x<tw;++x){
+   unsigned x0=unsigned(std::uint64_t(x)*w/tw),x1=unsigned(std::uint64_t(x+1)*w/tw);
+   std::uint64_t sums[3]={0,0,0};unsigned samples=(x1-x0)*(y1-y0);
+   for(unsigned yy=y0;yy<y1;++yy){auto sy=top?yy:h-1-yy;
+    for(unsigned xx=x0;xx<x1;++xx){auto p=std::size_t(hsize+stride*sy+std::uint64_t(xx)*(bits/8));for(int k=0;k<3;++k)sums[k]+=data[p+k];}
+   }
+   auto q=(std::size_t(y)*tw+x)*4;for(int k=0;k<3;++k)out.bgra[q+k]=static_cast<std::uint8_t>((sums[k]+samples/2)/samples);out.bgra[q+3]=255;
+  }
+ }
  return out;
 }
 }

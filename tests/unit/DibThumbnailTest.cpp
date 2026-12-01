@@ -7,6 +7,7 @@ int main(){
  auto t=dk::dibThumbnail(b.data(),b.size());assert(t.width==2&&t.height==2&&t.bgra.size()==16);
  assert(t.bgra[0]==0&&t.bgra[1]==0&&t.bgra[2]==255&&t.bgra[3]==255);
  assert(t.bgra[8]==255&&t.bgra[9]==0&&t.bgra[10]==0);
+ auto averaged=dk::dibThumbnail(b.data(),b.size(),1);assert(averaged.width==1&&averaged.height==1&&averaged.bgra[0]==128&&averaged.bgra[1]==128&&averaged.bgra[2]==128);
  for(std::size_t n=0;n<b.size();++n)assert(dk::dibThumbnail(b.data(),n).bgra.empty());
  auto x=b;x[16]=1;assert(dk::dibThumbnail(x.data(),x.size()).bgra.empty());x=b;x[4]=0;assert(dk::dibThumbnail(x.data(),x.size()).bgra.empty());
  x=b;x[8]=254;x[9]=x[10]=x[11]=255;t=dk::dibThumbnail(x.data(),x.size());assert(t.bgra[0]==255&&t.bgra[2]==0);

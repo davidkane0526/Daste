@@ -43,6 +43,7 @@ public static class DasteCapture {
  }
  [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+ public static IntPtr FindMenu(uint processId){IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd))return true;if(WindowClass(hwnd)=="DasteModernMenu"){result=hwnd;return false;}return true;},IntPtr.Zero);return result;}
  public static IntPtr Find(uint processId) {
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId)return true;
@@ -268,6 +269,8 @@ function Verify-Panel([IntPtr]$hwnd){
    $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{480}
    Click-Dip $hwnd $filterX $toolbarY
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.MenuPainted').ToInt64() -eq 1 } 'Native filter popup actually owner-drawn'
+   $menuWindow=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+   if($menuWindow -ne [IntPtr]::Zero -and $CaptureVariants){Save-Window $menuWindow (Join-Path (Split-Path -Parent $Output) 'native-menu.png')}
    if(-not [DasteCapture]::PostMessage($hwnd,0x1F,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot cancel menu'}
    Start-Sleep -Milliseconds 250
    if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Search unresponsive after cancel'}

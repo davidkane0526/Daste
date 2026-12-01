@@ -76,7 +76,7 @@ class HistoryReader {
         auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_app_icon WHERE owner_exe=?1 AND typeof(pixels)='blob' AND length(pixels)=16384",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);
         if(rc!=SQLITE_OK||sqlite3_bind_text(raw,1,exe.data(),static_cast<int>(exe.size()),SQLITE_TRANSIENT)!=SQLITE_OK||sqlite3_step(raw)!=SQLITE_ROW)return {};
-        return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
+        return sharedOwnerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
     }
     Thumbnail legacyAppIcon(std::int64_t id){
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon_v2 WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=16384",-1,&raw,nullptr);

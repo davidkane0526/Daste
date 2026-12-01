@@ -269,3 +269,6 @@ Motion/material/pixel evidence: high-resolution vertical/horizontal wheel fixtur
 
 
 Alpha 11 publication commit 12d0d86 was observed failed in repository browser. The exact run/job logs were not available through the current connector. Static source inspection identified a C# conditional int expression passed to a uint P/Invoke parameter in the new wheel helper; corrected both message literals to uint. Retry requested with all gates retained; exact original failure and new build outcome not yet verified.
+
+
+Alpha 12 screenshot-feedback source changes: added shared icon lookup/NOCASE uniqueness/legacy fallback and shared-pointer fixtures, alpha reconstruction and DIB downsampling assertions, settings geometry fixtures, real menu capture when custom popup is available, and full-width preference test. Existing 32/64 px legacy tables are not mutated. Windows build, screen-reader/keyboard menu verification, physical drag, actual Acrylic and pixel acceptance are pending at submission; no fabricated PASS.

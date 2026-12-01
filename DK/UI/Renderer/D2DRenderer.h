@@ -115,7 +115,7 @@ public:
           if(it!=bitmaps_.end()){bmp=it->bitmap;std::rotate(it,it+1,bitmaps_.end());}
         }
         if(!bmp){
-          auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
+          auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,image.premultiplied?D2D1_ALPHA_MODE_PREMULTIPLIED:D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
           if(FAILED(target_->CreateBitmap(D2D1::SizeU(image.width,image.height),image.bgra.data(),image.width*4,props,bmp.GetAddressOf())))return false;
           auto bytes=image.bgra.size();
           if(key&&bytes<=bitmapBudget){
