@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 11 preview publication requested: motion, Acrylic and expanded native window evidence; all existing build and test gates remain mandatory.
+# Alpha 11 retry: fix uint Win32 wheel message IDs in C# test helper; retain all build/test gates.
 on:
   workflow_dispatch:
     inputs:

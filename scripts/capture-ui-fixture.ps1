@@ -33,7 +33,7 @@ public static class DasteCapture {
  public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
- public static bool Wheel(IntPtr hwnd,int delta,bool horizontal){return PostMessage(hwnd,horizontal?0x20E:0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
+ public static bool Wheel(IntPtr hwnd,int delta,bool horizontal){return PostMessage(hwnd,horizontal?0x20Eu:0x20Au,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}

@@ -266,3 +266,6 @@ RTF parser isolated Linux C++17 test PASS (remote blob SHA 8d4ecc6d73ff748563d97
 
 
 Motion/material/pixel evidence: high-resolution vertical/horizontal wheel fixtures, real selected-card and settled-scroll render properties, settings/Pinboards/plain/RTF window PNGs, and material-enabled profile with actual DWM-vs-solid path JSON. PrintWindow never establishes actual desktop blur, so the evidence explicitly marks backdrop fidelity NOT VERIFIED. Actual Windows execution and per-pixel visual acceptance NOT RUN at commit. No full-desktop screenshots or host transparency changes.
+
+
+Alpha 11 publication commit 12d0d86 was observed failed in repository browser. The exact run/job logs were not available through the current connector. Static source inspection identified a C# conditional int expression passed to a uint P/Invoke parameter in the new wheel helper; corrected both message literals to uint. Retry requested with all gates retained; exact original failure and new build outcome not yet verified.
