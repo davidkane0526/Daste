@@ -88,8 +88,31 @@ function Click-Dip([IntPtr]$hwnd,[double]$x,[double]$y){
  $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
  if(-not [DasteCapture]::Click($hwnd,[int]($x*$scale),[int]($y*$scale))){throw 'Could not post window click'}
 }
+function Write-UiSnapshot([string]$file,[string]$content){
+ $temp=$file+'.tmp'
+ [IO.File]::WriteAllText($temp,$content,[Text.UTF8Encoding]::new($false))
+ [IO.File]::Move($temp,$file,$true)
+}
 function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 48 '48 real history cards on first page'
+ if($VerifyVisual){
+   $config=Join-Path $dir 'ui/Daste.ui.json'
+   if(-not (Test-Path $config -PathType Leaf)){throw 'Release missing live UI configuration'}
+   $original=Get-Content $config -Raw
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 } 'Bundled visual config applied on startup'
+   $before=[DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64()
+   Write-UiSnapshot $config '{"version":1,"card.gap":24,"card.radius":20,"card.inset":28,"light.bg":"#ece6df","font.label":11,"motion.scrollMs":280}'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -gt $before -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 24 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 20 } 'Live JSON changes actual rendered geometry without restarting'
+   Rows $hwnd 48 'Hot reload retains current history'
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-hot-reload.png')}
+   $valid=[DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64()
+   Write-UiSnapshot $config '{"card.gap":999}'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 3 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -eq $valid -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 24 } 'Malformed or out-of-range update retains last good render'
+   Write-UiSnapshot $config '{}'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -gt $valid -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 13 } 'Empty JSON resets default visual metrics live'
+   Write-UiSnapshot $config $original
+   Rows $hwnd 48 'Restore bundled style retains history'
+ }
  Send-Key $hwnd 0x22
  Rows $hwnd 12 'Next page contains remaining 12 cards'
  Send-Key $hwnd 0x21

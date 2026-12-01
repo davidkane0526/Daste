@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <atomic>
+#include <iterator>
 #include <string>
 #include <thread>
 #include "UiStyle.h"

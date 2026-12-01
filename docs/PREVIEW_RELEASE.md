@@ -1,8 +1,8 @@
-# Daste v0.1.0-alpha.12 — experimental Windows x64 preview
+# Daste v0.1.0-alpha.13 — experimental Windows x64 preview
 
 This is an unsigned, pre-release engineering build of the native Daste panel integrated with the pinned Ditto core. It is not a production clipboard manager or a fully implemented multi-device sync release.
 
-**Download:** Daste-v0.1.0-alpha.12-win-x64.zip. Extract the entire archive. SHA256SUMS.txt contains hashes of the binary and source archives. The executable retains the upstream name Ditto.exe in this preview.
+**Download:** Daste-v0.1.0-alpha.13-win-x64.zip. Extract the entire archive. SHA256SUMS.txt contains hashes of the binary and source archives. The executable retains the upstream name Ditto.exe in this preview.
 
 **Use only in an isolated Windows test user or VM with non-sensitive sample clipboard data.** The supplied portable marker selects a separate local Ditto.Settings/database; extract to a new writable folder, not over the old version. Existing history is not migrated automatically. Do not run side-by-side with your existing Ditto instance. Close Ditto first. Start-Daste-preview.cmd opens the new card panel at startup; the usual activation hotkey, tray Show and command-line Open also route to the panel. F12 on the focused panel reverts to the legacy interface for the session. The card panel is the default; DASTE_NATIVE_PANEL=0 explicitly selects legacy. Without a valid external focus target, history browsing and copy still work; automatic paste is blocked. Do not enable the legacy Ditto network features. The new Daste sync engine is not connected to the running app.
 
@@ -15,7 +15,7 @@ This is an unsigned, pre-release engineering build of the native Daste panel int
 
 GPL-3.0; upstream copyrights and licensing remain intact. The corresponding Daste source archive and pinned Ditto source archive accompany this release; the repository tag identifies the exact Daste revision, with its gitlink identifying Ditto commit a80fd3536bc407cac8cce43b5682022282ace983. The full sources, build scripts, staging patches and build instructions are also available through:
 
-    git clone --recurse-submodules --branch v0.1.0-alpha.12 https://github.com/davidkane0526/Daste.git
+    git clone --recurse-submodules --branch v0.1.0-alpha.13 https://github.com/davidkane0526/Daste.git
     cd Daste
     # In a Visual Studio Developer PowerShell with required MFC, NuGet and Python:
     .\scripts\build-daste.ps1
@@ -34,3 +34,8 @@ Alpha 10 adds rename and guarded deletion of empty, inactive pinboards only. Win
 ## Alpha 12 screenshot-feedback preview
 
 Includes bounded shared application-icon dictionary (one 64 px premultiplied BGRA image per ASCII-case-insensitive executable basename, older per-clip icons read-only), improved DIB thumbnail sampling, inset selection borders, neutral toolbar selection, native rounded menu with OS fallback, compact aligned settings, full work-area width, top-edge height drag, RTF preview, and smoother scroll. The old per-clip icon tables are not removed; existing low-resolution icons cannot be reconstructed unless a new shared icon becomes available. Same-named executables may share an icon. Independent format editor, styled HTML, full visual DPI review and production sync remain incomplete. All release gates remain mandatory; the window screenshot does not establish desktop backdrop blur fidelity.
+
+
+## Alpha 13 visual hot reload
+
+Edit `ui/Daste.ui.json` beside Ditto.exe while the panel is open. A bounded native directory watcher applies validated visual tokens to light/dark palette, card layout and strokes, fonts, settings, menu and animation timings. Save changes locally; no executable download for token-only edits. Ctrl+Shift+F5 is the manual reload shortcut. Invalid snapshots retain last good values; `{}` restores defaults. See `ui/README.md`. No C++ logic hot swap or automatic online updater. Full Windows runtime verification is required before issuing this release.

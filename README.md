@@ -95,3 +95,6 @@ Pinboards now has a dedicated native browser in development: responsive tiles, g
 Development: three-section native settings center, persisted Chinese/English UI, cache and width controls, guarded retention and Daste startup, richer file/code/link/image previews. Advanced core settings and legacy dialog translation remain incomplete; current Windows verification pending.
 
 Layout settings: 386/440/500 DIP height and 184/220/268 DIP card width, independent preferences and default reset; responsive board/preview/history rendering, DPI font refresh and dark card palette. Local layout fixtures passed; current Windows layout and visual acceptance pending.
+
+
+UI live reload (Alpha 13 candidate): `ui/Daste.ui.json` external visual tokens; edit while Daste panel is open or use Ctrl+Shift+F5. See [UI hot reload](docs/UI_HOT_RELOAD.md). The release will include the default config and guide; source implementation does not imply successful Windows publication.
