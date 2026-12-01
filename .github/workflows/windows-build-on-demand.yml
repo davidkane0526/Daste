@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 12 screenshot-feedback preview retry: small-popup capture bounds and native height-drag validation.
+# Alpha 12 retry: correct MSVC LONG/int template deduction in native height drag.
 on:
   workflow_dispatch:
     inputs:

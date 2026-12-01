@@ -966,7 +966,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      int available=resizeRect.bottom-mi.rcWork.top;
      int minimum=(std::min)(available,MulDiv(360,dpi,96)),maximum=(std::min)(available,MulDiv(720,dpi,96));
      if(maximum<minimum)return 0;
-     int height=(std::max)(minimum,(std::min)(maximum,int(resizeRect.bottom-resizeRect.top)+resizeStart.y-now.y));
+     int height=(std::max)(minimum,(std::min)(maximum,static_cast<int>(resizeRect.bottom-resizeRect.top+resizeStart.y-now.y)));
      if(SetWindowPos(hwnd,nullptr,resizeRect.left,resizeRect.bottom-height,resizeRect.right-resizeRect.left,height,SWP_NOZORDER|SWP_NOACTIVATE)){
        panelHeightDip=(std::max)(360,(std::min)(720,MulDiv(height,96,dpi)));
      }return 0;
