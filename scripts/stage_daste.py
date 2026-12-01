@@ -68,6 +68,57 @@ def stage(checkout):
     # Notify only after actual persisted batches (including duplicate reordering).
     edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
+    # Daste and its core settings use the same selected language. The stock
+    # upstream fallback (DASTE_NATIVE_PANEL=0) keeps its independent preference.
+    edit('src/MainFrm.cpp','\t\tm_pOptions = new COptionsSheet(_T(""));','''        wchar_t dkNative[4]={};
+        if(!(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",dkNative,4)==1 && dkNative[0]==L'0')){
+            const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1;
+            CString current=CGetSetOptions::GetLanguageFile();
+            CString desired=chinese?_T("Chinese Simplified"):_T("English");
+            if((chinese || current.IsEmpty() || current==_T("Chinese Simplified") || current==_T("English")) &&
+                theApp.m_Language.LoadLanguageFile(desired))
+                CGetSetOptions::SetLanguageFile(desired);
+        }
+\t\tm_pOptions = new COptionsSheet(_T(""));''')
+    edit('src/OptionsSheet.cpp','SetWindowText(_T("Options"));','SetWindowText(theApp.m_Language.GetString("DasteOptionsTitle", "Options"));')
+    edit('src/OptionsGeneral.cpp','int nIndex = m_cbLanguage.AddString(find.GetFileTitle());','''CString name=find.GetFileTitle();
+        if(name==_T("Chinese Simplified"))name=theApp.m_Language.GetString("DasteChineseName", "Chinese Simplified");
+        else if(name==_T("English"))name=theApp.m_Language.GetString("DasteEnglishName", "English");
+        int nIndex = m_cbLanguage.AddString(name);''')
+    def edit_all(name, old, new, count):
+        p=checkout/name
+        data=changes.get(p,p.read_bytes())
+        a,b=old.encode(),new.encode()
+        if b'\r\n' in data:
+            a,b=a.replace(b'\n',b'\r\n'),b.replace(b'\n',b'\r\n')
+        if data.count(a)!=count: raise ValueError('Upstream multi-anchor changed: '+name)
+        changes[p]=data.replace(a,b)
+    edit_all('src/OptionsGeneral.cpp','m_cbLanguage.GetLBText(m_cbLanguage.GetCurSel(), csLanguage);','''m_cbLanguage.GetLBText(m_cbLanguage.GetCurSel(), csLanguage);
+        if(csLanguage==theApp.m_Language.GetString("DasteChineseName", "Chinese Simplified"))csLanguage=_T("Chinese Simplified");
+        else if(csLanguage==theApp.m_Language.GetString("DasteEnglishName", "English"))csLanguage=_T("English");''',2)
+    edit('src/OptionsGeneral.cpp','MessageBox(cs, _T("Ditto"), MB_OK);\n\t\t}\n\t}\n\n\tCString toSavePath;', '''MessageBox(cs, _T("Ditto"), MB_OK);
+        }else{
+            if(csLanguage==_T("Chinese Simplified") || csLanguage==_T("English"))
+                CGetSetOptions::SetProfileLong(_T("DasteLanguage"),csLanguage==_T("Chinese Simplified")?1:0);
+        }
+    }
+
+    CString toSavePath;''')
+    edit_all('src/OptionsGeneral.cpp','cs.Format(_T("Font - %s (%d)"),','cs.Format(theApp.m_Language.GetString("DasteFontFormat", "Font - %s (%d)"),',3)
+    for english,key in [('Click','DasteClick'),('Double Click','DasteDoubleClick'),('Right Click','DasteRightClick'),('Middle Click','DasteMiddleClick')]:
+        edit_all('src/QuickPasteKeyboard.cpp','AddString(_T("'+english+'"));','AddString(theApp.m_Language.GetString("'+key+'", "'+english+'"));',2)
+    # Patch About's generated labels rather than attempting to translate data,
+    # names, paths, version numbers or URLs.
+    for old,key in [('    Version ','DasteVersion'),('    Sqlite Version ','DasteSqliteVersion'),('    Exe Path ','DasteExePath'),('    DB Path ','DasteDbPath')]:
+        edit('src/About.cpp','"'+old+'"','theApp.m_Language.GetString("'+key+'", "'+old+'")')
+    for old,key in [('Credits','DasteCredits'),('Addins','DasteAddins')]:
+        edit('src/About.cpp','m_List.AddString(_T("'+old+'"));','m_List.AddString(theApp.m_Language.GetString("'+key+'", "'+old+'"));')
+    edit('src/About.cpp','csText += " 64bit";','csText += theApp.m_Language.GetString("Daste64Bit", " 64bit");')
+    edit('src/About.cpp','csText += " 32bit";','csText += theApp.m_Language.GetString("Daste32Bit", " 32bit");')
+    # Extend pinned upstream Chinese resources, retaining attribution and IDs.
+    from localize_core_options import localized_chinese
+    lang=checkout/'Debug/Language/Chinese Simplified.xml'
+    changes[lang]=localized_chinese(lang.read_text(encoding='utf-8-sig')).encode('utf-8')
     # The pinned CP_Main uses C++17 and MSVC's legacy conformance mode.
     # EmbeddedHistory and its transitive headers are C++17-compatible.
     # Do not change the project/PCH language mode; standalone CMake modules remain C++20.

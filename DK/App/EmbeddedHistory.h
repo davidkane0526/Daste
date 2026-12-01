@@ -979,7 +979,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(done->value) {
          renderer.clearBitmaps();page=std::move(*done->value); layout.count=page.rows.size();selection.reset(page.rows.size());layout.selected=0;layout.first=0;
          if(keep)for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==keep){layout.selected=i;selection.click(i);break;}
-         status=std::wstring(tr(favorites?L"Favorites":L"History"))+L"  \u00b7  "+(language?L"\u7b2c ":L"Page ")+std::to_wstring(cursors.size())+(language?L" \u9875":L"")+L"  \u00b7  "+std::to_wstring(page.rows.size())+(language?L" \u6761\u8bb0\u5f55":L" records");
+         status=std::wstring(language?L"\u7b2c ":L"Page ")+std::to_wstring(cursors.size())+(language?L" \u9875":L"")+L"  \u00b7  "+std::to_wstring(page.rows.size())+(language?L" \u6761\u8bb0\u5f55":L" records");
          if(board){for(const auto& item:page.boards)if(item.id==board){status=wide(item.title)+L" | "+status;break;}}
          if(page.rows.empty()) status+=tr(L" | No results");
          if(page.more && cursors.size()>=10000) status+=tr(L" | Page limit; refine search");
@@ -1155,7 +1155,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case 4:selectSettings(hwnd);return 0;
     default:break;
    }
-   if(y>=geometry(hwnd).footerTop&&y<=geometry(hwnd).footerTop+25){auto w=clientWidth(hwnd);if(x>=w-110&&x<w-60)navigatePage(hwnd,false);else if(x>=w-60&&x<=w-12)navigatePage(hwnd,true);return 0;}
+   {auto g=geometry(hwnd);if(g.prev.contains(x,y)){navigatePage(hwnd,false);return 0;}if(g.next.contains(x,y)){navigatePage(hwnd,true);return 0;}if(y>=g.footerTop)return 0;}
    auto index=cardAt(hwnd,x,y);
    bool modifier=(GetKeyState(VK_CONTROL)&0x8000)||(GetKeyState(VK_SHIFT)&0x8000);
    if(index<page.rows.size()){
@@ -1264,23 +1264,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        renderer.centered(loading?tr(L"Loading clipboard history..."):!historyReady?tr(L"Cannot read database"):query.empty()?tr(L"No clipboard items"):tr(L"No results"),D2D1::RectF(20,cy+4,w-20,cy+31),palette.foreground,true);
        if(!loading&&historyReady)renderer.centered(query.empty()?tr(L"Copy something to start your history."):tr(L"Try a different search or filter."),D2D1::RectF(20,cy+34,w-20,cy+58),palette.muted);
      }
-     renderer.labelMiddle(drag.active()?tr(L"Drop before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status)),D2D1::RectF(16,footerTop,w-120,footerTop+24),palette.muted);
+     // Single footer row: useful page/result status, target status and page controls.
+     const auto footerText=drag.active()?tr(L"Drop before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
+     renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,g.footerStatus.right,g.footerStatus.bottom),palette.muted);
      renderer.line(16,footerTop-6,w-16,footerTop-6,palette.line,.7f);
-     renderer.rounded(D2D1::RectF(w-108,footerTop,w-64,footerTop+24),7,palette.toolbar);
-     renderer.rounded(D2D1::RectF(w-58,footerTop,w-14,footerTop+24),7,palette.toolbar);
-     renderer.centered(tr(L"Prev"),D2D1::RectF(w-108,footerTop,w-64,footerTop+24),cursors.size()>1?palette.foreground:palette.muted);
-     renderer.centered(tr(L"Next"),D2D1::RectF(w-58,footerTop,w-14,footerTop+24),page.more?palette.foreground:palette.muted);
-     // Read-only keycap hints, not fake buttons. Omit optional hints when the viewport is narrow.
-     float hintX=16;auto keyHint=[&](const wchar_t* key,const wchar_t* action,float keyWidth,float total){
-       if(hintX+total>w-(w>=850?132:16))return;
-       auto kr=D2D1::RectF(hintX,footerTop+27,hintX+keyWidth,footerTop+47);
-       renderer.rounded(kr,static_cast<float>(uiStyle.keyRadius),palette.toolbar);renderer.outline(kr,static_cast<float>(uiStyle.keyRadius),palette.line,.65f);renderer.centered(key,kr,palette.muted);
-       renderer.labelMiddle(tr(action),D2D1::RectF(hintX+keyWidth+6,footerTop+27,hintX+total-3,footerTop+47),palette.muted);
-       hintX+=total;
-     };
-     keyHint(L"Enter",L"Paste",42,94);keyHint(L"Space",L"Preview",45,110);keyHint(L"Esc",L"Close",30,84);
-     if(w>=620){keyHint(L"F2",L"Edit",26,72);keyHint(L"Ctrl+1-9",L"Quick paste",67,155);}
-     if(w>=850)renderer.labelRight(tr(dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)?L"Paste target bound":L"Copy only"),D2D1::RectF(w-142,footerTop+27,w-16,footerTop+47),palette.muted);
+     if(g.showTarget)renderer.labelRight(tr(dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),palette.muted);
+     for(int i=0;i<2;++i){auto r=i?g.next:g.prev;auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);bool enabled=i?page.more:cursors.size()>1;
+       if(enabled)renderer.rounded(rect,7,palette.toolbar);
+       renderer.centered(tr(i?L"Next":L"Prev"),rect,enabled?palette.foreground:palette.muted);}
      const auto hr=renderer.end();
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.UiRevision",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiRevision+1)));SetPropW(hwnd,L"Daste.CardGap",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardGap)));SetPropW(hwnd,L"Daste.CardRadius",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiStyle.cardRadius)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.SelectedCard",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.empty()?0:layout.selected+1)));SetPropW(hwnd,L"Daste.ScrollSettled",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(motion.active()?0:1)));}

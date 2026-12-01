@@ -147,3 +147,6 @@ Executable-adjacent `ui/Daste.ui.json` supplies bounded visual tokens (flat JSON
 
 
 Alpha 15 screenshot feedback: equal navigation button widths, measured centered icon/text groups, common footer baselines, localized group footer and centered labels, responsive settings (2 columns below 1200 usable DIP, 3 above; max width 1800 DIP), native popup Acrylic composition using actual DWM path or solid fallback. PrintWindow menu image remains an opaque diagnostic capture, not proof of live backdrop blur. Windows acceptance pending.
+
+
+Alpha 16: core Options follows Daste's Simplified Chinese/English preference, includes the pinned upstream language resources and supplements uncovered static/dynamic labels. History footer uses one shared geometry row for text, target status and pagination; keyboard hints are removed visually but shortcuts stay functional. Cards gain 24 DIP of vertical space. Actual all-tab Windows localization and screenshot verification pending.

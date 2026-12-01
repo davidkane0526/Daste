@@ -11,12 +11,16 @@ struct PanelRect {
 };
 struct PanelGeometry {
  bool compact=false;
- float cardTop=66,cardBottom=310,footerTop=326,divider=55;
- PanelRect logo,search;
+ float cardTop=66,cardBottom=334,footerTop=346,divider=55;
+ bool showTarget=false;
+ PanelRect logo,search,footerStatus,footerTarget,prev,next;
  std::array<PanelRect,5> tabs{};
  explicit PanelGeometry(float width,float height=386.f) noexcept {
   width=(std::max)(0.f,width);compact=width<930.f;
-  cardBottom=(std::max)(130.f,height-76.f);footerTop=cardBottom+16.f;
+  cardBottom=(std::max)(130.f,height-52.f);footerTop=cardBottom+12.f;
+  prev={width-108,footerTop,width-64,footerTop+24};next={width-58,footerTop,width-14,footerTop+24};
+  showTarget=width>=620;footerTarget={width-278,footerTop,width-120,footerTop+24};
+  footerStatus={16,footerTop,(std::max)(16.f,showTarget?footerTarget.left-12:prev.left-12),footerTop+24};
   logo={16,12,105,46};
   if(!compact){
    constexpr float start=112,step=108;
