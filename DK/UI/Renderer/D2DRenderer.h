@@ -7,15 +7,18 @@
 #include <vector>
 #include <utility>
 #include "DibThumbnail.h"
+#include "AcrylicLayer.h"
 namespace dk {
 class D2DRenderer {
     using Factory=Microsoft::WRL::ComPtr<ID2D1Factory>;
     Factory factory_;
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
-    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target_;
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget> target_;
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
+    AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_;
-    struct CachedBitmap {std::int64_t key;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
+    struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
     static constexpr std::size_t bitmapBudget=4*1024*1024;
@@ -38,15 +41,24 @@ public:
         return true;
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
-    void discard() { clearBitmaps();brush_.Reset(); target_.Reset(); }
+    void discard() { clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    void material(bool enabled,bool dark){if(wantsAcrylic_!=enabled||dark_!=dark){discard();wantsAcrylic_=enabled;dark_=dark;acrylicFailed_=false;}}
+    void resetMaterial(){discard();acrylicFailed_=false;}
+    bool acrylicActive()const{return acrylic_.context()!=nullptr;}
     bool ensure(HWND hwnd) {
         if(target_) return true;
         RECT rc{}; GetClientRect(hwnd,&rc);
         if(rc.right<=0 || rc.bottom<=0) return false;
-        if(FAILED(factory_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
-          D2D1::HwndRenderTargetProperties(hwnd,D2D1::SizeU(rc.right,rc.bottom)),
-          target_.ReleaseAndGetAddressOf()))) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
+        if(wantsAcrylic_&&!acrylicFailed_){
+          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_))target_=acrylic_.context();
+          else acrylicFailed_=true;
+        }
+        if(!target_){
+          if(FAILED(factory_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
+             D2D1::HwndRenderTargetProperties(hwnd,D2D1::SizeU(rc.right,rc.bottom)),hwndTarget_.ReleaseAndGetAddressOf())))return false;
+          target_=hwndTarget_.Get();
+        }
         target_->SetDpi(dpi,dpi);
         if(FAILED(target_->CreateSolidColorBrush(D2D1::ColorF(0xffffff),brush_.ReleaseAndGetAddressOf()))) {
             discard(); return false;
@@ -54,12 +66,13 @@ public:
         return true;
     }
     void resize(UINT width,UINT height) {
-        if(target_ && width && height && FAILED(target_->Resize(D2D1::SizeU(width,height)))) discard();
+        if(acrylicActive()){discard();return;}
+        if(hwndTarget_ && width && height && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
     }
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
     float width() const { return target_?target_->GetSize().width:0; }
-    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background)); }
-    HRESULT end() { auto hr=target_->EndDraw(); if(FAILED(hr)) discard(); return hr; }
+    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?0.20f:1.f)); }
+    HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
         brush_->SetColor(D2D1::ColorF(selected?0x354a65:0x292c34));
@@ -68,11 +81,11 @@ public:
     }
     void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
     void popClip(){target_->PopAxisAlignedClip();}
-    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0) {
+    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0,int channel=0) {
         if(!image.width||!image.height||image.bgra.size()!=std::size_t(image.width)*image.height*4)return false;
         Microsoft::WRL::ComPtr<ID2D1Bitmap> bmp;
         if(key){
-          auto it=std::find_if(bitmaps_.begin(),bitmaps_.end(),[&](const CachedBitmap& b){return b.key==key;});
+          auto it=std::find_if(bitmaps_.begin(),bitmaps_.end(),[&](const CachedBitmap& b){return b.key==key&&b.channel==channel;});
           if(it!=bitmaps_.end()){bmp=it->bitmap;std::rotate(it,it+1,bitmaps_.end());}
         }
         if(!bmp){
@@ -81,7 +94,7 @@ public:
           auto bytes=image.bgra.size();
           if(key&&bytes<=bitmapBudget){
             while(!bitmaps_.empty()&&(bitmaps_.size()>=32||bitmapBytes_+bytes>bitmapBudget)){bitmapBytes_-=bitmaps_.front().bytes;bitmaps_.erase(bitmaps_.begin());}
-            try{bitmaps_.push_back({key,bytes,bmp});bitmapBytes_+=bytes;}catch(...){/* Rendering is still valid without caching. */}
+            try{bitmaps_.push_back({key,channel,bytes,bmp});bitmapBytes_+=bytes;}catch(...){/* Rendering is still valid without caching. */}
           }
         }
         float scale=(std::min)((rect.right-rect.left)/image.width,(rect.bottom-rect.top)/image.height);
@@ -89,6 +102,12 @@ public:
         float x=(rect.left+rect.right-w)/2,y=(rect.top+rect.bottom-h)/2;
         target_->DrawBitmap(bmp.Get(),D2D1::RectF(x,y,x+w,y+h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
+    }
+    void gradient(D2D1_RECT_F rect,float radius,UINT32 top,UINT32 bottom){
+      D2D1_GRADIENT_STOP stops[]={{0,D2D1::ColorF(top)},{1,D2D1::ColorF(bottom)}};
+      Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> gradient;
+      if(SUCCEEDED(target_->CreateGradientStopCollection(stops,2,collection.GetAddressOf()))&&SUCCEEDED(target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(rect.left,rect.top),D2D1::Point2F(rect.right,rect.bottom)),collection.Get(),gradient.GetAddressOf())))target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),gradient.Get());
+      else rounded(rect,radius,bottom);
     }
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}

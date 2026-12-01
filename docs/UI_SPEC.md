@@ -82,3 +82,7 @@ PanelGeometry shares render and input geometry; below 930 DIP the toolbar wraps 
 ### Alpha 7
 
 真实剪贴板 owner 来源标签：复制前后序列、owner HWND/PID 一致时，仅本地保存进程 basename，非前台猜测，无标题/完整路径。新记录成功写入后可选写独立 daste_ui_source 表，Main 删除触发清理，旧库无表正常读取，重复记录不覆盖来源；尚未记录应用图标。内部拖拽采用 8 DIP 阈值、捕获取消、共享 toolbar hit test，拖至 Favorites 单向收藏，拖至 Pinboards 打开目标菜单；无外部拖放/自动粘贴/排序修改。新增 CardDrag fixture，Windows 构建及实际捕获、拖拽验收尚待验证。
+
+### Alpha 8 visual iteration
+
+Actual owner-window HICON capture uses bounded WM_GETICON (25 ms) / class icon, same owner HWND/PID/clipboard sequence rechecked; no arbitrary file lookup. DrawIconEx into 32×32 BGRA white tile, alpha forced opaque, bounded 4096-byte local icon table with delete trigger, older DB optional. Distinct bitmap cache channel for icons. DWM transient system backdrop (Windows 11 22H2+) with D3D11 BGRA hardware, DXGI premultiplied composition swapchain and DirectComposition visual, transparent Direct2D background; fallback opaque target when OS preference/capability or rendering fails. Material toggle persisted, high contrast respected; actual OS blur must be visually verified. New gradient cards, refreshed palette, larger radii. Windows tests/build not yet confirmed; no sync changes.

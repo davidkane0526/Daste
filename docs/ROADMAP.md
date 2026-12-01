@@ -239,3 +239,9 @@
 - [ ] 新增内部卡片拖拽到 Favorites / Pinboards、取消与目标高亮、CardDrag fixture；Windows 交互待验证。尚未实现外部拖放/重排序/Acrylic。
 
 - [x] CardDrag math fixture local ASan/UBSan PASS, exact hashes verified. Separate SQLite metadata insert/duplicate/delete trigger PASS; added owner-label reader regression for next build, not in original Alpha 7 release candidate. Windows run 46577287806 confirmed started. No actual Windows capture or icon acceptance claim.
+
+### Alpha 8 visual priorities
+
+- [ ] Actual capture-time owner-window icons, optional DB blob, fallback glyph and icon cache; local byte validator fixture added; live Windows capture/visual verification pending.
+- [ ] Official Desktop Acrylic with alpha-capable DComp renderer, material setting and solid fallback; actual blur, DPI, keyboard/child HWND and device loss acceptance pending.
+- [ ] Gradient card headers, revised palette, spacing/radii; Windows screenshot review pending. Alpha 8 release gated on build/tests/render, not visual blur proof.

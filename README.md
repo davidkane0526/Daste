@@ -79,3 +79,5 @@ Alpha 4 已发布（20/20 CTest、真实窗口启动通过）。Alpha 5 新增�
 Alpha 5 已发行（21/21 CTest、真实 Direct2D 绘制 PASS）。Alpha 4 真实截图 artifact 已取得。Alpha 6 新增当前页多选、批量复制/收藏/移动、编号快捷粘贴；独立选择测试通过，实际 Windows 操作待验证。
 
 Alpha 6 已发行。Alpha 7 增加真实 clipboard owner 进程名（仅本地 basename）和内部拖拽到收藏/分组；尚未验证真实捕获及交互，Windows 发布待确认。
+
+Alpha 8: actual owner-window icons for new clips, Windows 11 Desktop Acrylic composition and solid fallback, gradient card styling and material toggle. Windows verification/visual review pending.

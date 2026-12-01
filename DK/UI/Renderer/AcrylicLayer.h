@@ -1,0 +1,81 @@
+#pragma once
+#include <windows.h>
+#include <dwmapi.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <d2d1_1.h>
+#include <d2d1_1helper.h>
+#include <dcomp.h>
+#include <wrl/client.h>
+#pragma comment(lib,"dwmapi.lib")
+#pragma comment(lib,"d3d11.lib")
+#pragma comment(lib,"dxgi.lib")
+#pragma comment(lib,"dcomp.lib")
+#pragma comment(lib,"d2d1.lib")
+#pragma comment(lib,"advapi32.lib")
+namespace dk {
+class AcrylicLayer {
+ template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
+ HWND hwnd_=nullptr;
+ Ptr<ID3D11Device> d3d_;
+ Ptr<ID2D1Factory1> factory_;
+ Ptr<ID2D1Device> device_;
+ Ptr<ID2D1DeviceContext> context_;
+ Ptr<ID2D1Bitmap1> surface_;
+ Ptr<IDXGISwapChain1> swap_;
+ Ptr<IDCompositionDevice> composition_;
+ Ptr<IDCompositionTarget> compositionTarget_;
+ Ptr<IDCompositionVisual> visual_;
+public:
+ ~AcrylicLayer(){reset();}
+ static bool allowed(){
+  BOOL composition=FALSE;HIGHCONTRASTW high{};high.cbSize=sizeof(high);
+  DWORD value=0,size=sizeof(value);
+  return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&
+    !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON))&&
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS&&value!=0;
+ }
+ void reset(){
+  if(context_)context_->SetTarget(nullptr);
+  surface_.Reset();context_.Reset();
+  if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
+  if(composition_)composition_->Commit();
+  visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
+  if(hwnd_&&IsWindow(hwnd_)){
+   DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
+   MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
+  }
+  hwnd_=nullptr;
+ }
+ ID2D1DeviceContext* context()const{return context_.Get();}
+ bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark){
+  reset();if(!width||!height||!allowed())return false;hwnd_=hwnd;
+  BOOL darkMode=dark?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&darkMode,sizeof(darkMode));
+  // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
+  DWORD acrylic=3;MARGINS margins{-1,-1,-1,-1};
+  if(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins))){reset();return false;}
+  auto fail=[&](){reset();return false;};
+  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
+  Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
+  if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
+  DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=width;desc.Height=height;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.Scaling=DXGI_SCALING_STRETCH;
+  desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+  if(FAILED(dxFactory->CreateSwapChainForComposition(d3d_.Get(),&desc,nullptr,swap_.GetAddressOf())))return fail();
+  if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory_.GetAddressOf()))||
+     FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||
+     FAILED(device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,context_.GetAddressOf())))return fail();
+  Ptr<IDXGISurface> buffer;
+  if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return fail();
+  auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
+  if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return fail();
+  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+  if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
+     FAILED(composition_->CreateTargetForHwnd(hwnd,FALSE,compositionTarget_.GetAddressOf()))||
+     FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
+     FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
+  return true;
+ }
+ HRESULT present(){return swap_?swap_->Present(1,0):E_FAIL;}
+};
+}

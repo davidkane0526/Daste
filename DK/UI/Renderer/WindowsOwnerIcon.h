@@ -1,0 +1,35 @@
+#pragma once
+#include "OwnerIcon.h"
+#include <windows.h>
+#include <cstring>
+namespace dk {
+inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
+ try {
+  if(!owner||!pid||pid==GetCurrentProcessId())return {};
+  HWND root=GetAncestor(owner,GA_ROOT);DWORD actual=0;
+  if(!root||!GetWindowThreadProcessId(root,&actual)||actual!=pid)return {};
+  DWORD_PTR result=0;
+  SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
+  if(!result)result=GetClassLongPtrW(root,GCLP_HICON);
+  if(!result)return {};
+  HICON icon=CopyIcon(reinterpret_cast<HICON>(result));if(!icon)return {};
+  struct IconGuard{HICON h;~IconGuard(){DestroyIcon(h);}} guard{icon};
+  HDC dc=CreateCompatibleDC(nullptr);if(!dc)return {};
+  struct DcGuard{HDC h;~DcGuard(){DeleteDC(h);}} dcGuard{dc};
+  BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=ownerIconEdge;
+  bi.bmiHeader.biHeight=-static_cast<LONG>(ownerIconEdge);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+  void* pixels=nullptr;HBITMAP bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
+  if(!bitmap||!pixels){if(bitmap)DeleteObject(bitmap);return {};}
+  struct BitmapGuard{HBITMAP h;~BitmapGuard(){DeleteObject(h);}} bg{bitmap};
+  HGDIOBJ old=SelectObject(dc,bitmap);if(!old||old==HGDI_ERROR)return {};
+  struct SelectGuard{HDC d;HGDIOBJ o;~SelectGuard(){SelectObject(d,o);}} sg{dc,old};
+  std::memset(pixels,255,ownerIconBytes);
+  if(!DrawIconEx(dc,0,0,icon,ownerIconEdge,ownerIconEdge,0,nullptr,DI_NORMAL))return {};
+  GdiFlush();
+  auto b=static_cast<const std::uint8_t*>(pixels);std::vector<std::uint8_t> out(b,b+ownerIconBytes);
+  for(std::size_t i=3;i<out.size();i+=4)out[i]=255;
+  return out;
+ }catch(...){return {};}
+}
+}
