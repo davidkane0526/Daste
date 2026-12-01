@@ -73,6 +73,7 @@ def main():
         "-f", "branch=main", "-f", "sha=" + current["sha"],
         "-f", "content=" + base64.b64encode(manifest.encode("ascii")).decode("ascii"))
     print(f"Published {tag}; verified SHA256 {digest}; advanced fixed channel pointer")
+    run("python3", "scripts/refresh_release_index.py", "--refresh")
 
 if __name__ == "__main__":
     main()

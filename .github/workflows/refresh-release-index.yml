@@ -1,0 +1,23 @@
+name: Refresh release index
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: daste-release-index
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and refresh release metadata without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/refresh_release_index.py --self-test
+          python3 scripts/refresh_release_index.py --refresh

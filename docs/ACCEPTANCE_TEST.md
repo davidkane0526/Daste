@@ -296,3 +296,6 @@ Alpha 17 fixture changes preserve previous checks, adapt settings/board coordina
 
 
 Alpha 18: test stable program pointer parsing, numeric ordering inputs and fixed release URL. Existing UI-bundle checksum/schema tests retained. New Windows fixture requires actual foreground ownership transfer to a separate process window, then verifies panel dismissal; existing owned menu/dialog fixtures retained. Publication updates the native pointer only after checking the real published binary asset, with a CAS on the existing pointer blob. End-to-end release discovery and actual focus loss are not yet verified at submission.
+
+
+Alpha 18 run #39 (46684008631) failed before job creation; the inline native-pointer regex was split across YAML lines. Removed the inline script and added standalone numeric release index maintenance with asset filtering, monotonic native version checks, and an offline self-test. Existing build and runtime gates unchanged; new run pending.

@@ -1,5 +1,7 @@
 # Daste
 
+**[版本下载（按数字版本排序）](docs/RELEASES.md)** · [所有 GitHub Releases](https://github.com/davidkane0526/Daste/releases)
+
 轻量级 Windows 原生剪贴板管理器（初期开发）。
 
 Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪贴板引擎，以 [Paste](https://pasteapp.io/) 的卡片式交互为设计参考，使用 Direct2D 重构 UI，并支持多台 Windows 设备之间的安全剪贴板同步。
