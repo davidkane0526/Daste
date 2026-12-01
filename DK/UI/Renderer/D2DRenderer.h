@@ -19,7 +19,7 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
-    float tint_=0.72f;
+    float tint_=0.42f;int materialMode_=3;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_;
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
@@ -58,7 +58,7 @@ public:
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
-    void material(bool enabled,bool dark){if(wantsAcrylic_!=enabled||dark_!=dark){discard();wantsAcrylic_=enabled;dark_=dark;acrylicFailed_=false;}}
+    void material(bool enabled,bool dark,int mode=3){if(wantsAcrylic_!=enabled||dark_!=dark||materialMode_!=mode){discard();wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;}}
     void resetMaterial(){discard();acrylicFailed_=false;}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
     bool ensure(HWND hwnd) {
@@ -67,7 +67,7 @@ public:
         if(rc.right<=0 || rc.bottom<=0) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
         if(wantsAcrylic_&&!acrylicFailed_){
-          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_))target_=acrylic_.context();
+          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_))target_=acrylic_.context();
           else acrylicFailed_=true;
         }
         if(!target_){
@@ -89,7 +89,7 @@ public:
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
-    void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(40,(std::min)(90,percent)))/100.f;}
+    void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(0,(std::min)(100,percent)))/100.f;}
     void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f)); }
     // A restrained edge highlight on the true composition path only. The DWM
     // backdrop remains visible; no wallpaper sampling or simulated blur.
@@ -144,7 +144,7 @@ public:
       if(rect.right>rect.left&&rect.bottom>rect.top)outline(rect,(std::max)(0.f,radius-half),rgb,stroke);
     }
     void shadow(D2D1_RECT_F rect,float radius,bool dark){
-      for(int i=3;i>=1;--i){float d=float(i);brush_->SetColor(D2D1::ColorF(0x000000,dark?.045f:.025f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.5f,rect.right+d,rect.bottom+d*1.7f),radius+d,radius+d),brush_.Get());}
+      for(int i=6;i>=1;--i){float d=float(i)*.7f;brush_->SetColor(D2D1::ColorF(0x000000,dark?.022f:.016f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.5f,rect.right+d,rect.bottom+d*1.7f),radius+d,radius+d),brush_.Get());}
     }
     void line(float x,float y,float x2,float y2,UINT32 rgb,float stroke=1.f){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(x2,y2),brush_.Get(),stroke);}
     void centered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){

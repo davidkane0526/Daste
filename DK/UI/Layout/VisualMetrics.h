@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 namespace dk {
-inline constexpr int tintPercent(int v) noexcept{return v==40||v==58||v==72||v==86?v:72;}
+inline constexpr int tintPercent(int v) noexcept{return v<0?0:v>100?100:v;}
 inline constexpr float hoverEase(std::uint64_t elapsed,unsigned duration=120) noexcept{
  if(elapsed>=duration)return 1.f;
  float t=1.f-static_cast<float>(elapsed)/duration;return 1.f-t*t*t;

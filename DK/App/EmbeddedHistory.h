@@ -67,6 +67,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
 dk::PanelTransition transition;
 RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
+int materialMode=3;
 int settingsSelection=0,settingsPage=0;
 int language=0,panelWidthPercent=100,panelHeightDip=386,cardWidthDip=220,cacheMiB=4;
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
@@ -454,7 +455,11 @@ void applyTheme(HWND hwnd){
    auto rgb=[](int i){auto c=GetSysColor(i);return std::uint32_t(GetRValue(c))*65536u+std::uint32_t(GetGValue(c))*256u+GetBValue(c);};
    palette={rgb(COLOR_WINDOW),rgb(COLOR_BTNFACE),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOW),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOW)};
  }
- if(uiStyle.materialTint<0)renderer.tint(acrylicTint);else renderer.tintExact(uiStyle.materialTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance);
+ renderer.tint(acrylicTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed()&&materialMode!=7,darkAppearance,materialMode);
+ // Alpha mode uses documented layered-window opacity. Keep at least 10% visible so settings remain recoverable.
+ auto ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);const bool alpha=materialPreference&&!high&&materialMode==7&&dk::AcrylicLayer::allowed();
+ if(alpha){if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(hwnd,GWL_EXSTYLE,ex|WS_EX_LAYERED);SetLayeredWindowAttributes(hwnd,0,static_cast<BYTE>(MulDiv((std::max)(10,acrylicTint),255,100)),LWA_ALPHA);}
+ else if(ex&WS_EX_LAYERED){SetWindowLongPtrW(hwnd,GWL_EXSTYLE,ex&~WS_EX_LAYERED);RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ALLCHILDREN);}
  if(searchBrush)DeleteObject(searchBrush);searchBrush=CreateSolidBrush(winColor(palette.search));
  if(previewRich&&high&&previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
  if(searchBox)InvalidateRect(searchBox,nullptr,TRUE);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
@@ -564,10 +569,10 @@ void closeSettings(HWND hwnd){
 }
 const wchar_t* settingName(int i){
  static const wchar_t* names[4][6]={
- {L"Theme",L"Language",L"Smooth animations",L"Desktop Acrylic",L"Panel width",L"Thumbnail cache"},
+ {L"Theme",L"Language",L"Smooth animations",L"Backdrop material",L"Panel width",L"Thumbnail cache"},
  {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Advanced retention"},
  {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database and advanced settings",L"Reset appearance",L"Updates"},
- {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Background tint"}};
+ {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Background opacity"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -659,6 +664,26 @@ void databaseInfo(HWND hwnd){
  busy=false;
  if(result==IDOK)openCoreSettings(hwnd);
 }
+const wchar_t* materialName(int mode){
+ const wchar_t* names[]={L"Solid",L"Mica",L"Mica Alt",L"Acrylic",L"Aero Glass",L"Gaussian Blur",L"Glassmorphism",L"Alpha Transparency"};
+ return tr(names[(std::max)(0,(std::min)(7,mode))]);
+}
+void chooseMaterial(HWND hwnd){
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(int i=0;i<=7;++i)AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0),4200+i,materialName(i));
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id<4200||id>4207)return;
+ materialPreference=id!=4200;materialMode=id==4200?3:static_cast<int>(id-4200);
+ CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),materialPreference?1:0);CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),materialMode);applyTheme(hwnd);
+}
+void chooseOpacity(HWND hwnd){
+ dk::NameDialog dialog{tr(L"Background opacity"),tr(L"Opacity (0-100%)"),tr(L"Enter an integer from 0 to 100."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(acrylicTint),palette,darkAppearance,highContrast};
+ busy=true;bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
+ int value=0;if(dialog.value.empty()||dialog.value.size()>3){prompt(hwnd,tr(L"Enter an integer from 0 to 100."),L"Daste",MB_OK);return;}
+ for(wchar_t c:dialog.value){if(c<L'0'||c>L'9'){prompt(hwnd,tr(L"Enter an integer from 0 to 100."),L"Daste",MB_OK);return;}value=value*10+(c-L'0');}
+ if(value>100){prompt(hwnd,tr(L"Enter an integer from 0 to 100."),L"Daste",MB_OK);return;}
+ acrylicTint=value;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),value);applyTheme(hwnd);
+}
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=6||busy)return;
  if(settingsPage==0){
@@ -666,7 +691,7 @@ void changeSetting(HWND hwnd,int choice){
    case 0:themeMode=(themeMode+1)%3;CGetSetOptions::SetProfileLong(_T("DasteAppearance"),themeMode);applyTheme(hwnd);break;
    case 1:language=1-language;CGetSetOptions::SetProfileLong(_T("DasteLanguage"),language);updateLanguage(hwnd);break;
    case 2:animationPreference=!animationPreference;CGetSetOptions::SetProfileLong(_T("DasteAnimations"),animationPreference?1:0);if(!animationPreference){resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);}break;
-   case 3:materialPreference=!materialPreference;CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),materialPreference?1:0);applyTheme(hwnd);break;
+   case 3:chooseMaterial(hwnd);break;
    case 4:{const int values[]={72,84,96,100};panelWidthPercent=nextChoice(panelWidthPercent,values,4);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),panelWidthPercent);resizePanelWidth(hwnd);break;}
    case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),cacheMiB);renderer.cacheBudget(cacheMiB);break;}
    }
@@ -682,11 +707,11 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==2)toggleCapture(hwnd);
    else if(choice==3){databaseInfo(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
-   else if(choice==4){themeMode=0;animationPreference=materialPreference=true;panelWidthPercent=100;cacheMiB=4;acrylicTint=72;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),72);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){themeMode=0;animationPreference=materialPreference=true;materialMode=3;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),3);panelWidthPercent=100;cacheMiB=4;acrylicTint=42;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),42);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,3);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
-   else if(choice==5){const int values[]={40,58,72,86};acrylicTint=nextChoice(acrylicTint,values,4);CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),acrylicTint);if(uiStyle.materialTint<0)renderer.tint(acrylicTint);else renderer.tintExact(uiStyle.materialTint);}
+   else if(choice==5)chooseOpacity(hwnd);
    else if(choice==2){panelWidthPercent=100;panelHeightDip=386;cardWidthDip=220;CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),386);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
@@ -707,7 +732,7 @@ std::wstring settingValue(int i){
     case 0:return tr(themeMode==0?L"System":themeMode==1?L"Light":L"Dark");
     case 1:return language?L"\u7b80\u4f53\u4e2d\u6587":L"English";
     case 2:return on(animationPreference);
-    case 3:return materialPreference?tr(renderer.acrylicActive()?L"System material requested":L"Solid fallback"):tr(L"Off");
+    case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&materialMode!=7&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
    }
@@ -719,7 +744,7 @@ std::wstring settingValue(int i){
    case 3:return tr(L"View active database");
    case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return std::wstring(L"16 | ")+remoteStatusText()+L" | a"+rev;}}
  }else{
-   switch(i){case 0:return std::to_wstring(panelHeightDip)+L" DIP";case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(panel?MulDiv(GetDpiForWindow(panel),100,96):100)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return std::to_wstring(uiStyle.materialTint>=0?uiStyle.materialTint:acrylicTint)+L"% | "+(uiStyle.materialTint>=0?L"UI JSON":tr(materialPreference?L"Acrylic tint":L"Acrylic off"));}
+   switch(i){case 0:return std::to_wstring(panelHeightDip)+L" DIP";case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(panel?MulDiv(GetDpiForWindow(panel),100,96):100)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return std::to_wstring(acrylicTint)+L"%";}
  }
  return {};
 }
@@ -734,12 +759,12 @@ void drawSettings(float w,float h){
    const bool hot=i==settingHover&&!readOnly;
    renderer.rounded(rect,static_cast<float>(uiStyle.settingsRadius),hot&&!highContrast?dk::blendRgb(palette.card,palette.toolbar,.42f):palette.card);
    renderer.insetOutline(rect,static_cast<float>(uiStyle.settingsRadius),settingsSelection==i?palette.muted:palette.line,settingsSelection==i?1.15f:.75f);
-   const bool toggle=settingsPage==0&&(i==2||i==3);
+   const bool toggle=settingsPage==0&&i==2;
    const float middle=(r.left+r.right)/2;
    if(r.right-r.left>=350){renderer.middle(settingName(i),D2D1::RectF(r.left+14,r.top,middle+24,r.bottom),palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+28,r.top,r.right-(toggle?54:32),r.bottom),palette.cardMuted);}
    else{renderer.medium(settingName(i),D2D1::RectF(r.left+12,r.top+6,r.right-45,r.top+27),palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+12,r.top+26,r.right-45,r.bottom-4),palette.cardMuted);}
    if(!readOnly){
-     if(settingsPage==0&&(i==2||i==3)){
+     if(settingsPage==0&&i==2){
        bool on=i==2?animationPreference:materialPreference;float x=r.right-46,y=(r.top+r.bottom-17)/2;
        renderer.rounded(D2D1::RectF(x,y,x+29,y+17),8.5f,on&&!highContrast?palette.selection:palette.toolbar);
        renderer.outline(D2D1::RectF(x,y,x+29,y+17),8.5f,palette.line,.8f);
@@ -945,7 +970,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));InvalidateRect(searchBox,nullptr,TRUE);
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
-     themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),72)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),386));if(panelHeightDip<360||panelHeightDip>720)panelHeightDip=386;cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
+     themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),42)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),386));if(panelHeightDip<360||panelHeightDip>720)panelHeightDip=386;cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision16"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);

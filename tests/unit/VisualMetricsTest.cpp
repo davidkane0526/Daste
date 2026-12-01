@@ -1,7 +1,7 @@
 #include "VisualMetrics.h"
 #include <cassert>
 int main(){
- assert(dk::tintPercent(0)==72&&dk::tintPercent(40)==40&&dk::tintPercent(86)==86);assert(dk::hoverEase(0)==0&&dk::hoverEase(120)==1&&dk::hoverEase(60)>.5f);assert(dk::blendRgb(0,0xffffff,.5f)==0x808080);
+ assert(dk::tintPercent(0)==0&&dk::tintPercent(63)==63&&dk::tintPercent(110)==100&&dk::tintPercent(-1)==0&&dk::tintPercent(40)==40&&dk::tintPercent(86)==86);assert(dk::hoverEase(0)==0&&dk::hoverEase(120)==1&&dk::hoverEase(60)>.5f);assert(dk::blendRgb(0,0xffffff,.5f)==0x808080);
  auto wide=dk::aspectFit({0,0,200,140},1920,440);assert(wide.left==0&&wide.right==200&&wide.top>40&&wide.bottom<100);
  auto tall=dk::aspectFit({10,20,210,160},100,400);assert(tall.top==20&&tall.bottom==160&&tall.left>90&&tall.right<130);
  auto empty=dk::aspectFit({0,0,10,10},0,2);assert(empty.right==0);

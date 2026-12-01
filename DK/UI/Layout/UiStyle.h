@@ -25,7 +25,7 @@ inline constexpr Number numbers[]={
  {"font.body",&UiStyle::bodyFont,12,16},{"font.label",&UiStyle::labelFont,10,13},{"font.heading",&UiStyle::headingFont,15,19},{"font.medium",&UiStyle::mediumFont,11,14},{"font.edit",&UiStyle::editFont,12,15},{"font.code",&UiStyle::codeFont,12,16},
  {"menu.font",&UiStyle::menuFont,11,15},{"menu.rowHeight",&UiStyle::menuRow,28,40},{"menu.radius",&UiStyle::menuRadius,3,12},{"menu.highlightRadius",&UiStyle::menuHighlightRadius,2,9},
  {"motion.scrollMs",&UiStyle::scrollMs,60,500},{"motion.revealMs",&UiStyle::revealMs,60,500},{"motion.hoverMs",&UiStyle::hoverMs,60,500},{"motion.openMs",&UiStyle::openMs,60,500},{"motion.closeMs",&UiStyle::closeMs,60,500},{"motion.travel",&UiStyle::travel,0,64},
- {"material.tint",&UiStyle::materialTint,-1,90}
+ {"material.tint",&UiStyle::materialTint,-1,100}
 };
 struct Color {std::string_view key;std::uint32_t PanelTheme::*member;};
 inline constexpr Color colors[]={
@@ -61,7 +61,7 @@ inline bool parseUiStyle(std::string_view input,UiStyle& output){
   for(std::size_t j=0;j<count;++j)if(seen[j]==key)return false;seen[count++]=key;
   bool matched=false;
   if(key=="version"){int v=0;if(!p.integer(v)||v!=1)return false;matched=true;}
-  if(!matched)for(auto& n:ui_detail::numbers)if(key==n.key){int v=0;if(!p.integer(v)||v<n.low||v>n.high||(key=="material.tint"&&v!=-1&&v<40))return false;candidate.*(n.member)=v;matched=true;break;}
+  if(!matched)for(auto& n:ui_detail::numbers)if(key==n.key){int v=0;if(!p.integer(v)||v<n.low||v>n.high)return false;candidate.*(n.member)=v;matched=true;break;}
   if(!matched&&key.size()>5){
    PanelTheme* theme=nullptr;
    if(key.substr(0,6)=="light."){theme=&candidate.light;key.remove_prefix(6);}

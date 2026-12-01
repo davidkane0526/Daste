@@ -9,7 +9,7 @@ int main(){
  dk::UiStyle s;
  assert(dk::parseUiStyle(R"({"version":1,"light.bg":"#ddeeff","dark.ink":"#aAbBcC","card.gap":20,"card.inset":24,"card.radius":18,"motion.scrollMs":300,"settings.rowHeight":54,"material.tint":63})",s));
  assert(s.light.bg==0xddeeff&&s.dark.ink==0xaabbcc&&s.cardGap==20&&s.cardInset==24&&s.cardRadius==18&&s.scrollMs==300&&s.materialTint==63);
- const char* bad[]={"","[1]","{} trailing","{\"card.gap\":5}","{\"card.gap\":12,\"card.gap\":13}","{\"card.gap\":12,}","{\"version\":2}","{\"unknown\":0}","{\"card.gap\":1.2}","{\"card.gap\":012}","{\"material.tint\":0}","{\"light.bg\":\"#xxxxx0\"}","{\"light.bg\":123}","{\"font.body\":99999}","{\"card.gap\":null}","{\"menu.rowHeight\":true}"};
+ const char* bad[]={"","[1]","{} trailing","{\"card.gap\":5}","{\"card.gap\":12,\"card.gap\":13}","{\"card.gap\":12,}","{\"version\":2}","{\"unknown\":0}","{\"card.gap\":1.2}","{\"card.gap\":012}","{\"material.tint\":101}","{\"light.bg\":\"#xxxxx0\"}","{\"light.bg\":123}","{\"font.body\":99999}","{\"card.gap\":null}","{\"menu.rowHeight\":true}"};
  for(auto value:bad){assert(!dk::parseUiStyle(value,s));assert(s.cardGap==20&&s.light.bg==0xddeeff);}
  assert(!dk::parseUiStyle(std::string(dk::uiConfigMaxBytes+1,' '),s));assert(s.cardGap==20);
  dk::CardLayout layout;layout.count=10;layout.cardGap=float(s.cardGap);layout.outerInset=float(s.cardInset);
