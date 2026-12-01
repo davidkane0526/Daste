@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -88,6 +88,16 @@ function Click-Dip([IntPtr]$hwnd,[double]$x,[double]$y){
  $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
  if(-not [DasteCapture]::Click($hwnd,[int]($x*$scale),[int]($y*$scale))){throw 'Could not post window click'}
 }
+function Click-Setting([IntPtr]$hwnd,[int]$index){
+ $size=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$size)){throw 'Settings window missing'}
+ $width=$size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+ $edge=[math]::Max(16,($width-1800)/2)
+ $usable=$width-2*$edge
+ $columns=if($usable -ge 1200){3}else{2}
+ $step=$usable/$columns
+ Click-Dip $hwnd ($edge+($index % $columns)*$step+($step-8)/2) (103+[math]::Floor($index/$columns)*77+29)
+}
 function Write-UiSnapshot([string]$file,[string]$content){
  $temp=$file+'.tmp'
  [IO.File]::WriteAllText($temp,$content,[Text.UTF8Encoding]::new($false))
@@ -153,7 +163,7 @@ function Verify-Panel([IntPtr]$hwnd){
    $favX=16+2*$step+($step-4)/2
    $settingsX=16+4*$step+($step-4)/2
    $toolbarY=69
- }else{$favX=366;$settingsX=595;$toolbarY=30}
+ }else{$favX=379;$settingsX=595;$toolbarY=30}
  Click-Dip $hwnd $favX $toolbarY
  Rows $hwnd 1 'Favorites uses real protected record filter'
  Click-Dip $hwnd $favX $toolbarY
@@ -164,7 +174,7 @@ function Verify-Panel([IntPtr]$hwnd){
  Send-Key $hwnd 0x1B
  Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'
  if($VerifyBoards){
-   if($w -lt 930){$boardsX=16+$step+($step-4)/2;$historyX=16+($step-4)/2}else{$boardsX=258;$historyX=153}
+   if($w -lt 930){$boardsX=16+$step+($step-4)/2;$historyX=16+($step-4)/2}else{$boardsX=271;$historyX=163}
    Click-Dip $hwnd $boardsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Native Pinboards browser opened'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinboards.png')}
@@ -187,15 +197,15 @@ function Verify-Panel([IntPtr]$hwnd){
    $profile=Join-Path $dir 'Ditto.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
-   $settingEdge=[math]::Max(16,($w-1100)/2)
+   $settingEdge=[math]::Max(16,($w-1800)/2)
    $tileStep=($w-2*$settingEdge)/2
-   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 135
+   Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
-   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 135
+   Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 0 } 'English preference actually persisted'
-   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 289
+   Click-Setting $hwnd 5
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCacheMiB',99,$profile) -eq 8 } 'Thumbnail cache budget persisted'
-   Click-Dip $hwnd ($settingEdge+($tileStep-8)/2) 289
+   Click-Setting $hwnd 4
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 100 } 'Full work-area width preference persisted'
    Send-Key $hwnd 0x0D
    Await-State {
@@ -226,13 +236,13 @@ function Verify-Panel([IntPtr]$hwnd){
    $profile=Join-Path $dir 'Ditto.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
-   $settingEdge=[math]::Max(16,($w-1100)/2)
+   $settingEdge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$settingEdge)/4
    Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
    $tileStep=($w-2*$settingEdge)/2
    $left=$settingEdge+($tileStep-8)/2
    $right=$settingEdge+$tileStep+($tileStep-8)/2
-   Click-Dip $hwnd $left 135
+   Click-Setting $hwnd 0
    Await-State {
      $sz=New-Object DasteCapture+RECT
      [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -gt ($r.Bottom*1.08) -and
@@ -240,7 +250,7 @@ function Verify-Panel([IntPtr]$hwnd){
    } '440 DIP height changes real window geometry'
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 500 } '500 DIP height persisted'
-   Click-Dip $hwnd $right 135
+   Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 268 } 'Wide cards persisted'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 268 } 'Wide cards rendered in actual history'
@@ -249,7 +259,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
    Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
-   Click-Dip $hwnd $right 135
+   Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 184 } 'Compact cards rendered in actual history'
@@ -258,9 +268,9 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
    Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
-   Click-Dip $hwnd $right 289
+   Click-Setting $hwnd 5
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 86 } 'Acrylic tint preference persisted independently of material switch'
-   Click-Dip $hwnd $left 212
+   Click-Setting $hwnd 2
    Await-State {
      $sz=New-Object DasteCapture+RECT
      [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -eq $r.Bottom -and
@@ -269,9 +279,7 @@ function Verify-Panel([IntPtr]$hwnd){
    } 'Reset restores original height and card width'
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
    Send-Key $hwnd 0x09
-   Send-Key $hwnd 0x28
-   Send-Key $hwnd 0x28
-   Send-Key $hwnd 0x0D
+   Click-Setting $hwnd 4
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width cycles to 72'
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 84 } 'Width cycles to 84'
@@ -304,7 +312,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 48 'Clear icon restores actual history'
  }
  if($VerifyVisual){
-   $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{480}
+   $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{487}
    Click-Dip $hwnd $filterX $toolbarY
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.MenuPainted').ToInt64() -eq 1 } 'Native filter popup actually owner-drawn'
    $menuWindow=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
@@ -459,6 +467,31 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 47 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Animated-preference navigation settles on target'
    Send-Key $hwnd 0x24
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Animated-preference Home restores viewport'
+ }
+ if($VerifyLiveClipboard){
+   # A real synthetic clipboard write in a disposable GitHub Windows profile.
+   # All screenshot variants were captured before enabling clipboard capture.
+   Stop-Panel
+   $profile=Join-Path $dir 'Ditto.Settings'
+   $content=Get-Content $profile -Raw
+   $content=$content -replace '(?m)^ConnectedToClipboard=\d+(?=\r?$)','ConnectedToClipboard=1'
+   $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=0'
+   $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=0'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   $hwnd=Start-Panel
+   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   $token='Daste-live-fixture-'+[Guid]::NewGuid().ToString('N')
+   if(-not [DasteCapture]::SetText($search,$token)){throw 'Cannot search live fixture'}
+   Rows $hwnd 0 'Synthetic live record is absent before copy'
+   $before=[DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64()
+   Set-Clipboard -Value $token
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64() -gt $before } 'Actual Ditto copy batch committed while panel stayed open'
+   Rows $hwnd 1 'Live search displays newly saved clip without reopening panel'
+   Send-Key $hwnd 0x20
+   Await-State {
+      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::GetText($edit) -eq $token
+   } 'Actual new clipboard payload available in same window'
  }
 }finally{
  Stop-Panel

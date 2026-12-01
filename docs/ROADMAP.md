@@ -324,3 +324,5 @@
 - [ ] Alpha 14: fixed GitHub channel pointer, version-bound immutable UI assets, HTTPS/size/SHA256/schema verification, async single-flight worker, atomic install/backup, rollback pauses auto, settings update menu. Full executable installer and live network acceptance pending.
 
 - [ ] Alpha 15 P0: actual local save-batch notifications, debounced live first-page refresh preserving selected record, original target reactivation and bounded focus wait, executable icon extraction fallback and duplicate icon backfill. Windows real clipboard/focus/Chrome acceptance pending.
+
+- [ ] Alpha 15 UI polish and final acceptance: real commit-triggered live clipboard capture gate, fallback local App Paths icons, aligned toolbar/footer/board labels, responsive settings, popup real Acrylic or solid fallback. Dedicated Alpha 15 UI update channel; Windows build and actual external paste/Chrome visual verification pending.

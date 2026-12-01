@@ -284,3 +284,6 @@ Alpha 13 live-token acceptance: strict parser test covers duplicate/unknown/rang
 
 
 Alpha 14: registered pure manifest contract tests and Windows CNG SHA-256, tamper/schema rejection, atomic file install/rollback tests using a disposable directory. Existing native UI fixture disables external update checks for deterministic offline testing and retains all local hot-reload and visual gates. Remote HTTPS fetching and actual device application from a newly published immutable UI asset remain NOT RUN until a real channel release is available. No Windows executable auto-replacement is included.
+
+
+Alpha 15 gates: retained all existing Windows tests, adjusted fixture hit coordinates to actual responsive settings geometry, added real synthetic clipboard capture in a disposable profile and verified committed-copy event, same-panel search result and stored text preview. Native focus wait is fail-closed; external caret paste must additionally be verified with a real external text editor, including Chrome and foreground-change cancellation. No physical focus test or Chrome icon/desktop blur PASS claimed. Build and live capture NOT RUN at submission.
