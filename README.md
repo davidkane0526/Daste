@@ -81,3 +81,5 @@ Alpha 5 已发行（21/21 CTest、真实 Direct2D 绘制 PASS）。Alpha 4 真�
 Alpha 6 已发行。Alpha 7 增加真实 clipboard owner 进程名（仅本地 basename）和内部拖拽到收藏/分组；尚未验证真实捕获及交互，Windows 发布待确认。
 
 Alpha 8: actual owner-window icons for new clips, Windows 11 Desktop Acrylic composition and solid fallback, gradient card styling and material toggle. Windows verification/visual review pending.
+
+Alpha 7 已通过发布门禁，Alpha 8 图标字节验证与 SQLite 独立测试 PASS，实际 Windows 构建 #46578215560 已启动，Acrylic 效果仍需人工视觉验证。
