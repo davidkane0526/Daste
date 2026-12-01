@@ -16,9 +16,10 @@
 #include <string_view>
 #include <vector>
 #include <utility>
+#include <unordered_map>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; Thumbnail appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
@@ -65,7 +66,19 @@ class HistoryReader {
         for(unsigned char c:s)if(c<32||c==127||c=='/'||c==92||c==':')return {};
         return s;
     }
-    Thumbnail appIcon(std::int64_t id){
+    static std::string iconKey(std::string value){
+        // SQLite NOCASE folds ASCII only; keep the same semantics in the page cache.
+        for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+('a'-'A'));
+        return value;
+    }
+    Thumbnail sharedAppIcon(const std::string& exe){
+        sqlite3_stmt* raw=nullptr;
+        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_app_icon WHERE owner_exe=?1 AND typeof(pixels)='blob' AND length(pixels)=16384",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);
+        if(rc!=SQLITE_OK||sqlite3_bind_text(raw,1,exe.data(),static_cast<int>(exe.size()),SQLITE_TRANSIENT)!=SQLITE_OK||sqlite3_step(raw)!=SQLITE_ROW)return {};
+        return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
+    }
+    Thumbnail legacyAppIcon(std::int64_t id){
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon_v2 WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=16384",-1,&raw,nullptr);
         if(rc==SQLITE_OK&&sqlite3_bind_int64(raw,1,id)==SQLITE_OK&&sqlite3_step(raw)==SQLITE_ROW){std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));}
         if(raw)sqlite3_finalize(raw);raw=nullptr;rc=sqlite3_prepare_v2(db_.get(),"SELECT pixels FROM daste_ui_icon WHERE clip_id=?1 AND typeof(pixels)='blob' AND length(pixels)=4096",-1,&raw,nullptr);
@@ -147,12 +160,26 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
         check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));
-        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;while((rc=sqlite3_step(raw))==SQLITE_ROW){
+        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;
+        std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons;
+        while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
             PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8)};
             if(item.kind==2){item.preview=preview(item.id,previewBytes<8*1024*1024?448:224);previewBytes+=item.preview.bgra.size();}
-            if(hasOwner){item.ownerExe=ownerExe(item.id);if(!item.ownerExe.empty())item.appIcon=appIcon(item.id);}
+            if(hasOwner){
+                item.ownerExe=ownerExe(item.id);
+                if(!item.ownerExe.empty()){
+                    const auto key=iconKey(item.ownerExe);auto it=icons.find(key);
+                    if(it==icons.end()){
+                        auto image=sharedAppIcon(item.ownerExe);std::shared_ptr<const Thumbnail> shared;
+                        if(!image.bgra.empty())shared=std::make_shared<const Thumbnail>(std::move(image));
+                        it=icons.emplace(key,std::move(shared)).first;
+                    }
+                    item.appIcon=it->second;
+                    if(!item.appIcon){auto old=legacyAppIcon(item.id);if(!old.bgra.empty())item.appIcon=std::make_shared<const Thumbnail>(std::move(old));}
+                }
+            }
             p.rows.push_back(std::move(item));
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");

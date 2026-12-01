@@ -2,6 +2,8 @@
 #include "OwnerIcon.h"
 #include <windows.h>
 #include <cstring>
+#include <string>
+#include <unordered_map>
 namespace dk {
 inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
  try {
@@ -33,6 +35,20 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   auto b=static_cast<const std::uint8_t*>(pixels);std::vector<std::uint8_t> out(b,b+ownerIconBytes);
   for(std::size_t i=3;i<out.size();i+=4)out[i]=255;
   return out;
+ }catch(...){return {};}
+}
+// Capture thread only, bounded to 128 successful application names. A restart
+// can recapture newly installed/upgraded applications; failed captures are not cached.
+inline std::vector<std::uint8_t> cachedOwnerIcon(HWND owner,DWORD pid,const wchar_t* exe){
+ try {
+   if(!exe||!*exe||!owner||!pid)return {};
+   std::wstring key(exe);if(key.size()>128)return {};
+   for(auto& c:key)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+(L'a'-L'A'));
+   static thread_local std::unordered_map<std::wstring,std::vector<std::uint8_t>> cache;
+   auto found=cache.find(key);if(found!=cache.end())return found->second;
+   auto pixels=captureOwnerIcon(owner,pid);
+   if(!pixels.empty()){if(cache.size()>=128)cache.clear();cache.emplace(std::move(key),pixels);}
+   return pixels;
  }catch(...){return {};}
 }
 }

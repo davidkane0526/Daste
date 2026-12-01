@@ -47,3 +47,7 @@
 ### 实验性 v4 已应用回执
 
 `004_applied.sql` 新增 dk_text_applied(event_uuid, local_clip_id)，外键指向隔离事件而不是 Main，故本地记录删除后回执仍保留，重发不会复活。离线 adapter 在同一 SQLite 事务写 Main、Data、dk_clip_metadata 与回执，使用单格式 Unicode，保留原始 BLOB。真实 Ditto 数据库、删除 trigger、CRC 和排序兼容尚未验收；不得用于用户生产库。现有 snapshot 脚本仍仅支持 v1，不是 v4 正式迁移工具。
+
+
+### 本地应用图标索引
+`daste_ui_source(clip_id, owner_exe)` 保留历史来源引用；`daste_ui_app_icon(owner_exe COLLATE NOCASE PRIMARY KEY, pixels)` 每个可识别的 exe basename 最多存一份 64×64 BGRA 图标（上限 1024 个应用）。不写入可执行文件路径，不自动联网。同 basename 的不同程序可能共用图标。原有 `daste_ui_icon` 与 `daste_ui_icon_v2` 保留只读兼容，暂不删除或重建旧表，避免破坏旧版本回退；新记录不再写入逐条图标表。读取时优先查共享索引，旧记录按原 clip_id 回退。同页共享内存对象，渲染缓存以共享对象为键。删除单条历史不会删除共享图标。实际存储节约及迁移验收仍需测试。

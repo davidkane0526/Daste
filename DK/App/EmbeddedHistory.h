@@ -68,7 +68,7 @@ float hoverStrength=1.f;
 const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
 bool boardsOpen=false;
 std::size_t boardSelection=0;
-struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; dk::Thumbnail appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct ViewPage { std::vector<ViewRow> rows; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
@@ -1082,7 +1082,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        renderer.insetOutline(rect,13,palette.line,0.75f);
        auto accent=highContrast?palette.ink:accents[k];
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
-       if(!renderer.thumbnail(row.appIcon,D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),row.id,1)){renderer.rounded(D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),8,iconBg);renderer.glyph(6+k,x+18,cardTop+16,20,accent);}
+       if(!row.appIcon||!renderer.thumbnail(*row.appIcon,D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(D2D1::RectF(x+12,cardTop+10,x+44,cardTop+42),8,iconBg);renderer.glyph(6+k,x+18,cardTop+16,20,accent);}
        renderer.medium(row.ownerExe.empty()?std::wstring(tr(kinds[k])):dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,cardTop+11,right-(row.favorite?29:12),cardTop+30),palette.ink);
        renderer.label(row.ownerExe.empty()?std::wstring(tr(row.time.c_str())):std::wstring(tr(kinds[k]))+L"  \u00b7  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+31,right-10,cardTop+52),palette.cardMuted);
        if(row.favorite)renderer.glyph(2,right-24,cardTop+12,15,highContrast?palette.ink:0xb78633);

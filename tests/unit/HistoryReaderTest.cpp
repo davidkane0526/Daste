@@ -55,12 +55,28 @@ int main(int argc,char** argv) {
         assert(result.rows[1].id==8&&result.rows[1].ownerExe.empty());
         assert(result.rows[2].ownerExe.empty());
     }
+    // One case-insensitive application icon, multiple historical records.
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"CREATE TABLE daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY NOT NULL,pixels BLOB NOT NULL CHECK(typeof(pixels)='blob' AND length(pixels)=16384)) WITHOUT ROWID; INSERT INTO daste_ui_source VALUES(7,'NOTEPAD.EXE'),(6,'legacy.exe'); CREATE TABLE daste_ui_icon(clip_id INTEGER PRIMARY KEY,pixels BLOB NOT NULL);",nullptr,nullptr,nullptr)==SQLITE_OK);
+    std::vector<std::uint8_t> icon(16384,255);icon[0]=77;
+    sqlite3_stmt* put=nullptr;
+    assert(sqlite3_prepare_v2(db,"INSERT OR IGNORE INTO daste_ui_app_icon VALUES(?1,?2)",-1,&put,nullptr)==SQLITE_OK);
+    sqlite3_bind_text(put,1,"notepad.exe",-1,SQLITE_STATIC);sqlite3_bind_blob(put,2,icon.data(),static_cast<int>(icon.size()),SQLITE_TRANSIENT);
+    assert(sqlite3_step(put)==SQLITE_DONE&&sqlite3_changes(db)==1);sqlite3_reset(put);sqlite3_bind_text(put,1,"NOTEPAD.EXE",-1,SQLITE_STATIC);assert(sqlite3_step(put)==SQLITE_DONE&&sqlite3_changes(db)==0);sqlite3_finalize(put);
+    assert(sqlite3_prepare_v2(db,"INSERT INTO daste_ui_icon VALUES(6,?1)",-1,&put,nullptr)==SQLITE_OK);sqlite3_bind_blob(put,1,icon.data(),4096,SQLITE_TRANSIENT);assert(sqlite3_step(put)==SQLITE_DONE);sqlite3_finalize(put);
+    assert(sqlite3_close(db)==SQLITE_OK);
+    {
+        dk::HistoryReader reader(path);auto result=reader.queryPanel({},0,20,0);
+        assert(result.rows[0].id==9&&result.rows[0].appIcon&&result.rows[0].appIcon->width==64&&result.rows[0].appIcon->bgra[0]==77);
+        assert(result.rows[2].id==7&&result.rows[2].appIcon==result.rows[0].appIcon);
+        assert(result.rows[3].id==6&&result.rows[3].appIcon&&result.rows[3].appIcon->width==32);
+    }
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"DELETE FROM Main WHERE lID=9;",nullptr,nullptr,nullptr)==SQLITE_OK);
     sqlite3_stmt* check=nullptr;
     assert(sqlite3_prepare_v2(db,"SELECT count(*) FROM daste_ui_source WHERE clip_id=9",-1,&check,nullptr)==SQLITE_OK);
     assert(sqlite3_step(check)==SQLITE_ROW&&sqlite3_column_int(check,0)==0);
-    sqlite3_finalize(check);assert(sqlite3_close(db)==SQLITE_OK);
+    sqlite3_finalize(check);assert(sqlite3_prepare_v2(db,"SELECT count(*) FROM daste_ui_app_icon WHERE owner_exe='NOTEPAD.EXE'",-1,&check,nullptr)==SQLITE_OK);assert(sqlite3_step(check)==SQLITE_ROW&&sqlite3_column_int(check,0)==1);sqlite3_finalize(check);assert(sqlite3_close(db)==SQLITE_OK);
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"INSERT INTO Main(lID,mText,bIsGroup,clipOrder,clipGroupOrder,lParentID) VALUES(10,'def f():'||char(10)||'    return 1',0,10,10,-1);",nullptr,nullptr,nullptr)==SQLITE_OK);
     auto swap=[&](bool group,int a,int b,double x,double y,int parent){

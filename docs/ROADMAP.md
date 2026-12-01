@@ -314,3 +314,5 @@
 - [ ] Expanded native screenshot matrix (light/dark/empty/settings/Pinboards/plain/RTF/material path) and actual wheel navigation gates. Material-path evidence separates DWM from fallback; backdrop fidelity and 100/125/150/200% DPI inspection remain manual. Consolidated Windows build requested; no intermediate release.
 
 - [ ] Screenshot feedback pass: inset card strokes and extended clip, neutral tab colors, larger bounded thumbnails, 64 px new owner icons with separate backwards-compatible storage, denser centered settings, translated back label, aligned footer, owner-drawn menu icons, top-edge height drag with persisted 360–720 DIP. Windows compile/visual acceptance pending. Existing 32 px icon records remain readable, not artificially restored.
+
+- [ ] Application icon deduplication: bounded per-application 64px SQLite dictionary (NOCASE basename), bounded capture-thread cache, shared page DTO and renderer cache, backwards-compatible legacy per-clip fallback. New writes no longer persist per-clip icon blobs. Existing legacy tables retained for rollback. Fixture assertions added; actual test/build pending.
