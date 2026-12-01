@@ -2,7 +2,7 @@
 import os, sqlite3, struct, sys, time, zlib
 from pathlib import Path
 
-def seed(folder,extra=0):
+def seed(folder,extra=0,boards=False):
     if not 0<=extra<=100: raise ValueError('Invalid fixture size')
     root=Path(os.environ["RUNNER_TEMP"]).resolve()
     folder=Path(folder).resolve()
@@ -34,7 +34,14 @@ def seed(folder,extra=0):
             text("Project checklist\nNative UI\nImage previews\nKeyboard navigation")
             for i in range(extra): text("Synthetic page record %03d"%i)
             assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
+            if boards:
+                for name in ("A Research", "Z Empty"):
+                    group=db.execute("INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) VALUES(?,?,0,0,0,1,-1,'',?,0,0,?,-2147483647,-2147483647,0,0)",(now,name,now,now)).lastrowid
+                    if name=="A Research":
+                        changed=db.execute("UPDATE Main SET lParentID=?,clipGroupOrder=1 WHERE mText LIKE 'Meeting notes%' AND bIsGroup=0",(group,)).rowcount
+                        assert changed==1
+                assert db.execute("SELECT count(*) FROM Main WHERE bIsGroup=1").fetchone()[0]==2
     finally:
         db.close()
 
-if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0)
+if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards")

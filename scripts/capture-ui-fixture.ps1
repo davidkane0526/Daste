@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -114,6 +114,25 @@ function Verify-Panel([IntPtr]$hwnd){
  Await-State { -not [DasteCapture]::Visible($search) } 'Settings hides search and opens native page'
  Send-Key $hwnd 0x1B
  Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'
+ if($VerifyBoards){
+   if($w -lt 930){$boardsX=16+$step+($step-4)/2;$historyX=16+($step-4)/2}else{$boardsX=258;$historyX=153}
+   Click-Dip $hwnd $boardsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Native Pinboards browser opened'
+   $columns=if($w -ge 1150){5}elseif($w -ge 850){4}elseif($w -ge 610){3}else{2}
+   $tileStep=($w-32)/$columns
+   Click-Dip $hwnd (16+$tileStep+($tileStep-10)/2) 129
+   Send-Key $hwnd 0x0D
+   Rows $hwnd 1 'Research pinboard contains exactly its assigned record'
+   Await-State { [DasteCapture]::Visible($search) } 'Opening a pinboard restores search'
+   Click-Dip $hwnd $boardsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards reopened'
+   $col=2%$columns;$row=[math]::Floor(2/$columns)
+   Click-Dip $hwnd (16+$col*$tileStep+($tileStep-10)/2) (129+$row*112)
+   Send-Key $hwnd 0x0D
+   Rows $hwnd 0 'Empty pinboard contains no records'
+   Click-Dip $hwnd $historyX $toolbarY
+   Rows $hwnd 48 'History restores all records'
+ }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
 function Stop-Panel {
@@ -122,10 +141,10 @@ function Stop-Panel {
 try {
  $null=Start-Panel
  Stop-Panel
- if($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
+ if($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
  if($LASTEXITCODE){throw 'Synthetic fixture failed'}
   $hwnd=Start-Panel
- if($VerifyInteractions){Verify-Panel $hwnd}
+ if($VerifyInteractions -or $VerifyBoards){Verify-Panel $hwnd}
  $rect=New-Object DasteCapture+RECT
  if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$rect) -or $rect.Right -lt 300 -or $rect.Bottom -lt 100){throw 'Unexpected window size'}
  # Capture the exact process window using PrintWindow, not a full-screen capture.

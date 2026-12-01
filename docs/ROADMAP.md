@@ -264,3 +264,7 @@
 - [ ] Separate actual Alpha 10 baseline UI evidence run: 60 synthetic records, native message-driven 48/12 page transition, real search, Unicode preview, Favorites and Settings transitions, verified executable ZIP, isolated profile with Acrylic disabled for screenshot. Does not exercise physical focus, paste, drag, owner capture, or compositor path. Must wait for actual result before marking pass.
 
 - [ ] Native Pinboards grid and toolbar (responsive 2–5 columns, two rows; group list, actual create/open/rename/empty delete, keyboard/mouse paging, MSAA entries). BoardGrid fixture added; not yet in previous Windows validation run. Consolidate before next deliberate build.
+
+- [x] Alpha 10 actual interaction evidence run 46586023446, job 142432000145 PASS (11 assertions, 60 real seeded records, 48/12 paging, search, Unicode preview, Favorites, settings). Actual 983×386 window screenshot artifact 15456494229 verified, visual review not performed. No physical keyboard/focus/paste/drag/Acrylic acceptance claim.
+- [x] BoardGrid fixture local C++17 ASan/UBSan PASS for 320–1920 DIP, page and selection boundaries; exact Git blobs 40d1b5b66fcfedcbc020c84febf0e7b92d539209 / 6a23b363cef2074386b4986864cddf9afd5c6e54, isolated identical PanelRect declaration.
+- [ ] Consolidated next build adds actual current-commit native interaction gate incl two seeded pinboards, real open/empty/history transition, screenshot. Must pass in addition to previous build/CTest/startup requirements. No intermediate release requested.

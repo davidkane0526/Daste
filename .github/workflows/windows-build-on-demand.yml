@@ -1,5 +1,5 @@
 name: Windows build validation
-# UI completion validation: insert ordering and cross-page pickup; no automatic intermediate release.
+# Consolidated UI verification: real seeded interaction and native Pinboards browser; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:
@@ -84,6 +84,17 @@ jobs:
         if: matrix.variant == 'daste'
         shell: pwsh
         run: .\scripts\check-native-panel.ps1 -BuildOutput build/artifact
+      - name: Verify real history and Pinboards interaction
+        if: matrix.variant == 'daste'
+        shell: pwsh
+        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards
+      - uses: actions/upload-artifact@v4
+        if: matrix.variant == 'daste'
+        with:
+          name: native-ui-evidence
+          path: build/ui-evidence/native-ui.png
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.variant }}-release-x64-build-output
