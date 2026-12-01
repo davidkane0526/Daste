@@ -10,6 +10,7 @@
 #include "../UI/Renderer/PanelTheme.h"
 #include "../UI/Renderer/NativeMenu.h"
 #include "../UI/Renderer/NativePrompt.h"
+#include "../UI/Renderer/NameDialog.h"
 #include "../../src/GroupName.h"
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
@@ -298,7 +299,8 @@ void requestPreview(HWND hwnd){
 }
 void placePreview(HWND hwnd){
  if(!previewEdit)return;auto dpi=GetDpiForWindow(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
- MoveWindow(previewEdit,MulDiv(24,dpi,96),MulDiv(84,dpi,96),(std::max)(1,int(rc.right)-MulDiv(48,dpi,96)),(std::max)(1,int(rc.bottom)-MulDiv(148,dpi,96)),TRUE);
+ MoveWindow(previewEdit,MulDiv(36,dpi,96),MulDiv(86,dpi,96),(std::max)(1,int(rc.right)-MulDiv(72,dpi,96)),(std::max)(1,int(rc.bottom)-MulDiv(156,dpi,96)),TRUE);
+ SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(MulDiv(6,dpi,96),MulDiv(6,dpi,96)));
 }
 bool composing(HWND hwnd){
  auto imc=ImmGetContext(hwnd);if(!imc)return false;
@@ -335,7 +337,7 @@ void showPreviewText(HWND hwnd){
  else content=wide(detail.summary);
  if(detail.truncated){content+=L"\r\n\r\n";content+=tr(L"[Preview limited to first 64 KiB]");}
  if(content.empty())content=tr(L"No stored text preview");
- previewEdit=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",content.c_str(),WS_CHILD|WS_VISIBLE|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_TABSTOP,0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
+ previewEdit=CreateWindowExW(0,L"EDIT",content.c_str(),WS_CHILD|WS_VISIBLE|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_TABSTOP,0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
  if(previewEdit){if(searchFont)SendMessageW(previewEdit,WM_SETFONT,reinterpret_cast<WPARAM>(searchFont),TRUE);SetWindowSubclass(previewEdit,editKeys,previewEditId,0);placePreview(hwnd);}
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
@@ -359,10 +361,14 @@ void setFavorite(HWND hwnd,bool forceOn=false){
  operationNotice=std::wstring(tr(L"Favorites updated: "))+std::to_wstring(done)+L"/"+std::to_wstring(ids.size());
  requestPage(hwnd);
 }
+bool nameBoard(HWND hwnd,bool rename,std::wstring& value){
+ dk::NameDialog dialog{tr(rename?L"Rename pinboard":L"New pinboard"),tr(L"Pinboard name"),tr(L"Choose a name up to 128 characters."),tr(rename?L"Rename":L"Create"),tr(L"Cancel"),value,palette,darkAppearance,highContrast};
+ if(!dialog.run(hwnd))return false;value=std::move(dialog.value);return true;
+}
 void createBoard(HWND hwnd){
  if(busy||loading||previewing||!sameDatabase())return;
  busy=true;std::int64_t id=0;
- try{CGroupName dialog(CWnd::FromHandle(hwnd));if(dialog.DoModal()==IDOK&&sameDatabase()){auto name=dialog.m_csName;name.Trim();if(!name.IsEmpty()&&name.GetLength()<=128)id=dk::ditto::createBoard(name);}}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ try{std::wstring value;if(nameBoard(hwnd,false,value)&&sameDatabase()){CString name(value.c_str());id=dk::ditto::createBoard(name);}}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  busy=false;if(id>0){board=id;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);}
 }
 std::wstring menuTitle(const dk::Board& b){
@@ -463,8 +469,8 @@ void changePrimaryHotkey(HWND hwnd){
 void toggleCapture(HWND hwnd){
  if(busy)return;
  const bool enable=!theApp.GetConnectCV();busy=true;
- auto prompt=enable?L"Resume saving new clipboard content on this device?":L"Pause clipboard capture? Existing history is retained.";
- if(prompt(hwnd,tr(prompt),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
+ auto message=enable?L"Resume saving new clipboard content on this device?":L"Pause clipboard capture? Existing history is retained.";
+ if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
  busy=false;
 }
 void databaseInfo(HWND hwnd){
@@ -577,8 +583,8 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
      if(ok&&board==id){board=0;filter=0;favorites=false;}
    }
  }else{
-   try{CGroupName dialog(CWnd::FromHandle(hwnd));for(const auto& item:page.boards)if(item.id==id){dialog.m_csName=wide(item.title).c_str();break;}
-     if(dialog.DoModal()==IDOK&&sameDatabase()){auto name=dialog.m_csName;name.Trim();ok=dk::ditto::renameBoard(id,name);operationNotice=ok?tr(L"Pinboard renamed"):tr(L"Rename failed");}
+   try{std::wstring value;for(const auto& item:page.boards)if(item.id==id){value=wide(item.title);break;}
+     if(nameBoard(hwnd,true,value)&&sameDatabase()){CString name(value.c_str());ok=dk::ditto::renameBoard(id,name);operationNotice=ok?tr(L"Pinboard renamed"):tr(L"Rename failed");}
    }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  }
  busy=false;cursors.assign(1,0);requestPage(hwnd);
@@ -938,11 +944,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(boardsOpen){drawBoards(w,h);auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
      if(settingsOpen){drawSettings(w,h);auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
      if(previewing){
-       renderer.label(tr(L"<  Back to history"),D2D1::RectF(20,14,w-20,48),palette.foreground,true);
-       renderer.rounded(D2D1::RectF(16,55,w-16,56),0,palette.line);
+       renderer.glyph(6,19,20,16,palette.muted);renderer.middle(tr(L"Back to history"),D2D1::RectF(42,12,w/2,46),palette.foreground);
+       renderer.middle(tr(L"Preview"),D2D1::RectF(w/2,12,w-20,46),palette.foreground);
+       renderer.line(16,55,w-16,55,palette.line,.75f);
        if(detailLoading)renderer.text(tr(L"Loading preview..."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(detail.image.width){renderer.rounded(D2D1::RectF(24,66,w-24,h-70),12,palette.card);renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);}
+       else if(previewEdit){renderer.rounded(D2D1::RectF(24,66,w-24,h-60),12,palette.search);renderer.outline(D2D1::RectF(24,66,w-24,h-60),12,palette.line,.75f);}
        renderer.label(tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
        const auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;

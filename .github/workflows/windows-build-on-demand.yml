@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: native menu and confirmation styling, actual menu paint and cancel; no automatic intermediate release.
+# Consolidated UI verification: repair menu build, native naming and preview polish; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:

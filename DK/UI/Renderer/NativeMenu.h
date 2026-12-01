@@ -55,7 +55,7 @@ public:
    m->itemHeight=px(item->separator?9:34);m->itemWidth=px(200);
    if(!item->separator){
      HDC dc=GetDC(owner);if(dc){auto old=SelectObject(dc,font_);SIZE size{};GetTextExtentPoint32W(dc,item->label.c_str(),static_cast<int>(item->label.size()),&size);if(old)SelectObject(dc,old);ReleaseDC(owner,dc);
-       m->itemWidth=(std::min)(maxWidth_,(std::max)(px(200),size.cx+px(52)));}
+       m->itemWidth=(std::min)(maxWidth_,(std::max)(px(200),static_cast<int>(size.cx)+px(52)));}
    }
    return true;
  }
@@ -70,7 +70,7 @@ public:
      if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(8),px(8));}
      SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:theme_.ink));
      RECT label{r.left+px(32),r.top,r.right-px(12),r.bottom};
-     DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+     DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
      if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));
      }

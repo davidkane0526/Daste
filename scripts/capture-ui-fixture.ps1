@@ -35,6 +35,12 @@ public static class DasteCapture {
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+ public static IntPtr FindNameDialog(uint processId,IntPtr owner) {
+   IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd)||GetWindow(hwnd,4)!=owner)return true;
+    if(GetDlgItem(hwnd,2301)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
+ }
+ [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
+ [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
  public static IntPtr Find(uint processId) {
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId)return true;
@@ -236,6 +242,24 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 1 'Menu cancellation preserves responsive history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot restore full history'}
    Rows $hwnd 48 'Cancelled menu did not mutate history'
+ }
+ if($VerifyVisual -and $VerifyBoards){
+   Click-Dip $hwnd $boardsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards opens before naming dialog'
+   Click-Dip $hwnd (16+1.5*($w-32)/5-3) 30
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native naming dialog opened'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   $name=[DasteCapture]::GetDlgItem($dialog,2301)
+   $ok=[DasteCapture]::GetDlgItem($dialog,1)
+   if($name -eq [IntPtr]::Zero -or $ok -eq [IntPtr]::Zero){throw 'Missing native naming controls'}
+   Await-State { -not [DasteCapture]::IsWindowEnabled($ok) } 'Empty group name disables Create'
+   if(-not [DasteCapture]::SetText($name,'  Daste fixture cancel  ')){throw 'Cannot type name'}
+   Await-State { [DasteCapture]::IsWindowEnabled($ok) } 'Nonempty group name enables Create'
+   if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Cannot cancel naming dialog'}
+   Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Native naming dialog cancelled'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) } 'Naming cancellation returns to history'
+   Rows $hwnd 48 'Cancelled naming dialog retains original history'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }

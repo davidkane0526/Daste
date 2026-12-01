@@ -301,3 +301,5 @@
 
 - [x] Run 46597513693 succeeded all required jobs; actual tint preference gate passed, three actual solid-path screenshots artifact 15462966333 (182506 bytes). Not visually reviewed.
 - [ ] Native menu owner drawing, explicit localized Task Dialog buttons/negative default and modal database recheck implemented. Added actual filter menu paint/cancel gate. Windows compile, accessibility, menu selection, dialog and visual acceptance pending. No sync or release changes.
+
+- [ ] Prior run 46599061990 native-tests succeeded but integrated compilation failed (LONG/int std::min/max mismatch, shadowed prompt identifier). Both repaired in current revision. Native create/rename dialog, preview surface and actual naming cancellation gate added; current Windows run pending. Legacy format editor and true material review remain open.
