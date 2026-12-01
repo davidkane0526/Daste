@@ -58,7 +58,17 @@ def stage(checkout):
     # The pinned CP_Main uses C++17 and MSVC's legacy conformance mode.
     # EmbeddedHistory and its transitive headers are C++17-compatible.
     # Do not change the project/PCH language mode; standalone CMake modules remain C++20.
+    subprocess.check_call([__import__('sys').executable,str(ROOT/'scripts/make-daste-icons.py'),str(checkout)])
     shutil.copytree(ROOT/'DK',checkout/'DK')
+    resource=checkout/'CP_Main.rc'
+    raw=resource.read_bytes()
+    enc='utf-16' if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else 'latin-1'
+    rc=raw.decode(enc)
+    for key in ('FileDescription','ProductName'):
+        old='VALUE "'+key+'", "Ditto"'
+        if rc.count(old)!=1: raise ValueError('Resource brand anchor changed: '+key)
+        rc=rc.replace(old,'VALUE "'+key+'", "Daste"',1)
+    changes[resource]=rc.encode(enc)
     for path,data in changes.items():
         path.write_bytes(data)
 if __name__=='__main__':

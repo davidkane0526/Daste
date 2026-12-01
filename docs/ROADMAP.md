@@ -247,3 +247,9 @@
 - [ ] Gradient card headers, revised palette, spacing/radii; Windows screenshot review pending. Alpha 8 release gated on build/tests/render, not visual blur proof.
 
 - [x] Alpha 7 run 46577287806 all jobs successful, v0.1.0-alpha.7 release verified. Alpha 8 OwnerIcon exact C++17 ASan/UBSan fixture PASS; isolated SQLite insert/duplicate/delete trigger PASS. Alpha 8 run 46578215560 started. Actual HICON capture and Acrylic visual effect remain unverified.
+
+### Unified UI acceptance (user will review only after completion)
+
+- [x] Alpha 8 run 46578215560 all four jobs successful; release gate passed. Actual icon capture and Acrylic visual effect still need acceptance.
+- [ ] Alpha 9 source implements native editing, properties, code cards, stored payload/summary metrics, native sorting, single-card guarded swap, direct search input, brand icons/version metadata and branded launcher. Expanded reader fixture includes exact swap SQL. Windows run not yet confirmed.
+- [ ] Remaining before unified acceptance: arbitrary insert/reflow and cross-page ordering; board rename/delete and accessible custom controls; richer format/file details; DPI/IME/multi-monitor/RDP, real clipboard and focus/drag actions, Acrylic/icon screenshot verification, final performance baseline; device controls dependent on actual safe sync, no fake status. Do not ask user to accept intermediate releases.

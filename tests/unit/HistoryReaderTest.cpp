@@ -1,4 +1,5 @@
 #include "HistoryReader.h"
+#include "OrderSwap.h"
 #include <cassert>
 #include <filesystem>
 int main(int argc,char** argv) {
@@ -21,7 +22,7 @@ int main(int argc,char** argv) {
     // Real stored-format classification; no live clipboard DB involved.
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lDate INTEGER DEFAULT 1700000000; CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB); INSERT INTO Main VALUES(6,'https://example.org',0,1700000001),(7,'picture',0,1700000002),(8,'file',0,1700000003),(9,'rich',0,1700000004); INSERT INTO Data VALUES(1,7,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000001020300'),(2,8,'CF_HDROP',NULL),(3,9,'HTML Format',NULL);",nullptr,nullptr,nullptr)==SQLITE_OK);
-    assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lParentID INTEGER DEFAULT -1; ALTER TABLE Main ADD COLUMN lDontAutoDelete INTEGER DEFAULT 0; UPDATE Main SET lDontAutoDelete=1700000000 WHERE lID=7; UPDATE Main SET lParentID=3 WHERE lID=7; INSERT INTO Data VALUES(4,4,'CF_UNICODETEXT',X'41002D4E0000');",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN clipOrder REAL DEFAULT 0; ALTER TABLE Main ADD COLUMN clipGroupOrder REAL DEFAULT 0; ALTER TABLE Main ADD COLUMN stickyClipOrder REAL DEFAULT -2147483647; ALTER TABLE Main ADD COLUMN stickyClipGroupOrder REAL DEFAULT -2147483647; UPDATE Main SET clipOrder=lID,clipGroupOrder=lID; ALTER TABLE Main ADD COLUMN lParentID INTEGER DEFAULT -1; ALTER TABLE Main ADD COLUMN lDontAutoDelete INTEGER DEFAULT 0; UPDATE Main SET lDontAutoDelete=1700000000 WHERE lID=7; UPDATE Main SET lParentID=3 WHERE lID=7; INSERT INTO Data VALUES(4,4,'CF_UNICODETEXT',X'41002D4E0000');",nullptr,nullptr,nullptr)==SQLITE_OK);
     assert(sqlite3_close(db)==SQLITE_OK);
     {
         dk::HistoryReader reader(path);
@@ -59,6 +60,25 @@ int main(int argc,char** argv) {
     assert(sqlite3_prepare_v2(db,"SELECT count(*) FROM daste_ui_source WHERE clip_id=9",-1,&check,nullptr)==SQLITE_OK);
     assert(sqlite3_step(check)==SQLITE_ROW&&sqlite3_column_int(check,0)==0);
     sqlite3_finalize(check);assert(sqlite3_close(db)==SQLITE_OK);
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"INSERT INTO Main(lID,mText,bIsGroup,clipOrder,clipGroupOrder,lParentID) VALUES(10,'def f():'||char(10)||'    return 1',0,10,10,-1);",nullptr,nullptr,nullptr)==SQLITE_OK);
+    auto swap=[&](bool group,int a,int b,double x,double y,int parent){
+        sqlite3_stmt* s=nullptr;assert(sqlite3_prepare_v2(db,dk::swapOrderSql(group),-1,&s,nullptr)==SQLITE_OK);
+        sqlite3_bind_int(s,1,a);sqlite3_bind_int(s,2,b);sqlite3_bind_double(s,3,x);sqlite3_bind_double(s,4,y);sqlite3_bind_int(s,5,parent);
+        assert(sqlite3_step(s)==SQLITE_DONE);auto n=sqlite3_changes(db);sqlite3_finalize(s);return n;
+    };
+    assert(swap(false,10,8,10,8,0)==2);
+    assert(swap(false,10,8,10,8,0)==0); // stale UI
+    assert(swap(true,7,8,7,8,3)==0); // other group
+    assert(sqlite3_exec(db,"UPDATE Main SET stickyClipOrder=100 WHERE lID=6",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(swap(false,6,8,6,10,0)==0); // sticky
+    assert(sqlite3_close(db)==SQLITE_OK);
+    {
+        dk::HistoryReader reader(path);
+        auto code=reader.queryPanel({},0,20,6);assert(code.rows.size()==1&&code.rows[0].id==10);
+        auto p=reader.queryPanel({},0,2,0);assert(p.rows[0].id==6&&p.rows[1].id==8&&p.more);
+        auto q=reader.queryPanel({},p.rows.back().id,2,0);assert(q.rows[0].id==10&&q.rows[1].id==7);
+    }
     std::filesystem::remove(path);
     bool rejected=false; try { dk::HistoryReader reader(path); } catch(const std::runtime_error&) { rejected=true; } assert(rejected && !std::filesystem::exists(path));
 }

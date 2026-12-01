@@ -37,13 +37,14 @@ dk::ScrollMotion motion;
 dk::PageSelection selection;
 dk::CardDrag drag;
 dk::CardDrop dropTarget=dk::CardDrop::none;
+std::size_t reorderTarget=static_cast<std::size_t>(-1);
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502;
 dk::PanelTransition transition;
 RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
 int settingsSelection=0;
-struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; dk::Thumbnail appIcon; };
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; dk::Thumbnail appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct ViewPage { std::vector<ViewRow> rows; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
@@ -67,8 +68,8 @@ constexpr int previewEditId=101;
 HFONT searchFont=nullptr;
 HBRUSH searchBrush=nullptr;
 constexpr float cardBottom=310,footerTop=326;
-constexpr const wchar_t* kinds[]={L"All",L"Text",L"Image",L"Link",L"File",L"Rich text"};
-constexpr UINT32 accents[]={0x64748b,0x3867c8,0x9059c4,0x158d85,0xb97633,0x536d9e};
+constexpr const wchar_t* kinds[]={L"All",L"Text",L"Image",L"Link",L"File",L"Rich text",L"Code"};
+constexpr UINT32 accents[]={0x64748b,0x3867c8,0x9059c4,0x158d85,0xb97633,0x536d9e,0x526978};
 constexpr int tabWidth=83;
 std::wstring timeLabel(std::int64_t seconds){
  if(seconds<=0)return L"Unknown time";
@@ -131,7 +132,7 @@ void closePreview(HWND hwnd){
  if(searchBox)ShowWindow(searchBox,SW_SHOW);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
-void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();}
+void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();}
 void requestPage(HWND hwnd) {
  cancelDrag(hwnd);
  closePreview(hwnd);
@@ -186,6 +187,21 @@ std::vector<std::int64_t> selectedIds(){
 }
 bool sameDatabase(){
  try{auto current=CGetSetOptions::GetDBPath();return path==utf8(std::wstring_view(current.GetString(),current.GetLength()));}catch(...){return false;}
+}
+void editClip(HWND hwnd){
+ if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
+ auto id=page.rows[layout.selected].id;
+ try{if(!dk::ditto::exists(id))return;}catch(...){return;}
+ auto owner=host;DestroyWindow(hwnd);
+ // The existing Ditto editor handles original formats and persistence.
+ PostMessageW(owner,WM_EDIT_CLIP,static_cast<WPARAM>(id),0);
+}
+void showProperties(HWND hwnd){
+ if(busy||loading||settingsOpen||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected))return;
+ const auto& row=page.rows[layout.selected];
+ std::wstring value=L"Type: "+std::wstring(kinds[row.kind])+L"\r\nCopied: "+row.time+L"\r\nClipboard owner: "+(row.ownerExe.empty()?std::wstring(L"Unknown"):row.ownerExe)+L"\r\nStored payload: "+std::to_wstring(row.bytes)+L" bytes\r\nStored summary: "+std::to_wstring(row.summaryChars)+L" characters\r\nDevice: Local history\r\nSynchronization: Not connected";
+ if(row.preview.width)value+=L"\r\nThumbnail: "+std::to_wstring(row.preview.width)+L" x "+std::to_wstring(row.preview.height);
+ busy=true;MessageBoxW(hwnd,value.c_str(),L"Daste - Clip properties",MB_OK|MB_ICONINFORMATION);busy=false;
 }
 void action(HWND hwnd, int command, bool plain=false) {
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
@@ -251,6 +267,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    auto parent=GetParent(hwnd);
    if(wp==VK_ESCAPE||wp==VK_F12){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
    if(wp==VK_TAB||(id==searchId&&wp==VK_DOWN)){SetFocus(parent);return 0;}
+   if(id==searchId&&wp==VK_RETURN){SetFocus(parent);SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
  }
  if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,editKeys,id);
  return DefSubclassProc(hwnd,msg,wp,lp);
@@ -352,10 +369,10 @@ void drawSettings(float w){
 }
 void selectFilter(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
- for(int k=0;k<6;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,kinds[k]);
+ for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,kinds[k]);
  POINT pt=menuPoint(hwnd,3);
  auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);DestroyMenu(menu);
- if(choice>=1000&&choice<1006){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
+ if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
 }
 void selectBoard(HWND hwnd){
  if(loading)return;
@@ -389,6 +406,18 @@ bool pickCard(HWND hwnd,float x,float y,bool context=false){
  if(!selection.contains(i))for(std::size_t j=0;j<page.rows.size();++j)if(selection.contains(j)){layout.selected=j;break;}
  SetFocus(hwnd);layout.normalize(clientWidth(hwnd));animateMotion(hwnd);return true;
 }
+bool canSwap(std::size_t i){
+ if(loading||busy||previewing||settingsOpen||favorites||filter||!query.empty()||selection.size()!=1||layout.selected>=page.rows.size()||i>=page.rows.size()||i==layout.selected)return false;
+ const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
+ return src.stickyOrder==-2147483647.&&dest.stickyOrder==-2147483647.&&src.sortOrder!=dest.sortOrder;
+}
+void swapCards(HWND hwnd,std::size_t i){
+ if(!canSwap(i)||!sameDatabase())return;
+ const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
+ busy=true;bool ok=dk::ditto::swapOrder(src.id,dest.id,board,src.sortOrder,dest.sortOrder);busy=false;
+ operationNotice=ok?L"Card positions exchanged":L"Order changed or clip unavailable; no exchange";
+ cursors.assign(1,0);requestPage(hwnd);
+}
 void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
  auto id=page.rows[layout.selected].id;auto multiple=selection.size()>1;HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -396,12 +425,15 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,L"Paste as plain text");
  AppendMenuW(menu,MF_STRING,3,multiple?L"Copy selected clips":L"Copy to clipboard");
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,L"Preview");
+ AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),8,L"Edit (F2)...");
+ AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,L"Properties...");
+ AppendMenuW(menu,MF_STRING|MF_GRAYED,10,L"Send to device (sync not connected)");
  AppendMenuW(menu,MF_STRING,6,multiple?L"Toggle favorites for selection":(page.rows[layout.selected].favorite?L"Remove favorite (allow auto-delete)":L"Favorite (protect from auto-delete)"));
  AppendMenuW(menu,MF_STRING,7,L"Move to pinboard...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),5,L"Delete...");
  busy=true;auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
- switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;}
+ switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;}
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  switch(msg) {
@@ -422,7 +454,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        ViewPage out;if(q.detailId){out.detail=reader.detail(q.detailId);return out;}
        auto result=reader.queryPanel(q.query,q.before,48,q.kind,q.board,q.favorites);
        out.more=result.more;out.boards=std::move(result.boards);
-       for(auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon)});
+       for(auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      submit(hwnd);
@@ -464,6 +496,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
    InvalidateRect(hwnd,nullptr,FALSE); return 0;
  }
+ case WM_CHAR:
+   if(!previewing&&!settingsOpen&&!transition.closing()&&!drag.armed()&&searchBox&&wp>=32&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000)) {SetFocus(searchBox);SendMessageW(searchBox,EM_SETSEL,-1,-1);SendMessageW(searchBox,WM_CHAR,wp,lp);return 0;}break;
  case WM_KEYDOWN:
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(transition.closing())return 0;
@@ -481,9 +515,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    case 'A': if(!previewing&&!loading&&(GetKeyState(VK_CONTROL)&0x8000)){selection.all();InvalidateRect(hwnd,nullptr,FALSE);return 0;}break;
    case VK_ESCAPE: if(!busy){if(previewing)closePreview(hwnd);else requestClose(hwnd);} return 0;
    case VK_SPACE: requestPreview(hwnd); return 0;
-   case VK_TAB: if(GetKeyState(VK_CONTROL)&0x8000){if(!previewing){filter=(filter+1)%6;cursors.assign(1,0);requestPage(hwnd);}}else if(!previewing)SetFocus(searchBox);return 0;
+   case VK_TAB: if(GetKeyState(VK_CONTROL)&0x8000){if(!previewing){filter=(filter+1)%7;cursors.assign(1,0);requestPage(hwnd);}}else if(!previewing)SetFocus(searchBox);return 0;
    case VK_F12: if(!busy) { legacy=true; DestroyWindow(hwnd); } return 0;
    case VK_RETURN: action(hwnd,0,(GetKeyState(VK_SHIFT)&0x8000)!=0); return 0;
+   case VK_F2: editClip(hwnd);return 0;
    case VK_DELETE: action(hwnd,2); return 0;
    case 'C': if(GetKeyState(VK_CONTROL)&0x8000) { action(hwnd,1); return 0; } break;
    case 'F': if(GetKeyState(VK_CONTROL)&0x8000) { if(!previewing)SetFocus(searchBox); return 0; } break;
@@ -511,6 +546,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
+     auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canSwap(i)?i:static_cast<std::size_t>(-1);
      if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
      if(drag.active())return 0;
    }
@@ -518,13 +554,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(next!=hovered){hovered=next;InvalidateRect(hwnd,nullptr,FALSE);}
    TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,hwnd,0};TrackMouseEvent(&t);return 0;
  }
- case WM_CAPTURECHANGED: case WM_CANCELMODE: drag.cancel();dropTarget=dk::CardDrop::none;InvalidateRect(hwnd,nullptr,FALSE);return 0;
+ case WM_CAPTURECHANGED: case WM_CANCELMODE: drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_LBUTTONUP: {
    if(!drag.armed())return 0;
    auto scale=96.f/GetDpiForWindow(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
-   auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();
+   auto swap=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
+   auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
    if(destination==dk::CardDrop::favorites)setFavorite(hwnd,true);
    else if(destination==dk::CardDrop::boards)moveBoard(hwnd,menuPoint(hwnd,1));
+   else if(canSwap(swap))swapCards(hwnd,swap);
    InvalidateRect(hwnd,nullptr,FALSE);return 0;
  }
  case WM_MOUSELEAVE: hovered=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
@@ -588,7 +626,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        renderer.label(text,D2D1::RectF(r.left+7,r.top+7,r.right-3,r.bottom-1),palette.foreground);
      };
      tab(0,L"History",board==0&&!favorites);
-     tab(1,g.compact&&w<500?L"Boards":L"Pinboards",board!=0);
+     std::wstring boardLabel=g.compact&&w<500?L"Boards":L"Pinboards";
+     if(board)for(const auto& b:page.boards)if(b.id==board){boardLabel=wide(b.title);break;}
+     tab(1,boardLabel,board!=0);
      tab(2,g.compact&&w<500?L"Stars":L"Favorites",favorites);
      tab(3,g.compact&&w<500?std::wstring(kinds[filter]):std::wstring(L"Filter: ")+kinds[filter],filter!=0);
      tab(4,L"Settings",false);
@@ -596,14 +636,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.pushClip(D2D1::RectF(dk::CardLayout::inset,cardTop-4,w-dk::CardLayout::inset,cardBottom+5));
      for(auto i=motion.firstDraw();i<page.rows.size() && motion.x(i,dk::CardLayout::inset,dk::CardLayout::step)<w;i++) {
        const auto& row=page.rows[i];float x=motion.x(i,dk::CardLayout::inset,dk::CardLayout::step),right=x+dk::CardLayout::width;
-       int k=row.kind>=1&&row.kind<=5?row.kind:1;
+       int k=row.kind>=1&&row.kind<=6?row.kind:1;
        renderer.rounded(D2D1::RectF(x+2,cardTop+3,right+2,cardBottom+4),14,palette.line);
        renderer.rounded(D2D1::RectF(x,cardTop,right,cardBottom),14,palette.card);
-       const UINT32 headerTop[]={0x64748b,0x5584dc,0xa879d3,0x35a79c,0xd49a54,0x7389b8};
+       const UINT32 headerTop[]={0x64748b,0x5584dc,0xa879d3,0x35a79c,0xd49a54,0x7389b8,0x6d8697};
        renderer.gradient(D2D1::RectF(x,cardTop,right,cardTop+56),14,headerTop[k],accents[k]);
        renderer.fill(D2D1::RectF(x,cardTop+43,right,cardTop+56),accents[k]);
        renderer.rounded(D2D1::RectF(x+12,cardTop+10,x+43,cardTop+41),7,0xffffff);
-       const wchar_t* glyphs[]={L"",L"T",L"IMG",L"URL",L"F",L"RT"};
+       const wchar_t* glyphs[]={L"",L"T",L"IMG",L"URL",L"F",L"RT",L"</>"};
        if(!renderer.thumbnail(row.appIcon,D2D1::RectF(x+15,cardTop+13,x+40,cardTop+38),row.id,1))renderer.label(glyphs[k],D2D1::RectF(x+17,cardTop+17,x+42,cardTop+40),accents[k]);
        renderer.label(kinds[k],D2D1::RectF(x+52,cardTop+8,right-42,cardTop+31),0xffffff,true);
        if(row.favorite)renderer.label(L"\u2605",D2D1::RectF(right-33,cardTop+8,right-10,cardTop+32),0xffeb9d,true);
@@ -614,10 +654,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            renderer.label(L"Preview unavailable",D2D1::RectF(x+22,cardTop+111,right-22,cardBottom-40),0x5b6471);
          renderer.label(row.ownerExe.empty()?row.summary:std::wstring(L"Owner: ")+row.ownerExe,D2D1::RectF(x+12,cardBottom-31,right-36,cardBottom-7),palette.cardMuted);
        }else{
-         renderer.text(row.summary.empty()?L"(No text summary)":row.summary,D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-36),palette.ink);
+         renderer.text(row.summary.empty()?L"(No text summary)":row.summary,D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-54),palette.ink);
+         renderer.label(std::to_wstring(row.summaryChars)+L" summary chars | "+std::to_wstring(row.bytes)+L" B",D2D1::RectF(x+14,cardBottom-48,right-12,cardBottom-30),palette.cardMuted);
          renderer.label(row.ownerExe.empty()?L"Source unknown":std::wstring(L"Owner: ")+row.ownerExe,D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-6),palette.cardMuted);
        }
        if(selection.contains(i))renderer.outline(D2D1::RectF(x-2,cardTop-2,right+2,cardBottom+2),13,palette.selection,i==layout.selected?3.f:2.f);
+       else if(i==reorderTarget)renderer.outline(D2D1::RectF(x-2,cardTop-2,right+2,cardBottom+2),13,palette.selection,3);
        else if(i==hovered)renderer.outline(D2D1::RectF(x-1,cardTop-1,right+1,cardBottom+1),12,palette.selection,1.5f);
        if(!motion.active()&&i>=layout.first&&i-layout.first<9&&i-layout.first<layout.visible(w)){
          renderer.rounded(D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),6,palette.toolbar);
@@ -626,12 +668,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      }
      renderer.popClip();
      if(page.rows.empty())renderer.text(loading?L"Loading clipboard history...":L"No clips match. Copy something or change the filter.",D2D1::RectF(22,145,w-22,230),palette.muted);
-     renderer.label(drag.active()?L"Drop on Favorites or Pinboards | Esc cancels":(selection.size()>1?std::to_wstring(selection.size())+L" selected | "+status:status),D2D1::RectF(20,footerTop,w-120,footerTop+24),palette.muted);
+     renderer.label(drag.active()?L"Drop on card to exchange, Favorites or Pinboards | Esc cancels":(selection.size()>1?std::to_wstring(selection.size())+L" selected | "+status:status),D2D1::RectF(20,footerTop,w-120,footerTop+24),palette.muted);
      renderer.rounded(D2D1::RectF(w-108,footerTop-1,w-64,footerTop+23),7,palette.toolbar);
      renderer.rounded(D2D1::RectF(w-58,footerTop-1,w-14,footerTop+23),7,palette.toolbar);
      renderer.label(L"Prev",D2D1::RectF(w-100,footerTop+3,w-65,footerTop+24),cursors.size()>1?palette.foreground:palette.muted);
      renderer.label(L"Next",D2D1::RectF(w-50,footerTop+3,w-15,footerTop+24),page.more?palette.foreground:palette.muted);
-     renderer.label(L"Enter Paste   Ctrl+1-9 Quick paste   Ctrl/Shift+Click Select   Ctrl+C Copy   Ctrl+D Favorite   Space Preview   Esc Close",D2D1::RectF(20,footerTop+24,w-20,footerTop+48),palette.muted);
+     renderer.label(L"Local history | Sync not connected   Enter Paste   Space Preview   F2 Edit   Ctrl+1-9 Quick paste   Esc Close",D2D1::RectF(20,footerTop+24,w-20,footerTop+48),palette.muted);
      const auto hr=renderer.end();
      if(SUCCEEDED(hr)&&!loading){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));}
      if(hr==D2DERR_RECREATE_TARGET) InvalidateRect(hwnd,nullptr,FALSE);

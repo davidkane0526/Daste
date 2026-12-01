@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <climits>
 #include <vector>
+#include <cmath>
+#include "OrderSwap.h"
 namespace dk::ditto {
 inline bool validTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     DWORD actual=0;
@@ -71,6 +73,19 @@ inline bool favorite(std::int64_t id,bool enabled){
         theApp.m_db.execDMLEx(_T("UPDATE Main SET lDontAutoDelete=%d WHERE lID=%d AND bIsGroup=0"),value,static_cast<int>(id));
         auto q=theApp.m_db.execQueryEx(_T("SELECT lDontAutoDelete FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));
         return !q.eof()&&(q.getIntField(_T("lDontAutoDelete"))>0)==enabled;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
+// Swap only two visible, non-sticky records; preserve all other core fields.
+// Single SQL statement, compare expected orders to fail closed on stale UI.
+inline bool swapOrder(std::int64_t left,std::int64_t right,std::int64_t group,double a,double b){
+    try {
+        if(left==right||!exists(left)||!exists(right)||group<0||group>INT_MAX||
+           !std::isfinite(a)||!std::isfinite(b)||a==b||(group&&!groupExists(group)))return false;
+        CString sql(dk::swapOrderSql(group!=0));
+        auto st=theApp.m_db.compileStatement(sql);
+        st.bind(1,static_cast<int>(left));st.bind(2,static_cast<int>(right));
+        st.bind(3,a);st.bind(4,b);st.bind(5,static_cast<int>(group));
+        return st.execDML()==2;
     }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
 inline bool remove(std::int64_t id) {
