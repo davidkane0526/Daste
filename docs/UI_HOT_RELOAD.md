@@ -33,7 +33,7 @@
 | search.radius | 10 | 4–16 DIP |
 | footer.keyRadius | 5 | 2–9 DIP |
 | settings.radius | 10 | 4–16 DIP |
-| settings.maxWidth | 1100 | 640–1400 DIP |
+| settings.maxWidth | 1800 | 640–2000 DIP |
 | settings.rowHeight | 58 | 52–58 DIP |
 | settings.rowGap | 19 | 8–19 DIP |
 | font.body | 14 | 12–16 DIP |
@@ -62,3 +62,5 @@ Windows fixture 通过真实窗口属性核对重载前后的渲染版本与间�
 
 
 Alpha 14 adds an optional remote UI channel. See [GitHub UI update](UI_REMOTE_UPDATE.md). Remote update replaces the local config after saving the last valid configuration as `Daste.previous.json`; turn off automatic UI updates before making a local customization you want to preserve.
+
+Alpha 15 uses up to three settings columns, depending on available width. The native channel is separated from Alpha 14; existing Alpha 14 installations do not receive incompatible UI bundles.
