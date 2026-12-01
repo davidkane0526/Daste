@@ -107,6 +107,7 @@ constexpr int searchId=100;
 dk::NativeMenu* activeMenu=nullptr;
 UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
  if(activeMenu||highContrast)return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
+ RemovePropW(hwnd,L"Daste.MenuPainted");
  try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
  return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
 }
@@ -263,7 +264,7 @@ void action(HWND hwnd, int command, bool plain=false) {
  busy=true;
  if(command==2) {
    if(prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
-     if(dk::ditto::remove(id)) requestPage(hwnd);
+     if(sameDatabase()&&dk::ditto::remove(id)) requestPage(hwnd);
      else status=tr(L"Delete failed");
    }
  } else if(command==1) {
@@ -875,7 +876,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(next!=hovered||tab!=toolbarHover){hovered=next;toolbarHover=tab;beginHover(hwnd);}
    TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,hwnd,0};TrackMouseEvent(&t);return 0;
  }
- case WM_CAPTURECHANGED: case WM_CANCELMODE: drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
+ case WM_CANCELMODE: if(activeMenu)return DefWindowProcW(hwnd,msg,wp,lp);[[fallthrough]];
+ case WM_CAPTURECHANGED: drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_LBUTTONUP: {
    if(!drag.armed())return 0;
    auto scale=96.f/GetDpiForWindow(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;

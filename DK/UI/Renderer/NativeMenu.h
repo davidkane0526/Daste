@@ -1,5 +1,7 @@
 #pragma once
 #include <windows.h>
+#include <algorithm>
+#include <utility>
 #include <vector>
 #include <string>
 #include "PanelTheme.h"
