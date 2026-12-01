@@ -26,7 +26,7 @@ inline bool verifyUiBundle(const UiManifest& m,std::string_view bytes){
 }
 struct HttpGuard {HINTERNET h=nullptr;~HttpGuard(){if(h)WinHttpCloseHandle(h);}};
 inline bool getUiHttps(const wchar_t* host,const wchar_t* path,size_t cap,bool redirects,std::string& output){
- HttpGuard session{WinHttpOpen(L"Daste-UI/16",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
+ HttpGuard session{WinHttpOpen(L"Daste-UI/17",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
  if(!session.h)return false;
  if(!WinHttpSetTimeouts(session.h,4000,4000,4000,4000))return false;
  HttpGuard connection{WinHttpConnect(session.h,host,INTERNET_DEFAULT_HTTPS_PORT,0)};if(!connection.h)return false;

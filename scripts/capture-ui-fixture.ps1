@@ -65,6 +65,7 @@ public static class DasteCapture {
 '@
 $env:DASTE_NATIVE_PANEL='1'
 $env:DASTE_OPEN_ON_START='1'
+$env:DASTE_DEBUG_SESSION='1'
 $proc=$null
 function Start-Panel {
  $script:proc=Start-Process (Join-Path $dir 'Ditto.exe') -WorkingDirectory $dir -PassThru
@@ -105,7 +106,10 @@ function Click-Setting([IntPtr]$hwnd,[int]$index){
  $usable=$width-2*$edge
  $columns=if($usable -ge 1200){3}else{2}
  $step=$usable/$columns
- Click-Dip $hwnd ($edge+($index % $columns)*$step+($step-8)/2) (103+[math]::Floor($index/$columns)*77+29)
+ $top=if($width -lt 930){142}else{103}
+ $rowHeight=if($width -lt 930){48}else{58}
+ $rowGap=if($width -lt 930){10}else{19}
+ Click-Dip $hwnd ($edge+($index % $columns)*$step+($step-8)/2) ($top+[math]::Floor($index/$columns)*($rowHeight+$rowGap)+$rowHeight/2)
 }
 function Write-UiSnapshot([string]$file,[string]$content){
  $temp=$file+'.tmp'
@@ -189,14 +193,16 @@ function Verify-Panel([IntPtr]$hwnd){
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinboards.png')}
    $columns=if($w -ge 1150){5}elseif($w -ge 850){4}elseif($w -ge 610){3}else{2}
    $tileStep=($w-32)/$columns
-   Click-Dip $hwnd (16+$tileStep+($tileStep-10)/2) 129
+   $boardTop=if($w -lt 930){142}else{103}
+   $boardRow= (386-$boardTop-52)/2
+   Click-Dip $hwnd (16+$tileStep+($tileStep-10)/2) ($boardTop+($boardRow-10)/2)
    Send-Key $hwnd 0x0D
    Rows $hwnd 1 'Research pinboard contains exactly its assigned record'
    Await-State { [DasteCapture]::Visible($search) } 'Opening a pinboard restores search'
    Click-Dip $hwnd $boardsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards reopened'
    $col=2%$columns;$row=[math]::Floor(2/$columns)
-   Click-Dip $hwnd (16+$col*$tileStep+($tileStep-10)/2) (129+$row*112)
+   Click-Dip $hwnd (16+$col*$tileStep+($tileStep-10)/2) ($boardTop+$row*$boardRow+($boardRow-10)/2)
    Send-Key $hwnd 0x0D
    Rows $hwnd 0 'Empty pinboard contains no records'
    Click-Dip $hwnd $historyX $toolbarY
@@ -247,7 +253,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$settingEdge)/4
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
    $tileStep=($w-2*$settingEdge)/2
    $left=$settingEdge+($tileStep-8)/2
    $right=$settingEdge+$tileStep+($tileStep-8)/2
@@ -267,7 +273,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
@@ -276,9 +282,14 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
    Click-Setting $hwnd 5
-   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 86 } 'Acrylic tint preference persisted independently of material switch'
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Custom opacity dialog opens'
+   $opacityDialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   $opacityEdit=[DasteCapture]::GetDlgItem($opacityDialog,2301)
+   if(-not [DasteCapture]::SetText($opacityEdit,'63')){throw 'Cannot enter custom opacity'}
+   if(-not [DasteCapture]::PostMessage($opacityDialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply opacity'}
+   Await-State { -not [DasteCapture]::IsWindow($opacityDialog) -and [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 63 } 'Arbitrary opacity 63 percent persists'
    Click-Setting $hwnd 2
    Await-State {
      $sz=New-Object DasteCapture+RECT
@@ -342,7 +353,8 @@ function Verify-Panel([IntPtr]$hwnd){
  if($VerifyVisual -and $VerifyBoards){
    Click-Dip $hwnd $boardsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards opens before naming dialog'
-   Click-Dip $hwnd (16+1.5*($w-32)/5-3) 30
+   $boardToolbarStep=[math]::Min(110,($w-32)/5)
+   Click-Dip $hwnd (16+1.5*$boardToolbarStep-3) $(if($w -lt 930){118}else{79})
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native naming dialog opened'
    $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
    $name=[DasteCapture]::GetDlgItem($dialog,2301)
@@ -521,7 +533,7 @@ try {
    Await-State { -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
    $edge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$edge)/4
-   Click-Dip $hwnd ($edge+$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($edge+$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Actual core Options window has Chinese title'
    $options=[DasteCapture]::FindOptions([uint32]$script:proc.Id)
@@ -540,4 +552,5 @@ try {
  Stop-Panel
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue
  Remove-Item Env:DASTE_OPEN_ON_START -ErrorAction SilentlyContinue
+ Remove-Item Env:DASTE_DEBUG_SESSION -ErrorAction SilentlyContinue
 }

@@ -64,3 +64,5 @@ Windows fixture 通过真实窗口属性核对重载前后的渲染版本与间�
 Alpha 14 adds an optional remote UI channel. See [GitHub UI update](UI_REMOTE_UPDATE.md). Remote update replaces the local config after saving the last valid configuration as `Daste.previous.json`; turn off automatic UI updates before making a local customization you want to preserve.
 
 Alpha 15 uses up to three settings columns, depending on available width. The native channel is separated from Alpha 14; existing Alpha 14 installations do not receive incompatible UI bundles.
+
+Alpha 17 accepts 0–100 opacity integers; direct user opacity in Settings takes priority over remote visual tokens. Alpha transparency uses whole-window alpha (10% minimum visible); DWM backdrops apply the chosen overlay opacity, not an OS-guaranteed blur strength.

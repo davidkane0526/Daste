@@ -290,3 +290,6 @@ Alpha 15 gates: retained all existing Windows tests, adjusted fixture hit coordi
 
 
 Alpha 16: new single-row footer geometry assertions cover alignment and non-overlap, with 24 DIP returned to cards. Package pinned upstream language files and supplements; integrated Windows fixture opens native settings, enters the actual core Options property sheet and asserts its Simplified Chinese title, General page controls (startup, limit, retention, preview, privacy, language) and OK/Cancel. Complete all-tab and nested dialog review is still required. At submission these gates have not yet been run.
+
+
+Alpha 17 fixture changes preserve previous checks, adapt settings/board coordinates, assert arbitrary 63% opacity input using real numeric dialog and persisted profile; debug runner disables startup writes and DB auto-discovery. Pure geometry and visual token assertions updated. Existing compatible DB adoption uses read-only schema gate; true pre-existing installed Ditto adoption, original Ditto reopening after Daste, external caret and each live material require further Windows tests. No PASS claimed at submission.

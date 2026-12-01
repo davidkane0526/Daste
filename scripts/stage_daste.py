@@ -93,7 +93,7 @@ def stage(checkout):
     wchar_t debug[4]={};
     if(::GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1')return;
 ''')
-    edit('src/Options.cpp','::RegSetValueEx(hkRun, GetAppName(), NULL, REG_SZ,\n\t\t\t(BYTE*)(LPCTSTR)sExeName, sExeName.GetLength()*sizeof(TCHAR));','''sExeName=_T("\\"")+sExeName+_T("\\"");
+    edit('src/Options.cpp','::RegSetValueEx(hkRun, GetAppName(), NULL, REG_SZ,\n\t\t\t(BYTE*)(LPCTSTR)sExeName, sExeName.GetLength()*sizeof(TCHAR));','''CString quoted;quoted.Format(_T("%c%s%c"),34,sExeName.GetString(),34);sExeName=quoted;
         ::RegSetValueEx(hkRun, _T("Daste"), NULL, REG_SZ,
             (BYTE*)(LPCTSTR)sExeName, (sExeName.GetLength()+1)*sizeof(TCHAR));''')
     edit('src/Options.cpp','::RegDeleteValue(hkRun, GetAppName());','::RegDeleteValue(hkRun, _T("Daste"));')
