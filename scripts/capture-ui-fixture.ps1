@@ -285,7 +285,13 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $filterX $toolbarY
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.MenuPainted').ToInt64() -eq 1 } 'Native filter popup actually owner-drawn'
    $menuWindow=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
-   if($menuWindow -ne [IntPtr]::Zero -and $CaptureVariants){Save-Window $menuWindow (Join-Path (Split-Path -Parent $Output) 'native-menu.png') 180}
+   if($menuWindow -ne [IntPtr]::Zero -and $CaptureVariants){
+     Send-Key $menuWindow 0x28
+     Start-Sleep -Milliseconds 150
+     Save-Window $menuWindow (Join-Path (Split-Path -Parent $Output) 'native-menu.png') 180
+     Send-Key $menuWindow 0x1B
+     Await-State { -not [DasteCapture]::IsWindow($menuWindow) } 'Custom menu Escape destroys actual popup'
+   }
    if(-not [DasteCapture]::PostMessage($hwnd,0x1F,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot cancel menu'}
    Start-Sleep -Milliseconds 250
    if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Search unresponsive after cancel'}
@@ -349,12 +355,21 @@ function Save-Window([IntPtr]$hwnd,[string]$destination,[int]$minimumWidth=300){
  $bitmap=[System.Drawing.Bitmap]::new($rect.Right,$rect.Bottom)
  $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
  try {
-   $dc=$graphics.GetHdc()
-   try { $captured=[DasteCapture]::PrintWindow($hwnd,$dc,3) } finally { $graphics.ReleaseHdc($dc) }
-   if(-not $captured){throw 'PrintWindow unsupported by this runner'}
-   $colors=[System.Collections.Generic.HashSet[int]]::new()
-   for($y=8;$y -lt $bitmap.Height;$y+=8){for($x=8;$x -lt $bitmap.Width;$x+=8){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
-   if($colors.Count -lt 16){throw 'Blank or insufficiently varied capture; not publishing a fake screenshot'}
+   $isMenu=[DasteCapture]::WindowClass($hwnd) -eq 'DasteModernMenu'
+   $flags=if($isMenu){@(1,3)}else{@(3)}
+   $valid=$false
+   foreach($flag in $flags){
+     $graphics.Clear([System.Drawing.Color]::Black)
+     $dc=$graphics.GetHdc()
+     try { $captured=[DasteCapture]::PrintWindow($hwnd,$dc,[uint32]$flag) } finally { $graphics.ReleaseHdc($dc) }
+     if(-not $captured){continue}
+     $colors=[System.Collections.Generic.HashSet[int]]::new()
+     $step=if($isMenu){2}else{8}
+     for($y=$step;$y -lt $bitmap.Height;$y+=$step){for($x=$step;$x -lt $bitmap.Width;$x+=$step){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
+     if($colors.Count -ge 16){$valid=$true;break}
+     Write-Host "Capture retry: $([DasteCapture]::WindowClass($hwnd)); flags=$flag; distinct sampled colors=$($colors.Count)"
+   }
+   if(-not $valid){throw "Blank or insufficiently varied capture ($destination); not publishing a fake screenshot"}
    $parent=Split-Path -Parent $destination
    New-Item -ItemType Directory -Force $parent | Out-Null
    $bitmap.Save([IO.Path]::GetFullPath($destination),[System.Drawing.Imaging.ImageFormat]::Png)

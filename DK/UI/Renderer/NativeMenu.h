@@ -36,6 +36,16 @@ class NativeMenu {
    for(int k=0;k<n;++k){i=(i+delta+n)%n;if(enabled(i)){setHover(i);return;}}
  }
  void finish(UINT result=0){if(finished_)return;finished_=true;chosen_=result;if(popup_&&GetCapture()==popup_)ReleaseCapture();}
+ // One paint implementation for live display and Win32 window capture.
+ void paintPopup(HWND hwnd,HDC dc){
+   if(!dc)return;
+   RECT bounds{};GetClientRect(hwnd,&bounds);fill(dc,bounds,theme_.card);
+   for(int i=0;i<static_cast<int>(entries_.size())&&i<static_cast<int>(rows_.size());++i){
+     auto& e=entries_[i];DRAWITEMSTRUCT d{};d.CtlType=ODT_MENU;d.itemID=e.id;d.hDC=dc;d.rcItem=rows_[i];d.itemData=reinterpret_cast<ULONG_PTR>(&e);
+     if(i==hover_)d.itemState|=ODS_SELECTED;if(e.state&(MFS_DISABLED|MFS_GRAYED))d.itemState|=ODS_DISABLED;if(e.state&MFS_CHECKED)d.itemState|=ODS_CHECKED;
+     draw(&d);
+   }
+ }
  static LRESULT CALLBACK popupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
    auto* self=reinterpret_cast<NativeMenu*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
    if(msg==WM_NCCREATE){self=static_cast<NativeMenu*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
@@ -43,15 +53,11 @@ class NativeMenu {
    switch(msg){
    case WM_ERASEBKGND:return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);RECT bounds{};GetClientRect(hwnd,&bounds);
-     self->fill(dc,bounds,self->theme_.card);
-     for(int i=0;i<static_cast<int>(self->entries_.size());++i){
-       auto& e=self->entries_[i];DRAWITEMSTRUCT d{};d.CtlType=ODT_MENU;d.itemID=e.id;d.hDC=dc;d.rcItem=self->rows_[i];d.itemData=reinterpret_cast<ULONG_PTR>(&e);
-       if(i==self->hover_)d.itemState|=ODS_SELECTED;if(e.state&(MFS_DISABLED|MFS_GRAYED))d.itemState|=ODS_DISABLED;if(e.state&MFS_CHECKED)d.itemState|=ODS_CHECKED;
-       self->draw(&d);
-     }
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);self->paintPopup(hwnd,dc);
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
+   case WM_PRINT:case WM_PRINTCLIENT:
+     self->paintPopup(hwnd,reinterpret_cast<HDC>(wp));return 0;
    case WM_MOUSEMOVE:self->setHover(self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;
    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:
      self->pressed_=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));

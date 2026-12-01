@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 12 retry: correct MSVC LONG/int template deduction in native height drag.
+# Alpha 12 retry: native menu WM_PRINT/WM_PRINTCLIENT support and validated menu capture.
 on:
   workflow_dispatch:
     inputs:
