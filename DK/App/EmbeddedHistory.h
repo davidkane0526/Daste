@@ -12,6 +12,8 @@
 #include "../UI/Renderer/NativePrompt.h"
 #include "../UI/Renderer/NameDialog.h"
 #include "../UI/Renderer/ReadableHtml.h"
+#include "../UI/Renderer/SafeTextRtf.h"
+#include <richedit.h>
 #include "../../src/GroupName.h"
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
@@ -81,6 +83,7 @@ std::size_t hovered=static_cast<std::size_t>(-1);
 bool previewing=false,detailLoading=false;
 dk::ClipDetail detail;
 HWND previewEdit=nullptr;
+bool previewRich=false;
 constexpr int previewEditId=101;
 // Toolbar and card hit regions are derived from PanelGeometry.
 HFONT searchFont=nullptr,previewFont=nullptr;
@@ -160,7 +163,7 @@ void requestClose(HWND hwnd){
 void refreshAccess(HWND hwnd);
 void closePreview(HWND hwnd){
  if(!previewing)return;
- previewing=detailLoading=false;detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
+ previewing=detailLoading=false;previewRich=false;detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
  if(previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;}if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}
  if(searchBox)ShowWindow(searchBox,SW_SHOW);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
@@ -213,7 +216,7 @@ POINT menuPoint(HWND hwnd,std::size_t tab){
  POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.bottom+4),dpi,96)};ClientToScreen(hwnd,&pt);return pt;
 }
 void rebuildPreviewFont(UINT dpi){
- if(!previewEdit)return;
+ if(!previewEdit||previewRich)return;
  auto font=CreateFontW(-MulDiv(15,dpi?dpi:96,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,previewKind==6?L"Consolas":language?L"Microsoft YaHei UI":L"Segoe UI");
  if(font){SendMessageW(previewEdit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);if(previewFont)DeleteObject(previewFont);previewFont=font;}
 }
@@ -332,8 +335,36 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
  if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,editKeys,id);
  return DefSubclassProc(hwnd,msg,wp,lp);
 }
+struct RtfInput { std::string_view data; std::size_t offset=0; };
+DWORD CALLBACK readRtf(DWORD_PTR cookie,LPBYTE buffer,LONG count,LONG* read){
+ auto& input=*reinterpret_cast<RtfInput*>(cookie);
+ if(count<0){*read=0;return 1;}
+ auto n=(std::min)(static_cast<std::size_t>(count),input.data.size()-input.offset);
+ for(std::size_t i=0;i<n;++i)buffer[i]=static_cast<BYTE>(input.data[input.offset+i]);
+ input.offset+=n;*read=static_cast<LONG>(n);return 0;
+}
+bool showNativeRtf(HWND hwnd){
+ if(highContrast||detail.markupTruncated||detail.htmlMarkup||!dk::safeTextRtf(detail.markup))return false;
+ // Keep the system DLL resident for the lifetime of the process.
+ static HMODULE module=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+ if(!module)return false;
+ auto edit=CreateWindowExW(0,L"RICHEDIT50W",L"",WS_CHILD|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOOLEDRAGDROP|WS_TABSTOP,0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
+ if(!edit)return false;
+ SendMessageW(edit,EM_AUTOURLDETECT,FALSE,0);
+ SendMessageW(edit,EM_SETBKGNDCOLOR,FALSE,RGB(255,255,255));
+ RtfInput input{detail.markup};EDITSTREAM stream{};
+ stream.dwCookie=reinterpret_cast<DWORD_PTR>(&input);stream.pfnCallback=readRtf;
+ SendMessageW(edit,EM_STREAMIN,SF_RTF,reinterpret_cast<LPARAM>(&stream));
+ if(stream.dwError||input.offset!=input.data.size()||!GetWindowTextLengthW(edit)){DestroyWindow(edit);return false;}
+ SendMessageW(edit,EM_SETREADONLY,TRUE,0);
+ SendMessageW(edit,EM_SETSEL,0,0);
+ previewEdit=edit;previewRich=true;
+ SetWindowSubclass(previewEdit,editKeys,previewEditId,0);placePreview(hwnd);ShowWindow(edit,SW_SHOW);
+ return true;
+}
 void showPreviewText(HWND hwnd){
  if(detail.image.width)return;
+ if(detail.files.names.empty()&&showNativeRtf(hwnd))return;
  std::wstring content;
  if(!detail.files.names.empty()){
    content=tr(L"Stored file paths (not opened)");content+=L"\r\n\r\n";
@@ -341,7 +372,7 @@ void showPreviewText(HWND hwnd){
    if(detail.files.truncated)content+=tr(L"[File list limited to 128 entries]");
  }else if(!detail.text.empty())content.assign(detail.text.begin(),detail.text.end());
  else if(!detail.markup.empty()){
-   auto readable=detail.htmlMarkup&&!detail.truncated?dk::readableHtml(detail.markup):std::string{};
+   auto readable=detail.htmlMarkup&&!detail.markupTruncated?dk::readableHtml(detail.markup):std::string{};
    if(!readable.empty()){content=tr(L"HTML text preview");content+=L"\r\n\r\n";content+=wide(readable);}
    else{content=tr(L"Stored markup - plain text only");content+=L"\r\n\r\n";content+=wide(detail.markup);}
  }
@@ -363,6 +394,7 @@ void applyTheme(HWND hwnd){
  }
  renderer.tint(acrylicTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance);
  if(searchBrush)DeleteObject(searchBrush);searchBrush=CreateSolidBrush(winColor(palette.search));
+ if(previewRich&&high&&previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
  if(searchBox)InvalidateRect(searchBox,nullptr,TRUE);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
 }
 void setFavorite(HWND hwnd,bool forceOn=false){
@@ -963,8 +995,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(detailLoading)renderer.text(tr(L"Loading preview..."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(detail.image.width){renderer.rounded(D2D1::RectF(24,66,w-24,h-70),12,palette.card);renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);}
-       else if(previewEdit){renderer.rounded(D2D1::RectF(24,66,w-24,h-60),12,palette.search);renderer.outline(D2D1::RectF(24,66,w-24,h-60),12,palette.line,.75f);}
-       renderer.label(tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
+       else if(previewEdit){renderer.rounded(D2D1::RectF(24,66,w-24,h-60),12,previewRich?0xffffff:palette.search);renderer.outline(D2D1::RectF(24,66,w-24,h-60),12,palette.line,.75f);}
+       renderer.label(previewRich?L"RTF  |  Read-only  |  Esc":tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
        const auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;
      }
@@ -1068,7 +1100,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: RemovePropW(hwnd,L"Daste.MenuPainted");resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.MenuPainted");resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

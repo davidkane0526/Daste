@@ -1,7 +1,18 @@
 #include "PreviewContent.h"
 #include "ReadableHtml.h"
+#include "SafeTextRtf.h"
 #include <cassert>
 int main(){
+ assert(dk::safeTextRtf(R"({\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}{\colortbl;\red255\green0\blue0;}\pard\f0\fs24 \b Bold\b0\par\cf1 Red})"));
+ assert(dk::safeTextRtf(R"({\rtf1\ansi\uc1 \u20013? \{x\} \'e9})"));
+ assert(!dk::safeTextRtf(R"({\rtf1{\object x}})"));
+ assert(!dk::safeTextRtf(R"({\rtf1{\field{\*\fldinst HYPERLINK}}})"));
+ assert(!dk::safeTextRtf(R"({\rtf1\bin3 abc})"));
+ assert(!dk::safeTextRtf(R"({\rtf1\fs9999 x})"));
+ assert(!dk::safeTextRtf(R"({\rtf1\par x}trailing})"));
+ assert(!dk::safeTextRtf(R"({\rtf1\unknown x})"));
+ assert(!dk::safeTextRtf(std::string(65537,'x')));
+
  std::vector<std::uint8_t> b(20);b[0]=20;b[16]=1;
  auto add=[&](char16_t c){b.push_back(c&255);b.push_back(c>>8);};
  for(auto c:std::u16string(u"C:\\test.txt"))add(c);add(0);

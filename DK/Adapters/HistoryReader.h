@@ -20,7 +20,7 @@ namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
 struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; Thumbnail appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct Board { std::int64_t id; std::string title; };
-struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; };
+struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
 struct HistoryPage { std::vector<HistoryRow> rows; bool more=false; };
 // Worker-owned read-only connection, never shares Ditto's SQLite handle.
@@ -111,10 +111,10 @@ public:
         if(rc==SQLITE_ROW)out.files=dropFiles(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
         else if(rc!=SQLITE_DONE)throw std::runtime_error("File list read failed");
         stmt.reset();raw=nullptr;
-        if(out.text.empty()&&out.files.names.empty()){
-            rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(ooData,1,65536),length(ooData),strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('HTML Format','Rich Text Format') AND typeof(ooData)='blob' ORDER BY CASE strClipBoardFormat WHEN 'HTML Format' THEN 0 ELSE 1 END LIMIT 1",-1,&raw,nullptr);
+        if(out.files.names.empty()){
+            rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(ooData,1,65536),length(ooData),strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('HTML Format','Rich Text Format') AND typeof(ooData)='blob' ORDER BY CASE strClipBoardFormat WHEN 'Rich Text Format' THEN 0 ELSE 1 END LIMIT 1",-1,&raw,nullptr);
             stmt.reset(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));rc=sqlite3_step(raw);
-            if(rc==SQLITE_ROW){auto b=static_cast<const char*>(sqlite3_column_blob(raw,0));auto n=sqlite3_column_bytes(raw,0);if(b&&n>0){out.markup.assign(b,n);auto zero=out.markup.find('\0');if(zero!=std::string::npos)out.markup.resize(zero);out.truncated=sqlite3_column_int64(raw,1)>n;auto fmt=reinterpret_cast<const char*>(sqlite3_column_text(raw,2));out.htmlMarkup=fmt&&std::string_view(fmt)=="HTML Format";}}
+            if(rc==SQLITE_ROW){auto b=static_cast<const char*>(sqlite3_column_blob(raw,0));auto n=sqlite3_column_bytes(raw,0);if(b&&n>0){out.markup.assign(b,n);auto zero=out.markup.find('\0');if(zero!=std::string::npos)out.markup.resize(zero);out.markupTruncated=sqlite3_column_int64(raw,1)>n;if(out.text.empty())out.truncated=out.markupTruncated;auto fmt=reinterpret_cast<const char*>(sqlite3_column_text(raw,2));out.htmlMarkup=fmt&&std::string_view(fmt)=="HTML Format";}}
             else if(rc!=SQLITE_DONE)throw std::runtime_error("Rich text preview read failed");
         }
         stmt.reset();out.image=preview(id,640);return out;

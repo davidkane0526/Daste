@@ -306,3 +306,5 @@
 
 - [x] Run 46600133158 all required jobs successful; menu draw/cancel and native naming validation/cancel passed; publication skipped.
 - [ ] Localized typography with installed YaHei UI detection in DirectWrite, native preview code font, explicit preview type, normalized display line endings, safe bounded allowlisted HTML text projection and actual HTML-only fixture. Windows verification pending. Styled HTML/RTF rendering and legacy format editor remain incomplete.
+
+- [ ] Native read-only RichEdit preview for bounded allowlisted text RTF; stored rich format is now read even when Unicode text exists. Original fonts, colors and paragraphs are passed to the system control on a white document surface; unsupported destinations, oversized content, load failures and high contrast use text fallback. HTML styled rendering, independent editor and actual Windows verification remain open. Added parser fixture assertions; not executed at commit.
