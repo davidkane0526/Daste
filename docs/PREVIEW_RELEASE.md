@@ -1,8 +1,8 @@
-# Daste v0.1.0-alpha.6 — experimental Windows x64 preview
+# Daste v0.1.0-alpha.7 — experimental Windows x64 preview
 
 This is an unsigned, pre-release engineering build of the native Daste panel integrated with the pinned Ditto core. It is not a production clipboard manager or a fully implemented multi-device sync release.
 
-**Download:** Daste-v0.1.0-alpha.6-win-x64.zip. Extract the entire archive. SHA256SUMS.txt contains hashes of the binary and source archives. The executable retains the upstream name Ditto.exe in this preview.
+**Download:** Daste-v0.1.0-alpha.7-win-x64.zip. Extract the entire archive. SHA256SUMS.txt contains hashes of the binary and source archives. The executable retains the upstream name Ditto.exe in this preview.
 
 **Use only in an isolated Windows test user or VM with non-sensitive sample clipboard data.** The supplied portable marker selects a separate local Ditto.Settings/database; extract to a new writable folder, not over the old version. Existing history is not migrated automatically. Do not run side-by-side with your existing Ditto instance. Close Ditto first. Start-Daste-preview.cmd opens the new card panel at startup; the usual activation hotkey, tray Show and command-line Open also route to the panel. F12 on the focused panel reverts to the legacy interface for the session. The card panel is the default; DASTE_NATIVE_PANEL=0 explicitly selects legacy. Without a valid external focus target, history browsing and copy still work; automatic paste is blocked. Do not enable the legacy Ditto network features. The new Daste sync engine is not connected to the running app.
 
@@ -15,7 +15,7 @@ This is an unsigned, pre-release engineering build of the native Daste panel int
 
 GPL-3.0; upstream copyrights and licensing remain intact. The corresponding Daste source archive and pinned Ditto source archive accompany this release; the repository tag identifies the exact Daste revision, with its gitlink identifying Ditto commit a80fd3536bc407cac8cce43b5682022282ace983. The full sources, build scripts, staging patches and build instructions are also available through:
 
-    git clone --recurse-submodules --branch v0.1.0-alpha.6 https://github.com/davidkane0526/Daste.git
+    git clone --recurse-submodules --branch v0.1.0-alpha.7 https://github.com/davidkane0526/Daste.git
     cd Daste
     # In a Visual Studio Developer PowerShell with required MFC, NuGet and Python:
     .\scripts\build-daste.ps1
@@ -23,3 +23,5 @@ GPL-3.0; upstream copyrights and licensing remain intact. The corresponding Dast
 The Windows runtime prerequisites follow the pinned upstream build. A fresh machine may require the Microsoft Visual C++ redistributable. This preview is not a signed installer.
 
 Multi-selection is page-local: Ctrl-click toggles, Shift-click selects a range, Ctrl+A selects the current page (up to 48). Copy uses Ditto's existing multi-clip clipboard operation (not sequential paste); Ctrl+D sets all selected clips as favorites unless all are already favorites, in which case it removes protection. Move to pinboard works on selected clips and reports successes/total; batch writes are not atomic. Paste/preview/delete require a single selection. Ctrl+1–9 pastes numbered fully visible cards when scrolling is settled and the original target remains valid. Actual action and GUI acceptance are still required.
+
+New local captures may show the clipboard owner executable basename, if owner HWND/PID and clipboard sequence are stable across the read. This is the owner process, not guaranteed to be the application that authored the content; brokers and old records may be unknown. No full executable paths or titles are saved. The additive local daste_ui_source table is cleaned when its Main row is deleted; duplicates retain their original metadata. Actual application icons are not yet implemented. Drag selected cards onto Favorites to protect them or Pinboards to choose a destination from a menu. This is internal drag only, not an external OLE drop or reorder. Windows action acceptance remains pending.

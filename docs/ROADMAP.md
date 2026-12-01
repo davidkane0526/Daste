@@ -231,3 +231,9 @@
 - [x] Alpha 5 实际发布：run 46466428381，21/21 CTest，集成版零错误及成功绘制门禁 PASS；Alpha 4 实际截图任务 46466816047 成功，artifact 15400624258，983×386，合成测试数据；未完成视觉评审。
 - [x] PageSelection 独立 fixture C++17 ASan/UBSan PASS，48条边界、范围/切换/重置。
 - [ ] 多选、选中边框、批量复制/收藏/移动、编号快速粘贴已接入实际面板；Windows 构建/真实交互待确认。批量操作非原子，不自动连续粘贴，不批量删除。同步未修改。
+
+### Alpha 7
+
+- [x] Alpha 6 run 46573212424 编译、注册测试、实际窗口绘制与发行 job success，v0.1.0-alpha.6 ZIP 已核实。
+- [ ] 新增本地 owner 进程标签、独立元数据表与删除触发器、兼容旧库查询；真实 Windows 捕获待验证，图标仍未完成。
+- [ ] 新增内部卡片拖拽到 Favorites / Pinboards、取消与目标高亮、CardDrag fixture；Windows 交互待验证。尚未实现外部拖放/重排序/Acrylic。

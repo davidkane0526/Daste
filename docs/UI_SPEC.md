@@ -78,3 +78,7 @@ PanelGeometry shares render and input geometry; below 930 DIP the toolbar wraps 
 ### Alpha 6 多选与快捷操作
 
 当前页最多48条，Ctrl+点击、Shift+点击、Ctrl+A 与 Shift+方向键，查询变化/跨页清空。统一 selection 与焦点，卡片高亮与数量反馈。Ctrl+C 复用 Ditto CProcessPaste 多ID、禁止自动发送；批量收藏/移动复用单条原生操作并报告成功数（非原子）。多选禁止自动粘贴、预览及删除，避免歧义；Ctrl+1–9 仅编号完整可见卡片，滚动静止、原有目标检查通过才粘贴。PageSelectionTest C++17 ASan/UBSan PASS；真实 Windows 操作待验收。拖拽与来源应用/Acrylic 仍未完成。
+
+### Alpha 7
+
+真实剪贴板 owner 来源标签：复制前后序列、owner HWND/PID 一致时，仅本地保存进程 basename，非前台猜测，无标题/完整路径。新记录成功写入后可选写独立 daste_ui_source 表，Main 删除触发清理，旧库无表正常读取，重复记录不覆盖来源；尚未记录应用图标。内部拖拽采用 8 DIP 阈值、捕获取消、共享 toolbar hit test，拖至 Favorites 单向收藏，拖至 Pinboards 打开目标菜单；无外部拖放/自动粘贴/排序修改。新增 CardDrag fixture，Windows 构建及实际捕获、拖拽验收尚待验证。

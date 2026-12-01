@@ -16,7 +16,7 @@
 #include <utility>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
@@ -48,6 +48,20 @@ class HistoryReader {
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Image query failed");
         return {};
+    }
+    bool hasOwnerTable(){
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT 1 FROM sqlite_master WHERE type='table' AND name='daste_ui_source'",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);return rc==SQLITE_OK&&sqlite3_step(raw)==SQLITE_ROW;
+    }
+    std::string ownerExe(std::int64_t id){
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT owner_exe FROM daste_ui_source WHERE clip_id=?1 AND length(owner_exe) BETWEEN 1 AND 128",-1,&raw,nullptr);
+        std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);
+        if(rc!=SQLITE_OK||sqlite3_bind_int64(raw,1,id)!=SQLITE_OK||sqlite3_step(raw)!=SQLITE_ROW)return {};
+        auto b=reinterpret_cast<const char*>(sqlite3_column_text(raw,0));auto n=sqlite3_column_bytes(raw,0);
+        if(!b||n<=0||n>512)return {};
+        std::string s(b,n);
+        for(unsigned char c:s)if(c<32||c==127||c=='/'||c==92||c==':')return {};
+        return s;
     }
 public:
     explicit HistoryReader(const std::string& path) {
@@ -100,11 +114,12 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite FROM
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
         check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));
-        PanelPage p;p.boards=boards();while((rc=sqlite3_step(raw))==SQLITE_ROW){
+        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
-            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0};
+            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{}};
             if(item.kind==2)item.preview=preview(item.id);
+            if(hasOwner)item.ownerExe=ownerExe(item.id);
             p.rows.push_back(std::move(item));
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");
