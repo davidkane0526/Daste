@@ -98,3 +98,5 @@ Rename current pinboard via native GroupName dialog; guarded atomic delete only 
 ### UI completion iteration: insertion ordering
 
 Single non-sticky card can be inserted before/after another card in unfiltered history or one pinboard. Drag shows an insertion marker, and context menu pick-up / insert before/after supports changing pages without keeping mouse capture. One guarded SQL update changes only the source rank, comparing source and target expected orders; rank ties or exhausted floating-point precision fail closed without renumbering unrelated records. Picked state is cleared on filter/search/board changes and Escape. No batch deletion or new sync behavior.
+
+Baseline QA uses real integrated Windows executable and disposable 60-entry seeded history, tests rendered row counts, native EDIT search, original Unicode preview, Favorites and settings transitions. Captures only window pixels, refuses blank capture. Disables Acrylic specifically for deterministic solid-path screenshot; separate material validation required.

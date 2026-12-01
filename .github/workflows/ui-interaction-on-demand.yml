@@ -1,0 +1,40 @@
+name: Native UI interaction evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ui-interaction-on-demand.yml'
+permissions:
+  contents: read
+jobs:
+  interaction:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download and verify published Alpha 10 baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force build/ui-release | Out-Null
+          gh release download v0.1.0-alpha.10 --repo $env:GITHUB_REPOSITORY --pattern Daste-v0.1.0-alpha.10-win-x64.zip --pattern SHA256SUMS.txt --dir build/ui-release
+          if($LASTEXITCODE){throw 'Release download failed'}
+          $zip='build/ui-release/Daste-v0.1.0-alpha.10-win-x64.zip'
+          $hash=(Get-FileHash $zip -Algorithm SHA256).Hash
+          $line=Get-Content build/ui-release/SHA256SUMS.txt | Where-Object {$_ -match 'Daste-v0.1.0-alpha.10-win-x64.zip$'}
+          if($line -notmatch ('^'+[regex]::Escape($hash)+'\s+')){throw 'Release hash mismatch'}
+          Expand-Archive $zip build/ui-release/app
+      - name: Actual native window pagination, search, preview, favorite and settings
+        shell: pwsh
+        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/ui-release/app -Output build/ui-evidence/alpha10.png -VerifyInteractions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpha10-interaction-evidence
+          path: build/ui-evidence/alpha10.png
+          if-no-files-found: error
+          retention-days: 7

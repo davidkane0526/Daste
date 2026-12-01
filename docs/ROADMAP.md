@@ -259,3 +259,6 @@
 
 - [x] Alpha 10 run 46581083321 all jobs successful, release confirmed. Alpha 9 compilation/test passed but publication failed; superseded by Alpha 10, no reissue.
 - [ ] UI completion iteration: insert-relative ordering and cross-page pickup source implemented; guarded SQL fixture extended. Dense/tied target ranks rejected; full automatic reflow not implemented. Windows validation requested without intermediate release.
+
+- [x] Insert-order helper tested locally C++17 ASan/UBSan + SQLite 3.46.1: before/after, group isolation, stale source, sticky, equal-rank target, precision exhaustion, unaffected ranks. Exact Git blob f535ac2e298a73738533cea06eae7dfcccbd27c7. Windows validation run 46585799880 started; no release requested.
+- [ ] Separate actual Alpha 10 baseline UI evidence run: 60 synthetic records, native message-driven 48/12 page transition, real search, Unicode preview, Favorites and Settings transitions, verified executable ZIP, isolated profile with Acrylic disabled for screenshot. Does not exercise physical focus, paste, drag, owner capture, or compositor path. Must wait for actual result before marking pass.

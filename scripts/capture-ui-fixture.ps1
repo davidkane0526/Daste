@@ -1,12 +1,12 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
+@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -21,6 +21,18 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd,out RECT rect);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
+ [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
+ [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+ [DllImport("user32.dll",EntryPoint="IsWindowVisible")] public static extern bool Visible(IntPtr hwnd);
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,string text,uint flags,uint timeout,out IntPtr result);
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr GetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
+ public static bool SetText(IntPtr hwnd,string text){IntPtr result;return SetTextMessage(hwnd,0xC,IntPtr.Zero,text,2,3000,out result)!=IntPtr.Zero&&result!=IntPtr.Zero;}
+ public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
+ public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
+ public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
+
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
  public static IntPtr Find(uint processId) {
    IntPtr result=IntPtr.Zero;
@@ -46,15 +58,74 @@ function Start-Panel {
  }
  throw 'No visible native window'
 }
+function Await-State([scriptblock]$Check,[string]$Label){
+ $end=[DateTime]::UtcNow.AddSeconds(15)
+ while([DateTime]::UtcNow -lt $end){
+   if (& $Check) { Write-Host "PASS: $Label"; return }
+   if($script:proc){$script:proc.Refresh();if($script:proc.HasExited){throw "Process exited: $Label"}}
+   Start-Sleep -Milliseconds 100
+ }
+ throw "Interaction not verified: $Label"
+}
+function Rows([IntPtr]$hwnd,[int]$count,[string]$label){
+ Await-State { [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq ($count+1) } $label
+}
+function Send-Key([IntPtr]$hwnd,[int]$key){
+ if(-not [DasteCapture]::Key($hwnd,$key)){throw 'Could not post window key'}
+}
+function Click-Dip([IntPtr]$hwnd,[double]$x,[double]$y){
+ $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
+ if(-not [DasteCapture]::Click($hwnd,[int]($x*$scale),[int]($y*$scale))){throw 'Could not post window click'}
+}
+function Verify-Panel([IntPtr]$hwnd){
+ Rows $hwnd 48 '48 real history cards on first page'
+ Send-Key $hwnd 0x22
+ Rows $hwnd 12 'Next page contains remaining 12 cards'
+ Send-Key $hwnd 0x21
+ Rows $hwnd 48 'Previous page returns 48 cards'
+ $search=[DasteCapture]::GetDlgItem($hwnd,100)
+ if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
+ if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
+ Rows $hwnd 1 'Search narrows to one actual stored record'
+ Send-Key $hwnd 0x20
+ Await-State {
+   $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+   $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and
+    [DasteCapture]::GetText($edit) -like 'Meeting notes*Review the experiment and export figures.'
+ } 'Space displays original stored Unicode text'
+ Send-Key $hwnd 0x1B
+ Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'Escape returns to history'
+ if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear search'}
+ Rows $hwnd 48 'Cleared search restores first page'
+ $r=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$r)){throw 'Missing client size'}
+ $w=$r.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+ if($w -lt 930){
+   $step=($w-32)/5
+   $favX=16+2*$step+($step-4)/2
+   $settingsX=16+4*$step+($step-4)/2
+   $toolbarY=69
+ }else{$favX=366;$settingsX=595;$toolbarY=30}
+ Click-Dip $hwnd $favX $toolbarY
+ Rows $hwnd 1 'Favorites uses real protected record filter'
+ Click-Dip $hwnd $favX $toolbarY
+ Rows $hwnd 48 'Favorites toggle restores history'
+ Click-Dip $hwnd $settingsX $toolbarY
+ Await-State { -not [DasteCapture]::Visible($search) } 'Settings hides search and opens native page'
+ Send-Key $hwnd 0x1B
+ Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'
+ Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
+}
 function Stop-Panel {
  if($script:proc){$script:proc.Refresh();if(-not $script:proc.HasExited){Stop-Process -Id $script:proc.Id -Force;$script:proc.WaitForExit()};$script:proc=$null}
 }
 try {
  $null=Start-Panel
  Stop-Panel
- python "$PSScriptRoot/seed-ui-fixture.py" $dir
+ if($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
  if($LASTEXITCODE){throw 'Synthetic fixture failed'}
- $hwnd=Start-Panel
+  $hwnd=Start-Panel
+ if($VerifyInteractions){Verify-Panel $hwnd}
  $rect=New-Object DasteCapture+RECT
  if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$rect) -or $rect.Right -lt 300 -or $rect.Bottom -lt 100){throw 'Unexpected window size'}
  # Capture the exact process window using PrintWindow, not a full-screen capture.
