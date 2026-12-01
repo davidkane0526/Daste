@@ -2,6 +2,7 @@
 // Included in Ditto's MFC UI translation unit only; reuse its OLE and database.
 #include <cstdint>
 #include <climits>
+#include <vector>
 namespace dk::ditto {
 inline bool validTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     DWORD actual=0;
@@ -18,6 +19,19 @@ inline bool exists(std::int64_t id) {
     if(id<=0 || id>INT_MAX || !theApp.m_db.IsDatabaseOpen()) return false;
     auto q=theApp.m_db.execQueryEx(_T("SELECT lID FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));
     return !q.eof();
+}
+inline bool copyMany(const std::vector<std::int64_t>& ids,bool plain) {
+    try {
+        if(ids.empty()||ids.size()>48)return false;
+        CProcessPaste paste;
+        paste.m_bSendPaste=false;
+        paste.m_bActivateTarget=false;
+        paste.m_pasteOptions.m_pasteAsPlainText=plain;
+        for(auto id:ids){if(!exists(id))return false;paste.GetClipIDs().Add(static_cast<int>(id));}
+        if(!paste.DoPaste())return false;
+        theApp.OnPasteCompleted();
+        return true;
+    } catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
 inline bool copy(std::int64_t id,bool plain) {
     try {

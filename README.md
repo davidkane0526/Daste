@@ -75,3 +75,5 @@ Alpha 4 UI: responsive toolbar, 150 ms horizontal card scroll, consistent animat
 Alpha 3 已实际发布：Windows 19/19 CTest PASS，实际集成程序可见窗口 smoke PASS。Alpha 4 编译/发布请求 #46464025620 已启动，尚未确认结果。
 
 Alpha 4 已发布（20/20 CTest、真实窗口启动通过）。Alpha 5 新增设置页、开关动画、卡片类型标签和成功绘制门禁；本地动画控制器测试通过，Windows 发布待确认。
+
+Alpha 5 已发行（21/21 CTest、真实 Direct2D 绘制 PASS）。Alpha 4 真实截图 artifact 已取得。Alpha 6 新增当前页多选、批量复制/收藏/移动、编号快捷粘贴；独立选择测试通过，实际 Windows 操作待验证。

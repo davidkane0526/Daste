@@ -74,3 +74,7 @@ PanelGeometry shares render and input geometry; below 930 DIP the toolbar wraps 
 ### Alpha 5 UI
 
 原生面板内独立设置页（主题、动画持久化、核心设置入口）；160/120 ms 打开/关闭位移动画，遵循 Windows 动画/高对比设置；粘贴立即关闭以保护目标焦点。类型图形标签、单行省略，来源未知时明确标示。真实可见窗口门禁新增 Direct2D 成功结束绘制且完成加载的状态检查；不等于完整视觉验收。PanelTransitionTest 本地 C++17 ASan/UBSan PASS；Windows 新交互未执行。
+
+### Alpha 6 多选与快捷操作
+
+当前页最多48条，Ctrl+点击、Shift+点击、Ctrl+A 与 Shift+方向键，查询变化/跨页清空。统一 selection 与焦点，卡片高亮与数量反馈。Ctrl+C 复用 Ditto CProcessPaste 多ID、禁止自动发送；批量收藏/移动复用单条原生操作并报告成功数（非原子）。多选禁止自动粘贴、预览及删除，避免歧义；Ctrl+1–9 仅编号完整可见卡片，滚动静止、原有目标检查通过才粘贴。PageSelectionTest C++17 ASan/UBSan PASS；真实 Windows 操作待验收。拖拽与来源应用/Acrylic 仍未完成。
