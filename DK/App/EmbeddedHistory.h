@@ -120,7 +120,7 @@ HWND panel=nullptr;
 HWND target=nullptr, targetFocus=nullptr;
 DWORD targetPid=0, targetTid=0;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
-std::int64_t refreshSelection=0;ULONGLONG pasteDeadline=0;DWORD pasteSequence=0;
+std::int64_t refreshSelection=0;unsigned commitEvents=0;ULONGLONG pasteDeadline=0;DWORD pasteSequence=0;
 bool busy=false, legacy=false;
 constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42,uiReload=WM_APP+43;
 ULONG_PTR accessSerial=0;
@@ -210,8 +210,9 @@ void requestPage(HWND hwnd) {
 bool composing(HWND hwnd);
 void refreshCommittedHistory(HWND hwnd){
  if(!historyDirty)return;
- if(busy||loading||boardsOpen||previewing||settingsOpen||drag.armed()||resizingHeight||transition.active()||transition.closing()||(searchBox&&GetFocus()==searchBox&&composing(searchBox))){SetTimer(hwnd,historyRefreshTimer,180,nullptr);return;}
- if(cursors.size()!=1){historyDirty=false;operationNotice=tr(L"New clips saved; return to first page");status=operationNotice;InvalidateRect(hwnd,nullptr,FALSE);return;}
+ if(boardsOpen||previewing||settingsOpen||transition.closing())return;
+ if(busy||loading||drag.armed()||resizingHeight||transition.active()||(searchBox&&GetFocus()==searchBox&&composing(searchBox))){SetTimer(hwnd,historyRefreshTimer,180,nullptr);return;}
+ if(cursors.size()!=1){historyDirty=false;status=tr(L"New clips saved; return to first page");InvalidateRect(hwnd,nullptr,FALSE);return;}
  if(!worker)return;
  // Keep the existing page visible until its replacement is available.
  // A user browsing away from the first card keeps the selected record by ID.
@@ -272,7 +273,7 @@ void placeSearch(HWND hwnd) {
 }
 void setSearchVisible(HWND hwnd,bool visible){
  if(!searchBox)return;
- if(visible){placeSearch(hwnd);ShowWindow(searchBox,SW_SHOW);}
+ if(visible){placeSearch(hwnd);ShowWindow(searchBox,SW_SHOW);if(historyDirty)SetTimer(hwnd,historyRefreshTimer,90,nullptr);}
  else{
    // Remove the native child from the composition surface before repainting.
    SetWindowPos(searchBox,nullptr,-100,-100,1,1,SWP_NOZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW);
@@ -956,7 +957,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        for(auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
-     dk::historyPosted.store(false);dk::historyPanel.store(hwnd);historyDirty=liveRefresh=false;refreshSelection=0;pastePending=false;
+     commitEvents=0;dk::historyPosted.store(false);dk::historyPanel.store(hwnd);historyDirty=liveRefresh=false;refreshSelection=0;pastePending=false;
      submit(hwnd);
    } catch(...) { return -1; }
    return 0;
@@ -966,7 +967,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(LOWORD(wp)==searchId && HIWORD(wp)==EN_CHANGE) { submit(hwnd); return 0; }
    break;
  case dk::historyCommittedMessage:
-   dk::historyPosted.store(false);historyDirty=true;SetTimer(hwnd,historyRefreshTimer,90,nullptr);return 0;
+   dk::historyPosted.store(false);if(++commitEvents==0)++commitEvents;SetPropW(hwnd,L"Daste.HistoryCommit",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(commitEvents)));historyDirty=true;SetTimer(hwnd,historyRefreshTimer,90,nullptr);return 0;
  case queryDone:
    if(worker) {
      auto done=worker->take();
@@ -1279,7 +1280,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      };
      keyHint(L"Enter",L"Paste",42,94);keyHint(L"Space",L"Preview",45,110);keyHint(L"Esc",L"Close",30,84);
      if(w>=620){keyHint(L"F2",L"Edit",26,72);keyHint(L"Ctrl+1-9",L"Quick paste",67,155);}
-     if(w>=850)renderer.labelRight(tr(L"Local history"),D2D1::RectF(w-122,footerTop+27,w-16,footerTop+47),palette.muted);
+     if(w>=850)renderer.labelRight(tr(dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)?L"Paste target bound":L"Copy only"),D2D1::RectF(w-142,footerTop+27,w-16,footerTop+47),palette.muted);
      const auto hr=renderer.end();
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.UiRevision",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiRevision+1)));SetPropW(hwnd,L"Daste.CardGap",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardGap)));SetPropW(hwnd,L"Daste.CardRadius",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiStyle.cardRadius)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.SelectedCard",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.empty()?0:layout.selected+1)));SetPropW(hwnd,L"Daste.ScrollSettled",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(motion.active()?0:1)));}
@@ -1294,7 +1295,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
@@ -1312,7 +1313,7 @@ bool show(HWND owner,bool toggle=true) {
    targetFocus=targetTid&&GetGUIThreadInfo(targetTid,&info)?info.hwndFocus:nullptr;
    // Reuse Ditto's retained external target when opening from its tray/host,
    // but never substitute a stale target for another active external app.
-   if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)&&(targetPid==GetCurrentProcessId()||theApp.m_activeWnd.NotifyTrayhWnd(target))){
+   if(targetPid==GetCurrentProcessId()||(target&&theApp.m_activeWnd.NotifyTrayhWnd(target))){
      target=theApp.m_activeWnd.ActiveWnd();targetFocus=theApp.m_activeWnd.FocusWnd();targetPid=0;targetTid=GetWindowThreadProcessId(target,&targetPid);
    }
    if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)){target=nullptr;targetFocus=nullptr;targetPid=targetTid=0;}

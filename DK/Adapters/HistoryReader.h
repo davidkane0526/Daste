@@ -7,6 +7,7 @@
 #include "../UI/Renderer/PreviewContent.h"
 #ifdef _WIN32
 #include "../UI/Renderer/PngThumbnail.h"
+#include "../UI/Renderer/WindowsOwnerIcon.h"
 #endif
 #include <algorithm>
 #include <cstdint>
@@ -172,7 +173,11 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
                 if(!item.ownerExe.empty()){
                     const auto key=iconKey(item.ownerExe);auto it=icons.find(key);
                     if(it==icons.end()){
-                        auto image=sharedAppIcon(item.ownerExe);std::shared_ptr<const Thumbnail> shared;
+                        auto image=sharedAppIcon(item.ownerExe);
+#ifdef _WIN32
+                        if(image.bgra.empty())image=registeredOwnerIcon(item.ownerExe);
+#endif
+                        std::shared_ptr<const Thumbnail> shared;
                         if(!image.bgra.empty())shared=std::make_shared<const Thumbnail>(std::move(image));
                         it=icons.emplace(key,std::move(shared)).first;
                     }

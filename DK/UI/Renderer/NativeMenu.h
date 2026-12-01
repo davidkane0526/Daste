@@ -63,7 +63,7 @@ class NativeMenu {
    for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?196u:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
    Microsoft::WRL::ComPtr<ID2D1Bitmap> image;
    auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi_),static_cast<float>(dpi_));
-   auto hr=target->CreateBitmap(D2D1::SizeU(popupWidth_,popupHeight_),raw,popupWidth_*4,properties,image.GetAddressOf());
+   auto hr=static_cast<ID2D1RenderTarget*>(target)->CreateBitmap(D2D1::SizeU(popupWidth_,popupHeight_),raw,popupWidth_*4,properties,image.GetAddressOf());
    SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
    if(FAILED(hr))return false;
    target->BeginDraw();target->Clear(D2D1::ColorF(0,0.f));
