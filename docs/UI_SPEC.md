@@ -104,3 +104,6 @@ Baseline QA uses real integrated Windows executable and disposable 60-entry seed
 ### Pinboards native browser
 
 Replaces the group-selection popup with a native responsive two-row tile grid, actual saved group names, all-history tile, New/Open/Rename/Delete, paging, mouse double-click and keyboard navigation. Delete remains empty/inactive only. Reuses existing board mutations and shared palette; adds accessible tile and toolbar snapshots. Move-to-board menu stays available for card drops. 100 existing groups max (reader limit). No invented thumbnails or counts. Windows build/interaction acceptance pending.
+
+### Settings and localization
+Native three-page settings grid: appearance, retention, system. Theme, bilingual UI, animation, Acrylic, width and bounded bitmap cache are persisted. History cap and expiry use core settings; destructive retention changes require confirmation. Daste-specific startup entry refuses another installation; advanced hotkeys/capture/database still open the existing core dialog. English/Chinese dictionary covers primary UI; legacy dialogs and some status strings remain English. Source only; Windows testing pending.

@@ -21,7 +21,7 @@ class D2DRenderer {
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
-    static constexpr std::size_t bitmapBudget=4*1024*1024;
+    std::size_t bitmapBudget=4*1024*1024;
 
 public:
     bool initialize() {
@@ -41,6 +41,7 @@ public:
         return true;
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
+    void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark){if(wantsAcrylic_!=enabled||dark_!=dark){discard();wantsAcrylic_=enabled;dark_=dark;acrylicFailed_=false;}}
     void resetMaterial(){discard();acrylicFailed_=false;}
