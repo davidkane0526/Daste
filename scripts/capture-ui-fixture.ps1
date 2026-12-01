@@ -6,7 +6,7 @@ $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0','DasteLanguage=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
+@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0','DasteAcrylicTint=72','DasteLanguage=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -205,6 +205,8 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
    Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd $right 289
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 86 } 'Acrylic tint preference persisted independently of material switch'
    Click-Dip $hwnd $left 212
    Await-State {
      $sz=New-Object DasteCapture+RECT

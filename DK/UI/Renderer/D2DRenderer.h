@@ -18,6 +18,7 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
+    float tint_=0.72f;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_;
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
@@ -77,7 +78,8 @@ public:
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
-    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?0.72f:1.f)); }
+    void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
+    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f)); }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
@@ -127,6 +129,7 @@ public:
       brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),fmt,rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
       fmt->SetTextAlignment(a);fmt->SetParagraphAlignment(p);
     }
+    void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.
     void glyph(int type,float x,float y,float size,UINT32 rgb){

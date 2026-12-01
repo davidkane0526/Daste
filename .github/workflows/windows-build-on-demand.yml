@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: image and typography polish, actual light/dark/empty screenshots; no automatic intermediate release.
+# Consolidated UI verification: aligned toolbar, settings refinement, tint and hover transitions; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:

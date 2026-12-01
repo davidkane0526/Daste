@@ -3,6 +3,16 @@
 #include <string>
 #include <string_view>
 namespace dk {
+inline constexpr int tintPercent(int v) noexcept{return v==40||v==58||v==72||v==86?v:72;}
+inline constexpr float hoverEase(std::uint64_t elapsed) noexcept{
+ if(elapsed>=120)return 1.f;
+ float t=1.f-static_cast<float>(elapsed)/120.f;return 1.f-t*t*t;
+}
+inline constexpr std::uint32_t blendRgb(std::uint32_t a,std::uint32_t b,float t) noexcept {
+ if(t<0)t=0;if(t>1)t=1;
+ auto channel=[&](unsigned shift){return static_cast<std::uint32_t>(float((a>>shift)&255)*(1-t)+float((b>>shift)&255)*t+.5f);};
+ return (channel(16)<<16)|(channel(8)<<8)|channel(0);
+}
 inline PanelRect aspectFit(PanelRect box,unsigned w,unsigned h) noexcept {
  if(!w||!h||box.right<=box.left||box.bottom<=box.top)return {};
  float s=(std::min)((box.right-box.left)/w,(box.bottom-box.top)/h);

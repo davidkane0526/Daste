@@ -295,3 +295,6 @@
 - [ ] Current visual iteration: bounded owner-window icon fallback, clean executable basename, larger bounded 224px thumbnails, fitted image frames, text line spacing, concise size/keyboard metadata, theme-aware code/file styling, actual light/dark/empty screenshot gate. Windows verification pending. No visual acceptance claim.
 
 - [x] VisualMetricsTest local C++17 ASan/UBSan PASS, exact three Git blob hashes verified. Current Windows run 46596829809 started before the subsequent image-frame alignment and diverse synthetic screenshot ordering fix. Those small follow-up changes await next deliberate build; no intermediate release.
+
+- [x] Run 46596829809 native-tests passed 27/27 including VisualMetrics; integrated jobs were still running when checked.
+- [ ] New visual iteration: exact vertical toolbar alignment, 120ms hover entry feedback respecting OS animation settings, settings hover/selection/chevrons/toggle indicators, four persisted Acrylic tint levels (40/58/72/86 percent) independent of enable flag, expanded CTest and actual tint INI gate. Windows run pending. Actual Acrylic visual effect and menu/dialog visual restyling remain unverified/incomplete.
