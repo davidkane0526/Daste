@@ -322,3 +322,5 @@
 - [ ] UI live-reload foundation: strict bounded JSON visual tokens, event-driven directory notification only during panel lifetime, atomic validation/last-good state, shared draw/hit geometry, native typography/menu/motion parameters and defaults. No clipboard writes or dependency runtime. Native build and real live-reload interaction pending.
 
 - [ ] Alpha 14: fixed GitHub channel pointer, version-bound immutable UI assets, HTTPS/size/SHA256/schema verification, async single-flight worker, atomic install/backup, rollback pauses auto, settings update menu. Full executable installer and live network acceptance pending.
+
+- [ ] Alpha 15 P0: actual local save-batch notifications, debounced live first-page refresh preserving selected record, original target reactivation and bounded focus wait, executable icon extraction fallback and duplicate icon backfill. Windows real clipboard/focus/Chrome acceptance pending.

@@ -1,10 +1,23 @@
 #pragma once
 #include "OwnerIcon.h"
 #include <windows.h>
+#include <shellapi.h>
+#pragma comment(lib,"shell32.lib")
 #include <cstring>
 #include <string>
 #include <unordered_map>
 namespace dk {
+inline HICON executableIcon(DWORD pid){
+ HANDLE proc=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!proc)return nullptr;
+ wchar_t image[32768]{};DWORD length=static_cast<DWORD>(sizeof(image)/sizeof(*image));
+ BOOL ok=QueryFullProcessImageNameW(proc,0,image,&length);CloseHandle(proc);
+ if(!ok||!length||length>=sizeof(image)/sizeof(*image))return nullptr;
+ HICON large=nullptr;UINT id=0;
+ if(PrivateExtractIconsW(image,0,ownerIconEdge,ownerIconEdge,&large,&id,1,0)==1&&large)return large;
+ if(large){DestroyIcon(large);large=nullptr;}
+ if(ExtractIconExW(image,0,&large,nullptr,1)==1)return large;
+ if(large)DestroyIcon(large);return nullptr;
+}
 inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
  try {
   if(!owner||!pid||pid==GetCurrentProcessId())return {};
@@ -17,8 +30,10 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
   if(!result&&owner!=root){result=GetClassLongPtrW(owner,GCLP_HICONSM);if(!result)result=GetClassLongPtrW(owner,GCLP_HICON);}
   DWORD verified=0;GetWindowThreadProcessId(root,&verified);
-  if(!result||verified!=pid)return {};
-  HICON icon=CopyIcon(reinterpret_cast<HICON>(result));if(!icon)return {};
+  if(verified!=pid)return {};
+  HICON icon=result?CopyIcon(reinterpret_cast<HICON>(result)):nullptr;
+  if(icon){ICONINFO info{};if(GetIconInfo(icon,&info)){BITMAP bm{};auto bitmap=info.hbmColor?info.hbmColor:info.hbmMask;int edge=GetObjectW(bitmap,sizeof(bm),&bm)?bm.bmWidth:0;if(info.hbmColor)DeleteObject(info.hbmColor);if(info.hbmMask)DeleteObject(info.hbmMask);if(edge<32){auto larger=executableIcon(pid);if(larger){DestroyIcon(icon);icon=larger;}}}}
+  if(!icon)icon=executableIcon(pid);if(!icon)return {};
   struct IconGuard{HICON h;~IconGuard(){DestroyIcon(h);}} guard{icon};
   HDC dc=CreateCompatibleDC(nullptr);if(!dc)return {};
   struct DcGuard{HDC h;~DcGuard(){DeleteDC(h);}} dcGuard{dc};

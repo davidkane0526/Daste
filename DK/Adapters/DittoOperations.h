@@ -18,6 +18,17 @@ inline bool focusedTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     return validTarget(hwnd,focus,pid,tid) && GetForegroundWindow()==hwnd &&
         GetGUIThreadInfo(tid,&info) && info.hwndFocus==focus;
 }
+inline bool restoreFocus(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
+    if(!validTarget(hwnd,focus,pid,tid)||GetForegroundWindow()!=hwnd)return false;
+    if(focusedTarget(hwnd,focus,pid,tid))return true;
+    DWORD focusPid=0;auto focusTid=GetWindowThreadProcessId(focus,&focusPid);
+    if(focusPid!=pid||!focusTid)return false;
+    auto own=GetCurrentThreadId();bool attached=focusTid!=own;
+    if(attached&&!AttachThreadInput(own,focusTid,TRUE))return false;
+    if(validTarget(hwnd,focus,pid,tid)&&GetForegroundWindow()==hwnd)SetFocus(focus);
+    if(attached)AttachThreadInput(own,focusTid,FALSE);
+    return focusedTarget(hwnd,focus,pid,tid);
+}
 inline bool exists(std::int64_t id) {
     if(id<=0 || id>INT_MAX || !theApp.m_db.IsDatabaseOpen()) return false;
     auto q=theApp.m_db.execQueryEx(_T("SELECT lID FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));

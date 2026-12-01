@@ -55,6 +55,19 @@ def stage(checkout):
     edit("src/CopyThread.cpp","#include \"CopyThread.h\"","#include \"CopyThread.h\"\n#include \"../DK/UI/Renderer/WindowsOwnerIcon.h\"")
     edit("src/CopyThread.cpp","        pClip->m_dasteOwnerExe=dkExe;","    {\n        auto icon=dk::cachedOwnerIcon(dkOwner,dkPid,dkExe.GetString());\n        DWORD iconPid=0;\n        if(::GetClipboardOwner()==dkOwner) ::GetWindowThreadProcessId(dkOwner,&iconPid);\n        if(dkSequence==::GetClipboardSequenceNumber() && iconPid==dkPid) {\n            pClip->m_dasteOwnerExe=dkExe;\n            pClip->m_dasteOwnerIcon=std::move(icon);\n        }\n    }")
     edit("src/Clip.cpp","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();\n                if(m_dasteOwnerIcon.size()==16384) {\n                    theApp.m_db.execDML(_T(\"CREATE TABLE IF NOT EXISTS daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128),pixels BLOB NOT NULL CHECK(typeof(pixels)='blob' AND length(pixels)=16384)) WITHOUT ROWID\"));\n                    auto ic=theApp.m_db.compileStatement(_T(\"INSERT OR IGNORE INTO daste_ui_app_icon(owner_exe,pixels) SELECT ?,? WHERE (SELECT count(*) FROM daste_ui_app_icon)<1024\"));\n                    ic.bind(1,static_cast<LPCTSTR>(m_dasteOwnerExe)); ic.bind(2,m_dasteOwnerIcon.data(),16384); ic.execDML();\n                }")
+    # Duplicate clips return before the ordinary metadata block. Reuse the exact
+    # staged block so an existing Chrome entry can acquire its missing app icon.
+    clip_path=checkout/'src/Clip.cpp'
+    clip_bytes=changes[clip_path]
+    newline=b'\r\n' if b'\r\n' in clip_bytes else b'\n'
+    clip_text=clip_bytes.decode('utf-8',errors='surrogateescape').replace('\r\n','\n')
+    begin=clip_text.index('        if(!m_dasteOwnerExe.IsEmpty() && m_id>0 && !m_bIsGroup) {')
+    end=clip_text.index('\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty()',begin)
+    metadata=clip_text[begin:end]
+    edit('src/Clip.cpp','\t\t\t\tm_id = nID;\n','\t\t\t\tm_id = nID;\n'+metadata+'\n')
+    # Notify only after actual persisted batches (including duplicate reordering).
+    edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
+    edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
     # The pinned CP_Main uses C++17 and MSVC's legacy conformance mode.
     # EmbeddedHistory and its transitive headers are C++17-compatible.
     # Do not change the project/PCH language mode; standalone CMake modules remain C++20.
