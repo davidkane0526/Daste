@@ -260,3 +260,6 @@ Follow-up after run 46599061990 was triggered: clear stale menu-paint signal bef
 Run 46599061990 integrated compile failed with C2672 (NativeMenu.h width LONG/int) and C2064 (toggleCapture prompt shadow); native-tests passed. Current revision fixes both and adds native naming dialog and preview polish; actual dialog tests cover empty/valid name enablement and cancellation only, not create/rename persistence. New build not checked at submission. No release requested.
 
 Run 46600133158 succeeded all required jobs, integrated 142479008684 logs confirm actual menu paint/cancel and naming validation/cancellation, three screenshots. New HTML-only preview and typography source/tests not yet executed at commit. HTML extraction is limited to supported tags, not a full HTML parser; native font appearance requires visual review. No data mutation tested by HTML fixture.
+
+
+RTF parser isolated Linux C++17 test PASS (remote blob SHA 8d4ecc6d73ff748563d97cea5a07ea5a7b28a945 matched exactly; ASan/UBSan, 9 fixture assertions and 20,000 deterministic randomized inputs). This does not validate RichEdit or full RTF safety. Added disposable Windows mixed-format fixture and class/text/cancel gate; Windows execution and actual original color/font/paragraph appearance NOT RUN.

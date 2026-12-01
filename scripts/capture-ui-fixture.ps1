@@ -28,6 +28,7 @@ public static class DasteCapture {
  [DllImport("user32.dll",EntryPoint="IsWindowVisible")] public static extern bool Visible(IntPtr hwnd);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,string text,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr GetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
+ public static string WindowClass(IntPtr hwnd){var cls=new StringBuilder(256);GetClassName(hwnd,cls,cls.Capacity);return cls.ToString();}
  public static bool SetText(IntPtr hwnd,string text){IntPtr result;return SetTextMessage(hwnd,0xC,IntPtr.Zero,text,2,3000,out result)!=IntPtr.Zero&&result!=IntPtr.Zero;}
  public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
@@ -275,6 +276,19 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::Visible($search) } 'HTML preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after HTML'}
    Rows $hwnd 48 'HTML preview preserves full history'
+   if(-not [DasteCapture]::SetText($search,'Synthetic RTF document preview')){throw 'Could not search RTF fixture'}
+   Rows $hwnd 1 'RTF and Unicode record found'
+   Send-Key $hwnd 0x20
+   Await-State {
+     $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit)){return $false}
+     $text=[DasteCapture]::GetText($edit)
+     ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
+   } 'Native RichEdit displays RTF instead of Unicode fallback'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'RTF preview returns to history'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after RTF'}
+   Rows $hwnd 48 'RTF preview preserves full history'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }

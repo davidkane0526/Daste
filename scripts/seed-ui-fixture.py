@@ -20,6 +20,7 @@ def seed(folder,extra=0,boards=False,visual=False):
             def clip(text,fmt,payload,favorite=False):
                 row=db.execute("INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) VALUES(?,?,0,?,?,0,-1,'',?,0,0,?,-2147483647,-2147483647,0,0)",(now,text,now if favorite else 0,zlib.crc32(payload),now+db.execute("SELECT count(*) FROM Main").fetchone()[0],now))
                 db.execute("INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(?,?,?)",(row.lastrowid,fmt,payload))
+                return row.lastrowid
             def text(s,favorite=False):clip(s,"CF_UNICODETEXT",(s+"\0").encode("utf-16-le"),favorite)
             text("Design notes\nA native clipboard history built for Windows.")
             text("Meeting notes\nReview the experiment and export figures.",True)
@@ -41,6 +42,10 @@ def seed(folder,extra=0,boards=False,visual=False):
                 elif visual and i==2: text("\u7814\u7a76\u7b14\u8bb0\n\u53cc\u901a\u9053 PMU \u6d4b\u8bd5\uff0c\u4fdd\u7559\u539f\u59cb\u6570\u636e\u3002")
                 elif visual and i==3:
                     clip("Synthetic HTML reading preview","HTML Format",b"Version:1.0\r\n<!--StartFragment--><h2>Research notes</h2><p>First &amp; second<br>Next line</p><ul><li>List item</li></ul><!--EndFragment-->\0")
+                elif visual and i==4:
+                    rich=br"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}{\colortbl;\red210\green45\blue60;}\pard\f0\fs28 \b Styled heading\b0\par\cf1 Original color\cf0\par Plain paragraph}"+b"\0"
+                    ident=clip("Synthetic RTF document preview","Rich Text Format",rich)
+                    db.execute("INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(?,?,?)",(ident,"CF_UNICODETEXT",("Plain fallback sentinel\0").encode("utf-16-le")))
                 else: text("Synthetic page record %03d"%i)
             assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
             if visual:

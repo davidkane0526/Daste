@@ -996,7 +996,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(detail.image.width){renderer.rounded(D2D1::RectF(24,66,w-24,h-70),12,palette.card);renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);}
        else if(previewEdit){renderer.rounded(D2D1::RectF(24,66,w-24,h-60),12,previewRich?0xffffff:palette.search);renderer.outline(D2D1::RectF(24,66,w-24,h-60),12,palette.line,.75f);}
-       renderer.label(previewRich?L"RTF  |  Read-only  |  Esc":tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
+       renderer.label(previewRich?(language?L"RTF  |  \u53ea\u8bfb  |  Esc":L"RTF  |  Read-only  |  Esc"):tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
        const auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;
      }
