@@ -16,7 +16,7 @@
 namespace dk {
 class AcrylicLayer {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
- HWND hwnd_=nullptr;
+ HWND hwnd_=nullptr;bool accent_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
@@ -26,6 +26,7 @@ class AcrylicLayer {
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
+ static bool accentBlur(HWND hwnd,int state){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,0,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
 public:
  ~AcrylicLayer(){reset();}
  static bool allowed(){
@@ -42,10 +43,11 @@ public:
   if(composition_)composition_->Commit();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
+   if(accent_)accentBlur(hwnd_,0);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
   }
-  hwnd_=nullptr;
+  hwnd_=nullptr;accent_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
@@ -55,9 +57,10 @@ public:
   // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
   // Public DWM backdrop types: Mica=2, Desktop Acrylic=3, Mica Alt=4.
   // Glassmorphism uses Acrylic plus our own tint/rim; Aero/Gaussian are not public modern DWM backdrops.
-  if(mode==4||mode==5||mode==7||mode==0){reset();return false;}
+  if(mode==5||mode==7||mode==0){reset();return false;}
   DWORD acrylic=mode==1?2:mode==2?4:3;MARGINS margins{-1,-1,-1,-1};
-  if(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins))){reset();return false;}
+  if(mode==4){accent_=accentBlur(hwnd,3);if(!accent_){reset();return false;}}
+  else if(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins))){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
   // Intentionally no continuous WARP software rendering: retain low-resource solid fallback.

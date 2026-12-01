@@ -53,3 +53,6 @@
 `daste_ui_source(clip_id, owner_exe)` 保留历史来源引用；`daste_ui_app_icon(owner_exe COLLATE NOCASE PRIMARY KEY, pixels)` 每个可识别的 exe basename 最多存一份 64×64 BGRA 图标（上限 1024 个应用）。不写入可执行文件路径，不自动联网。同 basename 的不同程序可能共用图标。原有 `daste_ui_icon` 与 `daste_ui_icon_v2` 保留只读兼容，暂不删除或重建旧表，避免破坏旧版本回退；新记录不再写入逐条图标表。读取时优先查共享索引，旧记录按原 clip_id 回退。同页共享内存对象，渲染缓存以共享对象为键。删除单条历史不会删除共享图标。实际存储节约及迁移验收仍需测试。
 
 共享图标支持合法预乘 alpha（透明边缘），旧不透明 BGRA 仍兼容。图标优先请求高 DPI 大图标，使用黑白背景两次 GDI 合成恢复透明度；不支持的窗口仍使用类型图标。
+
+
+Existing DB adoption: first-run Daste checks configured portable path first, then the installed Ditto registry DBPath3, roaming Ditto.Settings and Ditto.db, and executable-adjacent Ditto.db. Read-only schema validation before selecting; incompatible existing selected DB fails closed without upstream ValidDB rename/drop/recreate. Compatible DB is opened using the pinned core connection, auxiliary Daste tables only, missing metadata retains format-specific placeholder. On adoption automatic retention disabled; running Ditto concurrently is not recommended. Older schemas require separate compatibility work, not automatic migration. No Daste metadata deletion on uninstall.

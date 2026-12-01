@@ -593,11 +593,13 @@ int startupState(){
  auto cmd=startupCommand();return !cmd.empty()&&cmd==value?1:2;
 }
 void toggleStartup(HWND hwnd){
+ wchar_t debug[4]{};if(GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1'){prompt(hwnd,tr(L"Startup changes are disabled in debug sessions."),L"Daste",MB_OK);return;}
  auto state=startupState();auto cmd=startupCommand();
- if(state==2||cmd.empty()){prompt(hwnd,tr(L"Another Daste startup entry exists or could not be read. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ if(cmd.empty())return;
+ if(state==2){if(prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;}
  HKEY key=nullptr;
  if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)return;
- LONG rc=state==1?RegDeleteValueW(key,L"Daste"):RegSetValueExW(key,L"Daste",0,REG_SZ,reinterpret_cast<const BYTE*>(cmd.c_str()),static_cast<DWORD>((cmd.size()+1)*sizeof(wchar_t)));
+ LONG rc=state!=0?RegDeleteValueW(key,L"Daste"):RegSetValueExW(key,L"Daste",0,REG_SZ,reinterpret_cast<const BYTE*>(cmd.c_str()),static_cast<DWORD>((cmd.size()+1)*sizeof(wchar_t)));
  RegCloseKey(key);if(rc!=ERROR_SUCCESS)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void resizePanelWidth(HWND hwnd){

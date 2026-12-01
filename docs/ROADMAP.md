@@ -326,3 +326,5 @@
 - [ ] Alpha 15 P0: actual local save-batch notifications, debounced live first-page refresh preserving selected record, original target reactivation and bounded focus wait, executable icon extraction fallback and duplicate icon backfill. Windows real clipboard/focus/Chrome acceptance pending.
 
 - [ ] Alpha 15 UI polish and final acceptance: real commit-triggered live clipboard capture gate, fallback local App Paths icons, aligned toolbar/footer/board labels, responsive settings, popup real Acrylic or solid fallback. Dedicated Alpha 15 UI update channel; Windows build and actual external paste/Chrome visual verification pending.
+
+- [ ] Alpha 17: shared navigation, source-type header accents, custom opacity, native Mica/Mica Alt/Acrylic, optional experimental compositor blur approximation and distinct Glassmorphism rim, alpha mode, safe original DB discovery/read-only schema gate, fixed startup registration and debug isolation, guarded direct Ctrl+V input. Gaussian custom radius and true legacy Aero unavailable; external caret/real backdrop and database coexistence tests pending.

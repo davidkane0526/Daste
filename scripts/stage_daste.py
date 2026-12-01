@@ -68,6 +68,37 @@ def stage(checkout):
     # Notify only after actual persisted batches (including duplicate reordering).
     edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
+    # Existing compatible Ditto databases: validate read-only and open directly.
+    # Do not let upstream ValidDB drop/recreate triggers or rename a user DB.
+    edit('src/DatabaseUtilities.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/Adapters/ExistingDittoDb.h"')
+    edit('src/DatabaseUtilities.cpp','BOOL CheckDBExists(CString csDBPath)\n{','''BOOL CheckDBExists(CString csDBPath)
+{
+    if(dk::nativeDaste()){
+        if(csDBPath.IsEmpty()&&!dk::debugSession()){
+            auto found=dk::discoverDittoDb();
+            if(!found.empty()){
+                csDBPath=found.c_str();CGetSetOptions::SetDBPath(csDBPath);
+                // Fresh Daste profiles must not purge existing Ditto history.
+                CGetSetOptions::SetCheckForMaxEntries(FALSE);
+                CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+            }
+        }
+        if(!csDBPath.IsEmpty()&&dk::existingLocalDb(csDBPath.GetString()))
+            return dk::compatibleDittoDb(csDBPath.GetString())?OpenDatabase(csDBPath):FALSE;
+    }''')
+    # Only one Daste-specific Run value; never read/write the original Ditto Run entry.
+    edit('src/Options.cpp','RegQueryValueEx(hkRun, GetAppName(), NULL, NULL, NULL, NULL)','RegQueryValueEx(hkRun, _T("Daste"), NULL, NULL, NULL, NULL)')
+    edit('src/Options.cpp','void CGetSetOptions::SetRunOnStartUp(BOOL bRun)\n{','''void CGetSetOptions::SetRunOnStartUp(BOOL bRun)
+{
+    wchar_t debug[4]={};
+    if(::GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1')return;
+''')
+    edit('src/Options.cpp','::RegSetValueEx(hkRun, GetAppName(), NULL, REG_SZ,\n\t\t\t(BYTE*)(LPCTSTR)sExeName, sExeName.GetLength()*sizeof(TCHAR));','''sExeName=_T("\\"")+sExeName+_T("\\"");
+        ::RegSetValueEx(hkRun, _T("Daste"), NULL, REG_SZ,
+            (BYTE*)(LPCTSTR)sExeName, (sExeName.GetLength()+1)*sizeof(TCHAR));''')
+    edit('src/Options.cpp','::RegDeleteValue(hkRun, GetAppName());','::RegDeleteValue(hkRun, _T("Daste"));')
+    # The portable profile conversion must not rewrite the shared startup value.
+    edit('src/Options.cpp','SetRunOnStartUp(GetRunOnStartUp());','/* Daste: startup registration changes only on explicit user request. */')
     # Daste and its core settings use the same selected language. The stock
     # upstream fallback (DASTE_NATIVE_PANEL=0) keeps its independent preference.
     edit('src/MainFrm.cpp','\t\tm_pOptions = new COptionsSheet(_T(""));','''        wchar_t dkNative[4]={};
