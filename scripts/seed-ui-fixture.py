@@ -32,7 +32,12 @@ def seed(folder,extra=0,boards=False):
             clip("Illustration - synthetic sample","CF_DIB",dib)
             text("Hello from Daste\nClipboard history, organized at a glance.")
             text("Project checklist\nNative UI\nImage previews\nKeyboard navigation")
-            for i in range(extra): text("Synthetic page record %03d"%i)
+            for i in range(extra):
+                if i==0 and boards:
+                    paths="C:\\DasteFixture\\example.txt\0C:\\DasteFixture\\report.pdf\0\0"
+                    drop=struct.pack("<IiiII",20,0,0,0,1)+paths.encode("utf-16-le")
+                    clip("Synthetic file preview","CF_HDROP",drop)
+                else: text("Synthetic page record %03d"%i)
             assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
             if boards:
                 for name in ("A Research", "Z Empty"):

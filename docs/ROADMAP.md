@@ -278,3 +278,5 @@
 
 - [x] Run 46587807102 completed all build/test/GUI jobs: 26/26 CTest and 17 actual seeded interactions; publication skipped.
 - [ ] Native primary activation hotkey presets with rollback, clipboard capture control, current database info and additional localized status/properties; source implemented. Windows build and runtime registration/capture tests pending.
+
+- [ ] Current integrated build requires actual native settings preference persistence (Chinese/English, cache, 72/84/96% width with geometry) and real CF_HDROP file-list display, in addition to prior history/Pinboards checks. No intermediate publication. Hotkey/capture/startup/retention side-effect tests are deliberately not performed by this fixture.

@@ -1,12 +1,12 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
+@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0','DasteLanguage=0','DastePanelWidth=96','DasteCacheMiB=4') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -30,6 +30,7 @@ public static class DasteCapture {
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr GetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
  public static bool SetText(IntPtr hwnd,string text){IntPtr result;return SetTextMessage(hwnd,0xC,IntPtr.Zero,text,2,3000,out result)!=IntPtr.Zero&&result!=IntPtr.Zero;}
  public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
@@ -132,6 +133,42 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 0 'Empty pinboard contains no records'
    Click-Dip $hwnd $historyX $toolbarY
    Rows $hwnd 48 'History restores all records'
+ }
+ if($VerifySettings){
+   $profile=Join-Path $dir 'Ditto.Settings'
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
+   $tileStep=($w-32)/2
+   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 135
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
+   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 135
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 0 } 'English preference actually persisted'
+   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 289
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCacheMiB',99,$profile) -eq 8 } 'Thumbnail cache budget persisted'
+   Click-Dip $hwnd (16+($tileStep-8)/2) 289
+   Await-State {
+     $sz=New-Object DasteCapture+RECT
+     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Right -lt ($r.Right*0.85) -and
+      [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 72
+   } 'Width preference changes actual window geometry'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 84 } 'Keyboard changes width to 84 percent'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 96 } 'Keyboard restores original width'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) } 'Settings exit restores native search'
+   if(-not [DasteCapture]::SetText($search,'Synthetic file preview')){throw 'Could not search file fixture'}
+   Rows $hwnd 1 'File fixture found in actual history'
+   Send-Key $hwnd 0x20
+   Await-State {
+      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and
+       [DasteCapture]::GetText($edit) -like '*C:\DasteFixture\example.txt*C:\DasteFixture\report.pdf*'
+   } 'CF_HDROP preview displays both stored paths'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) } 'File preview returns to history'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear file query'}
+   Rows $hwnd 48 'File preview leaves full history available'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
