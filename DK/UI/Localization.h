@@ -194,6 +194,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Yes",L"\u662f"},{L"No",L"\u5426"},{L"OK",L"\u786e\u5b9a"},{L"Cancel",L"\u53d6\u6d88"}
 ,
 {L"Rename pinboard",L"\u91cd\u547d\u540d\u5206\u7ec4"},{L"New pinboard",L"\u65b0\u5efa\u5206\u7ec4"},{L"Pinboard name",L"\u5206\u7ec4\u540d\u79f0"},{L"Choose a name up to 128 characters.",L"\u8bf7\u8f93\u5165\u4e0d\u8d85\u8fc7 128 \u4e2a\u5b57\u7b26\u7684\u540d\u79f0\u3002"},{L"Create",L"\u521b\u5efa"}
+,
+{L"HTML text preview",L"\u0048\u0054\u004d\u004c\u0020\u6587\u672c\u9884\u89c8"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

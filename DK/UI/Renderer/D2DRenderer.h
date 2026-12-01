@@ -31,18 +31,27 @@ public:
         if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.ReleaseAndGetAddressOf()))) return false;
         if(FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
              reinterpret_cast<IUnknown**>(write_.ReleaseAndGetAddressOf())))) return false;
+        return typography(false);
+    }
+    bool typography(bool chinese){
+        const wchar_t* family=L"Segoe UI";
+        const wchar_t* locale=chinese?L"zh-CN":L"en-US";
+        Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+        if(chinese&&SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(SUCCEEDED(fonts->FindFamilyName(L"Microsoft YaHei UI",&index,&exists))&&exists)family=L"Microsoft YaHei UI";}
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> body,label,heading,medium,code;
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
-          return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
+          return SUCCEEDED(write_->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,fmt.GetAddressOf()));
         };
-        if(!make(14,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_)||!make(13,DWRITE_FONT_WEIGHT_SEMI_BOLD,medium_))return false;
-        text_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,21.f,16.f);
-        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code_.ReleaseAndGetAddressOf())))code_=text_;
-        for(auto* format:{label_.Get(),heading_.Get(),medium_.Get()}){
+        if(!make(14,DWRITE_FONT_WEIGHT_NORMAL,body)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(13,DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
+        body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,chinese?23.f:21.f,chinese?17.f:16.f);
+        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code.GetAddressOf())))code=body;
+        for(auto* format:{label.Get(),heading.Get(),medium.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
           DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
           if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
         }
+        text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);
         return true;
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}

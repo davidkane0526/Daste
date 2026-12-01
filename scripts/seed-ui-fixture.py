@@ -39,6 +39,8 @@ def seed(folder,extra=0,boards=False,visual=False):
                     clip("Synthetic file preview","CF_HDROP",drop)
                 elif visual and i==1: text("def average(values):\n    return sum(values) / len(values)")
                 elif visual and i==2: text("\u7814\u7a76\u7b14\u8bb0\n\u53cc\u901a\u9053 PMU \u6d4b\u8bd5\uff0c\u4fdd\u7559\u539f\u59cb\u6570\u636e\u3002")
+                elif visual and i==3:
+                    clip("Synthetic HTML reading preview","HTML Format",b"Version:1.0\r\n<!--StartFragment--><h2>Research notes</h2><p>First &amp; second<br>Next line</p><ul><li>List item</li></ul><!--EndFragment-->\0")
                 else: text("Synthetic page record %03d"%i)
             assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
             if visual:

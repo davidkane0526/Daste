@@ -261,6 +261,21 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::Visible($search) } 'Naming cancellation returns to history'
    Rows $hwnd 48 'Cancelled naming dialog retains original history'
  }
+ if($VerifyVisual -and $CaptureVariants){
+   if(-not [DasteCapture]::SetText($search,'Synthetic HTML reading preview')){throw 'Could not search HTML fixture'}
+   Rows $hwnd 1 'HTML-only record found'
+   Send-Key $hwnd 0x20
+   Await-State {
+     $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit)){return $false}
+     $text=[DasteCapture]::GetText($edit)
+     $text -like '*Research notes*First & second*Next line*- List item*' -and $text -notlike '*<h2>*'
+   } 'HTML-only preview shows readable text without markup'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) } 'HTML preview returns to history'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after HTML'}
+   Rows $hwnd 48 'HTML preview preserves full history'
+ }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
 function Save-Window([IntPtr]$hwnd,[string]$destination){

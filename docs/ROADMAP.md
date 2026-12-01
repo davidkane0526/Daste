@@ -303,3 +303,6 @@
 - [ ] Native menu owner drawing, explicit localized Task Dialog buttons/negative default and modal database recheck implemented. Added actual filter menu paint/cancel gate. Windows compile, accessibility, menu selection, dialog and visual acceptance pending. No sync or release changes.
 
 - [ ] Prior run 46599061990 native-tests succeeded but integrated compilation failed (LONG/int std::min/max mismatch, shadowed prompt identifier). Both repaired in current revision. Native create/rename dialog, preview surface and actual naming cancellation gate added; current Windows run pending. Legacy format editor and true material review remain open.
+
+- [x] Run 46600133158 all required jobs successful; menu draw/cancel and native naming validation/cancel passed; publication skipped.
+- [ ] Localized typography with installed YaHei UI detection in DirectWrite, native preview code font, explicit preview type, normalized display line endings, safe bounded allowlisted HTML text projection and actual HTML-only fixture. Windows verification pending. Styled HTML/RTF rendering and legacy format editor remain incomplete.
