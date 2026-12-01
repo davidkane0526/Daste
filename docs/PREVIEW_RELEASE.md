@@ -49,3 +49,8 @@ Settings > System settings > Updates: check now, automatic UI update toggle, res
 ## Alpha 15 screenshot and workflow feedback
 
 Actual post-save batch notification refreshes the first history page and preserves the current search/filter; other views defer refresh until history is visible. Original target is captured before panel activation; paste waits for verified foreground and exact focus, with safe copy-only fallback. App icons use window resources, executable icon extraction, and registered local App Paths fallback for older records. Navigation and footer alignment, group typography, adaptive two/three-column settings and native popup Acrylic composition have been revised. System composition can fall back to solid. Real Chrome icon, external caret paste and visible desktop blur require device verification. Alpha 15 has its own UI-only channel; full program replacement remains manual.
+
+
+## Alpha 16
+
+Core Options now loads the Daste-selected Chinese or English resource before constructing pages. The release explicitly includes language XML files. Supplemental Simplified Chinese labels cover missing preview/privacy controls, copy buffers, font captions, option page titles and generated About labels. The history footer occupies one row, with page count, paste-target state (when space permits) and pagination only; keyboard shortcuts still work. Extra card height uses the space previously occupied by key hints. Alpha 16 uses its own compatible UI channel. Actual remaining third-party labels and complete Windows visual review are pending.

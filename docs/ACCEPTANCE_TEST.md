@@ -287,3 +287,6 @@ Alpha 14: registered pure manifest contract tests and Windows CNG SHA-256, tampe
 
 
 Alpha 15 gates: retained all existing Windows tests, adjusted fixture hit coordinates to actual responsive settings geometry, added real synthetic clipboard capture in a disposable profile and verified committed-copy event, same-panel search result and stored text preview. Native focus wait is fail-closed; external caret paste must additionally be verified with a real external text editor, including Chrome and foreground-change cancellation. No physical focus test or Chrome icon/desktop blur PASS claimed. Build and live capture NOT RUN at submission.
+
+
+Alpha 16: new single-row footer geometry assertions cover alignment and non-overlap, with 24 DIP returned to cards. Package pinned upstream language files and supplements; integrated Windows fixture opens native settings, enters the actual core Options property sheet and asserts its Simplified Chinese title, General page controls (startup, limit, retention, preview, privacy, language) and OK/Cancel. Complete all-tab and nested dialog review is still required. At submission these gates have not yet been run.

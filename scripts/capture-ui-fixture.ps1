@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -15,6 +15,7 @@ using System.Runtime.InteropServices;
 public static class DasteCapture {
  private delegate bool EnumProc(IntPtr hwnd,IntPtr arg);
  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
+ [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent,EnumProc callback,IntPtr arg);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,StringBuilder cls,int max);
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
@@ -45,6 +46,14 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
  public static IntPtr FindMenu(uint processId){IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd))return true;if(WindowClass(hwnd)=="DasteModernMenu"){result=hwnd;return false;}return true;},IntPtr.Zero);return result;}
+ public static IntPtr FindOptions(uint processId) {
+   IntPtr result=IntPtr.Zero;
+   EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd)||WindowClass(hwnd)!="#32770")return true;
+     if(GetText(hwnd)=="\u8bbe\u7f6e"){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
+ }
+ public static IntPtr GeneralPage(IntPtr hwnd){
+   IntPtr result=IntPtr.Zero;EnumChildWindows(hwnd,(child,arg)=>{if(IsWindowVisible(child)&&GetDlgItem(child,2175)!=IntPtr.Zero&&GetDlgItem(child,2004)!=IntPtr.Zero){result=child;return false;}return true;},IntPtr.Zero);return result;
+ }
  public static IntPtr Find(uint processId) {
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId)return true;
@@ -492,6 +501,40 @@ try {
       $edit=[DasteCapture]::GetDlgItem($hwnd,101)
       $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::GetText($edit) -eq $token
    } 'Actual new clipboard payload available in same window'
+ }
+ if($VerifyCoreChinese){
+   Stop-Panel
+   $profile=Join-Path $dir 'Ditto.Settings'
+   $content=Get-Content $profile -Raw
+   $content=$content -replace '(?m)^DasteLanguage=\d+(?=\r?$)','DasteLanguage=1'
+   $content=$content -replace '(?m)^ConnectedToClipboard=\d+(?=\r?$)','ConnectedToClipboard=0'
+   $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=0'
+   $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=0'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   $hwnd=Start-Panel
+   Rows $hwnd 48 'Chinese history renders with retained records'
+   $size=New-Object DasteCapture+RECT
+   [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
+   $w=$size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   if($w -lt 930){$step=($w-32)/5;Click-Dip $hwnd (16+4*$step+($step-4)/2) 69}else{Click-Dip $hwnd 595 30}
+   Await-State { -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
+   $edge=[math]::Max(16,($w-1800)/2)
+   $tabStep=($w-2*$edge)/4
+   Click-Dip $hwnd ($edge+$tabStep+($tabStep-6)/2) 72
+   Click-Setting $hwnd 5
+   Await-State { [DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Actual core Options window has Chinese title'
+   $options=[DasteCapture]::FindOptions([uint32]$script:proc.Id)
+   Await-State { [DasteCapture]::GeneralPage($options) -ne [IntPtr]::Zero } 'Core general settings page is visible'
+   $general=[DasteCapture]::GeneralPage($options)
+   # Verify actual control strings, not only the packaged XML.
+   foreach($pair in @(@(2004,'开机自动启动 Daste'),@(2008,'保存记录上限'),@(2009,'记录保留期限'),@(2175,'预览'),@(2172,'隐私政策'),@(2069,'语言'))){
+     $actual=[DasteCapture]::GetText([DasteCapture]::GetDlgItem($general,[int]$pair[0]))
+     if($actual -ne $pair[1]){throw "Core Chinese control $($pair[0]) expected $($pair[1]) but got $actual"}
+   }
+   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,1)) -ne '确定'){throw 'Core OK is not Chinese'}
+   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,2)) -ne '取消'){throw 'Core Cancel is not Chinese'}
+   Write-Host 'PASS: actual core Chinese General page title and selected controls'
  }
 }finally{
  Stop-Panel
