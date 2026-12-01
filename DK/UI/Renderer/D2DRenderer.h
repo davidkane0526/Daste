@@ -153,6 +153,8 @@ public:
       brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),fmt,rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
       fmt->SetTextAlignment(a);fmt->SetParagraphAlignment(p);
     }
+    float mediumWidth(std::wstring_view value){Microsoft::WRL::ComPtr<IDWriteTextLayout> l;DWRITE_TEXT_METRICS metrics{};if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),2048.f,64.f,l.GetAddressOf()))||FAILED(l->GetMetrics(&metrics)))return 0;return metrics.widthIncludingTrailingWhitespace;}
+    void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=medium_->GetTextAlignment();auto p=medium_->GetParagraphAlignment();medium_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetTextAlignment(a);medium_->SetParagraphAlignment(p);}
     void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.

@@ -9,7 +9,7 @@ namespace dk {
 struct UiStyle {
  PanelTheme light=lightPanel,dark=darkPanel;
  int cardInset=16,cardGap=12,cardRadius=13,cardShadow=1,cardStroke=8,selectionStroke=18;
- int tabRadius=9,searchRadius=10,keyRadius=5,settingsRadius=10,settingsWidth=1100,settingsHeight=58,settingsGap=19;
+ int tabRadius=9,searchRadius=10,keyRadius=5,settingsRadius=10,settingsWidth=1800,settingsHeight=58,settingsGap=19;
  int bodyFont=14,labelFont=12,headingFont=17,mediumFont=13,editFont=15,codeFont=14;
  int menuFont=13,menuRow=32,menuRadius=6,menuHighlightRadius=4;
  int scrollMs=150,revealMs=160,hoverMs=120,openMs=200,closeMs=150,travel=32,materialTint=-1;
@@ -21,7 +21,7 @@ inline constexpr Number numbers[]={
  {"card.inset",&UiStyle::cardInset,10,28},{"card.gap",&UiStyle::cardGap,6,24},{"card.radius",&UiStyle::cardRadius,4,22},{"card.shadow",&UiStyle::cardShadow,0,1},
  {"card.strokeTenths",&UiStyle::cardStroke,5,15},{"card.selectionTenths",&UiStyle::selectionStroke,10,30},
  {"toolbar.radius",&UiStyle::tabRadius,3,16},{"search.radius",&UiStyle::searchRadius,4,16},{"footer.keyRadius",&UiStyle::keyRadius,2,9},
- {"settings.radius",&UiStyle::settingsRadius,4,16},{"settings.maxWidth",&UiStyle::settingsWidth,640,1400},{"settings.rowHeight",&UiStyle::settingsHeight,52,58},{"settings.rowGap",&UiStyle::settingsGap,8,19},
+ {"settings.radius",&UiStyle::settingsRadius,4,16},{"settings.maxWidth",&UiStyle::settingsWidth,640,2000},{"settings.rowHeight",&UiStyle::settingsHeight,52,58},{"settings.rowGap",&UiStyle::settingsGap,8,19},
  {"font.body",&UiStyle::bodyFont,12,16},{"font.label",&UiStyle::labelFont,10,13},{"font.heading",&UiStyle::headingFont,15,19},{"font.medium",&UiStyle::mediumFont,11,14},{"font.edit",&UiStyle::editFont,12,15},{"font.code",&UiStyle::codeFont,12,16},
  {"menu.font",&UiStyle::menuFont,11,15},{"menu.rowHeight",&UiStyle::menuRow,28,40},{"menu.radius",&UiStyle::menuRadius,3,12},{"menu.highlightRadius",&UiStyle::menuHighlightRadius,2,9},
  {"motion.scrollMs",&UiStyle::scrollMs,60,500},{"motion.revealMs",&UiStyle::revealMs,60,500},{"motion.hoverMs",&UiStyle::hoverMs,60,500},{"motion.openMs",&UiStyle::openMs,60,500},{"motion.closeMs",&UiStyle::closeMs,60,500},{"motion.travel",&UiStyle::travel,0,64},

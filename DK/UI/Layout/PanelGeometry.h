@@ -19,8 +19,8 @@ struct PanelGeometry {
   cardBottom=(std::max)(130.f,height-76.f);footerTop=cardBottom+16.f;
   logo={16,12,105,46};
   if(!compact){
-   constexpr float x[]={112,202,320,420,553,643};
-   for(std::size_t i=0;i<tabs.size();++i)tabs[i]={x[i],12,x[i+1]-6,46};
+   constexpr float start=112,step=108;
+   for(std::size_t i=0;i<tabs.size();++i)tabs[i]={start+i*step,12,start+(i+1)*step-6,46};
    search={width-266,13,width-16,47};
   }else{
    search={110,13,(std::max)(111.f,width-16),47};
@@ -33,9 +33,9 @@ struct PanelGeometry {
 };
 // Shared settings paint/hit-test geometry, centered and bounded on wide monitors.
 struct SettingsGeometry{
- float edge,usable,rowHeight,rowGap;
- explicit SettingsGeometry(float w,float maxWidth=1100,float height=58,float gap=19)noexcept:edge((std::max)(16.f,(w-maxWidth)/2)),usable((std::max)(0.f,w-2*edge)),rowHeight(height),rowGap(gap){}
- PanelRect tile(int i)const noexcept{float step=usable/2,x=edge+(i%2)*step,y=103+(i/2)*(rowHeight+rowGap);return {x,y,x+step-8,y+rowHeight};}
+ float edge,usable,rowHeight,rowGap;int columns;
+ explicit SettingsGeometry(float w,float maxWidth=1800,float height=58,float gap=19)noexcept:edge((std::max)(16.f,(w-maxWidth)/2)),usable((std::max)(0.f,w-2*edge)),rowHeight(height),rowGap(gap),columns(usable>=1200?3:2){}
+ PanelRect tile(int i)const noexcept{float step=usable/columns,x=edge+(i%columns)*step,y=103+(i/columns)*(rowHeight+rowGap);return {x,y,x+step-8,y+rowHeight};}
  PanelRect tab(int i)const noexcept{float step=usable/4;return {edge+i*step,55,edge+(i+1)*step-6,89};}
 };
 // Accumulate sub-notch trackpad/wheel deltas; never turn each partial event into a whole card.

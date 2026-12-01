@@ -144,3 +144,6 @@ Screenshot polish: full work-area width is available (100%, new/default reset); 
 
 ### Live visual tokens
 Executable-adjacent `ui/Daste.ui.json` supplies bounded visual tokens (flat JSON, integer DIP/ms, RGB hex strings). The panel watches only that directory while open, debounces notifications, preserves last valid values for rejected snapshots, and repaints without querying or modifying clipboard history. Missing keys use compiled defaults; `{}` resets. Configuration is local and cannot execute code. High contrast and system reduced-motion remain authoritative. Existing panel/card width preferences remain in Ditto.Settings. Native settings and menu geometry use the same loaded token values for drawing and hit testing. Active menu, drag, resize, IME and window transition defer reload. Not a C++ logic hot swap.
+
+
+Alpha 15 screenshot feedback: equal navigation button widths, measured centered icon/text groups, common footer baselines, localized group footer and centered labels, responsive settings (2 columns below 1200 usable DIP, 3 above; max width 1800 DIP), native popup Acrylic composition using actual DWM path or solid fallback. PrintWindow menu image remains an opaque diagnostic capture, not proof of live backdrop blur. Windows acceptance pending.

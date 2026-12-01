@@ -13,8 +13,8 @@ struct BoardGrid {
    float step=(width-32)/columns;float rowHeight=(height-162)/2;float x=16+(slot%columns)*step,y=78+(slot/columns)*rowHeight;
    return {x,y,x+step-10,y+rowHeight-10};
  }
- PanelRect prev()const noexcept{return {width-120,height-60,width-70,height-36};}
- PanelRect next()const noexcept{return {width-66,height-60,width-16,height-36};}
+ PanelRect prev()const noexcept{return {width-108,height-60,width-64,height-36};}
+ PanelRect next()const noexcept{return {width-58,height-60,width-14,height-36};}
  std::size_t first(std::size_t selected)const noexcept{return selected/capacity()*capacity();}
  std::size_t step(std::size_t selected,int delta,std::size_t count)const noexcept{
    if(!count)return 0;

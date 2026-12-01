@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include "PanelTheme.h"
+#include "AcrylicLayer.h"
 namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
@@ -18,6 +19,7 @@ class NativeMenu {
  UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
  std::vector<RECT> rows_;
+ AcrylicLayer acrylic_;bool wantsMaterial_=false,dark_=false;
  static COLORREF rgb(UINT32 v){return RGB((v>>16)&255,(v>>8)&255,v&255);}
  int px(int v)const{return MulDiv(v,dpi_,96);}
  Entry* entry(ULONG_PTR value){
@@ -46,6 +48,29 @@ class NativeMenu {
      draw(&d);
    }
  }
+ // Paint real menu contents into a bounded DIB, then composite onto
+ // the actual DWM Acrylic surface. Solid PrintWindow path stays deterministic.
+ bool paintMaterial(HWND hwnd,HDC reference){
+   auto* target=acrylic_.context();if(!target||popupWidth_<=0||popupHeight_<=0||popupWidth_>1600||popupHeight_>2400)return false;
+   HDC dc=CreateCompatibleDC(reference);if(!dc)return false;
+   BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=popupWidth_;info.bmiHeader.biHeight=-popupHeight_;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+   void* raw=nullptr;HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&raw,nullptr,0);
+   if(!bitmap||!raw){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return false;}
+   auto previous=SelectObject(dc,bitmap);if(!previous||previous==HGDI_ERROR){DeleteObject(bitmap);DeleteDC(dc);return false;}
+   paintPopup(hwnd,dc);GdiFlush();
+   auto* pixels=static_cast<unsigned char*>(raw);const auto count=static_cast<size_t>(popupWidth_)*popupHeight_;
+   // Only the menu surface tint is translucent; text and glyphs remain opaque.
+   for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?196u:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
+   Microsoft::WRL::ComPtr<ID2D1Bitmap> image;
+   auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi_),static_cast<float>(dpi_));
+   auto hr=target->CreateBitmap(D2D1::SizeU(popupWidth_,popupHeight_),raw,popupWidth_*4,properties,image.GetAddressOf());
+   SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
+   if(FAILED(hr))return false;
+   target->BeginDraw();target->Clear(D2D1::ColorF(0,0.f));
+   auto size=target->GetSize();static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+   if(FAILED(target->EndDraw())||FAILED(acrylic_.present()))return false;
+   return true;
+ }
  static LRESULT CALLBACK popupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
    auto* self=reinterpret_cast<NativeMenu*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
    if(msg==WM_NCCREATE){self=static_cast<NativeMenu*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
@@ -53,7 +78,7 @@ class NativeMenu {
    switch(msg){
    case WM_ERASEBKGND:return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);self->paintPopup(hwnd,dc);
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
    case WM_PRINT:case WM_PRINTCLIENT:
@@ -98,15 +123,17 @@ class NativeMenu {
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
+   if(wantsMaterial_)acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_);
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
-   if(GetCapture()!=popup_){DestroyWindow(popup_);popup_=nullptr;return false;}
+   if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return false;}
    UpdateWindow(popup_);return true;
  }
 public:
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
- ~NativeMenu(){if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4){
+ ~NativeMenu(){acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false){
+   wantsMaterial_=material;dark_=dark;
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
    theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))
@@ -135,7 +162,7 @@ public:
  UINT track(HWND owner,UINT flags,int x,int y){
    if(!openPopup(owner,x,y))return TrackPopupMenu(menu_,flags,x,y,0,owner,nullptr);
    MSG msg{};while(!finished_){int code=GetMessageW(&msg,nullptr,0,0);if(code<=0){if(code==0)PostQuitMessage(static_cast<int>(msg.wParam));finish();break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
-   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;DestroyWindow(popup_);popup_=nullptr;
+   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
    if(restore&&IsWindow(owner)){SetActiveWindow(owner);SetFocus(owner);}return chosen_;
  }
  bool measure(HWND owner,MEASUREITEMSTRUCT* m){
@@ -161,7 +188,7 @@ public:
      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
      if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));
-     }else{
+     }else if(item->id<1000||item->id>=1007){
        SetDCPenColor(dc,rgb(disabled?theme_.line:theme_.cardMuted));SelectObject(dc,GetStockObject(DC_PEN));SelectObject(dc,GetStockObject(NULL_BRUSH));
        int x=r.left+px(12),y=(r.top+r.bottom)/2;
        if(item->id==5){MoveToEx(dc,x,y-px(5),nullptr);LineTo(dc,x+px(12),y-px(5));MoveToEx(dc,x+px(2),y-px(3),nullptr);LineTo(dc,x+px(3),y+px(6));LineTo(dc,x+px(9),y+px(6));LineTo(dc,x+px(10),y-px(3));}

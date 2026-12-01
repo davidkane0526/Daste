@@ -157,6 +157,7 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Delete failed",L"\u5220\u9664\u5931\u8d25"},
 {L"Ditto reported clipboard load",L"\u5df2\u62a5\u544a\u8f7d\u5165\u526a\u8d34\u677f"},
 {L"Cannot load clip",L"\u65e0\u6cd5\u8f7d\u5165\u8bb0\u5f55"},
+{L"New clips saved; return to first page",L"\u5df2\u4fdd\u5b58\u65b0\u8bb0\u5f55\uff0c\u8fd4\u56de\u9996\u9875\u67e5\u770b"},
 {L"Target focus not restored; clip copied only",L"\u672a\u80fd\u6062\u590d\u76ee\u6807\u7126\u70b9\uff0c\u4ec5\u590d\u5236\u8bb0\u5f55"},
 {L"Select one card to preview",L"\u8bf7\u9009\u62e9\u5355\u5f20\u5361\u7247\u9884\u89c8"},
 {L"Favorites updated: ",L"\u5df2\u66f4\u65b0\u6536\u85cf\uff1a"},
