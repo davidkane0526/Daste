@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: layout dimensions, DPI code and actual rendered card capacity; no automatic intermediate release.
+# Consolidated UI verification: refined card surfaces, native search shell and empty state; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:

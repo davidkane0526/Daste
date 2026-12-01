@@ -18,7 +18,7 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_;
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
@@ -32,9 +32,9 @@ public:
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
           return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
         };
-        if(!make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_))return false;
+        if(!make(14,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_)||!make(13,DWRITE_FONT_WEIGHT_SEMI_BOLD,medium_))return false;
         if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code_.ReleaseAndGetAddressOf())))code_=text_;
-        for(auto* format:{label_.Get(),heading_.Get()}){
+        for(auto* format:{label_.Get(),heading_.Get(),medium_.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
           DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
@@ -75,7 +75,7 @@ public:
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
-    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?0.20f:1.f)); }
+    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?0.72f:1.f)); }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
@@ -116,6 +116,40 @@ public:
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
+    void shadow(D2D1_RECT_F rect,float radius,bool dark){
+      for(int i=3;i>=1;--i){float d=float(i);brush_->SetColor(D2D1::ColorF(0x000000,dark?.045f:.025f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.5f,rect.right+d,rect.bottom+d*1.7f),radius+d,radius+d),brush_.Get());}
+    }
+    void line(float x,float y,float x2,float y2,UINT32 rgb,float stroke=1.f){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(x2,y2),brush_.Get(),stroke);}
+    void centered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){
+      auto* fmt=heading?heading_.Get():label_.Get();auto a=fmt->GetTextAlignment();auto p=fmt->GetParagraphAlignment();
+      fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),fmt,rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+      fmt->SetTextAlignment(a);fmt->SetParagraphAlignment(p);
+    }
+    void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+    // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.
+    void glyph(int type,float x,float y,float size,UINT32 rgb){
+      auto X=[&](float v){return x+v*size/24;};auto Y=[&](float v){return y+v*size/24;};float stroke=(std::max)(1.f,size/15);
+      auto seg=[&](float a,float b,float c,float d){line(X(a),Y(b),X(c),Y(d),rgb,stroke);};
+      auto box=[&](float a,float b,float c,float d){outline(D2D1::RectF(X(a),Y(b),X(c),Y(d)),2*size/24,rgb,stroke);};
+      auto circle=[&](float a,float b,float rad){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(X(a),Y(b)),rad*size/24,rad*size/24),brush_.Get(),stroke);};
+      switch(type){
+       case 0:circle(12,12,8);seg(12,7,12,12);seg(12,12,16,14);break;
+       case 1:box(4,4,10,10);box(14,4,20,10);box(4,14,10,20);box(14,14,20,20);break;
+       case 2:{constexpr float pts[10][2]={{12,3},{14.8f,9},{21,9.6f},{16.3f,14},{17.7f,20.5f},{12,17.2f},{6.3f,20.5f},{7.7f,14},{3,9.6f},{9.2f,9}};for(int i=0;i<10;++i)seg(pts[i][0],pts[i][1],pts[(i+1)%10][0],pts[(i+1)%10][1]);break;}
+       case 3:seg(4,6,20,6);seg(7,12,17,12);seg(10,18,14,18);break;
+       case 4:circle(12,12,3);circle(12,12,8);seg(12,1,12,4);seg(12,20,12,23);seg(1,12,4,12);seg(20,12,23,12);break;
+       case 5:circle(10,10,6);seg(14.5f,14.5f,20,20);break;
+       case 6:seg(6,6,18,18);seg(18,6,6,18);break;
+       case 7:seg(5,6,19,6);seg(12,6,12,19);seg(8,19,16,19);break;
+       case 8:box(3,4,21,20);circle(8,9,1.4f);seg(4,18,10,12);seg(10,12,14,16);seg(14,16,17,13);seg(17,13,20,17);break;
+       case 9:seg(8,14,14,8);seg(11,5,17,5);seg(17,5,19,7);seg(19,7,19,12);seg(13,19,7,19);seg(7,19,5,17);seg(5,17,5,12);break;
+       case 10:seg(5,3,14,3);seg(14,3,19,8);seg(19,8,19,21);seg(19,21,5,21);seg(5,21,5,3);seg(14,3,14,8);seg(14,8,19,8);break;
+       case 11:box(4,3,20,21);seg(8,8,16,8);seg(8,12,16,12);seg(8,16,13,16);break;
+       case 12:seg(8,6,3,12);seg(3,12,8,18);seg(16,6,21,12);seg(21,12,16,18);seg(14,4,10,20);break;
+       case 13:box(5,5,19,21);box(9,2,15,7);seg(9,12,15,12);seg(9,16,15,16);break;
+      }
+    }
     void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     void code(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink){
         if(value.empty())return;

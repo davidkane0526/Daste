@@ -285,3 +285,6 @@
 - [ ] Layout page with persisted height 386/440/500 DIP and card width 184/220/268 DIP, geometry shared across drawing and hit-testing; DPI font/reposition and dark-card/high-contrast improvements. Windows validation pending. Very short work areas, full high-contrast and multi-monitor physical testing remain open.
 
 - [x] CardLayoutTest, PanelGeometryTest, BoardGridTest local C++17 ASan/UBSan PASS; all six exact source/test blobs matched GitHub. New current-build gate verifies actual height change, card width, rendered capacity and reset. High contrast and DPI physical acceptance remain open.
+
+- [x] Run 46592042090 all required jobs succeeded; publication skipped.
+- [ ] User screenshot-driven visual refinement: search shell/cue, neutral cards, type glyphs, thin selection, restrained tint, centered empty state and consistent board/settings surfaces. Windows compile and screenshot review pending.
