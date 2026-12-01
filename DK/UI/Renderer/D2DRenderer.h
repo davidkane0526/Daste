@@ -89,6 +89,15 @@ public:
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
     void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f)); }
+    // A restrained edge highlight on the true composition path only. The DWM
+    // backdrop remains visible; no wallpaper sampling or simulated blur.
+    void materialRim(float w,float h,bool dark){
+      if(!acrylicActive()||w<24||h<24)return;
+      brush_->SetColor(D2D1::ColorF(0xffffff,dark?.20f:.48f));
+      target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,w-.5f,h-.5f),12,12),brush_.Get(),1.f);
+      brush_->SetColor(D2D1::ColorF(dark?0xffffff:0x697788,dark?.05f:.08f));
+      target_->DrawLine(D2D1::Point2F(14,h-1.5f),D2D1::Point2F(w-14,h-1.5f),brush_.Get(),1.f);
+    }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);

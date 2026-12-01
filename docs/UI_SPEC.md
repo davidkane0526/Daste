@@ -133,3 +133,7 @@ Typography switches to Microsoft YaHei UI if available for Chinese DirectWrite l
 
 
 Native RTF preview uses the OS RichEdit 4.1 control, a white document surface in both themes, and original text/font/color/paragraph control words within a bounded 64 KiB allowlist. It remains read-only and does not activate URLs, OLE, images, fields or unknown destinations. High contrast, unsupported RTF and control failures use the existing text fallback. Actual font/color fidelity and styled HTML are not yet accepted.
+
+
+### Motion and Acrylic refinement
+Wheel input retains sub-notch deltas independently for vertical/horizontal devices, consumes multi-notch input with bounded steps, and preserves page boundaries. Scroll retargeting carries same-direction velocity with monotone cubic easing (150 ms), selection rings and incoming card surfaces settle in 160 ms, and opening/closing travel is 32 DIP over 200/150 ms. Reduced motion and high contrast disable visual transitions. Acrylic retains the actual DWM transient backdrop path and solid fallback; only successful composition receives a restrained edge highlight. Windows motion and backdrop appearance require real validation.

@@ -13,13 +13,13 @@ public:
  bool closing()const noexcept{return closing_;}
  void cancel()noexcept{running_=false;closing_=false;distance_=0;}
  int offset(std::uint64_t now)noexcept{
-  const auto duration=closing_?120u:160u;
+  const auto duration=closing_?150u:200u;
   if(!running_)return closing_?distance_:0;
   auto elapsed=now>=start_?now-start_:0;
   if(elapsed>=duration){running_=false;return closing_?distance_:0;}
   float t=static_cast<float>(elapsed)/duration;
   float q=1.f-t;
-  return static_cast<int>(distance_*(closing_?t*t:q*q*q)+0.5f);
+  return static_cast<int>(distance_*(closing_?t*t*(3.f-2.f*t):q*q*q)+0.5f);
  }
 };
 }

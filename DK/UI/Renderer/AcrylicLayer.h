@@ -51,11 +51,13 @@ public:
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark){
   reset();if(!width||!height||!allowed())return false;hwnd_=hwnd;
   BOOL darkMode=dark?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&darkMode,sizeof(darkMode));
+  // Do not use a simulated backdrop on older systems; all failures go to solid rendering.
   // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
   DWORD acrylic=3;MARGINS margins{-1,-1,-1,-1};
   if(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins))){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
+  // Intentionally no continuous WARP software rendering: retain low-resource solid fallback.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
   DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=width;desc.Height=height;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
