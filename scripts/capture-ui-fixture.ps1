@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -226,16 +226,7 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
-function Stop-Panel {
- if($script:proc){$script:proc.Refresh();if(-not $script:proc.HasExited){Stop-Process -Id $script:proc.Id -Force;$script:proc.WaitForExit()};$script:proc=$null}
-}
-try {
- $null=Start-Panel
- Stop-Panel
- if($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
- if($LASTEXITCODE){throw 'Synthetic fixture failed'}
-  $hwnd=Start-Panel
- if($VerifyInteractions -or $VerifyBoards){Verify-Panel $hwnd}
+function Save-Window([IntPtr]$hwnd,[string]$destination){
  $rect=New-Object DasteCapture+RECT
  if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$rect) -or $rect.Right -lt 300 -or $rect.Bottom -lt 100){throw 'Unexpected window size'}
  # Capture the exact process window using PrintWindow, not a full-screen capture.
@@ -248,11 +239,42 @@ try {
    $colors=[System.Collections.Generic.HashSet[int]]::new()
    for($y=8;$y -lt $bitmap.Height;$y+=8){for($x=8;$x -lt $bitmap.Width;$x+=8){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
    if($colors.Count -lt 16){throw 'Blank or insufficiently varied capture; not publishing a fake screenshot'}
-   $parent=Split-Path -Parent $Output
+   $parent=Split-Path -Parent $destination
    New-Item -ItemType Directory -Force $parent | Out-Null
-   $bitmap.Save([IO.Path]::GetFullPath($Output),[System.Drawing.Imaging.ImageFormat]::Png)
+   $bitmap.Save([IO.Path]::GetFullPath($destination),[System.Drawing.Imaging.ImageFormat]::Png)
    Write-Host "Captured actual Daste window: $($bitmap.Width)x$($bitmap.Height); synthetic data only; visual review still required."
  }finally{$graphics.Dispose();$bitmap.Dispose()}
+}
+function Stop-Panel {
+ if($script:proc){$script:proc.Refresh();if(-not $script:proc.HasExited){Stop-Process -Id $script:proc.Id -Force;$script:proc.WaitForExit()};$script:proc=$null}
+}
+try {
+ $null=Start-Panel
+ Stop-Panel
+ if($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
+ if($LASTEXITCODE){throw 'Synthetic fixture failed'}
+  $hwnd=Start-Panel
+ if($VerifyInteractions -or $VerifyBoards){Verify-Panel $hwnd}
+ Save-Window $hwnd $Output
+ if($CaptureVariants){
+   $parent=Split-Path -Parent $Output
+   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Cannot create empty screenshot'}
+   Rows $hwnd 0 'Empty-state screenshot rendered'
+   Save-Window $hwnd (Join-Path $parent 'native-empty.png')
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot restore history'}
+   Rows $hwnd 48 'History restored before dark theme'
+   # Change only disposable INI while process is stopped, then start the same executable.
+   Stop-Panel
+   $profile=Join-Path $dir 'Ditto.Settings'
+   $content=Get-Content $profile -Raw
+   if($content -notmatch '(?m)^DasteAppearance=1\s*$'){throw 'Unexpected appearance setting'}
+   $content=$content -replace '(?m)^DasteAppearance=1(?=\r?$)','DasteAppearance=2'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   $hwnd=Start-Panel
+   Rows $hwnd 48 'Dark-theme screenshot rendered'
+   Save-Window $hwnd (Join-Path $parent 'native-dark.png')
+ }
 }finally{
  Stop-Panel
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

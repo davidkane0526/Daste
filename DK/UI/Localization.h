@@ -186,6 +186,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Dimensions unknown",L"\u5c3a\u5bf8\u672a\u77e5"}
 ,
 {L"No clipboard items",L"\u6682\u65e0\u526a\u8d34\u677f\u8bb0\u5f55"},{L"Copy something to start your history.",L"\u590d\u5236\u5185\u5bb9\u5373\u53ef\u5f00\u59cb\u8bb0\u5f55\u3002"},{L"Try a different search or filter.",L"\u8bd5\u8bd5\u5176\u4ed6\u5173\u952e\u5b57\u6216\u7b5b\u9009\u6761\u4ef6\u3002"}
+,
+{L"Close",L"\u5173\u95ed"},{L"Edit",L"\u7f16\u8f91"},{L"Quick paste",L"\u5feb\u6377\u7c98\u8d34"},{L"Local history",L"\u672c\u5730\u5386\u53f2"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

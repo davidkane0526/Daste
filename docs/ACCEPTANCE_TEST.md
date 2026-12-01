@@ -246,3 +246,5 @@ Layout fixtures verified locally with g++ -std=c++17 -Wall -Wextra -Werror -fsan
 Run 46592042090 completed successfully. Current visual-polish revision source submitted; no real Windows rendering test result yet. User's screenshots demonstrate acrylic effect and history capture on their installed preview, but not this new revision. No visual acceptance claimed.
 
 Visual-polish follow-up fixes declaration order for GDI theme color, hides the placeholder on focused native edit (caret/IME safety), resets success state on invalid query and verifies actual clear-query icon and empty-result round trip. Previous layout run 46592042090 native-tests 26/26, integrated logs 44 PASS lines; new visual revision requires Windows compilation and screenshot review. No synthetic screenshot claim.
+
+Run 46595464312 all required jobs succeeded (publication skipped). New visual-metrics fixture and light/dark/empty screenshot capture gate added; this revision not yet Windows tested. Screenshot path uses actual process HWND and synthetic history only, Acrylic intentionally disabled for deterministic capture. Icon fallback remains best effort and does not read executable files.

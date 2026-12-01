@@ -149,7 +149,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
             PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8)};
-            if(item.kind==2)item.preview=preview(item.id);
+            if(item.kind==2)item.preview=preview(item.id,224);
             if(hasOwner){item.ownerExe=ownerExe(item.id);if(!item.ownerExe.empty())item.appIcon=appIcon(item.id);}
             p.rows.push_back(std::move(item));
         }

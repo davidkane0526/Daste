@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: refined cards, native search shell and real clear-icon interaction; no automatic intermediate release.
+# Consolidated UI verification: image and typography polish, actual light/dark/empty screenshots; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:
@@ -87,12 +87,12 @@ jobs:
       - name: Verify real history and Pinboards interaction
         if: matrix.variant == 'daste'
         shell: pwsh
-        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual
+        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants
       - uses: actions/upload-artifact@v4
         if: matrix.variant == 'daste'
         with:
           name: native-ui-evidence
-          path: build/ui-evidence/native-ui.png
+          path: build/ui-evidence/*.png
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4

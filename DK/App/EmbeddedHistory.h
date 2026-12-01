@@ -944,22 +944,28 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        renderer.rounded(D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),9,iconBg);
        if(!renderer.thumbnail(row.appIcon,D2D1::RectF(x+16,cardTop+16,x+40,cardTop+40),row.id,1))renderer.glyph(6+k,x+18,cardTop+18,20,accent);
-       renderer.medium(row.ownerExe.empty()?std::wstring(tr(kinds[k])):row.ownerExe,D2D1::RectF(x+53,cardTop+11,right-29,cardTop+30),palette.ink);
-       renderer.label(std::wstring(tr(kinds[k]))+L"  /  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+31,right-10,cardTop+52),palette.cardMuted);
+       renderer.medium(row.ownerExe.empty()?std::wstring(tr(kinds[k])):dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,cardTop+11,right-(row.favorite?29:12),cardTop+30),palette.ink);
+       renderer.label(row.ownerExe.empty()?std::wstring(tr(row.time.c_str())):std::wstring(tr(kinds[k]))+L"  \u00b7  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+31,right-10,cardTop+52),palette.cardMuted);
        if(row.favorite)renderer.glyph(2,right-24,cardTop+12,15,highContrast?palette.ink:0xb78633);
        renderer.line(x+12,cardTop+57,right-12,cardTop+57,palette.line,.7f);
        if(k==2){
-         renderer.rounded(D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-45),9,darkAppearance?0x252a33:0xf0f3f7);
-         if(!renderer.thumbnail(row.preview,D2D1::RectF(x+16,cardTop+73,right-16,cardBottom-49),row.id))
-           renderer.label(tr(L"Preview unavailable"),D2D1::RectF(x+22,cardTop+111,right-22,cardBottom-40),0x5b6471);
+         auto area=D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-45);
+         auto fit=dk::aspectFit({area.left+3,area.top+3,area.right-3,area.bottom-3},row.preview.width,row.preview.height);
+         if(row.preview.width&&fit.right>fit.left){
+           auto frame=D2D1::RectF(fit.left-2,fit.top-2,fit.right+2,fit.bottom+2);
+           renderer.rounded(frame,4,palette.card);renderer.thumbnail(row.preview,area,row.id);renderer.outline(frame,4,palette.line,.75f);
+         }else{
+           renderer.rounded(area,9,palette.toolbar);
+           renderer.centered(tr(L"Preview unavailable"),area,palette.cardMuted);
+         }
          renderer.label(row.preview.width?std::to_wstring(row.preview.originalWidth)+L" \u00d7 "+std::to_wstring(row.preview.originalHeight)+L" px":std::wstring(tr(L"Dimensions unknown")),D2D1::RectF(x+12,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }else{
          auto body=D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-40);
-          if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-51),8,highContrast?palette.card:0xeef1f5);if(highContrast)renderer.text(row.summary,body,palette.ink);else renderer.code(row.summary,body,0x263248);}
+          if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-36),8,highContrast?palette.card:darkAppearance?0x252a33:0xf0f3f7);if(highContrast||darkAppearance)renderer.text(row.summary,body,palette.ink);else renderer.code(row.summary,body,0x263248);}
           else if(k==3){renderer.label(row.summary,body,palette.ink,true);renderer.label(tr(L"Local link preview"),D2D1::RectF(x+14,cardTop+99,right-14,cardTop+124),palette.cardMuted);}
-          else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,0xe9edf5);renderer.label(L"FILE",D2D1::RectF(x+17,cardTop+81,x+46,cardTop+104),0x526978);renderer.text(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
+          else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,palette.toolbar);renderer.glyph(10,x+19,cardTop+78,24,palette.cardMuted);renderer.text(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
           else renderer.text(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
-         renderer.label(std::to_wstring(row.summaryChars)+tr(L" summary chars | ")+std::to_wstring(row.bytes)+L" B",D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
+         renderer.label(std::to_wstring(row.summaryChars)+tr(L" characters")+L"  \u00b7  "+dk::sizeLabel(row.bytes),D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }
        if(selection.contains(i))renderer.outline(rect,13,palette.selection,i==layout.selected?1.8f:1.3f);
        else if(i==reorderTarget){float edge=reorderBefore?x-5:right+3;renderer.rounded(D2D1::RectF(edge,cardTop,edge+4,cardBottom),2,palette.selection);}
@@ -983,7 +989,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.rounded(D2D1::RectF(w-58,footerTop-1,w-14,footerTop+23),7,palette.toolbar);
      renderer.centered(tr(L"Prev"),D2D1::RectF(w-108,footerTop-1,w-64,footerTop+23),cursors.size()>1?palette.foreground:palette.muted);
      renderer.centered(tr(L"Next"),D2D1::RectF(w-58,footerTop-1,w-14,footerTop+23),page.more?palette.foreground:palette.muted);
-     renderer.label(tr(L"Local history | Sync not connected   Enter Paste   Space Preview   F2 Edit   Ctrl+1-9 Quick paste   Esc Close"),D2D1::RectF(20,footerTop+24,w-20,footerTop+48),palette.muted);
+     // Read-only keycap hints, not fake buttons. Omit optional hints when the viewport is narrow.
+     float hintX=20;auto keyHint=[&](const wchar_t* key,const wchar_t* action,float keyWidth,float total){
+       if(hintX+total>w-20)return;
+       auto kr=D2D1::RectF(hintX,footerTop+27,hintX+keyWidth,footerTop+46);
+       renderer.rounded(kr,5,palette.toolbar);renderer.outline(kr,5,palette.line,.65f);renderer.centered(key,kr,palette.muted);
+       renderer.label(tr(action),D2D1::RectF(hintX+keyWidth+6,footerTop+29,hintX+total-3,footerTop+48),palette.muted);
+       hintX+=total;
+     };
+     keyHint(L"Enter",L"Paste",42,94);keyHint(L"Space",L"Preview",45,110);keyHint(L"Esc",L"Close",30,84);
+     if(w>=620){keyHint(L"F2",L"Edit",26,72);keyHint(L"Ctrl+1-9",L"Quick paste",67,155);}
+     if(w>=850)renderer.label(tr(L"Local history"),D2D1::RectF(w-122,footerTop+29,w-16,footerTop+48),palette.muted);
      const auto hr=renderer.end();
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(FAILED(hr))RemovePropW(hwnd,L"Daste.RenderRows");

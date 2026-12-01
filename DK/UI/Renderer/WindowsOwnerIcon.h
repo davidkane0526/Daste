@@ -9,10 +9,13 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   HWND root=GetAncestor(owner,GA_ROOT);DWORD actual=0;
   if(!root||!GetWindowThreadProcessId(root,&actual)||actual!=pid)return {};
   DWORD_PTR result=0;
-  SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  auto responsive=SendMessageTimeoutW(root,WM_GETICON,ICON_SMALL2,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
   if(!result)result=GetClassLongPtrW(root,GCLP_HICONSM);
   if(!result)result=GetClassLongPtrW(root,GCLP_HICON);
-  if(!result)return {};
+  if(!result&&responsive)SendMessageTimeoutW(root,WM_GETICON,ICON_BIG,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&result);
+  if(!result&&owner!=root){result=GetClassLongPtrW(owner,GCLP_HICONSM);if(!result)result=GetClassLongPtrW(owner,GCLP_HICON);}
+  DWORD verified=0;GetWindowThreadProcessId(root,&verified);
+  if(!result||verified!=pid)return {};
   HICON icon=CopyIcon(reinterpret_cast<HICON>(result));if(!icon)return {};
   struct IconGuard{HICON h;~IconGuard(){DestroyIcon(h);}} guard{icon};
   HDC dc=CreateCompatibleDC(nullptr);if(!dc)return {};

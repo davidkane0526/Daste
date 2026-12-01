@@ -9,6 +9,7 @@
 #include "DibThumbnail.h"
 #include "PreviewContent.h"
 #include "AcrylicLayer.h"
+#include "../Layout/VisualMetrics.h"
 namespace dk {
 class D2DRenderer {
     using Factory=Microsoft::WRL::ComPtr<ID2D1Factory>;
@@ -33,6 +34,7 @@ public:
           return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
         };
         if(!make(14,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_)||!make(13,DWRITE_FONT_WEIGHT_SEMI_BOLD,medium_))return false;
+        text_->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,21.f,16.f);
         if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code_.ReleaseAndGetAddressOf())))code_=text_;
         for(auto* format:{label_.Get(),heading_.Get(),medium_.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -101,10 +103,9 @@ public:
             try{bitmaps_.push_back({key,channel,bytes,bmp});bitmapBytes_+=bytes;}catch(...){/* Rendering is still valid without caching. */}
           }
         }
-        float scale=(std::min)((rect.right-rect.left)/image.width,(rect.bottom-rect.top)/image.height);
-        float w=image.width*scale,h=image.height*scale;
-        float x=(rect.left+rect.right-w)/2,y=(rect.top+rect.bottom-h)/2;
-        target_->DrawBitmap(bmp.Get(),D2D1::RectF(x,y,x+w,y+h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        auto fit=aspectFit({rect.left,rect.top,rect.right,rect.bottom},image.width,image.height);
+        if(fit.right<=fit.left||fit.bottom<=fit.top)return false;
+        target_->DrawBitmap(bmp.Get(),D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
     }
     void gradient(D2D1_RECT_F rect,float radius,UINT32 top,UINT32 bottom){
