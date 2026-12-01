@@ -34,7 +34,10 @@ inline bool getUiHttps(const wchar_t* host,const wchar_t* path,size_t cap,bool r
  if(!request.h)return false;
  DWORD policy=redirects?WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP:WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
  DWORD maxRedirects=4;
- if(!WinHttpSetOption(request.h,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy))||!WinHttpSetOption(request.h,WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,&maxRedirects,sizeof(maxRedirects)))return false;
+ if(!WinHttpSetOption(request.h,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy)))return false;
+ // Redirect count is a session option on some WinHTTP versions; the HTTPS
+ // downgrade prohibition above is mandatory even if the count override fails.
+ WinHttpSetOption(session.h,WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,&maxRedirects,sizeof(maxRedirects));
  if(!WinHttpSendRequest(request.h,L"Cache-Control: no-cache\r\n",-1L,WINHTTP_NO_REQUEST_DATA,0,0,0)||!WinHttpReceiveResponse(request.h,nullptr))return false;
  DWORD status=0,length=sizeof(status);if(!WinHttpQueryHeaders(request.h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&length,WINHTTP_NO_HEADER_INDEX)||status!=200)return false;
  std::string result;char buffer[1024];auto start=GetTickCount64();

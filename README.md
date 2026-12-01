@@ -98,3 +98,6 @@ Layout settings: 386/440/500 DIP height and 184/220/268 DIP card width, independ
 
 
 UI live reload (Alpha 13 candidate): `ui/Daste.ui.json` external visual tokens; edit while Daste panel is open or use Ctrl+Shift+F5. See [UI hot reload](docs/UI_HOT_RELOAD.md). The release will include the default config and guide; source implementation does not imply successful Windows publication.
+
+
+GitHub UI update client (Alpha 14 candidate): fixed public Daste release channel, checked on panel open/15 min while open, SHA-256 and strict JSON verification, automatic UI application and manual rollback. See [remote update contract](docs/UI_REMOTE_UPDATE.md). Full binary upgrades remain manual; no auto-install of unsigned executable archives.

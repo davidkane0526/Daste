@@ -1,0 +1,36 @@
+name: Publish Daste UI-only revision
+# Deliberate manual release only. Does not compile or replace the Windows app.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish verified UI configuration for Alpha 14'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: daste-ui-alpha14-publication
+  cancel-in-progress: false
+jobs:
+  publish-ui:
+    if: github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify actual native visual schema
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -Wall -Wextra -I DK/UI/Layout tests/unit/UiRemoteContractTest.cpp -o /tmp/daste-ui-contract
+          /tmp/daste-ui-contract
+          g++ -std=c++20 -Wall -Wextra -I DK/UI/Layout tests/tools/UiStyleValidate.cpp -o /tmp/daste-ui-validate
+          /tmp/daste-ui-validate ui/Daste.ui.json
+      - name: Publish immutable asset then advance channel pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_ui_channel.py

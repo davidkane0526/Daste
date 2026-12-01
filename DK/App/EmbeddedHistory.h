@@ -458,7 +458,9 @@ void completeRemoteUi(HWND hwnd){
  remoteStatus=allowed?result.status:dk::UiRemoteStatus::paused;
  if(allowed&&result.status==dk::UiRemoteStatus::ready&&dk::newerUi(result.manifest,remoteHighwater)){
    dk::UiStyle candidate;
-   if(dk::parseUiStyle(result.bytes,candidate)&&dk::installUiBundle(dk::uiDirectory(),result,uiLastText)){
+   std::string previous=uiLastText;std::string current;
+   if(dk::readUiFile(dk::uiDirectory()+L"Daste.ui.json",current))previous.swap(current);
+   if(dk::parseUiStyle(result.bytes,candidate)&&dk::installUiBundle(dk::uiDirectory(),result,previous)){
      reloadUiStyle(hwnd);
      if(uiLastText==result.bytes){
        remoteHighwater=result.manifest.revision;CGetSetOptions::SetProfileLong(_T("DasteUiRemoteRevision14"),remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
@@ -681,7 +683,7 @@ std::wstring settingValue(int i){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto* key=theApp.m_pDittoHotKey;if(!key||!key->GetKey())return tr(L"Not configured");auto text=key->GetHotKeyDisplay();std::wstring display=text.GetString();if(!key->IsRegistered()){display+=L" | ";display+=tr(L"Not registered");}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
-   case 4:return tr(L"Restore visual defaults only");case 5:return std::wstring(L"Alpha 14 / a")+std::to_wstring(remoteHighwater)+L" | "+remoteStatusText();}
+   case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return std::wstring(L"14 | ")+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return std::to_wstring(panelHeightDip)+L" DIP";case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(panel?MulDiv(GetDpiForWindow(panel),100,96):100)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return std::to_wstring(uiStyle.materialTint>=0?uiStyle.materialTint:acrylicTint)+L"% | "+(uiStyle.materialTint>=0?L"UI JSON":tr(materialPreference?L"Acrylic tint":L"Acrylic off"));}
  }
