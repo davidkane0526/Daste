@@ -89,3 +89,5 @@ Alpha 9 UI: native edit/properties, code cards, stored metadata, core order and 
 Alpha 10 adds rename/delete empty pinboards, original panel icon and initial native MSAA accessibility support. Actual UIA/screen-reader and complete UI acceptance still open.
 
 UI completion: Alpha 10 published; insertion reorder and cross-page picked-card insertion added in source, Windows verification pending. Intermediate build validation only, no new release requested.
+
+Pinboards now has a dedicated native browser in development: responsive tiles, group management and keyboard navigation. New code awaits the next consolidated Windows validation.
