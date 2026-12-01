@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 12 screenshot-feedback preview: shared icon index and native UI polish, all build/test gates retained.
+# Alpha 12 screenshot-feedback preview retry: small-popup capture bounds and native height-drag validation.
 on:
   workflow_dispatch:
     inputs:

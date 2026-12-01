@@ -272,3 +272,5 @@ Alpha 11 publication commit 12d0d86 was observed failed in repository browser. T
 
 
 Alpha 12 screenshot-feedback source changes: added shared icon lookup/NOCASE uniqueness/legacy fallback and shared-pointer fixtures, alpha reconstruction and DIB downsampling assertions, settings geometry fixtures, real menu capture when custom popup is available, and full-width preference test. Existing 32/64 px legacy tables are not mutated. Windows build, screen-reader/keyboard menu verification, physical drag, actual Acrylic and pixel acceptance are pending at submission; no fabricated PASS.
+
+Follow-up: small popup PNGs use a separate 180 px minimum width (main panel still 300 px). Added message-driven top-edge drag and persisted-height restore fixture; Windows result pending. No release gate removed.

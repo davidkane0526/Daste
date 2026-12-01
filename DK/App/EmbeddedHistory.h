@@ -961,7 +961,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_MOUSEMOVE: {
    if(resizingHeight){
      if(!(wp&MK_LBUTTON)){endHeightResize(hwnd);return 0;}
-     POINT now{};GetCursorPos(&now);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
+     POINT now{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&now);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
      MONITORINFO mi{};mi.cbSize=sizeof(mi);if(!GetMonitorInfoW(MonitorFromRect(&resizeRect,MONITOR_DEFAULTTONEAREST),&mi))return 0;
      int available=resizeRect.bottom-mi.rcWork.top;
      int minimum=(std::min)(available,MulDiv(360,dpi,96)),maximum=(std::min)(available,MulDiv(720,dpi,96));
@@ -1015,7 +1015,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    float scale=96.f/GetDpiForWindow(hwnd),x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
    if(transition.closing())return 0;
    if(msg==WM_LBUTTONDOWN&&y<9&&!busy){
-     if(transition.active())settleTransition(hwnd);cancelDrag(hwnd);GetCursorPos(&resizeStart);GetWindowRect(hwnd,&resizeRect);
+     if(transition.active())settleTransition(hwnd);cancelDrag(hwnd);resizeStart={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&resizeStart);GetWindowRect(hwnd,&resizeRect);
      resizingHeight=true;SetCapture(hwnd);if(GetCapture()!=hwnd)resizingHeight=false;return 0;
    }
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));if(msg==WM_LBUTTONDOWN){for(int i=0;i<5;++i)if(grid.toolbar(i).contains(x,y)){boardCommand(hwnd,i);return 0;}if(grid.prev().contains(x,y)){moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));return 0;}if(grid.next().contains(x,y)){moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));return 0;}}auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot)if(grid.tile(slot).contains(x,y)){boardSelection=first+slot;if(msg==WM_LBUTTONDBLCLK)openSelectedBoard(hwnd);else{refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}break;}return 0;}

@@ -33,6 +33,7 @@ public static class DasteCapture {
  public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
+ public static bool DragHeight(IntPtr hwnd,int x,int startY,int delta){var first=(IntPtr)(((startY&65535)<<16)|(x&65535));var move=(IntPtr)((((startY+delta)&65535)<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,first)&&PostMessage(hwnd,0x200,(IntPtr)1,move)&&PostMessage(hwnd,0x202,IntPtr.Zero,first);}
  public static bool Wheel(IntPtr hwnd,int delta,bool horizontal){return PostMessage(hwnd,horizontal?0x20Eu:0x20Au,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
@@ -256,6 +257,20 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
    Rows $hwnd 48 'Layout changes retain current history'
+   # Message-driven top-edge drag; same path as real pointer events, no host cursor movement.
+   $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
+   if(-not [DasteCapture]::DragHeight($hwnd,[int]($r.Right/2),[int](5*$scale),-[int](40*$scale))){throw 'Could not post height drag'}
+   Await-State {
+     $sz=New-Object DasteCapture+RECT
+     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -gt ($r.Bottom+20*$scale) -and
+     [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 426
+   } 'Top-edge drag changes and persists actual panel height'
+   if(-not [DasteCapture]::DragHeight($hwnd,[int]($r.Right/2),[int](5*$scale),[int](40*$scale))){throw 'Could not restore height by drag'}
+   Await-State {
+     $sz=New-Object DasteCapture+RECT
+     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -eq $r.Bottom -and
+     [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 386
+   } 'Top-edge drag restores height without losing history'
  }
  if($VerifyVisual){
    # Test the actual D2D clear-query hit region with no matching content.
@@ -270,7 +285,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $filterX $toolbarY
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.MenuPainted').ToInt64() -eq 1 } 'Native filter popup actually owner-drawn'
    $menuWindow=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
-   if($menuWindow -ne [IntPtr]::Zero -and $CaptureVariants){Save-Window $menuWindow (Join-Path (Split-Path -Parent $Output) 'native-menu.png')}
+   if($menuWindow -ne [IntPtr]::Zero -and $CaptureVariants){Save-Window $menuWindow (Join-Path (Split-Path -Parent $Output) 'native-menu.png') 180}
    if(-not [DasteCapture]::PostMessage($hwnd,0x1F,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot cancel menu'}
    Start-Sleep -Milliseconds 250
    if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Search unresponsive after cancel'}
@@ -327,9 +342,9 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
-function Save-Window([IntPtr]$hwnd,[string]$destination){
+function Save-Window([IntPtr]$hwnd,[string]$destination,[int]$minimumWidth=300){
  $rect=New-Object DasteCapture+RECT
- if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$rect) -or $rect.Right -lt 300 -or $rect.Bottom -lt 100){throw 'Unexpected window size'}
+ if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$rect) -or $rect.Right -lt $minimumWidth -or $rect.Bottom -lt 100){throw 'Unexpected window size'}
  # Capture the exact process window using PrintWindow, not a full-screen capture.
  $bitmap=[System.Drawing.Bitmap]::new($rect.Right,$rect.Bottom)
  $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
