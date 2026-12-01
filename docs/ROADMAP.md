@@ -275,3 +275,6 @@
 - [ ] Current UI: settings/localization and richer previews implemented in source; includes new file-list/code-span fixture, original image dimensions and separate code/link/file styling. Current consolidated Windows verification requested; no release marker.
 
 - [x] PreviewContent fixture local C++17 ASan/UBSan PASS; exact Git hashes b2226c04adebb07e536c05e3397edbc4b37b4ef8 and faaac259472993fd1dae6d0772fcde3972ce5134. Prior consolidated UI run 46586524191: 25/25 CTest, 17 real-window history/Pinboards assertions, actual screenshot and integrated build all passed. New consolidated run 46587807102 started; no intermediate publication.
+
+- [x] Run 46587807102 completed all build/test/GUI jobs: 26/26 CTest and 17 actual seeded interactions; publication skipped.
+- [ ] Native primary activation hotkey presets with rollback, clipboard capture control, current database info and additional localized status/properties; source implemented. Windows build and runtime registration/capture tests pending.
