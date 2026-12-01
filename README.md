@@ -91,3 +91,5 @@ Alpha 10 adds rename/delete empty pinboards, original panel icon and initial nat
 UI completion: Alpha 10 published; insertion reorder and cross-page picked-card insertion added in source, Windows verification pending. Intermediate build validation only, no new release requested.
 
 Pinboards now has a dedicated native browser in development: responsive tiles, group management and keyboard navigation. New code awaits the next consolidated Windows validation.
+
+Development: three-section native settings center, persisted Chinese/English UI, cache and width controls, guarded retention and Daste startup, richer file/code/link/image previews. Advanced core settings and legacy dialog translation remain incomplete; current Windows verification pending.

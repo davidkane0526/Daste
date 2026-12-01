@@ -7,6 +7,7 @@
 #include <vector>
 #include <utility>
 #include "DibThumbnail.h"
+#include "PreviewContent.h"
 #include "AcrylicLayer.h"
 namespace dk {
 class D2DRenderer {
@@ -17,7 +18,7 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_;
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
@@ -32,6 +33,7 @@ public:
           return SUCCEEDED(write_->CreateTextFormat(L"Segoe UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",fmt.ReleaseAndGetAddressOf()));
         };
         if(!make(15,DWRITE_FONT_WEIGHT_NORMAL,text_)||!make(12,DWRITE_FONT_WEIGHT_NORMAL,label_)||!make(17,DWRITE_FONT_WEIGHT_SEMI_BOLD,heading_))return false;
+        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"en-US",code_.ReleaseAndGetAddressOf())))code_=text_;
         for(auto* format:{label_.Get(),heading_.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
           DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
@@ -114,6 +116,17 @@ public:
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
     void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+    void code(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink){
+        if(value.empty())return;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),code_.Get(),(std::max)(1.f,rect.right-rect.left),(std::max)(1.f,rect.bottom-rect.top),layout.GetAddressOf()))){text(value,rect,ink);return;}
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> keyword,comment;
+        if(SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0x315eb1),keyword.GetAddressOf()))&&SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0x527459),comment.GetAddressOf()))){
+          for(auto span:codeSpans(value))layout->SetDrawingEffect(span.comment?comment.Get():keyword.Get(),DWRITE_TEXT_RANGE{span.start,span.length});
+        }
+        brush_->SetColor(D2D1::ColorF(ink));
+        target_->DrawTextLayout(D2D1::Point2F(rect.left,rect.top),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
     void text(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb=0xe5e7eb) {
         brush_->SetColor(D2D1::ColorF(rgb));
         target_->DrawText(value.data(),static_cast<UINT32>(value.size()),text_.Get(),rect,brush_.Get(),

@@ -107,3 +107,6 @@ Replaces the group-selection popup with a native responsive two-row tile grid, a
 
 ### Settings and localization
 Native three-page settings grid: appearance, retention, system. Theme, bilingual UI, animation, Acrylic, width and bounded bitmap cache are persisted. History cap and expiry use core settings; destructive retention changes require confirmation. Daste-specific startup entry refuses another installation; advanced hotkeys/capture/database still open the existing core dialog. English/Chinese dictionary covers primary UI; legacy dialogs and some status strings remain English. Source only; Windows testing pending.
+
+### Rich preview and visual polish
+DIB/PNG decoder retains original dimensions after successful validation. CF_HDROP bounded UTF-16 file list is decoded only from stored data; no file access, shell or network resolution. HTML/RTF plain text is preferred, otherwise raw stored markup displayed literally in native EDIT. Code cards use monospace and bounded keyword/comment coloring; links and file cards have distinct treatment. Original clip data remains intact. ANSI DROPFILES, full styled rich text, comprehensive syntax parsing and unknown dimensions remain fallback/limited.

@@ -216,7 +216,7 @@ void showProperties(HWND hwnd){
  if(busy||loading||settingsOpen||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected))return;
  const auto& row=page.rows[layout.selected];
  std::wstring value=L"Type: "+std::wstring(tr(kinds[row.kind]))+L"\r\nCopied: "+row.time+L"\r\nClipboard owner: "+(row.ownerExe.empty()?std::wstring(L"Unknown"):row.ownerExe)+L"\r\nStored payload: "+std::to_wstring(row.bytes)+L" bytes\r\nStored summary: "+std::to_wstring(row.summaryChars)+L" characters\r\nDevice: Local history\r\nSynchronization: Not connected";
- if(row.preview.width)value+=L"\r\nThumbnail: "+std::to_wstring(row.preview.width)+L" x "+std::to_wstring(row.preview.height);
+ if(row.preview.width)value+=L"\r\n"+std::wstring(tr(L"Image dimensions: "))+std::to_wstring(row.preview.originalWidth)+L" x "+std::to_wstring(row.preview.originalHeight);
  busy=true;MessageBoxW(hwnd,value.c_str(),L"Daste - Clip properties",MB_OK|MB_ICONINFORMATION);busy=false;
 }
 void action(HWND hwnd, int command, bool plain=false) {
@@ -291,7 +291,12 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
 void showPreviewText(HWND hwnd){
  if(detail.image.width)return;
  std::wstring content;
- if(!detail.text.empty())content.assign(detail.text.begin(),detail.text.end());
+ if(!detail.files.names.empty()){
+   content=tr(L"Stored file paths (not opened)");content+=L"\r\n\r\n";
+   for(const auto& name:detail.files.names){content+=std::wstring(name.begin(),name.end());content+=L"\r\n";}
+   if(detail.files.truncated)content+=tr(L"[File list limited to 128 entries]");
+ }else if(!detail.text.empty())content.assign(detail.text.begin(),detail.text.end());
+ else if(!detail.markup.empty()){content=tr(L"Stored markup - plain text only");content+=L"\r\n\r\n";content+=wide(detail.markup);}
  else content=wide(detail.summary);
  if(detail.truncated)content+=L"\r\n\r\n[Preview limited to first 64 KiB]";
  if(content.empty())content=tr(L"No stored text preview");
@@ -428,7 +433,7 @@ std::wstring settingValue(int i){
     case 0:return tr(themeMode==0?L"System":themeMode==1?L"Light":L"Dark");
     case 1:return language?L"\u7b80\u4f53\u4e2d\u6587":L"English";
     case 2:return on(animationPreference);
-    case 3:return materialPreference?tr(renderer.acrylicActive()?tr(L"System material requested"):tr(L"Solid fallback")):tr(tr(L"Off"));
+    case 3:return materialPreference?tr(renderer.acrylicActive()?L"System material requested":L"Solid fallback"):tr(L"Off");
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
    }
@@ -816,7 +821,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        renderer.rounded(D2D1::RectF(16,55,w-16,56),0,palette.line);
        if(detailLoading)renderer.text(tr(L"Loading preview..."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
-       else if(detail.image.width){renderer.rounded(D2D1::RectF(24,66,w-24,316),12,0xe2e8f0);renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,310),-detail.id);}
+       else if(detail.image.width){renderer.rounded(D2D1::RectF(24,66,w-24,316),12,palette.card);renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,287),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,290,w-32,315),palette.cardMuted);}
        renderer.label(tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,345,w-20,376),palette.muted);
        const auto hr=renderer.end();if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;
@@ -840,7 +845,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      for(auto i=motion.firstDraw();i<page.rows.size() && motion.x(i,dk::CardLayout::inset,dk::CardLayout::step)<w;i++) {
        const auto& row=page.rows[i];float x=motion.x(i,dk::CardLayout::inset,dk::CardLayout::step),right=x+dk::CardLayout::width;
        int k=row.kind>=1&&row.kind<=6?row.kind:1;
-       renderer.rounded(D2D1::RectF(x+2,cardTop+3,right+2,cardBottom+4),14,palette.line);
+       renderer.rounded(D2D1::RectF(x+1,cardTop+3,right+1,cardBottom+4),14,palette.line);
        renderer.rounded(D2D1::RectF(x,cardTop,right,cardBottom),14,palette.card);
        const UINT32 headerTop[]={0x64748b,0x5584dc,0xa879d3,0x35a79c,0xd49a54,0x7389b8,0x6d8697};
        renderer.gradient(D2D1::RectF(x,cardTop,right,cardTop+56),14,headerTop[k],accents[k]);
@@ -852,12 +857,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(row.favorite)renderer.label(L"\u2605",D2D1::RectF(right-33,cardTop+8,right-10,cardTop+32),0xffeb9d,true);
        renderer.label(row.time,D2D1::RectF(x+52,cardTop+32,right-12,cardTop+54),0xf0f4ff);
        if(k==2){
-         renderer.rounded(D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-37),8,0xe2e8f0);
-         if(!renderer.thumbnail(row.preview,D2D1::RectF(x+16,cardTop+73,right-16,cardBottom-41),row.id))
+         renderer.rounded(D2D1::RectF(x+12,cardTop+69,right-12,cardBottom-51),8,0xe2e8f0);
+         if(!renderer.thumbnail(row.preview,D2D1::RectF(x+16,cardTop+73,right-16,cardBottom-55),row.id))
            renderer.label(tr(L"Preview unavailable"),D2D1::RectF(x+22,cardTop+111,right-22,cardBottom-40),0x5b6471);
-         renderer.label(row.ownerExe.empty()?row.summary:std::wstring(tr(L"Owner: "))+row.ownerExe,D2D1::RectF(x+12,cardBottom-31,right-36,cardBottom-7),palette.cardMuted);
+         renderer.label(std::to_wstring(row.preview.originalWidth)+L" \u00d7 "+std::to_wstring(row.preview.originalHeight)+L" px",D2D1::RectF(x+12,cardBottom-48,right-36,cardBottom-30),palette.cardMuted);
+          renderer.label(row.ownerExe.empty()?tr(L"Source unknown"):std::wstring(tr(L"Owner: "))+row.ownerExe,D2D1::RectF(x+12,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }else{
-         renderer.text(row.summary.empty()?tr(L"(No text summary)"):row.summary,D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-54),palette.ink);
+         auto body=D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-54);
+          if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-51),8,0xeef1f5);renderer.code(row.summary,body,0x263248);}
+          else if(k==3){renderer.label(row.summary,body,0x158d85,true);renderer.label(tr(L"Local link preview"),D2D1::RectF(x+14,cardTop+99,right-14,cardTop+124),palette.cardMuted);}
+          else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,0xe9edf5);renderer.label(L"FILE",D2D1::RectF(x+17,cardTop+81,x+46,cardTop+104),0x526978);renderer.text(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
+          else renderer.text(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
          renderer.label(std::to_wstring(row.summaryChars)+L" summary chars | "+std::to_wstring(row.bytes)+L" B",D2D1::RectF(x+14,cardBottom-48,right-12,cardBottom-30),palette.cardMuted);
          renderer.label(row.ownerExe.empty()?tr(L"Source unknown"):std::wstring(tr(L"Owner: "))+row.ownerExe,D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-6),palette.cardMuted);
        }

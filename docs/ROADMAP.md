@@ -270,3 +270,6 @@
 - [ ] Consolidated next build adds actual current-commit native interaction gate incl two seeded pinboards, real open/empty/history transition, screenshot. Must pass in addition to previous build/CTest/startup requirements. No intermediate release requested.
 
 - [ ] Settings center three tabs, persisted theme/language/width/cache, guarded retention and named startup entry, bilingual main UI and refreshed palette. Source implemented; Windows validation pending; advanced hotkeys/capture/database and legacy dialogs remain.
+
+- [x] Previous consolidated Windows run 46586524191: native tests, upstream/integrated compilation and real seeded Pinboards interaction gate all succeeded; no intermediate release.
+- [ ] Current UI: settings/localization and richer previews implemented in source; includes new file-list/code-span fixture, original image dimensions and separate code/link/file styling. Current consolidated Windows verification requested; no release marker.

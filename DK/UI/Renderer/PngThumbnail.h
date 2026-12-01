@@ -32,7 +32,7 @@ inline Thumbnail pngThumbnail(const std::uint8_t* data,std::size_t size,unsigned
  if(tw!=w||th!=h){if(FAILED(factory->CreateBitmapScaler(scaler.GetAddressOf()))||FAILED(scaler->Initialize(source,tw,th,WICBitmapInterpolationModeFant)))return {};source=scaler.Get();}
  ComPtr<IWICFormatConverter> converter;
  if(FAILED(factory->CreateFormatConverter(converter.GetAddressOf()))||FAILED(converter->Initialize(source,GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return {};
- Thumbnail out{tw,th,std::vector<std::uint8_t>(std::size_t(tw)*th*4)};
+ Thumbnail out{tw,th,std::vector<std::uint8_t>(std::size_t(tw)*th*4),w,h};
  if(FAILED(converter->CopyPixels(nullptr,tw*4,static_cast<UINT>(out.bgra.size()),out.bgra.data())))return {};
  for(std::size_t i=0;i<out.bgra.size();i+=4){unsigned a=out.bgra[i+3];for(unsigned k=0;k<3;++k)out.bgra[i+k]=static_cast<std::uint8_t>((out.bgra[i+k]*a+255*(255-a)+127)/255);out.bgra[i+3]=255;}
  return out;

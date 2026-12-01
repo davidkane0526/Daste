@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 namespace dk {
-struct Thumbnail { unsigned width=0,height=0; std::vector<std::uint8_t> bgra; };
+struct Thumbnail { unsigned width=0,height=0; std::vector<std::uint8_t> bgra; unsigned originalWidth=0,originalHeight=0; };
 // Bounded uncompressed Windows DIB (BITMAPINFOHEADER/V4/V5, RGB24/32).
 // Ignore source alpha; unsupported/invalid layouts return an empty thumbnail.
 inline Thumbnail dibThumbnail(const std::uint8_t* data,std::size_t size,unsigned edge=160){
@@ -20,7 +20,7 @@ inline Thumbnail dibThumbnail(const std::uint8_t* data,std::size_t size,unsigned
  if(stride*h>size-hsize)return {};
  unsigned tw=w,th=h;
  if(w>edge||h>edge){if(w>=h){tw=edge;th=(std::max)(1u,unsigned(std::uint64_t(h)*edge/w));}else{th=edge;tw=(std::max)(1u,unsigned(std::uint64_t(w)*edge/h));}}
- Thumbnail out{tw,th,std::vector<std::uint8_t>(std::size_t(tw)*th*4)};
+ Thumbnail out{tw,th,std::vector<std::uint8_t>(std::size_t(tw)*th*4),w,h};
  for(unsigned y=0;y<th;++y){auto sy=unsigned(std::uint64_t(y)*h/th);if(!top)sy=h-1-sy;
   for(unsigned x=0;x<tw;++x){auto sx=unsigned(std::uint64_t(x)*w/tw);auto p=std::size_t(hsize+stride*sy+std::uint64_t(sx)*(bits/8));auto q=(std::size_t(y)*tw+x)*4;
    out.bgra[q]=data[p];out.bgra[q+1]=data[p+1];out.bgra[q+2]=data[p+2];out.bgra[q+3]=255;}}

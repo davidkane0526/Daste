@@ -113,6 +113,12 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Insert picked card before this",L"\u63d2\u5165\u5230\u6b64\u5361\u7247\u4e4b\u524d"},
 {L"Insert picked card after this",L"\u63d2\u5165\u5230\u6b64\u5361\u7247\u4e4b\u540e"},
 {L"Cancel picked card",L"\u53d6\u6d88\u62fe\u53d6"}
+,
+{L"Stored file paths (not opened)",L"\u5df2\u4fdd\u5b58\u7684\u6587\u4ef6\u8def\u5f84\uff08\u672a\u6253\u5f00\uff09"},
+{L"[File list limited to 128 entries]",L"\uff3b\u6587\u4ef6\u5217\u8868\u6700\u591a\u663e\u793a128\u9879\uff3d"},
+{L"Stored markup - plain text only",L"\u5df2\u4fdd\u5b58\u7684\u6807\u8bb0\u5185\u5bb9\uff08\u4ec5\u6587\u672c\u5c55\u793a\uff09"},
+{L"Image dimensions: ",L"\u56fe\u7247\u5c3a\u5bf8\uff1a"},
+{L"Local link preview",L"\u672c\u5730\u94fe\u63a5\u9884\u89c8"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

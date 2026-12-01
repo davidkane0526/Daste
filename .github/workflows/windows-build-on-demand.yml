@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: real seeded interaction and native Pinboards browser; no automatic intermediate release.
+# Consolidated UI verification: native settings, localization and richer previews; no automatic intermediate release.
 on:
   workflow_dispatch:
     inputs:
