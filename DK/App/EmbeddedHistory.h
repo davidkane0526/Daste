@@ -513,7 +513,7 @@ std::wstring settingValue(int i){
 void drawSettings(float w,float h){
  renderer.label(tr(L"<  Back to history"),D2D1::RectF(20,14,w-20,48),palette.foreground,true);
  const wchar_t* tabs[]={L"Appearance",L"History retention",L"System settings",L"Layout"};
- for(int i=0;i<4;++i){auto r=settingTab(w,i);renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),8,i==settingsPage?palette.active:palette.toolbar);renderer.label(tr(tabs[i]),D2D1::RectF(r.left+10,r.top+8,r.right-4,r.bottom),palette.foreground);}
+ for(int i=0;i<4;++i){auto r=settingTab(w,i);renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),8,i==settingsPage&&!highContrast?palette.active:palette.toolbar);if(i==settingsPage&&highContrast)renderer.outline(D2D1::RectF(r.left,r.top,r.right,r.bottom),8,palette.selection,2);renderer.label(tr(tabs[i]),D2D1::RectF(r.left+10,r.top+8,r.right-4,r.bottom),palette.foreground);}
  for(int i=0;i<6;++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    renderer.rounded(rect,12,palette.toolbar);
    if(settingsSelection==i)renderer.outline(rect,12,palette.selection,2);
@@ -576,7 +576,7 @@ void drawBoards(float w,float h){
  const wchar_t* labels[]={tr(L"< Back"),tr(L"+ New"),tr(L"Open"),tr(L"Rename"),tr(L"Delete")};
  for(std::size_t i=0;i<5;++i){
    auto r=g.toolbar(i);bool disabled=i>=3&&boardSelection==0;
-   renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,i==1?palette.active:palette.toolbar);
+   renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,i==1&&!highContrast?palette.active:palette.toolbar);
    renderer.label(tr(labels[i]),D2D1::RectF(r.left+9,r.top+9,r.right-3,r.bottom-1),disabled?palette.muted:palette.foreground,i==1);
  }
  renderer.label(tr(L"Pinboards"),D2D1::RectF(16,53,w-16,76),palette.foreground,true);
@@ -585,8 +585,8 @@ void drawBoards(float w,float h){
    auto i=first+slot;auto r=g.tile(slot);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    renderer.rounded(D2D1::RectF(r.left+2,r.top+3,r.right+2,r.bottom+3),12,palette.line);
    renderer.rounded(rect,12,palette.card);
-   renderer.gradient(D2D1::RectF(r.left,r.top,r.right,r.top+33),12,i?0x8095ca:0x6b96e0,i?0x546eae:0x3867c8);
-   renderer.label(i?tr(L"PINBOARD"):tr(L"HISTORY"),D2D1::RectF(r.left+12,r.top+8,r.right-8,r.top+30),0xffffff);
+   renderer.gradient(D2D1::RectF(r.left,r.top,r.right,r.top+33),12,highContrast?palette.toolbar:(i?0x8095ca:0x6b96e0),highContrast?palette.toolbar:(i?0x546eae:0x3867c8));
+   renderer.label(i?tr(L"PINBOARD"):tr(L"HISTORY"),D2D1::RectF(r.left+12,r.top+8,r.right-8,r.top+30),highContrast?palette.foreground:0xffffff);
    renderer.label(boardTitle(i),D2D1::RectF(r.left+12,r.top+43,r.right-8,r.bottom-23),palette.ink,true);
    renderer.label(i&&page.boards[i-1].id==board?tr(L"Current board"):tr(L"Double-click to open"),D2D1::RectF(r.left+12,r.bottom-25,r.right-8,r.bottom-4),palette.cardMuted);
    if(i==boardSelection)renderer.outline(rect,12,palette.selection,3);
@@ -904,8 +904,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.label(L"Daste",D2D1::RectF(g.logo.left,g.logo.top,g.logo.right,g.logo.bottom),palette.foreground,true);
      auto tab=[&](std::size_t index,std::wstring_view text,bool active){
        auto r=g.tabs[index];bool drop=(index==1&&dropTarget==dk::CardDrop::boards)||(index==2&&dropTarget==dk::CardDrop::favorites);
-       renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,active||drop?palette.active:palette.toolbar);
-       if(drop)renderer.outline(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,palette.selection,2);
+       renderer.rounded(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,(active||drop)&&!highContrast?palette.active:palette.toolbar);
+       if(drop||(active&&highContrast))renderer.outline(D2D1::RectF(r.left,r.top,r.right,r.bottom),9,palette.selection,2);
        renderer.label(text,D2D1::RectF(r.left+7,r.top+7,r.right-3,r.bottom-1),palette.foreground);
      };
      tab(0,tr(L"History"),board==0&&!favorites);
@@ -964,7 +964,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.label(tr(L"Next"),D2D1::RectF(w-50,footerTop+3,w-15,footerTop+24),page.more?palette.foreground:palette.muted);
      renderer.label(tr(L"Local history | Sync not connected   Enter Paste   Space Preview   F2 Edit   Ctrl+1-9 Quick paste   Esc Close"),D2D1::RectF(20,footerTop+24,w-20,footerTop+48),palette.muted);
      const auto hr=renderer.end();
-     if(SUCCEEDED(hr)&&!loading){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));}
+     if(SUCCEEDED(hr)&&!loading){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(hr==D2DERR_RECREATE_TARGET) InvalidateRect(hwnd,nullptr,FALSE);
    } else {
      FillRect(ps.hdc,&ps.rcPaint,GetSysColorBrush(COLOR_WINDOW));
@@ -974,7 +974,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

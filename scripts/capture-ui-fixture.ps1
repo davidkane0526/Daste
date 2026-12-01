@@ -1,12 +1,12 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0','DasteLanguage=0','DastePanelWidth=96','DasteCacheMiB=4') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
+@('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DasteAcrylic=0','DasteLanguage=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -169,6 +169,52 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::Visible($search) } 'File preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear file query'}
    Rows $hwnd 48 'File preview leaves full history available'
+ }
+ if($VerifyLayout){
+   $profile=Join-Path $dir 'Ditto.Settings'
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
+   $tabStep=($w-32)/4
+   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   $tileStep=($w-32)/2
+   $left=16+($tileStep-8)/2
+   $right=16+$tileStep+($tileStep-8)/2
+   Click-Dip $hwnd $left 135
+   Await-State {
+     $sz=New-Object DasteCapture+RECT
+     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -gt ($r.Bottom*1.08) -and
+       [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 440
+   } '440 DIP height changes real window geometry'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 500 } '500 DIP height persisted'
+   Click-Dip $hwnd $right 135
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 268 } 'Wide cards persisted'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 268 } 'Wide cards rendered in actual history'
+   $expected=[math]::Max(1,[math]::Floor(($w-32+12)/280))
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
+   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd $right 135
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 184 } 'Compact cards rendered in actual history'
+   $expected=[math]::Max(1,[math]::Floor(($w-32+12)/196))
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
+   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd $left 212
+   Await-State {
+     $sz=New-Object DasteCapture+RECT
+     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -eq $r.Bottom -and
+       [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 386 -and
+       [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 220
+   } 'Reset restores original height and card width'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
+   Rows $hwnd 48 'Layout changes retain current history'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
 }
