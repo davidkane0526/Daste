@@ -29,6 +29,23 @@ inline bool restoreFocus(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
     if(attached)AttachThreadInput(own,focusTid,FALSE);
     return focusedTarget(hwnd,focus,pid,tid);
 }
+inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_SHIFT)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)||(GetAsyncKeyState(VK_LWIN)&0x8000)||(GetAsyncKeyState(VK_RWIN)&0x8000);}
+inline bool activateBoundTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
+ if(!validTarget(hwnd,focus,pid,tid))return false;
+ if(IsIconic(hwnd))ShowWindowAsync(hwnd,SW_RESTORE);
+ auto own=GetCurrentThreadId();bool attached=own!=tid&&AttachThreadInput(own,tid,TRUE)!=FALSE;
+ SetForegroundWindow(hwnd);
+ if(GetForegroundWindow()==hwnd)SetFocus(focus);
+ if(attached)AttachThreadInput(own,tid,FALSE);
+ return GetForegroundWindow()==hwnd;
+}
+inline bool sendBoundPaste(HWND hwnd,HWND focus,DWORD pid,DWORD tid,DWORD sequence){
+ if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget(hwnd,focus,pid,tid))return false;
+ // One input batch; do not use stale tracker state or release user modifiers.
+ INPUT keys[4]{};for(auto& k:keys)k.type=INPUT_KEYBOARD;
+ keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk='V';keys[2].ki.wVk='V';keys[2].ki.dwFlags=KEYEVENTF_KEYUP;keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
+ return SendInput(4,keys,sizeof(INPUT))==4;
+}
 inline bool exists(std::int64_t id) {
     if(id<=0 || id>INT_MAX || !theApp.m_db.IsDatabaseOpen()) return false;
     auto q=theApp.m_db.execQueryEx(_T("SELECT lID FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));

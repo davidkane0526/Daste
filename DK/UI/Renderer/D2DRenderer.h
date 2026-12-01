@@ -95,7 +95,7 @@ public:
     // backdrop remains visible; no wallpaper sampling or simulated blur.
     void materialRim(float w,float h,bool dark){
       if(!acrylicActive()||w<24||h<24)return;
-      brush_->SetColor(D2D1::ColorF(0xffffff,dark?.20f:.48f));
+      brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?(dark?.38f:.75f):(dark?.14f:.35f)));
       target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,w-.5f,h-.5f),12,12),brush_.Get(),1.f);
       brush_->SetColor(D2D1::ColorF(dark?0xffffff:0x697788,dark?.05f:.08f));
       target_->DrawLine(D2D1::Point2F(14,h-1.5f),D2D1::Point2F(w-14,h-1.5f),brush_.Get(),1.f);
@@ -147,6 +147,7 @@ public:
       for(int i=6;i>=1;--i){float d=float(i)*.7f;brush_->SetColor(D2D1::ColorF(0x000000,dark?.022f:.016f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.5f,rect.right+d,rect.bottom+d*1.7f),radius+d,radius+d),brush_.Get());}
     }
     void line(float x,float y,float x2,float y2,UINT32 rgb,float stroke=1.f){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(x2,y2),brush_.Get(),stroke);}
+    void chevron(float x,float y,bool down,UINT32 rgb){const float dy=down?3.f:-3.f;line(x-5,y-dy,x,y+dy,rgb,1.7f);line(x,y+dy,x+5,y-dy,rgb,1.7f);}
     void centered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){
       auto* fmt=heading?heading_.Get():label_.Get();auto a=fmt->GetTextAlignment();auto p=fmt->GetParagraphAlignment();
       fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
