@@ -1,5 +1,5 @@
 name: Windows build validation
-# Consolidated UI verification: motion, Acrylic path and expanded real-window screenshot evidence; no automatic intermediate release.
+# Alpha 11 preview publication requested: motion, Acrylic and expanded native window evidence; all existing build and test gates remain mandatory.
 on:
   workflow_dispatch:
     inputs:
