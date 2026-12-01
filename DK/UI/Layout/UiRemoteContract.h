@@ -3,9 +3,25 @@
 #include <string>
 #include <utility>
 namespace dk {
-inline constexpr int remoteNative=17;
+inline constexpr int remoteNative=18;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";
-inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha17.json";
+inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha18.json";
+// Stable program channel, independent of the version-specific UI bundle.
+inline constexpr wchar_t nativeManifestPath[]=L"/davidkane0526/Daste/main/ui/native-release.txt";
+inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
+ constexpr std::string_view prefix="DASTE-NATIVE 1 ";
+ if(text.substr(0,prefix.size())!=prefix)return false;
+ text.remove_prefix(prefix.size());
+ if(!text.empty()&&text.back()=='\n')text.remove_suffix(1);
+ if(!text.empty()&&text.back()=='\r')text.remove_suffix(1);
+ if(text.empty()||text.size()>4||(text.size()>1&&text.front()=='0'))return false;
+ int n=0;for(char c:text){if(c<'0'||c>'9')return false;n=n*10+c-'0';}
+ out=n;return true;
+}
+inline std::wstring nativeReleaseUrl(int n){
+ if(n<=0||n>9999)return {};
+ return L"https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha."+std::to_wstring(n);
+}
 struct UiManifest {int native=0,revision=0,size=0;std::string hash;};
 inline bool parseUiManifest(std::string_view s,UiManifest& out){
  if(s.size()>512)return false;
@@ -31,7 +47,7 @@ inline bool parseUiManifest(std::string_view s,UiManifest& out){
 inline std::wstring remoteAssetPath(int revision){
  if(revision<1||revision>9999)return {};
  auto n=std::to_wstring(revision);n.insert(0,4-n.size(),L'0');
- return L"/davidkane0526/Daste/releases/download/v0.1.0-alpha.17-a"+n+L"/Daste-UI-bundle.json";
+ return L"/davidkane0526/Daste/releases/download/v0.1.0-alpha.18-a"+n+L"/Daste-UI-bundle.json";
 }
 inline bool newerUi(const UiManifest& m,int highwater){return m.native==remoteNative&&m.revision>highwater&&m.revision>0&&m.size>=2;}
 }

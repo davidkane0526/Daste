@@ -1,4 +1,4 @@
-"""Publish an explicitly authorized Alpha 17 UI-only revision.
+"""Publish an explicitly authorized Alpha 18 UI-only revision.
 No native executable changes, no rewrite of issued release assets.
 """
 import base64
@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 
 REPO = "davidkane0526/Daste"
-BASE = "v0.1.0-alpha.17"
-CHANNEL = "ui/channel-alpha17.json"
+BASE = "v0.1.0-alpha.18"
+CHANNEL = "ui/channel-alpha18.json"
 UI = "ui/Daste.ui.json"
 
 def run(*args):
@@ -39,11 +39,11 @@ def main():
     run("git", "merge-base", "--is-ancestor", BASE, sha)
     changed = run("git", "diff", "--name-only", BASE, sha).splitlines()
     for name in changed:
-        if name not in {UI, CHANNEL, "README.md", "CHANGELOG.md"} and not name.startswith("docs/"):
+        if name not in {UI, CHANNEL, "ui/native-release.txt", "README.md", "CHANGELOG.md"} and not name.startswith("docs/"):
             raise RuntimeError(f"Native/full-package change requires a new native version: {name}")
     current = json.loads(api("contents/" + CHANNEL + "?ref=main"))
     pointer = json.loads(base64.b64decode(current["content"]))
-    if pointer["native"] != 17 or pointer["version"] != 1 or not isinstance(pointer["revision"], int) or revision <= pointer["revision"]:
+    if pointer["native"] != 18 or pointer["version"] != 1 or not isinstance(pointer["revision"], int) or revision <= pointer["revision"]:
         raise RuntimeError("Channel revision must increase")
     data = Path(UI).read_bytes()
     if not 2 <= len(data) <= 8192:
@@ -56,8 +56,8 @@ def main():
         checksum = Path(temp) / "SHA256SUMS.txt"
         checksum.write_text(f"{digest}  {asset.name}\n", encoding="ascii")
         gh("release", "create", tag, str(asset), str(checksum), "--repo", REPO, "--target", sha,
-           "--prerelease", "--latest=false", "--title", f"Daste Alpha 17 UI a{revision:04d}",
-           "--notes", f"UI-only visual tokens; native Alpha 17 required.\nUI revision: a{revision:04d}\nSource: {sha}\nSHA256: {digest}\nNo executable package.")
+           "--prerelease", "--latest=false", "--title", f"Daste Alpha 18 UI a{revision:04d}",
+           "--notes", f"UI-only visual tokens; native Alpha 18 required.\nUI revision: a{revision:04d}\nSource: {sha}\nSHA256: {digest}\nNo executable package.")
         # Verify the real published asset digest, not only our local copy.
         verify = Path(temp) / "verify"
         verify.mkdir()
@@ -66,7 +66,7 @@ def main():
             raise RuntimeError("Published asset bytes do not match validated input")
     if head() != sha:
         raise RuntimeError("Main moved; release remains unadvertised; dispatch again")
-    manifest = json.dumps({"version":1,"native":17,"revision":revision,"size":len(data),"sha256":digest}, indent=2) + "\n"
+    manifest = json.dumps({"version":1,"native":18,"revision":revision,"size":len(data),"sha256":digest}, indent=2) + "\n"
     # Contents API CAS on the existing pointer blob, never overwrite unrelated files.
     api("contents/" + CHANNEL, "--method", "PUT",
         "-f", f"message=Publish UI channel a{revision:04d}",

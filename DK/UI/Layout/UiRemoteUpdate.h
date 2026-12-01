@@ -26,7 +26,7 @@ inline bool verifyUiBundle(const UiManifest& m,std::string_view bytes){
 }
 struct HttpGuard {HINTERNET h=nullptr;~HttpGuard(){if(h)WinHttpCloseHandle(h);}};
 inline bool getUiHttps(const wchar_t* host,const wchar_t* path,size_t cap,bool redirects,std::string& output){
- HttpGuard session{WinHttpOpen(L"Daste-UI/17",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
+ HttpGuard session{WinHttpOpen(L"Daste-UI/18",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
  if(!session.h)return false;
  if(!WinHttpSetTimeouts(session.h,4000,4000,4000,4000))return false;
  HttpGuard connection{WinHttpConnect(session.h,host,INTERNET_DEFAULT_HTTPS_PORT,0)};if(!connection.h)return false;
@@ -45,9 +45,11 @@ inline bool getUiHttps(const wchar_t* host,const wchar_t* path,size_t cap,bool r
  output.swap(result);return true;
 }
 enum class UiRemoteStatus{idle,checking,current,ready,error,applied,rolledBack,paused};
-struct UiRemoteResult {UiRemoteStatus status=UiRemoteStatus::error;UiManifest manifest;std::string bytes;};
+struct UiRemoteResult {UiRemoteStatus status=UiRemoteStatus::error;UiManifest manifest;std::string bytes;int nativeVersion=-1;};
 inline UiRemoteResult fetchUiRemote(int highwater){
  UiRemoteResult result;std::string raw;
+ // A failure in one channel must not hide the result from the other.
+ std::string nativeRaw;int native=0;if(getUiHttps(remoteManifestHost,nativeManifestPath,64,false,nativeRaw)&&parseNativeVersion(nativeRaw,native))result.nativeVersion=native;
  if(!getUiHttps(remoteManifestHost,remoteManifestPath,512,false,raw)||!parseUiManifest(raw,result.manifest))return result;
  if(!newerUi(result.manifest,highwater)){result.status=UiRemoteStatus::current;return result;}
  auto path=remoteAssetPath(result.manifest.revision);
