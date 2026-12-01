@@ -39,6 +39,9 @@ dk::PageSelection selection;
 dk::CardDrag drag;
 dk::CardDrop dropTarget=dk::CardDrop::none;
 std::size_t reorderTarget=static_cast<std::size_t>(-1);
+bool reorderBefore=true;
+struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;};
+PendingOrder pickedOrder;
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502;
 dk::PanelTransition transition;
@@ -138,6 +141,7 @@ void closePreview(HWND hwnd){
 void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();}
 void refreshAccess(HWND hwnd){if(++accessSerial==0)++accessSerial;SetPropW(hwnd,L"Daste.AccessToken",reinterpret_cast<HANDLE>(accessSerial));NotifyWinEvent(EVENT_OBJECT_REORDER,hwnd,OBJID_CLIENT,CHILDID_SELF);}
 void requestPage(HWND hwnd) {
+ if(pickedOrder.id&&(pickedOrder.scope!=board||favorites||filter||!query.empty()))pickedOrder={};
  cancelDrag(hwnd);
  closePreview(hwnd);
  if(!worker) return;
@@ -427,17 +431,25 @@ bool pickCard(HWND hwnd,float x,float y,bool context=false){
  if(!selection.contains(i))for(std::size_t j=0;j<page.rows.size();++j)if(selection.contains(j)){layout.selected=j;break;}
  SetFocus(hwnd);layout.normalize(clientWidth(hwnd));animateMotion(hwnd);return true;
 }
-bool canSwap(std::size_t i){
- if(loading||busy||previewing||settingsOpen||favorites||filter||!query.empty()||selection.size()!=1||layout.selected>=page.rows.size()||i>=page.rows.size()||i==layout.selected)return false;
- const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
- return src.stickyOrder==-2147483647.&&dest.stickyOrder==-2147483647.&&src.sortOrder!=dest.sortOrder;
+bool orderScope(){
+ return !loading&&!busy&&!previewing&&!settingsOpen&&!favorites&&!filter&&query.empty()&&selection.size()==1&&layout.selected<page.rows.size();
 }
-void swapCards(HWND hwnd,std::size_t i){
- if(!canSwap(i)||!sameDatabase())return;
+bool canReorder(std::size_t i){
+ if(!orderScope()||i>=page.rows.size()||i==layout.selected)return false;
  const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
- busy=true;bool ok=dk::ditto::swapOrder(src.id,dest.id,board,src.sortOrder,dest.sortOrder);busy=false;
- operationNotice=ok?L"Card positions exchanged":L"Order changed or clip unavailable; no exchange";
+ return src.stickyOrder==-2147483647.&&dest.stickyOrder==-2147483647.;
+}
+void insertCard(HWND hwnd,const PendingOrder& source,std::size_t i,bool before){
+ if(!orderScope()||!source.id||source.scope!=board||i>=page.rows.size()||!sameDatabase())return;
+ const auto& dest=page.rows[i];if(dest.id==source.id||dest.stickyOrder!=-2147483647.)return;
+ busy=true;bool ok=dk::ditto::insertOrder(source.id,dest.id,board,source.rank,dest.sortOrder,before);busy=false;
+ pickedOrder={};
+ operationNotice=ok?L"Card inserted":L"Order changed, tied or too dense; no change";
  cursors.assign(1,0);requestPage(hwnd);
+}
+void rememberOrder(HWND hwnd){
+ if(!orderScope())return;const auto& src=page.rows[layout.selected];if(src.stickyOrder!=-2147483647.)return;
+ pickedOrder={src.id,board,src.sortOrder};InvalidateRect(hwnd,nullptr,FALSE);
 }
 void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
@@ -452,9 +464,18 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING,6,multiple?L"Toggle favorites for selection":(page.rows[layout.selected].favorite?L"Remove favorite (allow auto-delete)":L"Favorite (protect from auto-delete)"));
  AppendMenuW(menu,MF_STRING,7,L"Move to pinboard...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),5,L"Delete...");
+ if(orderScope()){
+   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+   const auto& row=page.rows[layout.selected];
+   AppendMenuW(menu,MF_STRING|(row.stickyOrder!=-2147483647.?MF_GRAYED:0),11,L"Pick up card for reordering across pages");
+   if(pickedOrder.id){bool allowed=pickedOrder.scope==board&&pickedOrder.id!=row.id&&row.stickyOrder==-2147483647.;
+     AppendMenuW(menu,MF_STRING|(allowed?0:MF_GRAYED),12,L"Insert picked card before this");
+     AppendMenuW(menu,MF_STRING|(allowed?0:MF_GRAYED),13,L"Insert picked card after this");
+     AppendMenuW(menu,MF_STRING,14,L"Cancel picked card");}
+ }
  busy=true;auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
- switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;}
+ switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;}
 }
 dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  dk::AccessibleSnapshot result;result.window=hwnd;result.message=accessibleAction;result.token=accessSerial;
@@ -569,7 +590,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    switch(wp) {
    case 'A': if(!previewing&&!loading&&(GetKeyState(VK_CONTROL)&0x8000)){selection.all();InvalidateRect(hwnd,nullptr,FALSE);return 0;}break;
-   case VK_ESCAPE: if(!busy){if(previewing)closePreview(hwnd);else requestClose(hwnd);} return 0;
+   case VK_ESCAPE: if(!busy){if(previewing)closePreview(hwnd);else if(pickedOrder.id){pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);}else requestClose(hwnd);} return 0;
    case VK_SPACE: requestPreview(hwnd); return 0;
    case VK_TAB: if(GetKeyState(VK_CONTROL)&0x8000){if(!previewing){filter=(filter+1)%7;cursors.assign(1,0);requestPage(hwnd);}}else if(!previewing)SetFocus(searchBox);return 0;
    case VK_F12: if(!busy) { legacy=true; DestroyWindow(hwnd); } return 0;
@@ -602,7 +623,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
-     auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canSwap(i)?i:static_cast<std::size_t>(-1);
+     auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
+     if(reorderTarget<page.rows.size())reorderBefore=x<motion.x(i,dk::CardLayout::inset,dk::CardLayout::step)+dk::CardLayout::width/2;
      if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
      if(drag.active())return 0;
    }
@@ -614,11 +636,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_LBUTTONUP: {
    if(!drag.armed())return 0;
    auto scale=96.f/GetDpiForWindow(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
-   auto swap=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
-   auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
+   auto insertion=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
+   const bool before=insertion<page.rows.size()&&x<motion.x(insertion,dk::CardLayout::inset,dk::CardLayout::step)+dk::CardLayout::width/2;
+   const bool wasDrag=drag.active();auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
    if(destination==dk::CardDrop::favorites)setFavorite(hwnd,true);
    else if(destination==dk::CardDrop::boards)moveBoard(hwnd,menuPoint(hwnd,1));
-   else if(canSwap(swap))swapCards(hwnd,swap);
+   else if(canReorder(insertion)){auto& src=page.rows[layout.selected];insertCard(hwnd,PendingOrder{src.id,board,src.sortOrder},insertion,before);}
+   else if(!wasDrag&&selection.size()>1&&layout.selected<page.rows.size())selection.click(layout.selected);
    InvalidateRect(hwnd,nullptr,FALSE);return 0;
  }
  case WM_MOUSELEAVE: hovered=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
@@ -715,7 +739,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          renderer.label(row.ownerExe.empty()?L"Source unknown":std::wstring(L"Owner: ")+row.ownerExe,D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-6),palette.cardMuted);
        }
        if(selection.contains(i))renderer.outline(D2D1::RectF(x-2,cardTop-2,right+2,cardBottom+2),13,palette.selection,i==layout.selected?3.f:2.f);
-       else if(i==reorderTarget)renderer.outline(D2D1::RectF(x-2,cardTop-2,right+2,cardBottom+2),13,palette.selection,3);
+       else if(i==reorderTarget){float edge=reorderBefore?x-5:right+3;renderer.rounded(D2D1::RectF(edge,cardTop,edge+4,cardBottom),2,palette.selection);}
        else if(i==hovered)renderer.outline(D2D1::RectF(x-1,cardTop-1,right+1,cardBottom+1),12,palette.selection,1.5f);
        if(!motion.active()&&i>=layout.first&&i-layout.first<9&&i-layout.first<layout.visible(w)){
          renderer.rounded(D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),6,palette.toolbar);
@@ -724,7 +748,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      }
      renderer.popClip();
      if(page.rows.empty())renderer.text(loading?L"Loading clipboard history...":L"No clips match. Copy something or change the filter.",D2D1::RectF(22,145,w-22,230),palette.muted);
-     renderer.label(drag.active()?L"Drop on card to exchange, Favorites or Pinboards | Esc cancels":(selection.size()>1?std::to_wstring(selection.size())+L" selected | "+status:status),D2D1::RectF(20,footerTop,w-120,footerTop+24),palette.muted);
+     renderer.label(drag.active()?L"Drop before / after a card, Favorites or Pinboards | Esc cancels":(pickedOrder.id?L"Card picked up: change page and right-click destination | Esc cancels":(selection.size()>1?std::to_wstring(selection.size())+L" selected | "+status:status)),D2D1::RectF(20,footerTop,w-120,footerTop+24),palette.muted);
      renderer.rounded(D2D1::RectF(w-108,footerTop-1,w-64,footerTop+23),7,palette.toolbar);
      renderer.rounded(D2D1::RectF(w-58,footerTop-1,w-14,footerTop+23),7,palette.toolbar);
      renderer.label(L"Prev",D2D1::RectF(w-100,footerTop+3,w-65,footerTop+24),cursors.size()>1?palette.foreground:palette.muted);
@@ -741,7 +765,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;detail={};previewEdit=nullptr;renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;} panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
@@ -762,7 +786,7 @@ bool show(HWND owner,bool toggle=true) {
    auto dbPath=CGetSetOptions::GetDBPath();
    path=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
    if(path.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
-   settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;
+   pickedOrder={};settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
    cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.style=CS_DBLCLKS;

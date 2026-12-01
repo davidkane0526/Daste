@@ -2,7 +2,8 @@
 import os, sqlite3, struct, sys, time, zlib
 from pathlib import Path
 
-def seed(folder):
+def seed(folder,extra=0):
+    if not 0<=extra<=100: raise ValueError('Invalid fixture size')
     root=Path(os.environ["RUNNER_TEMP"]).resolve()
     folder=Path(folder).resolve()
     if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():
@@ -31,8 +32,9 @@ def seed(folder):
             clip("Illustration - synthetic sample","CF_DIB",dib)
             text("Hello from Daste\nClipboard history, organized at a glance.")
             text("Project checklist\nNative UI\nImage previews\nKeyboard navigation")
-            assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6
+            for i in range(extra): text("Synthetic page record %03d"%i)
+            assert db.execute("SELECT count(*) FROM Main").fetchone()[0]==6+extra
     finally:
         db.close()
 
-if __name__=="__main__":seed(sys.argv[1])
+if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0)

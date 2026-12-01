@@ -5,6 +5,7 @@
 #include <vector>
 #include <cmath>
 #include "OrderSwap.h"
+#include "OrderInsert.h"
 namespace dk::ditto {
 inline bool validTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     DWORD actual=0;
@@ -100,6 +101,19 @@ inline bool swapOrder(std::int64_t left,std::int64_t right,std::int64_t group,do
         st.bind(1,static_cast<int>(left));st.bind(2,static_cast<int>(right));
         st.bind(3,a);st.bind(4,b);st.bind(5,static_cast<int>(group));
         return st.execDML()==2;
+    }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
+// Current UI observes source/target ranks; one guarded UPDATE moves only the source.
+inline bool insertOrder(std::int64_t source,std::int64_t target,std::int64_t group,double a,double b,bool before){
+    try{
+        if(source==target||!exists(source)||!exists(target)||group<0||group>INT_MAX||
+           !std::isfinite(a)||!std::isfinite(b)||(group&&!groupExists(group)))return false;
+        auto sql=dk::insertOrderSql(group!=0);
+        CString statement(sql.c_str());
+        auto st=theApp.m_db.compileStatement(statement);
+        st.bind(1,static_cast<int>(source));st.bind(2,static_cast<int>(target));
+        st.bind(3,a);st.bind(4,b);st.bind(5,static_cast<int>(group));st.bind(6,before?1:0);
+        return st.execDML()==1;
     }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
 inline bool remove(std::int64_t id) {

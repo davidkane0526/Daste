@@ -1,5 +1,6 @@
 #include "HistoryReader.h"
 #include "OrderSwap.h"
+#include "OrderInsert.h"
 #include <cassert>
 #include <filesystem>
 int main(int argc,char** argv) {
@@ -79,6 +80,27 @@ int main(int argc,char** argv) {
         auto p=reader.queryPanel({},0,2,0);assert(p.rows[0].id==6&&p.rows[1].id==8&&p.more);
         auto q=reader.queryPanel({},p.rows.back().id,2,0);assert(q.rows[0].id==10&&q.rows[1].id==7);
     }
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    auto insert=[&](bool group,int a,int b,double x,double y,int parent,bool before){
+        auto sql=dk::insertOrderSql(group);sqlite3_stmt* s=nullptr;
+        assert(sqlite3_prepare_v2(db,sql.c_str(),-1,&s,nullptr)==SQLITE_OK);
+        sqlite3_bind_int(s,1,a);sqlite3_bind_int(s,2,b);sqlite3_bind_double(s,3,x);sqlite3_bind_double(s,4,y);sqlite3_bind_int(s,5,parent);sqlite3_bind_int(s,6,before);
+        assert(sqlite3_step(s)==SQLITE_DONE);auto n=sqlite3_changes(db);sqlite3_finalize(s);return n;
+    };
+    assert(insert(false,10,8,8,10,0,true)==1); // before first unpinned, sticky remains first
+    assert(insert(false,10,8,8,10,0,false)==0); // stale source
+    assert(insert(false,10,7,11,7,0,false)==1); // between 7 and 5, preserves neighbors
+    assert(insert(false,6,8,6,10,0,true)==0); // sticky source
+    assert(insert(true,7,8,7,8,3,true)==0); // different board
+    assert(sqlite3_close(db)==SQLITE_OK);
+    {
+        dk::HistoryReader reader(path);
+        auto p=reader.queryPanel({},0,4,0);assert(p.rows[0].id==6&&p.rows[1].id==8&&p.rows[2].id==7&&p.rows[3].id==10);
+    }
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"UPDATE Main SET clipOrder=7 WHERE lID=5",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(insert(false,10,7,6,7,0,true)==0); // target tied
+    assert(sqlite3_close(db)==SQLITE_OK);
     std::filesystem::remove(path);
     bool rejected=false; try { dk::HistoryReader reader(path); } catch(const std::runtime_error&) { rejected=true; } assert(rejected && !std::filesystem::exists(path));
 }

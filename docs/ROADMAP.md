@@ -256,3 +256,6 @@
 
 - [x] Alpha 9 isolated SQLite 3.46.1 query/swap test PASS (sort, keyset, group, code, stale compare and sticky). GitHub run 46580691794 started; actual full Windows test pending at check.
 - [ ] Alpha 10 pinboard rename/empty inactive deletion, native MSAA snapshot and safe select/open, panel icon; build and accessibility acceptance pending. Full UIA fragments, multiselect accessibility, actual screen-reader test, arbitrary insertion reordering and cross-page reorder remain open.
+
+- [x] Alpha 10 run 46581083321 all jobs successful, release confirmed. Alpha 9 compilation/test passed but publication failed; superseded by Alpha 10, no reissue.
+- [ ] UI completion iteration: insert-relative ordering and cross-page pickup source implemented; guarded SQL fixture extended. Dense/tied target ranks rejected; full automatic reflow not implemented. Windows validation requested without intermediate release.

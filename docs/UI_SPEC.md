@@ -94,3 +94,7 @@ Native editor (F2 / context menu) via existing WM_EDIT_CLIP, native properties, 
 ### Alpha 10 UI
 
 Rename current pinboard via native GroupName dialog; guarded atomic delete only empty inactive board, no child deletion. Original icon used for panel class. MSAA IAccessible snapshot provides accessible names/roles/states/locations, basic child navigation and select/open actions through token-validated UI message; card accessibility action selects only, never pastes. Snapshot invalidates when data/view changes. Native EDIT remains standard accessibility. Multiple selection reporting limited to first selected child; full UIA tree, screen reader and animation position correctness require acceptance. No simulated online device state.
+
+### UI completion iteration: insertion ordering
+
+Single non-sticky card can be inserted before/after another card in unfiltered history or one pinboard. Drag shows an insertion marker, and context menu pick-up / insert before/after supports changing pages without keeping mouse capture. One guarded SQL update changes only the source rank, comparing source and target expected orders; rank ties or exhausted floating-point precision fail closed without renumbering unrelated records. Picked state is cleared on filter/search/board changes and Escape. No batch deletion or new sync behavior.

@@ -87,3 +87,5 @@ Alpha 7 已通过发布门禁，Alpha 8 图标字节验证与 SQLite 独立测�
 Alpha 9 UI: native edit/properties, code cards, stored metadata, core order and guarded drag exchange, direct search, original Daste icon resources and branded launcher. User acceptance consolidated after UI completion; no sync expansion.
 
 Alpha 10 adds rename/delete empty pinboards, original panel icon and initial native MSAA accessibility support. Actual UIA/screen-reader and complete UI acceptance still open.
+
+UI completion: Alpha 10 published; insertion reorder and cross-page picked-card insertion added in source, Windows verification pending. Intermediate build validation only, no new release requested.
