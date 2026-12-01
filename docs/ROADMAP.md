@@ -320,3 +320,5 @@
 - [ ] Further visual pass: rounded native menu window with OS fallback, settings compact aligned value rows and shared geometry, full work-area width option, in-place Acrylic resize and revised real-window fixture coordinates. Windows build/interaction and pixel verification pending.
 
 - [ ] UI live-reload foundation: strict bounded JSON visual tokens, event-driven directory notification only during panel lifetime, atomic validation/last-good state, shared draw/hit geometry, native typography/menu/motion parameters and defaults. No clipboard writes or dependency runtime. Native build and real live-reload interaction pending.
+
+- [ ] Alpha 14: fixed GitHub channel pointer, version-bound immutable UI assets, HTTPS/size/SHA256/schema verification, async single-flight worker, atomic install/backup, rollback pauses auto, settings update menu. Full executable installer and live network acceptance pending.

@@ -59,3 +59,6 @@
 ## 验收
 
 Windows fixture 通过真实窗口属性核对重载前后的渲染版本与间距、半径，检查非法配置不污染有效状态、恢复默认、保留历史。实际截图和 Windows 运行结果以 Actions 为准。不得将代码提交视为通过。
+
+
+Alpha 14 adds an optional remote UI channel. See [GitHub UI update](UI_REMOTE_UPDATE.md). Remote update replaces the local config after saving the last valid configuration as `Daste.previous.json`; turn off automatic UI updates before making a local customization you want to preserve.
