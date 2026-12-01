@@ -8,4 +8,5 @@ int main(){
     a.count=1; a.normalize(500); assert(a.selected==0 && a.first==0);
     a.count=10; a.selected=8; a.normalize(0); assert(a.first==8);
     a.normalize(5000); assert(a.first==0);
+    a.cardWidth=184; assert(a.visible(620)==3);a.cardWidth=268;assert(a.visible(620)==2);a.selected=9;a.normalize(620);assert(a.first==8&&a.x(7)==16-a.stride());
 }

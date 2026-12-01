@@ -173,6 +173,17 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"[Preview limited to first 64 KiB]",L"\uff3b\u9884\u89c8\u9650\u4e8e\u524d 64 KiB\uff3d"},
 {L" summary chars | ",L" \u6458\u8981\u5b57\u7b26 | "},
 {L" groups | ",L" \u4e2a\u5206\u7ec4 | "}
+,
+{L"Layout",L"\u5e03\u5c40"},
+{L"Panel height",L"\u9762\u677f\u9ad8\u5ea6"},
+{L"Card width",L"\u5361\u7247\u5bbd\u5ea6"},
+{L"Reset layout",L"\u6062\u590d\u5e03\u5c40"},
+{L"Display scaling",L"\u663e\u793a\u7f29\u653e"},
+{L"Visible cards",L"\u53ef\u89c1\u5361\u7247"},
+{L"Window placement",L"\u7a97\u53e3\u4f4d\u7f6e"},
+{L"Restore default dimensions",L"\u6062\u590d\u9ed8\u8ba4\u5c3a\u5bf8"},
+{L"Bottom of active display",L"\u6d3b\u52a8\u663e\u793a\u5668\u5e95\u90e8"},
+{L"Dimensions unknown",L"\u5c3a\u5bf8\u672a\u77e5"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

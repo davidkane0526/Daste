@@ -280,3 +280,6 @@
 - [ ] Native primary activation hotkey presets with rollback, clipboard capture control, current database info and additional localized status/properties; source implemented. Windows build and runtime registration/capture tests pending.
 
 - [ ] Current integrated build requires actual native settings preference persistence (Chinese/English, cache, 72/84/96% width with geometry) and real CF_HDROP file-list display, in addition to prior history/Pinboards checks. No intermediate publication. Hotkey/capture/startup/retention side-effect tests are deliberately not performed by this fixture.
+
+- [x] Run 46590486195 completed all build/test/GUI jobs; actual preference, width and CF_HDROP checks passed. Publication skipped.
+- [ ] Layout page with persisted height 386/440/500 DIP and card width 184/220/268 DIP, geometry shared across drawing and hit-testing; DPI font/reposition and dark-card/high-contrast improvements. Windows validation pending. Very short work areas, full high-contrast and multi-monitor physical testing remain open.

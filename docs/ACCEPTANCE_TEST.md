@@ -238,3 +238,5 @@ PreviewContentTest.cpp compiled and executed locally with g++ -std=c++17 -Wall -
 Prior run 46587807102 success: 26/26 CTest, integrated actual render and 17 history/Pinboards interaction assertions. This new source revision has not been compiled or tested. No live hotkey, capture or database changes exercised.
 
 New gate verifies real native messages, actual portable INI writes, actual client geometry and the original stored CF_HDROP paths in native EDIT. Fixture has 60 clips, two synthetic groups, one protected record, and no real files opened. Current build not yet confirmed at submission. Hotkey registration, actual capture changes and physical-input paste not exercised.
+
+Run 46590486195 succeeded all required jobs; integrated job 142446836235 logged actual settings persistence and file list PASS in addition to baseline. New layout source and expanded layout fixtures not yet compiled or run on Windows at submission.

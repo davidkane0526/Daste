@@ -74,6 +74,7 @@ public:
     }
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
     float width() const { return target_?target_->GetSize().width:0; }
+    float height() const { return target_?target_->GetSize().height:0; }
     void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(background,acrylicActive()?0.20f:1.f)); }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {

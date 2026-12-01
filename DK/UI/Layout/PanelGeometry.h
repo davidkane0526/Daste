@@ -14,8 +14,9 @@ struct PanelGeometry {
  float cardTop=66,cardBottom=310,footerTop=326,divider=55;
  PanelRect logo,search;
  std::array<PanelRect,5> tabs{};
- explicit PanelGeometry(float width) noexcept {
+ explicit PanelGeometry(float width,float height=386.f) noexcept {
   width=(std::max)(0.f,width);compact=width<930.f;
+  cardBottom=(std::max)(130.f,height-76.f);footerTop=cardBottom+16.f;
   logo={16,12,105,46};
   if(!compact){
    constexpr float x[]={112,202,320,420,553,643};
