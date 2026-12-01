@@ -162,14 +162,17 @@ function Verify-Panel([IntPtr]$hwnd){
    $profile=Join-Path $dir 'Ditto.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
-   $tileStep=($w-32)/2
-   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 135
+   $settingEdge=[math]::Max(16,($w-1100)/2)
+   $tileStep=($w-2*$settingEdge)/2
+   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 135
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
-   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 135
+   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 135
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 0 } 'English preference actually persisted'
-   Click-Dip $hwnd (16+$tileStep+($tileStep-8)/2) 289
+   Click-Dip $hwnd ($settingEdge+$tileStep+($tileStep-8)/2) 289
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCacheMiB',99,$profile) -eq 8 } 'Thumbnail cache budget persisted'
-   Click-Dip $hwnd (16+($tileStep-8)/2) 289
+   Click-Dip $hwnd ($settingEdge+($tileStep-8)/2) 289
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 100 } 'Full work-area width preference persisted'
+   Send-Key $hwnd 0x0D
    Await-State {
      $sz=New-Object DasteCapture+RECT
      [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Right -lt ($r.Right*0.85) -and
@@ -198,11 +201,12 @@ function Verify-Panel([IntPtr]$hwnd){
    $profile=Join-Path $dir 'Ditto.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
-   $tabStep=($w-32)/4
-   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
-   $tileStep=($w-32)/2
-   $left=16+($tileStep-8)/2
-   $right=16+$tileStep+($tileStep-8)/2
+   $settingEdge=[math]::Max(16,($w-1100)/2)
+   $tabStep=($w-2*$settingEdge)/4
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
+   $tileStep=($w-2*$settingEdge)/2
+   $left=$settingEdge+($tileStep-8)/2
+   $right=$settingEdge+$tileStep+($tileStep-8)/2
    Click-Dip $hwnd $left 135
    Await-State {
      $sz=New-Object DasteCapture+RECT
@@ -219,7 +223,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
-   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
    Click-Dip $hwnd $right 135
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
@@ -228,7 +232,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
-   Click-Dip $hwnd (16+3*$tabStep+($tabStep-6)/2) 72
+   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) 72
    Click-Dip $hwnd $right 289
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 86 } 'Acrylic tint preference persisted independently of material switch'
    Click-Dip $hwnd $left 212
@@ -238,6 +242,16 @@ function Verify-Panel([IntPtr]$hwnd){
        [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 386 -and
        [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 220
    } 'Reset restores original height and card width'
+   # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
+   Send-Key $hwnd 0x09
+   Send-Key $hwnd 0x28
+   Send-Key $hwnd 0x28
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width cycles to 72'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 84 } 'Width cycles to 84'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelWidth',99,$profile) -eq 96 } 'Restore fixture width 96'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
    Rows $hwnd 48 'Layout changes retain current history'

@@ -78,6 +78,15 @@ public:
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
   return true;
  }
+ bool resize(UINT width,UINT height,float dpi){
+  if(!context_||!swap_||!width||!height)return false;
+  context_->SetTarget(nullptr);surface_.Reset();
+  if(FAILED(swap_->ResizeBuffers(0,width,height,DXGI_FORMAT_UNKNOWN,0)))return false;
+  Ptr<IDXGISurface> buffer;if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return false;
+  auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
+  if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return false;
+  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);return true;
+ }
  HRESULT present(){return swap_?swap_->Present(1,0):E_FAIL;}
 };
 }

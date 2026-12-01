@@ -31,6 +31,13 @@ struct PanelGeometry {
  }
  int tabAt(float x,float y)const noexcept {for(std::size_t i=0;i<tabs.size();++i)if(tabs[i].contains(x,y))return static_cast<int>(i);return -1;}
 };
+// Shared settings paint/hit-test geometry, centered and bounded on wide monitors.
+struct SettingsGeometry{
+ float edge,usable;
+ explicit SettingsGeometry(float w)noexcept:edge((std::max)(16.f,(w-1100.f)/2)),usable((std::max)(0.f,w-2*edge)){}
+ PanelRect tile(int i)const noexcept{float step=usable/2,x=edge+(i%2)*step,y=103+(i/2)*77;return {x,y,x+step-8,y+58};}
+ PanelRect tab(int i)const noexcept{float step=usable/4;return {edge+i*step,55,edge+(i+1)*step-6,89};}
+};
 // Accumulate sub-notch trackpad/wheel deltas; never turn each partial event into a whole card.
 class WheelSteps {
  int remainder_=0;

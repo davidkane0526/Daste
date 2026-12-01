@@ -6,6 +6,7 @@ int main(){
   for(std::size_t i=0;i<g.tabs.size();++i){auto r=g.tabs[i];assert(r.right<=w&&r.right>r.left&&r.bottom<g.cardTop);assert(g.tabAt((r.left+r.right)/2,(r.top+r.bottom)/2)==int(i));assert(!g.search.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}
  }
  for(float h:{386.f,440.f,500.f}){dk::PanelGeometry g(720,h);assert(g.cardBottom==h-76&&g.footerTop==h-60&&g.cardTop==104);}
+ for(float w:{360.f,983.f,1920.f,2560.f}){dk::SettingsGeometry g(w);assert(g.usable<=1100&&g.edge>=16);for(int i=0;i<6;++i){auto r=g.tile(i);assert(r.right>r.left&&r.left>=g.edge&&r.right<=w-g.edge&&r.bottom<345);assert(r.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}for(int i=0;i<4;++i){auto r=g.tab(i);assert(r.left>=g.edge&&r.right<=w-g.edge&&r.bottom<103);}}
  dk::WheelSteps wheel;assert(wheel.feed(60)==0&&wheel.feed(60)==1);assert(wheel.feed(-30)==0&&wheel.feed(30)==0);assert(wheel.feed(-240)==-2);assert(wheel.feed(2400)==8);wheel.feed(60);wheel.reset();assert(wheel.feed(60)==0);
  dk::VisualProgress pulse;pulse.begin(100,true);assert(pulse.value(100)==0&&pulse.value(180)==.5f&&pulse.active());assert(pulse.value(260)==1&&!pulse.active());pulse.begin(300,false);assert(pulse.value(300)==1);
  dk::ScrollMotion m;m.reset(0);assert(m.hit(16,10,16,232,220)==0);assert(m.hit(240,10,16,232,220)==std::size_t(-1));

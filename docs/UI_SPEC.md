@@ -137,3 +137,6 @@ Native RTF preview uses the OS RichEdit 4.1 control, a white document surface in
 
 ### Motion and Acrylic refinement
 Wheel input retains sub-notch deltas independently for vertical/horizontal devices, consumes multi-notch input with bounded steps, and preserves page boundaries. Scroll retargeting carries same-direction velocity with monotone cubic easing (150 ms), selection rings and incoming card surfaces settle in 160 ms, and opening/closing travel is 32 DIP over 200/150 ms. Reduced motion and high contrast disable visual transitions. Acrylic retains the actual DWM transient backdrop path and solid fallback; only successful composition receives a restrained edge highlight. Windows motion and backdrop appearance require real validation.
+
+
+Screenshot polish: full work-area width is available (100%, new/default reset); existing stored widths remain valid. Settings uses centered 1100 DIP content maximum and compact two-column rows, with right-aligned values on wider tiles. Small popup menus use a rounded native Win32 window, mouse/keyboard handling and cancellation; long menus, high contrast, screen-reader use or creation failure retain the OS menu. Resizing reuses the existing composition swap chain when possible. Actual Windows visual, focus and screen-reader regression still required.

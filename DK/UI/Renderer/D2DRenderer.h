@@ -81,7 +81,7 @@ public:
         return true;
     }
     void resize(UINT width,UINT height) {
-        if(acrylicActive()){discard();return;}
+        if(acrylicActive()){if(!width||!height)return;float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);if(!acrylic_.resize(width,height,dx)){discard();acrylicFailed_=true;}return;}
         if(hwndTarget_ && width && height && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
     }
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
@@ -176,6 +176,7 @@ public:
        case 13:box(5,5,19,21);box(9,2,15,7);seg(9,12,15,12);seg(9,16,15,16);break;
       }
     }
+    void labelRight(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=label_->GetTextAlignment();auto p=label_->GetParagraphAlignment();label_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetTextAlignment(a);label_->SetParagraphAlignment(p);}
     void labelMiddle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto old=label_->GetParagraphAlignment();label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetParagraphAlignment(old);}
     void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     void code(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink){
