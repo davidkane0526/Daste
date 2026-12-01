@@ -237,3 +237,5 @@
 - [x] Alpha 6 run 46573212424 编译、注册测试、实际窗口绘制与发行 job success，v0.1.0-alpha.6 ZIP 已核实。
 - [ ] 新增本地 owner 进程标签、独立元数据表与删除触发器、兼容旧库查询；真实 Windows 捕获待验证，图标仍未完成。
 - [ ] 新增内部卡片拖拽到 Favorites / Pinboards、取消与目标高亮、CardDrag fixture；Windows 交互待验证。尚未实现外部拖放/重排序/Acrylic。
+
+- [x] CardDrag math fixture local ASan/UBSan PASS, exact hashes verified. Separate SQLite metadata insert/duplicate/delete trigger PASS; added owner-label reader regression for next build, not in original Alpha 7 release candidate. Windows run 46577287806 confirmed started. No actual Windows capture or icon acceptance claim.

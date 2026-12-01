@@ -38,6 +38,27 @@ int main(int argc,char** argv) {
         assert(reader.queryPanel("picture",0,20,1).rows.empty());
         auto p=reader.queryPanel({},0,2,0);assert(p.more&&p.rows.size()==2&&p.rows[0].id==9&&p.rows[1].id==8);
     }
+    // Old databases without provenance remain readable. New local labels are data, never paths.
+    {
+        dk::HistoryReader reader(path);
+        assert(reader.queryPanel({},0,20,0).rows[0].ownerExe.empty());
+    }
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128)); CREATE TRIGGER IF NOT EXISTS daste_ui_source_delete AFTER DELETE ON Main BEGIN DELETE FROM daste_ui_source WHERE clip_id=OLD.lID; END; INSERT INTO daste_ui_source VALUES(9,'notepad.exe'),(8,'C:/untrusted.exe'); INSERT OR IGNORE INTO daste_ui_source VALUES(9,'other.exe');",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_close(db)==SQLITE_OK);
+    {
+        dk::HistoryReader reader(path);
+        auto result=reader.queryPanel({},0,20,0);
+        assert(result.rows[0].id==9&&result.rows[0].ownerExe=="notepad.exe");
+        assert(result.rows[1].id==8&&result.rows[1].ownerExe.empty());
+        assert(result.rows[2].ownerExe.empty());
+    }
+    assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"DELETE FROM Main WHERE lID=9;",nullptr,nullptr,nullptr)==SQLITE_OK);
+    sqlite3_stmt* check=nullptr;
+    assert(sqlite3_prepare_v2(db,"SELECT count(*) FROM daste_ui_source WHERE clip_id=9",-1,&check,nullptr)==SQLITE_OK);
+    assert(sqlite3_step(check)==SQLITE_ROW&&sqlite3_column_int(check,0)==0);
+    sqlite3_finalize(check);assert(sqlite3_close(db)==SQLITE_OK);
     std::filesystem::remove(path);
     bool rejected=false; try { dk::HistoryReader reader(path); } catch(const std::runtime_error&) { rejected=true; } assert(rejected && !std::filesystem::exists(path));
 }
