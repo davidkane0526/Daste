@@ -263,3 +263,6 @@ Run 46600133158 succeeded all required jobs, integrated 142479008684 logs confir
 
 
 RTF parser isolated Linux C++17 test PASS (remote blob SHA 8d4ecc6d73ff748563d97cea5a07ea5a7b28a945 matched exactly; ASan/UBSan, 9 fixture assertions and 20,000 deterministic randomized inputs). This does not validate RichEdit or full RTF safety. Added disposable Windows mixed-format fixture and class/text/cancel gate; Windows execution and actual original color/font/paragraph appearance NOT RUN.
+
+
+Motion/material/pixel evidence: high-resolution vertical/horizontal wheel fixtures, real selected-card and settled-scroll render properties, settings/Pinboards/plain/RTF window PNGs, and material-enabled profile with actual DWM-vs-solid path JSON. PrintWindow never establishes actual desktop blur, so the evidence explicitly marks backdrop fidelity NOT VERIFIED. Actual Windows execution and per-pixel visual acceptance NOT RUN at commit. No full-desktop screenshots or host transparency changes.

@@ -70,7 +70,7 @@ public:
   if(elapsed>=duration_){value_=target_;velocity_=0;active_=false;return;}
   float t=static_cast<float>(elapsed)/duration_,t2=t*t,t3=t2*t;
   const float distance=target_-from_;
-  value_=from_+distance*(3*t2-2*t3)+slope_*(t3-2*t2+t);
+  value_=(std::max)((std::min)(from_,target_),(std::min)((std::max)(from_,target_),from_+distance*(3*t2-2*t3)+slope_*(t3-2*t2+t)));
   velocity_=(distance*(6*t-6*t2)+slope_*(3*t2-4*t+1))/duration_;
  }
  void retarget(std::size_t first,std::uint64_t now,bool enabled) noexcept{

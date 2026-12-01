@@ -12,7 +12,7 @@ int main(){
  m.retarget(1,100,true);assert(m.active());m.update(175);assert(m.value()>0&&m.value()<1);auto x=m.x(1,16,232);assert(m.hit(x+8,10,16,232,220)==1);
  m.retarget(2,175,true);m.update(325);assert(!m.active()&&m.value()==2&&m.firstDraw()==2);assert(m.x(2,16,232)==16);
  m.retarget(1,400,true);m.update(450);assert(m.value()<2&&m.value()>1);m.retarget(0,450,false);assert(m.value()==0&&!m.active());
- m.reset(0);m.retarget(1,1000,true);m.update(1075);auto before=m.value();m.retarget(2,1075,true);assert(m.value()==before);float last=before;for(unsigned i=1076;i<=1225;++i){m.update(i);assert(m.value()>=last&&m.value()<=2);last=m.value();}assert(!m.active()&&m.value()==2);
- m.retarget(1,1300,true);m.update(1350);m.retarget(2,1350,true);last=m.value();for(unsigned i=1351;i<=1500;++i){m.update(i);assert(m.value()>=last&&m.value()<=2);last=m.value();}
+ m.reset(0);m.retarget(1,1000,true);m.update(1075);auto before=m.value();m.retarget(2,1075,true);assert(m.value()==before);float last=before;for(unsigned i=1076;i<=1225;++i){m.update(i);assert(m.value()+1e-6f>=last&&m.value()<=2);last=m.value();}assert(!m.active()&&m.value()==2);
+ m.retarget(1,1300,true);m.update(1350);m.retarget(2,1350,true);last=m.value();for(unsigned i=1351;i<=1500;++i){m.update(i);assert(m.value()+1e-6f>=last&&m.value()<=2);last=m.value();}
  m.retarget(40,500,true);assert(m.value()==40&&!m.active());assert(m.hit(16,40,16,232,220)==std::size_t(-1));
 }

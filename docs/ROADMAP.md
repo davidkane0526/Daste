@@ -310,3 +310,5 @@
 - [ ] Native read-only RichEdit preview for bounded allowlisted text RTF; stored rich format is now read even when Unicode text exists. Original fonts, colors and paragraphs are passed to the system control on a white document surface; unsupported destinations, oversized content, load failures and high contrast use text fallback. HTML styled rendering, independent editor and actual Windows verification remain open. Added parser fixture assertions; not executed at commit.
 
 - [ ] Motion polish: high-resolution wheel accumulation, velocity-preserving scroll retarget, bounded selection and category/page surface transitions, longer panel travel, actual Acrylic rim and successful-render diagnostics. Added unit fixtures; Windows integrated and pixel inspection NOT RUN at source commit.
+
+- [ ] Expanded native screenshot matrix (light/dark/empty/settings/Pinboards/plain/RTF/material path) and actual wheel navigation gates. Material-path evidence separates DWM from fallback; backdrop fidelity and 100/125/150/200% DPI inspection remain manual. Consolidated Windows build requested; no intermediate release.

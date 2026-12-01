@@ -33,6 +33,7 @@ public static class DasteCapture {
  public static string GetText(IntPtr hwnd){var b=new StringBuilder(8192);IntPtr result;return GetTextMessage(hwnd,0xD,(IntPtr)b.Capacity,b,2,3000,out result)!=IntPtr.Zero?b.ToString():null;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
+ public static bool Wheel(IntPtr hwnd,int delta,bool horizontal){return PostMessage(hwnd,horizontal?0x20E:0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
@@ -91,6 +92,19 @@ function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 12 'Next page contains remaining 12 cards'
  Send-Key $hwnd 0x21
  Rows $hwnd 48 'Previous page returns 48 cards'
+ if($VerifyVisual){
+   Send-Key $hwnd 0x24
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 1 } 'Home selects first card'
+   if(-not [DasteCapture]::Wheel($hwnd,-60,$false)){throw 'Cannot post partial wheel'}
+   Start-Sleep -Milliseconds 180
+   if([DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -ne 1){throw 'Half notch moved a full card'}
+   if(-not [DasteCapture]::Wheel($hwnd,-60,$false)){throw 'Cannot post second partial wheel'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 2 } 'Two half notches select exactly one card'
+   if(-not [DasteCapture]::Wheel($hwnd,240,$true)){throw 'Cannot post horizontal wheel'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 4 } 'Horizontal multi-notch wheel selects two cards'
+   Send-Key $hwnd 0x24
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Wheel fixture returns to first card and settled viewport'
+ }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
@@ -101,6 +115,7 @@ function Verify-Panel([IntPtr]$hwnd){
    $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and
     [DasteCapture]::GetText($edit) -like 'Meeting notes*Review the experiment and export figures.'
  } 'Space displays original stored Unicode text'
+ if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-preview.png')}
  Send-Key $hwnd 0x1B
  Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'Escape returns to history'
  if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear search'}
@@ -120,12 +135,14 @@ function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 48 'Favorites toggle restores history'
  Click-Dip $hwnd $settingsX $toolbarY
  Await-State { -not [DasteCapture]::Visible($search) } 'Settings hides search and opens native page'
+ if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-settings.png')}
  Send-Key $hwnd 0x1B
  Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'
  if($VerifyBoards){
    if($w -lt 930){$boardsX=16+$step+($step-4)/2;$historyX=16+($step-4)/2}else{$boardsX=258;$historyX=153}
    Click-Dip $hwnd $boardsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Native Pinboards browser opened'
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinboards.png')}
    $columns=if($w -ge 1150){5}elseif($w -ge 850){4}elseif($w -ge 610){3}else{2}
    $tileStep=($w-32)/$columns
    Click-Dip $hwnd (16+$tileStep+($tileStep-10)/2) 129
@@ -285,6 +302,7 @@ function Verify-Panel([IntPtr]$hwnd){
      $text=[DasteCapture]::GetText($edit)
      ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
    } 'Native RichEdit displays RTF instead of Unicode fallback'
+   Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'RTF preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after RTF'}
@@ -340,6 +358,37 @@ try {
    $hwnd=Start-Panel
    Rows $hwnd 48 'Dark-theme screenshot rendered'
    Save-Window $hwnd (Join-Path $parent 'native-dark.png')
+   # Test actual composition eligibility without altering host registry or system theme.
+   Stop-Panel
+   $content=Get-Content $profile -Raw
+   $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=1'
+   $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=1'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   $hwnd=Start-Panel
+   Rows $hwnd 48 'Material-enabled profile renders real history'
+   $material=[DasteCapture]::GetProp($hwnd,'Daste.MaterialPath').ToInt64()
+   if($material -notin @(1,2)){throw 'No confirmed renderer material path'}
+   $evidence=[ordered]@{commit=$env:GITHUB_SHA;materialPath=if($material -eq 2){'DWM composition'}else{'solid fallback'};capture='not attempted';backdropBlur='NOT VERIFIED';dpi=[DasteCapture]::GetDpiForWindow($hwnd)}
+   if($material -eq 2){
+     try{
+       Save-Window $hwnd (Join-Path $parent 'native-acrylic-window.png')
+       $evidence.capture='window-only PrintWindow; backdrop fidelity not established'
+     }catch{
+       $evidence.capture='unsupported composition window capture'
+       Write-Warning 'Actual composition active, but PrintWindow evidence unavailable'
+     }
+   }else{
+     Save-Window $hwnd (Join-Path $parent 'native-material-fallback.png')
+     $evidence.capture='solid fallback window'
+   }
+   $evidence | ConvertTo-Json | Set-Content (Join-Path $parent 'material-path.json') -Encoding UTF8
+   # Exercise actual animated-preference navigation, including reduced-motion fallback.
+   Send-Key $hwnd 0x23
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 48 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'End reaches last card'
+   Send-Key $hwnd 0x25
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 47 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Animated-preference navigation settles on target'
+   Send-Key $hwnd 0x24
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Animated-preference Home restores viewport'
  }
 }finally{
  Stop-Panel
