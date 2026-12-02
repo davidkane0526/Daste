@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 28: verify independent executable and profile migration; reset radius is 14 DIP.
+# Alpha 28: verify independent executable, profile migration and corrected native/UI update manifest endpoints.
 on:
   workflow_dispatch:
     inputs:
