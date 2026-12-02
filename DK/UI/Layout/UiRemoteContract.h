@@ -34,7 +34,7 @@ inline bool parseUiManifest(std::string_view s,UiManifest& out){
    else if(key=="native"){if(!p.integer(m.native)||m.native!=remoteNative)return false;}
    else if(key=="revision"){if(!p.integer(m.revision)||m.revision<0||m.revision>9999)return false;}
    else if(key=="size"){if(!p.integer(m.size)||m.size<0||m.size>static_cast<int>(uiConfigMaxBytes))return false;}
-   else if(key=="sha276"){std::string_view v;if(!p.quoted(v)||v.size()!=64)return false;for(char c:v)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;m.hash.assign(v);}
+   else if(key=="sha256"){std::string_view v;if(!p.quoted(v)||v.size()!=64)return false;for(char c:v)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;m.hash.assign(v);}
    else return false;
    if(p.take('}')){
      if(!p.end()||count!=5||m.native!=remoteNative||m.hash.empty())return false;
