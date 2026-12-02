@@ -99,6 +99,7 @@ int main(int argc,char** argv) {
         auto normal=reader.queryPanel({},0,2,0,0,false,dk::HistoryLayer::ordinary);assert(normal.rows.size()==2&&normal.rows[0].id==8&&normal.rows[1].id==10&&normal.more);
         auto next=reader.queryPanel({},normal.rows.back().id,2,0,0,false,dk::HistoryLayer::ordinary);assert(next.rows[0].id==7);
         auto again=reader.queryPanel({},normal.rows.back().id,200,0,0,false,dk::HistoryLayer::pinned);assert(again.rows.size()==1&&again.rows[0].id==6);
+        auto layers=reader.queryLayers({},normal.rows.back().id,2,0);assert(layers.first.rows.size()==1&&layers.first.rows[0].id==6&&layers.second.rows[0].id==7);
         assert(reader.queryPanel("picture",0,200,0,0,false,dk::HistoryLayer::pinned).rows.empty());
     }
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
