@@ -74,9 +74,9 @@ public:
  // proposed chord is unavailable. A failed old binding remains retryable.
  bool change(DWORD proposed,DWORD& failure){
    failure=0;
-   if(proposed==desired_){if(!proposed||retry())return true;failure=error_;return false;}
+   if(proposed==desired_){if(!proposed){publish();return true;}if(retry())return true;failure=error_;publish();return false;}
    DWORD old=desired_;
-   if(!release()){failure=error_;return false;}
+   if(!release()){failure=error_;publish();return false;}
    desired_=proposed;error_=0;
    if(!desired_||retry()){publish();return true;}
    failure=error_;desired_=old;error_=0;retry();publish();return false;
