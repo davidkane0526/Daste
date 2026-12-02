@@ -178,9 +178,10 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
  std::vector<std::string> mainCols,dataCols,typeCols,bufferCols;
  if(ok)ok=run("BEGIN")&&matchingColumns("Main",mainCols)&&matchingColumns("Data",dataCols)&&matchingColumns("Types",typeCols)&&matchingColumns("CopyBuffers",bufferCols);
  long long offset=0,maxSource=0,bad=0;
- if(ok)ok=scalar("SELECT max(0,coalesce(max(lID),0)) FROM main.Main",offset)&&
+ if(ok)ok=scalar("SELECT max(0,coalesce((SELECT max(lID) FROM main.Main),0),coalesce((SELECT max(clipID) FROM main.MainDeletes),0))",offset)&&
    scalar("SELECT coalesce(max(lID),0) FROM incoming.Main",maxSource)&&offset<=2147483647LL&&maxSource<=2147483647LL-offset&&
-   scalar("SELECT count(*) FROM incoming.Main s WHERE s.lID<=0 OR (s.lParentID>0 AND NOT EXISTS(SELECT 1 FROM incoming.Main p WHERE p.lID=s.lParentID AND p.bIsGroup<>0))",bad)&&bad==0;
+   scalar("SELECT count(*) FROM incoming.Main s WHERE s.lID<=0 OR (s.lParentID>0 AND NOT EXISTS(SELECT 1 FROM incoming.Main p WHERE p.lID=s.lParentID AND p.bIsGroup<>0))",bad)&&bad==0&&
+   scalar("SELECT count(*) FROM incoming.Data s WHERE NOT EXISTS(SELECT 1 FROM incoming.Main m WHERE m.lID=s.lParentID)",bad)&&bad==0;
  if(ok){
    std::string equality;
    for(const auto& col:mainCols){
@@ -191,10 +192,15 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
       run("INSERT INTO merge_ids SELECT s.lID,s.lID+"+std::to_string(offset)+",0 FROM incoming.Main s");
    // Exact metadata + exact set of format/payload/count tuples; CRC is only
    // a candidate filter and never sufficient to establish duplicate content.
+   std::vector<std::string> payloadCols;
+   for(const auto& col:dataCols)if(col!="lID"&&col!="lParentID")payloadCols.push_back(quote(col));
+   const std::string payload=join(payloadCols);
+   const std::string incomingPayload="SELECT "+payload+",count(*) FROM incoming.Data WHERE lParentID=s.lID GROUP BY "+payload;
+   const std::string currentPayload="SELECT "+payload+",count(*) FROM main.Data WHERE lParentID=d.lID GROUP BY "+payload;
    const std::string candidate="SELECT min(d.lID) FROM main.Main d, incoming.Main s WHERE s.lID=merge_ids.old_id AND s.bIsGroup=0 AND s.lParentID<=0 AND d.bIsGroup=0 AND d.lParentID<=0 AND d.CRC=s.CRC"+equality+
     " AND EXISTS(SELECT 1 FROM incoming.Data WHERE lParentID=s.lID)"
-    " AND NOT EXISTS(SELECT strClipBoardFormat,ooData,count(*) FROM incoming.Data WHERE lParentID=s.lID GROUP BY strClipBoardFormat,ooData EXCEPT SELECT strClipBoardFormat,ooData,count(*) FROM main.Data WHERE lParentID=d.lID GROUP BY strClipBoardFormat,ooData)"
-    " AND NOT EXISTS(SELECT strClipBoardFormat,ooData,count(*) FROM main.Data WHERE lParentID=d.lID GROUP BY strClipBoardFormat,ooData EXCEPT SELECT strClipBoardFormat,ooData,count(*) FROM incoming.Data WHERE lParentID=s.lID GROUP BY strClipBoardFormat,ooData)";
+    " AND NOT EXISTS("+incomingPayload+" EXCEPT "+currentPayload+")"
+    " AND NOT EXISTS("+currentPayload+" EXCEPT "+incomingPayload+")";
    if(ok)ok=run("UPDATE merge_ids SET new_id=coalesce(("+candidate+"),new_id),duplicate=CASE WHEN ("+candidate+") IS NULL THEN 0 ELSE 1 END");
    // Copy rows with all columns (including future compatible metadata).
    std::vector<std::string> names,values;
