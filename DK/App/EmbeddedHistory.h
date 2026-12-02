@@ -35,6 +35,7 @@
 #define DASTE_EMBEDDED_SQLITE 1
 #include "../Adapters/HistoryReader.h"
 #undef DASTE_EMBEDDED_SQLITE
+#include "../Adapters/ExistingDittoDb.h"
 #include "../Adapters/DittoOperations.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/HistoryCommitted.h"
@@ -782,7 +783,7 @@ void databaseInfo(HWND hwnd){
      CGetSetOptions::SetDBPath(CString(destination.c_str()));
      CGetSetOptions::SetCheckForMaxEntries(FALSE);
      CGetSetOptions::SetCheckForExpiredEntries(FALSE);
-     std::wstring done=tr(L"Imported clips: ")+std::to_wstring(count);
+     std::wstring done=tr(L"Imported clips: ");done+=std::to_wstring(count);
      done+=L"\r\n\r\n";done+=tr(L"Your previous Daste database remains at:");done+=L"\r\n";done+=current;
      done+=L"\r\n\r\n";done+=tr(L"Daste will reopen using the imported database.");
      busy=true;prompt(hwnd,done.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
