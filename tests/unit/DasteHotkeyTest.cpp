@@ -19,8 +19,12 @@ int main(){
  dk::DasteHotkeyManager manager;
  assert(manager.start(host,occupied));
  assert(!manager.registered()&&manager.error()==ERROR_HOTKEY_ALREADY_REGISTERED);
+ assert(reinterpret_cast<INT_PTR>(GetPropW(host,L"Daste.HotkeyRegistered"))==0);
+ assert(reinterpret_cast<INT_PTR>(GetPropW(host,L"Daste.HotkeyError"))==ERROR_HOTKEY_ALREADY_REGISTERED);
  assert(UnregisterHotKey(host,1));
  assert(manager.retry()&&manager.registered()&&manager.host()==host);
+ assert(reinterpret_cast<INT_PTR>(GetPropW(host,L"Daste.HotkeyRegistered"))==1);
+ assert(reinterpret_cast<INT_PTR>(GetPropW(host,L"Daste.HotkeyError"))==ERROR_SUCCESS);
  assert(RegisterHotKey(host,1,mods,VK_F10));
  DWORD failure=0;
  assert(!manager.change(available,failure));

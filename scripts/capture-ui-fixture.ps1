@@ -136,7 +136,7 @@ function Click-Setting([IntPtr]$hwnd,[int]$index){
  $sz=New-Object DasteCapture+RECT
  [void][DasteCapture]::GetClientRect($hwnd,[ref]$sz)
  $height=$sz.Bottom*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
- $rowHeight=[math]::Min($rowHeight,[math]::Max(24,($height-$top-30)/3))
+ $rowHeight=[math]::Min($rowHeight,[math]::Max(24,($height-$top-30)/4))
  Click-Dip $hwnd ($left+($index%2)*($step+16)+$step/2) ($top+[math]::Floor($index/2)*($rowHeight+5)+$rowHeight/2)
 }
 function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
@@ -373,10 +373,12 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Search is compact when idle'
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 } 'Collapsed search has no focus ring'
    Await-State { [DasteCapture]::GetText($search) -eq 'Daste fixture nonexistent query 82639' } 'Collapsed search preserves its query'
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
@@ -706,6 +708,9 @@ try {
      Await-State { [DasteCapture]::Find([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Real global hotkey opens panel in running process'
      $hwnd=[DasteCapture]::Find([uint32]$script:proc.Id)
      if($hwnd -ne $oldPanel){throw 'Native panel was recreated instead of reused'}
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.WindowReused').ToInt64() -eq 1 } 'Global hotkey reuses the hidden native panel'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HotkeyRegistered').ToInt64() -eq 1 } 'Daste global hotkey is registered'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 1 } 'Hotkey activates panel and focuses search'
      Rows $hwnd 49 'Global-hotkey history loaded'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Hotkey did not retain original target'}
      $search=[DasteCapture]::GetDlgItem($hwnd,100)

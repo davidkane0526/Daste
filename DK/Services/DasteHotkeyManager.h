@@ -9,6 +9,12 @@ class DasteHotkeyManager {
  HWND timerWindow_=nullptr,host_=nullptr;
  DWORD desired_=0,error_=0;
  bool registered_=false;
+ void publish()const{
+   if(!IsWindow(host_))return;
+   SetPropW(host_,L"Daste.HotkeyRegistered",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(registered_?1:0)));
+   SetPropW(host_,L"Daste.HotkeyError",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(error_)));
+   SetPropW(host_,L"Daste.HotkeyKey",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(desired_)));
+ }
  static constexpr UINT id_=0x5A57;
  static constexpr UINT_PTR timer_=1;
  static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -37,12 +43,12 @@ public:
  HWND window()const{return timerWindow_;}
  HWND host()const{return host_;}
  bool retry(){
-   if(registered_||!desired_)return registered_;
-   if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
-   if(!timerWindow_){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
+   if(registered_||!desired_){publish();return registered_;}
+   if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
+   if(!timerWindow_){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
    const UINT key=LOBYTE(LOWORD(desired_)),flags=HIBYTE(LOWORD(desired_));
    if(!key||flags&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)){
-     error_=ERROR_INVALID_PARAMETER;return false;
+     error_=ERROR_INVALID_PARAMETER;publish();return false;
    }
    const UINT mods=MOD_NOREPEAT|((flags&HOTKEYF_SHIFT)?MOD_SHIFT:0)|
        ((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0)|((flags&HOTKEYF_EXT)?MOD_WIN:0);
@@ -50,19 +56,19 @@ public:
    registered_=RegisterHotKey(host_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();
    if(!registered_&&!error_)error_=ERROR_GEN_FAILURE;
-   return registered_;
+   publish();return registered_;
  }
  bool start(HWND host,DWORD desired){
-   if(timerWindow_)return host_==host;
+   if(timerWindow_){publish();return host_==host;}
    if(!IsWindow(host)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
    host_=host;desired_=desired;
    WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);
    cls.lpszClassName=L"Daste.GlobalHotkey.Retry";
-   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){error_=GetLastError();return false;}
+   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){error_=GetLastError();publish();return false;}
    timerWindow_=CreateWindowExW(0,cls.lpszClassName,L"Daste Global Hotkey Retry",0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,this);
-   if(!timerWindow_){error_=GetLastError();host_=nullptr;return false;}
-   if(!SetTimer(timerWindow_,timer_,2000,nullptr)){error_=GetLastError();DestroyWindow(timerWindow_);timerWindow_=host_=nullptr;return false;}
-   retry();return true;
+   if(!timerWindow_){error_=GetLastError();publish();host_=nullptr;return false;}
+   if(!SetTimer(timerWindow_,timer_,2000,nullptr)){error_=GetLastError();DestroyWindow(timerWindow_);timerWindow_=nullptr;publish();host_=nullptr;return false;}
+   retry();publish();return true;
  }
  // Transactional rebind: preserve the previous working shortcut if the
  // proposed chord is unavailable. A failed old binding remains retryable.
@@ -72,11 +78,12 @@ public:
    DWORD old=desired_;
    if(!release()){failure=error_;return false;}
    desired_=proposed;error_=0;
-   if(!desired_||retry())return true;
-   failure=error_;desired_=old;error_=0;retry();return false;
+   if(!desired_||retry()){publish();return true;}
+   failure=error_;desired_=old;error_=0;retry();publish();return false;
  }
  void stop(){
    if(timerWindow_){KillTimer(timerWindow_,timer_);release();DestroyWindow(timerWindow_);}
+   if(IsWindow(host_)){RemovePropW(host_,L"Daste.HotkeyRegistered");RemovePropW(host_,L"Daste.HotkeyError");RemovePropW(host_,L"Daste.HotkeyKey");}
    timerWindow_=host_=nullptr;registered_=false;desired_=error_=0;
  }
 };

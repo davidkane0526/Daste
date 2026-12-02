@@ -16,6 +16,7 @@ int main(){
  dk::CardLayout layout;layout.count=10;layout.cardGap=float(s.cardGap);layout.outerInset=float(s.cardInset);
  assert(layout.stride()==240&&layout.x(0)==24&&layout.visible(1000)==4);
  dk::SettingsGeometry settings(1600,1100,float(s.settingsHeight),float(s.settingsGap));assert(settings.tile(0).bottom-settings.tile(0).top==54);
+ dk::SettingsGeometry appearance(1600,1100,float(s.settingsHeight),float(s.settingsGap),386,4);assert(appearance.tile(6).bottom<=386&&appearance.tile(6).top>appearance.tile(4).top);
  dk::ScrollMotion scroll;scroll.retarget(2,100,true,s.scrollMs);scroll.update(250);assert(scroll.active());scroll.update(400);assert(!scroll.active()&&scroll.value()==2);
  dk::PanelTransition t;t.begin(32,0,false,true,300,150);t.offset(200);assert(t.active());assert(t.offset(300)==0&&!t.active());
  assert(dk::hoverEase(120,240)<1.f&&dk::hoverEase(240,240)==1.f);
