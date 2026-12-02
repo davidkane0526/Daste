@@ -308,3 +308,6 @@ Alpha 20: add separate sticky and ordinary queries, same read snapshot, pin sele
 
 
 Alpha 20 build repair: corrected a compile-time template deduction defect in the DirectWrite search hit test (DWORD vs UINT32), verified an isolated reproduction of the original failed expression and the corrected bounded arithmetic with a local C++ compiler. Added portable hit-position regression assertions. Original Windows push run logs were not available through the connector; full Windows rebuild remains pending. All prior gates retained.
+
+
+Alpha 21: bundled native updater self-test under Windows PowerShell 5.1 is required before publication. Tests exercise managed path allowlist, checksum parsing, forced replacement failure/rollback, preservation of Ditto.db and Ditto.Settings in disposable directories. Real two-version end-to-end update, actual shutdown/restart and download remain pending. No prior build gates removed.

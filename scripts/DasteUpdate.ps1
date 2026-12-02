@@ -1,0 +1,230 @@
+# Daste native release updater. Local, user-initiated, never elevated.
+param([int]$Current,[int]$Target,[int]$ParentId,[long]$HostHandle,[int]$Chinese=0,[switch]$SelfTest)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Is-Managed([string]$Name){
+    # No database, profile, startup registry, or user clipboard files.
+    if($Name -notmatch '^[A-Za-z0-9 _.\-/()]+$' -or $Name -match '(^|/)\.{1,2}(/|$)|//|[ .](/|$)') {return $false}
+    foreach($part in $Name.Split('/')){
+        if($part -match '^(?i:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)'){return $false}
+    }
+    if($Name -match '^[^/]+\.(exe|dll|manifest|pdb)$'){return $true}
+    if($Name -in @('DasteUpdate.ps1','Start-Daste.cmd','Start-Daste-preview.cmd','READ-FIRST.md','LICENSE-Ditto.txt','source-commit.txt','exe-sha256.txt','Daste-native-version.txt','ui/Daste.ui.json','ui/README.md','ui/REMOTE-UPDATE.md')){return $true}
+    return $Name -match '^(Language|Themes|Addins)/[^/]+\.(xml|dll|png|ico|bmp|txt)$'
+}
+function Get-ExpectedHash([string]$Text,[string]$Name){
+    $matchesFound=@([regex]::Matches($Text,'(?m)^([a-fA-F0-9]{64})[ \t]+\*?'+[regex]::Escape($Name)+'\r?$'))
+    if($matchesFound.Count -ne 1){throw 'Missing or ambiguous release checksum'}
+    return $matchesFound[0].Groups[1].Value.ToLowerInvariant()
+}
+function Safe-Path([string]$Base,[string]$Relative){
+    if(-not (Is-Managed $Relative)){throw "Unmanaged path: $Relative"}
+    $baseFull=[IO.Path]::GetFullPath($Base).TrimEnd('\')+'\'
+    $full=[IO.Path]::GetFullPath([IO.Path]::Combine($baseFull,$Relative.Replace('/','\')))
+    if(-not $full.StartsWith($baseFull,[StringComparison]::OrdinalIgnoreCase)){throw 'Path escapes directory'}
+    $path=$baseFull.TrimEnd('\')
+    foreach($component in $Relative.Split('/')){
+        $path=[IO.Path]::Combine($path,$component)
+        if(Test-Path -LiteralPath $path){
+            if(([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw "Reparse point refused: $path"}
+        }
+    }
+    return $full
+}
+function Expand-Managed([string]$Zip,[string]$Stage){
+    $archive=[IO.Compression.ZipFile]::OpenRead($Zip)
+    $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $total=0L
+    try{
+        if($archive.Entries.Count -gt 10000){throw 'Archive contains too many entries'}
+        foreach($entry in $archive.Entries){
+            $name=$entry.FullName.Replace('\','/')
+            if($name -match '(^/|:|(^|/)\.{1,2}(/|$)|//)'){throw 'Unsafe archive path'}
+            if($name.EndsWith('/')){continue}
+            if(-not (Is-Managed $name)){continue}
+            if(-not $seen.Add($name)){throw 'Duplicate release file'}
+            $total+=$entry.Length
+            if($total -gt 1073741824 -or $entry.Length -gt 536870912){throw 'Archive expansion too large'}
+            $dest=Safe-Path $Stage $name
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$dest,$false)
+        }
+    }finally{$archive.Dispose()}
+    if(-not $seen.Contains('Ditto.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt')){throw 'Not a complete Daste update package'}
+    return @($seen)
+}
+function Apply-Managed([string]$Root,[string]$Stage,[string]$Backup,[string[]]$Names,[int]$FailAfter=-1){
+    $changes=New-Object 'System.Collections.Generic.List[object]'
+    try{
+        # Version marker last. Existing custom UI configuration is retained.
+        foreach($name in @($Names | Sort-Object @{Expression={if($_ -eq 'Daste-native-version.txt'){1}else{0}}},@{Expression={$_}})){
+            $dest=Safe-Path $Root $name
+            if($name -eq 'ui/Daste.ui.json' -and (Test-Path -LiteralPath $dest)){continue}
+            $source=Safe-Path $Stage $name
+            $old=Safe-Path $Backup $name
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+            $had=[IO.File]::Exists($dest)
+            if($had){
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($old))
+                [IO.File]::Move($dest,$old)
+            }
+            $changes.Add([pscustomobject]@{Dest=$dest;Old=$old;Had=$had})
+            [IO.File]::Move($source,$dest)
+            if($FailAfter -ge 0 -and $changes.Count -ge $FailAfter){throw 'Injected rollback test'}
+        }
+        return @($changes.ToArray())
+    }catch{
+        Undo-Managed $changes.ToArray()
+        throw
+    }
+}
+function Undo-Managed($Changes){
+    $errors=@()
+    for($i=$Changes.Count-1;$i -ge 0;--$i){
+        $c=$Changes[$i]
+        try{if([IO.File]::Exists($c.Dest)){[IO.File]::Delete($c.Dest)}
+            if($c.Had){[IO.File]::Move($c.Old,$c.Dest)}
+        }catch{$errors+= $_.Exception.Message}
+    }
+    if($errors.Count){throw ('Rollback incomplete: '+($errors -join '; '))}
+}
+if($SelfTest){
+    foreach($bad in @('../Ditto.exe','C:/Ditto.exe','/Ditto.exe','Ditto.db','Ditto.Settings','ui/Daste.previous.json','foo/../Ditto.exe','CON.exe','Language/NUL.xml','ui//README.md')){if(Is-Managed $bad){throw "Accepted unsafe path $bad"}}
+    if(-not (Is-Managed 'Ditto.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml')){throw 'Valid payload rejected'}
+    $h='a'*64
+    if((Get-ExpectedHash "$h  Daste-v0.1.0-alpha.22-win-x64.zip" 'Daste-v0.1.0-alpha.22-win-x64.zip') -ne $h){throw 'Hash parser failed'}
+    $tmp=Join-Path ([IO.Path]::GetTempPath()) ('DasteUpdaterTest-'+[Guid]::NewGuid().ToString('N'))
+    try{
+        foreach($sub in @('root','stage','backup')){[void][IO.Directory]::CreateDirectory((Join-Path $tmp $sub))}
+        $root=Join-Path $tmp 'root';$stage=Join-Path $tmp 'stage';$backup=Join-Path $tmp 'backup'
+        [IO.File]::WriteAllText((Join-Path $root 'Ditto.exe'),'old')
+        [IO.File]::WriteAllText((Join-Path $root 'Ditto.db'),'database')
+        [IO.File]::WriteAllText((Join-Path $root 'Ditto.Settings'),'settings')
+        [IO.File]::WriteAllText((Join-Path $stage 'Ditto.exe'),'new')
+        $failed=$false;try{Apply-Managed $root $stage $backup @('Ditto.exe') 1}catch{$failed=$true}
+        if(-not $failed -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'old'){throw 'Rollback failed'}
+        [IO.File]::WriteAllText((Join-Path $stage 'Ditto.exe'),'new')
+        $changed=@(Apply-Managed $root $stage $backup @('Ditto.exe'))
+        if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings'){throw 'Update preservation test failed'}
+        Undo-Managed $changed
+        if([IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'old'){throw 'Manual rollback failed'}
+    }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}
+    Write-Host 'PASS: update path allowlist, hash parsing, file replacement and rollback'
+    exit 0
+}
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DasteUpdateWindow {
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+}
+'@
+# Use English in the source file for Windows PowerShell 5.1 compatibility.
+# The native Daste menu itself is localized.
+$form=New-Object Windows.Forms.Form
+$form.Text="Daste - Alpha $Target"
+$form.Width=440;$form.Height=148;$form.StartPosition='CenterScreen'
+$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false;$form.ControlBox=$false
+$label=New-Object Windows.Forms.Label
+$label.Left=18;$label.Top=15;$label.Width=392;$label.Height=38
+$bar=New-Object Windows.Forms.ProgressBar
+$bar.Left=18;$bar.Top=61;$bar.Width=392;$bar.Height=20;$bar.Style='Marquee'
+$form.Controls.Add($label);$form.Controls.Add($bar)
+function Show-State([string]$Message){$label.Text=$Message;[Windows.Forms.Application]::DoEvents()}
+function Download-Asset([string]$Url,[string]$Dest,[long]$Limit){
+    $uri=[Uri]$Url
+    for($r=0;$r -lt 6;$r++){
+        if($uri.Scheme -ne 'https' -or $uri.Host -notin @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')){throw 'Unexpected download host'}
+        $req=[Net.HttpWebRequest]::Create($uri)
+        $req.AllowAutoRedirect=$false;$req.Timeout=20000;$req.ReadWriteTimeout=20000;$req.UserAgent='DasteUpdater/1'
+        $resp=$req.GetResponse()
+        try{
+            if([int]$resp.StatusCode -in @(301,302,303,307,308)){$uri=[Uri]::new($uri,$resp.Headers['Location']);continue}
+            if([int]$resp.StatusCode -ne 200 -or $resp.ContentLength -gt $Limit){throw 'Invalid download response'}
+            $stream=$resp.GetResponseStream();$output=[IO.File]::Open($Dest,[IO.FileMode]::CreateNew)
+            try{
+                $buf=New-Object byte[] 65536;$total=0L;$timer=[Diagnostics.Stopwatch]::StartNew()
+                while(($n=$stream.Read($buf,0,$buf.Length)) -gt 0){
+                    $total+=$n
+                    if($total -gt $Limit -or $timer.Elapsed.TotalMinutes -gt 15){throw 'Download limit exceeded'}
+                    $output.Write($buf,0,$n)
+                    if($resp.ContentLength -gt 0){$bar.Style='Continuous';$bar.Value=[int][Math]::Min(100,[Math]::Floor(100*$total/$resp.ContentLength))}
+                    Show-State ("Downloading: {0:N1} MiB" -f ($total/1MB))
+                }
+                if($total -le 0 -or ($resp.ContentLength -ge 0 -and $total -ne $resp.ContentLength)){throw 'Incomplete download'}
+                $output.Flush()
+            }finally{$output.Dispose();$stream.Dispose()}
+            return
+        }finally{$resp.Dispose()}
+    }
+    throw 'Too many redirects'
+}
+$work=$null;$mutex=$null;$locked=$false;$restart=$false;$changes=@()
+try{
+    if($Current -lt 21 -or $Target -le $Current -or $Target -gt 9999 -or $ParentId -le 0){throw 'Invalid version request'}
+    $root=[IO.Path]::GetFullPath($PSScriptRoot)
+    $exe=Join-Path $root 'Ditto.exe'
+    if(-not (Test-Path -LiteralPath (Join-Path $root 'portable') -PathType Leaf) -or (Get-Content -LiteralPath (Join-Path $root 'Daste-native-version.txt') -Raw).Trim() -ne "DASTE-NATIVE $Current"){throw 'Only a packaged portable Daste installation can be updated'}
+    if(([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Reparse-point install root refused'}
+    $parent=[Diagnostics.Process]::GetProcessById($ParentId)
+    if(-not [string]::Equals($parent.MainModule.FileName,$exe,[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected parent executable'}
+    $pidCheck=0u
+    if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$pidCheck) -eq 0 -or $pidCheck -ne $ParentId){throw 'Invalid Daste main window'}
+    $mutex=New-Object Threading.Mutex($false,'Local\DasteNativeUpdate')
+    try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
+    if(-not $locked){throw 'Another Daste update is running'}
+    $work=Join-Path $root ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($work)
+    $stage=Join-Path $work 'stage';$backup=Join-Path $work 'backup'
+    [void][IO.Directory]::CreateDirectory($stage);[void][IO.Directory]::CreateDirectory($backup)
+    $form.Show()
+    $tag="v0.1.0-alpha.$Target";$name="Daste-$tag-win-x64.zip"
+    $url="https://github.com/davidkane0526/Daste/releases/download/$tag"
+    $sum=Join-Path $work 'SHA256SUMS.txt';$zip=Join-Path $work $name
+    Show-State 'Downloading release checksum...'
+    Download-Asset "$url/SHA256SUMS.txt" $sum 65536
+    $expected=Get-ExpectedHash ([IO.File]::ReadAllText($sum)) $name
+    Download-Asset "$url/$name" $zip 536870912
+    Show-State 'Verifying SHA-256 and preparing files...'
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Release checksum mismatch'}
+    $names=@(Expand-Managed $zip $stage)
+    if([IO.File]::ReadAllText((Join-Path $stage 'Daste-native-version.txt')).Trim() -ne "DASTE-NATIVE $Target"){throw 'Release version marker mismatch'}
+    foreach($n in $names){[void](Safe-Path $root $n)}
+    $bar.Style='Continuous';$bar.Value=100
+    Show-State 'Verified. Ready to install.'
+    if([Windows.Forms.MessageBox]::Show($form,"Install Alpha $Target and restart Daste? Clipboard history and settings will be kept.","Daste update",'YesNo','Question') -ne 'Yes'){return}
+    Show-State 'Closing Daste normally...'
+    if(-not $parent.HasExited){
+        $ownerPid=0u
+        if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$ownerPid) -eq 0 -or $ownerPid -ne $ParentId -or -not [DasteUpdateWindow]::PostMessage([IntPtr]$HostHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot request normal shutdown'}
+        if(-not $parent.WaitForExit(60000)){throw 'Daste did not exit; no files changed'}
+    }
+    $restart=$true
+    Show-State 'Installing program files...'
+    $changes=@(Apply-Managed $root $stage $backup $names)
+    # Relaunch with the inherited debug flag, same portable path and profile.
+    $env:DASTE_NATIVE_PANEL='1';$env:DASTE_OPEN_ON_START='1'
+    try{Start-Process -FilePath $exe -WorkingDirectory $root -ErrorAction Stop}
+    catch{Undo-Managed $changes;$changes=@();throw}
+    $restart=$false
+    Show-State 'Update installed.'
+    # Keep the previous program files for manual recovery; remove only staging.
+    Remove-Item -LiteralPath $zip,$sum -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    [Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null
+}catch{
+    $message=$_.Exception.Message
+    if($restart -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
+    [Windows.Forms.MessageBox]::Show($form,"Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null
+}finally{
+    $form.Dispose()
+    # Failed installs with backup files are retained; never delete recovery data.
+    if($work -and (Test-Path -LiteralPath $work) -and @(Get-ChildItem -LiteralPath (Join-Path $work 'backup') -File -Recurse -ErrorAction SilentlyContinue).Count -eq 0){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
+    if($locked){$mutex.ReleaseMutex()}
+    if($mutex){$mutex.Dispose()}
+}

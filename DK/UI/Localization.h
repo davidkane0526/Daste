@@ -97,6 +97,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Database and advanced settings",L"\u6570\u636e\u5e93\u4e0e\u9ad8\u7ea7\u8bbe\u7f6e"},
 {L"Reset appearance",L"\u6062\u590d\u5916\u89c2\u9ed8\u8ba4\u503c"},
 {L"Updates",L"\u66f4\u65b0"},
+{L"Download and install",L"\u4e0b\u8f7d\u5e76\u5b89\u88c5"},
+{L"Cannot start updater. Use the release page for manual installation.",L"\u65e0\u6cd5\u542f\u52a8\u66f4\u65b0\u5668\uff0c\u8bf7\u4f7f\u7528\u53d1\u884c\u9875\u9762\u624b\u52a8\u5b89\u88c5\u3002"},
 {L"Program update available",L"\u53d1\u73b0\u7a0b\u5e8f\u65b0\u7248\u672c"},
 {L"Program version not verified",L"\u7a0b\u5e8f\u7248\u672c\u672a\u6838\u5b9e"},
 {L"Program up to date",L"\u7a0b\u5e8f\u5df2\u662f\u6700\u65b0\u7248\u672c"},
