@@ -375,13 +375,14 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
+   Click-Dip $hwnd ([int]($w/2)) 55
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
+   Await-State { [DasteCapture]::GetText($search) -eq 'Daste fixture nonexistent query 82639' } 'Collapsed search preserves its query'
+   Click-Dip $hwnd ($w-55) 30
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
    Click-Dip $hwnd ($w-27) 30
    Await-State { [DasteCapture]::GetText($search) -eq '' } 'Search clear icon clears native EDIT'
    Rows $hwnd 48 'Clear icon restores actual history'
-   Click-Dip $hwnd ([int]($w/2)) 30
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
-   Click-Dip $hwnd ($w-55) 30
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
  }
  if($VerifyVisual){
    $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{487}

@@ -1562,7 +1562,7 @@ bool show(HWND owner,bool toggle=true) {
  // Legacy core UI is only an explicit diagnostic launch mode.
  wchar_t value[8]{};
  if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
- if(panel&&IsWindow(panel)&&(busy||IsWindowVisible(panel))){if(busy)return true;if(toggle)requestClose(panel);else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);SetForegroundWindow(panel);}return true;}
+ if(panel&&IsWindow(panel)&&(busy||IsWindowVisible(panel))){if(busy)return true;if(toggle)requestClose(panel);else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);activatePanelWindow(panel);focusArmed=foregroundBelongsToPanel(panel);}return true;}
  host=owner;if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
  try {
    target=GetForegroundWindow();targetPid=0;targetTid=GetWindowThreadProcessId(target,&targetPid);
