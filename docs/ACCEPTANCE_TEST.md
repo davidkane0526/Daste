@@ -305,3 +305,6 @@ Alpha 19 removes the native EDIT paint region and uses Direct2D for all visible 
 
 
 Alpha 20: add separate sticky and ordinary queries, same read snapshot, pin selection capacity 248 while keeping the maximum batch size of 48, pure geometry/SQL/selection tests, and disposable real-sticky Windows fixture verifying 48 ordinary records plus fixed pin, its ID and rendered X property after scrolling and both page transitions. Screenshot evidence and Windows results pending. No original gate removed.
+
+
+Alpha 20 build repair: corrected a compile-time template deduction defect in the DirectWrite search hit test (DWORD vs UINT32), verified an isolated reproduction of the original failed expression and the corrected bounded arithmetic with a local C++ compiler. Added portable hit-position regression assertions. Original Windows push run logs were not available through the connector; full Windows rebuild remains pending. All prior gates retained.

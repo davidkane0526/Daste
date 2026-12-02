@@ -3,6 +3,10 @@
 #include <string>
 #include <string_view>
 namespace dk {
+inline constexpr std::uint32_t searchHitPosition(std::uint32_t limit,std::uint32_t position,std::uint32_t length,bool trailing) noexcept {
+ const auto pos=(std::min)(limit,position);
+ return pos+(trailing?(std::min)(limit-pos,length):0u);
+}
 inline constexpr int tintPercent(int v) noexcept{return v<0?0:v>100?100:v;}
 inline constexpr float hoverEase(std::uint64_t elapsed,unsigned duration=120) noexcept{
  if(elapsed>=duration)return 1.f;

@@ -208,7 +208,9 @@ public:
       auto layout=searchLayout(value);if(!layout)return static_cast<DWORD>(value.size());
       BOOL trailing=FALSE,inside=FALSE;DWRITE_HIT_TEST_METRICS m{};
       if(FAILED(layout->HitTestPoint(x,8,&trailing,&inside,&m)))return static_cast<DWORD>(value.size());
-      return (std::min)(static_cast<DWORD>(value.size()),m.textPosition+(trailing?m.length:0));
+      // Win32 DWORD is unsigned long; DirectWrite UINT32 is unsigned int.
+      // Keep both arguments of std::min in a single type.
+      return static_cast<DWORD>(dk::searchHitPosition(static_cast<UINT32>(value.size()),m.textPosition,m.length,trailing!=FALSE));
     }
     void searchLine(std::wstring_view value,std::wstring_view placeholder,D2D1_RECT_F rect,UINT32 ink,UINT32 muted,UINT32 accent,bool focused,DWORD first,DWORD last,DWORD caret,DWORD compStart,DWORD compLength,float& offset){
       if(rect.right<=rect.left)return;

@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 20: fixed sticky-card layer and vertically centered header/footer.
+# Alpha 20 retry: fix DirectWrite hit-test integer types and test caret boundary handling.
 on:
   workflow_dispatch:
     inputs:
