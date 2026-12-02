@@ -191,6 +191,13 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         if(rc!=SQLITE_DONE)throw std::runtime_error("Panel query failed");
         return p;
     }
+    // Both layers use the same SQLite read snapshot so a concurrent sticky change
+    // cannot duplicate or omit a record between the two SELECT statements.
+    std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false){
+        check(sqlite3_exec(db_.get(),"BEGIN",nullptr,nullptr,nullptr));
+        try{auto pins=queryPanel(text,0,200,kind,board,favorites,HistoryLayer::pinned);auto ordinary=queryPanel(text,before,limit,kind,board,favorites,HistoryLayer::ordinary);check(sqlite3_exec(db_.get(),"COMMIT",nullptr,nullptr,nullptr));return {std::move(pins),std::move(ordinary)};}
+        catch(...){sqlite3_exec(db_.get(),"ROLLBACK",nullptr,nullptr,nullptr);throw;}
+    }
     HistoryPage query(std::string_view text={},std::int64_t before=0,std::size_t limit=50) {
         if(text.size()>4096 || before<0 || !limit || limit>200) throw std::invalid_argument("Invalid history query");
         sqlite3_stmt* raw=nullptr;

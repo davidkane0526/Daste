@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese,[switch]$VerifyFocusDismiss)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese,[switch]$VerifyFocusDismiss,[switch]$VerifyPinned)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -575,6 +575,34 @@ try {
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'Independent process owns actual foreground'
      Await-State { -not [DasteCapture]::IsWindow($hwnd) -or -not [DasteCapture]::Visible($hwnd) } 'Daste dismisses on real external activation'
    } finally { $external.Dispose() }
+ }
+ if($VerifyPinned){
+   Stop-Panel
+   $profile=Join-Path $dir 'Ditto.Settings'
+   $content=Get-Content $profile -Raw
+   $content=$content -replace '(?m)^ConnectedToClipboard=\d+(?=\r?$)','ConnectedToClipboard=0'
+   $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=0'
+   $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=0'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   $total=[int](& python "$PSScriptRoot/seed-ui-fixture.py" $dir --pin-existing)
+   if($LASTEXITCODE -ne 0){throw 'Cannot seed real sticky record'}
+   $hwnd=Start-Panel
+   Rows $hwnd 49 '48 ordinary records plus one independent pinned clip'
+   $pin=[DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64()
+   $x=[DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64()
+   if($pin -le 0 -or $x -le 0 -or [DasteCapture]::GetProp($hwnd,'Daste.PinnedCount').ToInt64() -ne 2){throw 'Fixed pin is absent from rendered layer'}
+   $first=[DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64()
+   Send-Key $hwnd 0x23
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 49 -and [DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64() -gt $first -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Ordinary scroll reaches end independently'
+   if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin -or [DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64() -ne $x){throw 'Pin moved during ordinary scrolling'}
+   Send-Key $hwnd 0x22
+   Rows $hwnd ($total-48) 'Next page retains one pin outside ordinary pagination'
+   if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin -or [DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64() -ne $x){throw 'Pin moved during page change'}
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-page2.png')}
+   Send-Key $hwnd 0x21
+   Rows $hwnd 49 'Previous page restores ordinary records plus identical pin'
+   if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin){throw 'Pin changed on previous page'}
+   Write-Host 'PASS: real sticky record remains in fixed independent layer across scroll and pages'
  }
 }finally{
  Stop-Panel

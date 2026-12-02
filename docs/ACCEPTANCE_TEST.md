@@ -302,3 +302,6 @@ Alpha 18 run #39 (46684008631) failed before job creation; the inline native-poi
 
 
 Alpha 19 removes the native EDIT paint region and uses Direct2D for all visible search pixels. Fixture retains existing query, clear and page transition checks and asserts the actual Win32 GetWindowRgn returns NULLREGION. Real visual and IME acceptance pending. No prior gates removed.
+
+
+Alpha 20: add separate sticky and ordinary queries, same read snapshot, pin selection capacity 248 while keeping the maximum batch size of 48, pure geometry/SQL/selection tests, and disposable real-sticky Windows fixture verifying 48 ordinary records plus fixed pin, its ID and rendered X property after scrolling and both page transitions. Screenshot evidence and Windows results pending. No original gate removed.

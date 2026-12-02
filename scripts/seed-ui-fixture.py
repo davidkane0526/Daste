@@ -70,4 +70,20 @@ def seed(folder,extra=0,boards=False,visual=False):
     finally:
         db.close()
 
-if __name__=="__main__":seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")
+def pin_existing(folder):
+    root=Path(os.environ["RUNNER_TEMP"]).resolve()
+    folder=Path(folder).resolve()
+    if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():raise ValueError("Disposable fixture only")
+    files=list(folder.glob("Ditto*.db"))
+    if len(files)!=1 or files[0].is_symlink():raise ValueError("Expected one disposable DB")
+    with sqlite3.connect(files[0].as_uri()+"?mode=rw",uri=True) as db:
+        count=db.execute("SELECT count(*) FROM Main WHERE bIsGroup=0").fetchone()[0]
+        if not 60<=count<=61:raise ValueError("Unexpected fixture record count")
+        if db.execute("SELECT count(*) FROM Main WHERE stickyClipOrder<>-2147483647 AND bIsGroup=0").fetchone()[0]:raise ValueError("Unexpected existing pin")
+        changed=db.execute("UPDATE Main SET stickyClipOrder=100 WHERE bIsGroup=0 AND mText LIKE 'Design notes%'").rowcount
+        if changed!=1:raise ValueError("Expected one fixture pin")
+    print(count)
+
+if __name__=="__main__":
+    if len(sys.argv)>2 and sys.argv[2]=="--pin-existing":pin_existing(sys.argv[1])
+    else:seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")
