@@ -257,14 +257,16 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x1B
    Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Accent color menu opens after click'
    $accentMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
-   if($accentMenu -eq [IntPtr]::Zero){throw 'Accent color menu did not open'}
+   if($accentMenu -eq [IntPtr]::Zero){throw 'Accent color menu disappeared before keyboard input'}
    Send-Key $accentMenu 0x28
    Send-Key $accentMenu 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteAccentColor',99,$profile) -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.AccentIndex').ToInt64() -eq 1 } 'Accent color choice is applied and persisted'
    Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Accent color menu reopens after click'
    $accentMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
-   if($accentMenu -eq [IntPtr]::Zero){throw 'Accent color menu did not reopen'}
+   if($accentMenu -eq [IntPtr]::Zero){throw 'Accent color menu disappeared before Escape'}
    Send-Key $accentMenu 0x1B
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 0 } 'Fresh-profile Chinese default switches to English and persists'
