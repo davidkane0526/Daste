@@ -1,10 +1,10 @@
 name: Windows build validation
-# Alpha 21: in-app native update, Windows PowerShell 5.1 compatibility and rollback protection.
+# Alpha 22: no visible native text surfaces, compact dialogs and actual caret paste gate.
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha21:
-        description: 'Publish v0.1.0-alpha.21 after successful build and tests (never overwrite)'
+      publish_alpha22:
+        description: 'Publish v0.1.0-alpha.22 after successful build and tests (never overwrite)'
         type: boolean
         default: false
   push:
@@ -101,7 +101,7 @@ jobs:
       - name: Verify real history and Pinboards interaction
         if: matrix.variant == 'daste'
         shell: pwsh
-        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese -VerifyFocusDismiss -VerifyPinned
+        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese -VerifyFocusDismiss -VerifyPinned -VerifyRealPaste
       - uses: actions/upload-artifact@v4
         if: matrix.variant == 'daste'
         with:
@@ -116,16 +116,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-alpha21:
+  publish-alpha22:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha21]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha21))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha22]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha22))
     needs: [native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha21-publication
+      group: daste-alpha22-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -149,19 +149,19 @@ jobs:
           if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
           Copy-Item 'docs/PREVIEW_RELEASE.md' (Join-Path $payload 'READ-FIRST.md')
           Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
-          Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value 'DASTE-NATIVE 21' -Encoding ascii
+          Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value 'DASTE-NATIVE 22' -Encoding ascii
           New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Ditto.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Ditto.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
           New-Item -ItemType Directory -Force build/release | Out-Null
           $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.21-win-x64.zip'
+          $zip = Join-Path $out 'Daste-v0.1.0-alpha.22-win-x64.zip'
           # Archive the integrated build output rather than the separate upstream artifact.
           & 7z a -tzip $zip "./build/release-payload/*"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
           & 7z t $zip
           if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.21-source.zip" HEAD
+          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.22-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
           & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
@@ -175,14 +175,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v0.1.0-alpha.21'
+          $tag = 'v0.1.0-alpha.22'
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
           & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 4) { throw 'Expected binary archive, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.21 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA21.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.22 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA22.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }

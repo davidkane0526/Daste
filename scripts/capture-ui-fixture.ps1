@@ -1,5 +1,5 @@
 # Explicitly disposable runner profile. Captures only the Daste window, never the desktop.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese,[switch]$VerifyFocusDismiss,[switch]$VerifyPinned)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[Parameter(Mandatory=$true)][string]$Output,[switch]$VerifyInteractions,[switch]$VerifyBoards,[switch]$VerifySettings,[switch]$VerifyLayout,[switch]$VerifyVisual,[switch]$CaptureVariants,[switch]$VerifyLiveClipboard,[switch]$VerifyCoreChinese,[switch]$VerifyFocusDismiss,[switch]$VerifyPinned,[switch]$VerifyRealPaste)
 $ErrorActionPreference='Stop'
 if (-not $env:GITHUB_ACTIONS -or -not $env:RUNNER_TEMP) { throw 'GitHub Actions disposable runner only' }
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
@@ -20,6 +20,9 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd,out RECT rect);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
+ public static bool OutsidePanel(IntPtr child,IntPtr parent){RECT a,b;return GetWindowRect(child,out a)&&GetWindowRect(parent,out b)&&(a.Right<=b.Left||a.Left>=b.Right||a.Bottom<=b.Top||a.Top>=b.Bottom);}
+ public static bool DoubleClick(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x203,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
@@ -161,14 +164,14 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
- if(-not [DasteCapture]::SearchSurfaceEmpty($search)){throw 'Native search EDIT owns visible pixels; transparent search regression'}
+ if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or -not [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Native search EDIT owns visible pixels; transparent search regression'}
  Write-Host 'PASS: search EDIT has empty paint region; Direct2D owns visible search'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
  Send-Key $hwnd 0x20
  Await-State {
    $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-   $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and
+   $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and
     [DasteCapture]::GetText($edit) -like 'Meeting notes*Review the experiment and export figures.'
  } 'Space displays original stored Unicode text'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-preview.png')}
@@ -247,7 +250,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
       $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and
        [DasteCapture]::GetText($edit) -like '*C:\DasteFixture\example.txt*C:\DasteFixture\report.pdf*'
    } 'CF_HDROP preview displays both stored paths'
    Send-Key $hwnd 0x1B
@@ -383,7 +386,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit)){return $false}
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or -not [DasteCapture]::SearchSurfaceEmpty($edit) -or -not [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      $text -like '*Research notes*First & second*Next line*- List item*' -and $text -notlike '*<h2>*'
    } 'HTML-only preview shows readable text without markup'
@@ -396,10 +399,10 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit)){return $false}
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or -not [DasteCapture]::SearchSurfaceEmpty($edit) -or -not [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
-   } 'Native RichEdit displays RTF instead of Unicode fallback'
+   } 'Offscreen RichEdit extracts RTF text instead of Unicode fallback'
    Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'RTF preview returns to history'
@@ -519,7 +522,7 @@ try {
    Send-Key $hwnd 0x20
    Await-State {
       $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::GetText($edit) -eq $token
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and [DasteCapture]::GetText($edit) -eq $token
    } 'Actual new clipboard payload available in same window'
  }
  if($VerifyCoreChinese){
@@ -603,6 +606,35 @@ try {
    Rows $hwnd 49 'Previous page restores ordinary records plus identical pin'
    if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin){throw 'Pin changed on previous page'}
    Write-Host 'PASS: real sticky record remains in fixed independent layer across scroll and pages'
+ }
+ if($VerifyRealPaste){
+   Stop-Panel
+   Add-Type -AssemblyName System.Windows.Forms
+   $external=New-Object System.Windows.Forms.Form
+   $external.Text='Daste real paste fixture'
+   $external.Width=460;$external.Height=200
+   $input=New-Object System.Windows.Forms.TextBox
+   $input.Multiline=$true;$input.Dock='Fill';$input.Text='BEFORE|AFTER'
+   $external.Controls.Add($input)
+   try{
+     $external.Show();$external.Activate();$input.Focus();$input.SelectionStart=7;$input.SelectionLength=0
+     [void][DasteCapture]::SetForegroundWindow($external.Handle)
+     [System.Windows.Forms.Application]::DoEvents()
+     if([DasteCapture]::GetForegroundWindow() -ne $external.Handle -or -not $input.Focused){throw 'Cannot establish external original caret'}
+     $hwnd=Start-Panel
+     Rows $hwnd 49 'Pinned fixture panel opened from external text input'
+     if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Original external focus was not captured'}
+     $search=[DasteCapture]::GetDlgItem($hwnd,100)
+     if(-not [DasteCapture]::SetText($search,'Hello from Daste')){throw 'Cannot search paste fixture'}
+     Rows $hwnd 1 'Unique real paste record'
+     $dpi=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
+     if(-not [DasteCapture]::DoubleClick($hwnd,[int](70*$dpi),[int](130*$dpi))){throw 'Cannot double-click paste fixture'}
+     $end=[DateTime]::UtcNow.AddSeconds(12)
+     do{[System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}while($input.Text -notlike 'BEFORE|Hello from Daste*AFTER' -and [DateTime]::UtcNow -lt $end)
+     if($input.Text -notlike 'BEFORE|Hello from Daste*Clipboard history, organized at a glance.AFTER'){throw 'Actual external caret paste failed'}
+     if([DasteCapture]::IsWindow($hwnd) -and [DasteCapture]::Visible($hwnd)){throw 'Panel stayed visible after paste'}
+     Write-Host 'PASS: actual external text input receives selected clip at original caret after double-click'
+   }finally{$external.Dispose()}
  }
 }finally{
  Stop-Panel

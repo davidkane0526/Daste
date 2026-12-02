@@ -311,3 +311,6 @@ Alpha 20 build repair: corrected a compile-time template deduction defect in the
 
 
 Alpha 21: bundled native updater self-test under Windows PowerShell 5.1 is required before publication. Tests exercise managed path allowlist, checksum parsing, forced replacement failure/rollback, preservation of Ditto.db and Ditto.Settings in disposable directories. Real two-version end-to-end update, actual shutdown/restart and download remain pending. No prior build gates removed.
+
+
+Alpha 22 adds region-empty AND outside-client tests for search and preview, plus actual external multiline textbox caret placement, verified HWND binding, real double-click paste, and exact resulting text. The test exercises real SendInput into a separate process (PowerShell fixture); it is not merely an HWND state check. RTF native parser is kept but visual preview is text-only in this iteration. No Windows run result claimed at submission. Prior gates retained, except RTF paint assertion now checks the offscreen parser text and absence of a native paint region rather than original rich styling.
