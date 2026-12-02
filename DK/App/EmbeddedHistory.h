@@ -36,6 +36,8 @@
 #include "../Adapters/HistoryReader.h"
 #undef DASTE_EMBEDDED_SQLITE
 #include "../Adapters/ExistingDittoDb.h"
+#include <commdlg.h>
+#pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/DittoOperations.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/HistoryCommitted.h"
@@ -777,6 +779,15 @@ void toggleCapture(HWND hwnd){
  if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
  busy=false;
 }
+std::wstring pickDittoDatabase(HWND hwnd){
+ wchar_t path[32768]{};
+ OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
+ dialog.lpstrFilter=language==1?L"剪贴板数据库 (*.db;*.sqlite;*.sqlite3)\0*.db;*.sqlite;*.sqlite3\0所有文件 (*.*)\0*.*\0":L"Clipboard databases (*.db;*.sqlite;*.sqlite3)\0*.db;*.sqlite;*.sqlite3\0All files (*.*)\0*.*\0";
+ dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.lpstrTitle=language==1?L"选择 Ditto 历史数据库":L"Select Ditto history database";
+ dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY;
+ busy=true;auto accepted=GetOpenFileNameW(&dialog);busy=false;
+ return accepted?std::wstring(path):std::wstring{};
+}
 void databaseInfo(HWND hwnd){
  auto db=CGetSetOptions::GetDBPath();
  std::wstring current(db.GetString(),db.GetLength());
@@ -785,6 +796,20 @@ void databaseInfo(HWND hwnd){
  auto source=dk::discoverDittoDb();
  auto importedSource=CGetSetOptions::GetProfileString(_T("DasteImportedDittoSource"),_T(""));
  if(!importedSource.IsEmpty()&&!source.empty()&&dk::sameDatabasePath(source,std::wstring(importedSource.GetString(),importedSource.GetLength())))source.clear();
+ if(dk::sameDatabasePath(current,source))source.clear();
+ if(source.empty()){
+   auto question=info+L"\r\n\r\n"+(language==1?L"手动选择 Ditto 数据库进行合并？选择“否”可打开高级数据库设置。":L"Choose a Ditto database to merge manually? Choose No for advanced database settings.");
+   busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2);busy=false;
+   if(answer==IDNO){openCoreSettings(hwnd);return;}
+   if(answer!=IDYES)return;
+   source=pickDittoDatabase(hwnd);if(source.empty())return;
+   if(dk::sameDatabasePath(current,source)||!dk::compatibleDittoDb(source.c_str())){
+     busy=true;prompt(hwnd,language==1?L"请选择不同于当前数据库的兼容 Ditto 数据库。":L"Select a compatible Ditto database other than the active database.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
+   }
+   if(!importedSource.IsEmpty()&&dk::sameDatabasePath(source,std::wstring(importedSource.GetString(),importedSource.GetLength()))){
+     busy=true;auto again=prompt(hwnd,language==1?L"该数据库曾导入过。重复导入可能产生重复分组。仍要继续？":L"This database was imported before. Reimporting may create duplicate groups. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING);busy=false;if(again!=IDYES)return;
+   }
+ }
  if(!source.empty()&&!dk::sameDatabasePath(current,source)){
    info+=L"\r\n\r\n";info+=tr(L"Found existing Ditto database:");info+=L"\r\n";info+=source;
    info+=L"\r\n\r\n";info+=language==1?L"将 Ditto 历史合并到新的 Daste 数据库？两个原始数据库均保持不变。保留分组、收藏与置顶；完全相同的根目录条目会去重。不同收藏、置顶或快捷键的条目会保留。自动清理将关闭。":L"Merge Ditto history into a new Daste database? Both original databases remain unchanged. Groups, favorites and pins are retained; exact root duplicates are collapsed. Entries with different favorite, pin or shortcut metadata are retained. Automatic cleanup will be disabled.";
