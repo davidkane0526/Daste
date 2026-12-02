@@ -195,6 +195,39 @@ public:
         brush_->SetColor(D2D1::ColorF(ink));
         target_->DrawTextLayout(D2D1::Point2F(rect.left,rect.top),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> searchLayout(std::wstring_view value){
+      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+      if(!write_||!text_||FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),text_.Get(),65536.f,80.f,layout.GetAddressOf())))return {};
+      layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);return layout;
+    }
+    DWORD searchHit(std::wstring_view value,float x){
+      if(value.empty()||x<=0)return 0;
+      auto layout=searchLayout(value);if(!layout)return static_cast<DWORD>(value.size());
+      BOOL trailing=FALSE,inside=FALSE;DWRITE_HIT_TEST_METRICS m{};
+      if(FAILED(layout->HitTestPoint(x,8,&trailing,&inside,&m)))return static_cast<DWORD>(value.size());
+      return (std::min)(static_cast<DWORD>(value.size()),m.textPosition+(trailing?m.length:0));
+    }
+    void searchLine(std::wstring_view value,std::wstring_view placeholder,D2D1_RECT_F rect,UINT32 ink,UINT32 muted,UINT32 accent,bool focused,DWORD first,DWORD last,DWORD caret,DWORD compStart,DWORD compLength,float& offset){
+      if(rect.right<=rect.left)return;
+      auto layout=searchLayout(value.empty()?placeholder:value);if(!layout)return;
+      DWRITE_TEXT_METRICS metrics{};if(FAILED(layout->GetMetrics(&metrics)))return;
+      const float width=rect.right-rect.left,y=(rect.top+rect.bottom-metrics.height)/2;
+      float cx=0,cy=0;DWRITE_HIT_TEST_METRICS caretMetrics{};
+      if(!value.empty())layout->HitTestTextPosition((std::min)(caret,static_cast<DWORD>(value.size())),FALSE,&cx,&cy,&caretMetrics);
+      if(!focused||value.empty())offset=0;
+      else{if(cx-offset>width-2)offset=cx-width+2;if(cx<offset)offset=cx;offset=(std::max)(0.f,(std::min)(offset,(std::max)(0.f,metrics.widthIncludingTrailingWhitespace-width+2)));}
+      const float x=rect.left-offset;pushClip(rect);
+      if(focused&&first<last&&!value.empty()){
+        DWRITE_HIT_TEST_METRICS hit[1025]{};UINT32 count=0;
+        if(SUCCEEDED(layout->HitTestTextRange(first,last-first,x,y,hit,1025,&count))){
+          brush_->SetColor(D2D1::ColorF(accent,.35f));for(UINT32 i=0;i<count;++i)target_->FillRectangle(D2D1::RectF(hit[i].left,hit[i].top,hit[i].left+hit[i].width,hit[i].top+hit[i].height),brush_.Get());
+        }
+      }
+      brush_->SetColor(D2D1::ColorF(value.empty()?muted:ink));target_->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+      if(compLength){DWRITE_HIT_TEST_METRICS hit[1025]{};UINT32 count=0;if(SUCCEEDED(layout->HitTestTextRange(compStart,compLength,x,y,hit,1025,&count)))for(UINT32 i=0;i<count;++i)line(hit[i].left,hit[i].top+hit[i].height-1,hit[i].left+hit[i].width,hit[i].top+hit[i].height-1,accent,1.f);}
+      if(focused)line(x+cx,y+2,x+cx,y+metrics.height-2,ink,1.f);
+      popClip();
+    }
     void text(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb=0xe5e7eb) {
         brush_->SetColor(D2D1::ColorF(rgb));
         target_->DrawText(value.data(),static_cast<UINT32>(value.size()),text_.Get(),rect,brush_.Get(),

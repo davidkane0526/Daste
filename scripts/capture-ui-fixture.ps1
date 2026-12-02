@@ -24,6 +24,10 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
+ [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+ [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
+ [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr objectHandle);
+ public static bool SearchSurfaceEmpty(IntPtr hwnd){IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;try{return GetWindowRgn(hwnd,r)==1;}finally{DeleteObject(r);}}
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -157,6 +161,8 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
+ if(-not [DasteCapture]::SearchSurfaceEmpty($search)){throw 'Native search EDIT owns visible pixels; transparent search regression'}
+ Write-Host 'PASS: search EDIT has empty paint region; Direct2D owns visible search'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
  Send-Key $hwnd 0x20
@@ -184,7 +190,7 @@ function Verify-Panel([IntPtr]$hwnd){
  Click-Dip $hwnd $favX $toolbarY
  Rows $hwnd 48 'Favorites toggle restores history'
  Click-Dip $hwnd $settingsX $toolbarY
- Await-State { -not [DasteCapture]::Visible($search) } 'Settings hides search and opens native page'
+ Await-State { -not [DasteCapture]::Visible($search) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Settings hides native search with no child paint region'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-settings.png')}
  Send-Key $hwnd 0x1B
  Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'

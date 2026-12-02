@@ -150,3 +150,6 @@ Alpha 15 screenshot feedback: equal navigation button widths, measured centered 
 
 
 Alpha 16: core Options follows Daste's Simplified Chinese/English preference, includes the pinned upstream language resources and supplements uncovered static/dynamic labels. History footer uses one shared geometry row for text, target status and pagination; keyboard hints are removed visually but shortcuts stay functional. Cards gain 24 DIP of vertical space. Actual all-tab Windows localization and screenshot verification pending.
+
+
+Alpha 19: search is outline-only; Direct2D draws the placeholder, actual Unicode text, selection, caret and IME preedit. Native EDIT retains input/undo/IME and search notifications but has an empty window region and cannot paint a rectangular child background. Settings, boards and preview hide the input window. Fixture checks the actual empty native window region and existing search interactions. Real Windows IME, selection and composition screenshot verification pending.
