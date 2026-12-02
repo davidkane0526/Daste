@@ -93,6 +93,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Gaussian Blur",L"\u9ad8\u65af\u6a21\u7cca"},
 {L"Background color...",L"背景颜色…"},
 {L"Use theme background color",L"使用主题背景色"},
+{L"Ctrl + ` (physical key priority)",L"Ctrl + `（物理键优先）"},
+{L"Physical key priority",L"物理键优先"},
 {L"Liquid Glass",L"液态玻璃"},
 {L"Glassmorphism",L"\u73bb\u7483\u62df\u6001"},
 {L"Alpha Transparency",L"\u7eaf\u900f\u660e"},

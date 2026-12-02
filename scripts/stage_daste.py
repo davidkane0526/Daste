@@ -51,7 +51,7 @@ def stage(checkout):
         dasteKey=migrated<0?legacy->GetKey():static_cast<DWORD>(migrated);
         if(migrated<0)CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),dasteKey);
         if(legacy->IsRegistered())legacy->Unregister();
-        legacy->SetKey(dasteKey);
+        legacy->SetKey(LOWORD(dasteKey));
     }
     if(dk::nativeHotkeyEnabled())
         dk::primaryHotkey.start(m_MainhWnd,dasteKey);
@@ -65,7 +65,9 @@ def stage(checkout):
         auto& primary=dk::primaryHotkey;
         primary.editBinding(false);
         DWORD failure=0;
-        if(!primary.change(theApp.m_pDittoHotKey->GetKey(),failure)){
+        const DWORD chord=theApp.m_pDittoHotKey->GetKey();
+        const DWORD proposed=chord==LOWORD(primary.key())?primary.key():chord;
+        if(!primary.change(proposed,failure)){
             g_HotKeys.SetKeys(keys);
             primary.editBinding(true);
             CString error;

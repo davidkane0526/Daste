@@ -769,17 +769,18 @@ void openCoreSettings(HWND hwnd){if(host&&IsWindow(host)){auto owner=host;Destro
 void changePrimaryHotkey(HWND hwnd){
  if(busy)return;
  auto& key=dk::primaryHotkey;
- const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0};
+ const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0,dk::DasteHotkeyManager::physicalGrave};
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<5;++i){auto label=CHotKey::GetHotKeyDisplayStatic(presets[i]);AppendMenuW(menu,MF_STRING|(key.key()==presets[i]?MF_CHECKED:0),3000+i,i==4?(language?L"\u7981\u7528":L"Disabled"):label.GetString());}
+ AppendMenuW(menu,MF_STRING|(key.key()==presets[5]?MF_CHECKED:0),3005,tr(L"Ctrl + ` (physical key priority)"));
  RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
- busy=false;if(selected<3000||selected>3004)return;
+ busy=false;if(selected<3000||selected>3005)return;
  DWORD proposed=presets[selected-3000],failure=0;
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=theApp.m_pDittoHotKey&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
+ for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=theApp.m_pDittoHotKey&&other->GetKey()==LOWORD(proposed)){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
  if(key.change(proposed,failure)){
    CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),proposed);
-   if(theApp.m_pDittoHotKey)theApp.m_pDittoHotKey->SetKey(proposed,true);
+   if(theApp.m_pDittoHotKey)theApp.m_pDittoHotKey->SetKey(LOWORD(proposed),true);
  }else{
    std::wstring message=language?L"\u65e0\u6cd5\u6ce8\u518c\u70ed\u952e\uff0c\u4fdd\u7559\u539f\u8bbe\u7f6e\u3002 Windows \u9519\u8bef\u7801\uff1a":L"Shortcut unavailable; previous setting retained. Windows error: ";
    message+=std::to_wstring(failure);
@@ -960,7 +961,7 @@ std::wstring settingValue(int i){
  }else if(settingsPage==1){
    switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Open legacy core options");}
  }else if(settingsPage==2){
-   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
+   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.key()==dk::DasteHotkeyManager::physicalGrave&&key.bound())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
    case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"30 | ")+remoteStatusText()+L" | a"+rev;}}

@@ -13,7 +13,7 @@ class DasteHotkeyManager {
  inline static DasteHotkeyManager* graveOwner_=nullptr;
  bool graveDown_=false;
  // Some IMEs consume the physical key or translate scan 29 to another VK.
- // Only handle this chord while Windows has granted its registration.
+ // Also used for the explicitly selected physical-only binding.
  static LRESULT CALLBACK graveProc(int code,WPARAM wp,LPARAM lp){
    auto* self=graveOwner_;
    if(code==HC_ACTION&&self){
@@ -34,6 +34,11 @@ class DasteHotkeyManager {
    }
    return CallNextHookEx(nullptr,code,wp,lp);
  }
+ bool installGraveHook(){
+   graveHook_=SetWindowsHookExW(WH_KEYBOARD_LL,graveProc,GetModuleHandleW(nullptr),0);
+   if(graveHook_)graveOwner_=this;
+   return graveHook_!=nullptr;
+ }
  void removeGraveHook(){
    if(graveHook_)UnhookWindowsHookEx(graveHook_);
    if(graveOwner_==this)graveOwner_=nullptr;
@@ -53,19 +58,21 @@ class DasteHotkeyManager {
      self=static_cast<DasteHotkeyManager*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
      SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
    }
-   if(self&&msg==WM_TIMER&&wp==timer_){if(!self->registered_)self->retry();return 0;}
+   if(self&&msg==WM_TIMER&&wp==timer_){if(!self->bound())self->retry();return 0;}
    return DefWindowProcW(hwnd,msg,wp,lp);
  }
  bool release(){
-   if(!registered_)return true;
+   if(!registered_){removeGraveHook();return true;}
    if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
    if(!UnregisterHotKey(host_,id_)){error_=GetLastError();return false;}
    removeGraveHook();registered_=false;error_=ERROR_SUCCESS;return true;
  }
 public:
+ static constexpr DWORD physicalGrave=0x10000u|MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL);
+ bool bound()const{return registered_||graveHook_!=nullptr;}
  static constexpr LPARAM activationTag=id_;
  static constexpr UINT hotkeyId(){return id_;}
- bool owns(WPARAM id)const{return registered_&&id==id_;}
+ bool owns(WPARAM id)const{return bound()&&id==id_;}
  DWORD key()const{return desired_;}
  DWORD error()const{return error_;}
  bool registered()const{return registered_;}
@@ -73,9 +80,13 @@ public:
  HWND window()const{return timerWindow_;}
  HWND host()const{return host_;}
  bool retry(){
-   if(editing_||registered_||!desired_){publish();return registered_;}
+   if(editing_||bound()||!desired_){publish();return bound();}
    if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
    if(!timerWindow_){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
+   if(desired_==physicalGrave){
+     const bool ok=installGraveHook();
+     error_=ok?ERROR_SUCCESS:GetLastError();publish();return ok;
+   }
    const UINT key=LOBYTE(LOWORD(desired_)),flags=HIBYTE(LOWORD(desired_));
    if(!key||flags&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)){
      error_=ERROR_INVALID_PARAMETER;publish();return false;
@@ -86,8 +97,7 @@ public:
    registered_=RegisterHotKey(host_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();
    if(registered_&&desired_==MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL)){
-     graveHook_=SetWindowsHookExW(WH_KEYBOARD_LL,graveProc,GetModuleHandleW(nullptr),0);
-     if(graveHook_)graveOwner_=this;
+     installGraveHook();
    }
    if(!registered_&&!error_)error_=ERROR_GEN_FAILURE;
    publish();return registered_;
