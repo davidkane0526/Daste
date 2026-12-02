@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 28: verify independent executable, profile migration and corrected native/UI update manifest endpoints; keep Windows manifest fixtures on the active native channel.
+# Alpha 28: verify independent executable, profile migration, Simplified Chinese first-run default, and corrected native/UI update manifest endpoints.
 on:
   workflow_dispatch:
     inputs:
