@@ -1,4 +1,4 @@
-"""Publish an explicitly authorized Alpha 23 UI-only revision.
+"""Publish an explicitly authorized Alpha 24 UI-only revision.
 No native executable changes, no rewrite of issued release assets.
 """
 import base64
@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 
 REPO = "davidkane0526/Daste"
-BASE = "v0.1.0-alpha.23"
-CHANNEL = "ui/channel-alpha23.json"
+BASE = "v0.1.0-alpha.24"
+CHANNEL = "ui/channel-alpha24.json"
 UI = "ui/Daste.ui.json"
 
 def run(*args):
@@ -43,7 +43,7 @@ def main():
             raise RuntimeError(f"Native/full-package change requires a new native version: {name}")
     current = json.loads(api("contents/" + CHANNEL + "?ref=main"))
     pointer = json.loads(base64.b64decode(current["content"]))
-    if pointer["native"] != 23 or pointer["version"] != 1 or not isinstance(pointer["revision"], int) or revision <= pointer["revision"]:
+    if pointer["native"] != 24 or pointer["version"] != 1 or not isinstance(pointer["revision"], int) or revision <= pointer["revision"]:
         raise RuntimeError("Channel revision must increase")
     data = Path(UI).read_bytes()
     if not 2 <= len(data) <= 8192:
@@ -56,8 +56,8 @@ def main():
         checksum = Path(temp) / "SHA256SUMS.txt"
         checksum.write_text(f"{digest}  {asset.name}\n", encoding="ascii")
         gh("release", "create", tag, str(asset), str(checksum), "--repo", REPO, "--target", sha,
-           "--prerelease", "--latest=false", "--title", f"Daste Alpha 23 UI a{revision:04d}",
-           "--notes", f"UI-only visual tokens; native Alpha 23 required.\nUI revision: a{revision:04d}\nSource: {sha}\nSHA256: {digest}\nNo executable package.")
+           "--prerelease", "--latest=false", "--title", f"Daste Alpha 24 UI a{revision:04d}",
+           "--notes", f"UI-only visual tokens; native Alpha 24 required.\nUI revision: a{revision:04d}\nSource: {sha}\nSHA256: {digest}\nNo executable package.")
         # Verify the real published asset digest, not only our local copy.
         verify = Path(temp) / "verify"
         verify.mkdir()
@@ -66,7 +66,7 @@ def main():
             raise RuntimeError("Published asset bytes do not match validated input")
     if head() != sha:
         raise RuntimeError("Main moved; release remains unadvertised; dispatch again")
-    manifest = json.dumps({"version":1,"native":23,"revision":revision,"size":len(data),"sha256":digest}, indent=2) + "\n"
+    manifest = json.dumps({"version":1,"native":24,"revision":revision,"size":len(data),"sha256":digest}, indent=2) + "\n"
     # Contents API CAS on the existing pointer blob, never overwrite unrelated files.
     api("contents/" + CHANNEL, "--method", "PUT",
         "-f", f"message=Publish UI channel a{revision:04d}",

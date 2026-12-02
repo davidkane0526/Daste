@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish verified UI configuration for Alpha 23'
+        description: 'Publish verified UI configuration for Alpha 24'
         type: boolean
         required: true
         default: false
 permissions:
   contents: write
 concurrency:
-  group: daste-ui-alpha23-publication
+  group: daste-ui-alpha24-publication
   cancel-in-progress: false
 jobs:
   publish-ui:

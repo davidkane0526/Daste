@@ -239,6 +239,11 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tileStep=($w-2*$settingEdge)/2
+   Click-SettingsTab $hwnd 2
+   Click-Setting $hwnd 5
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-update-center.png')}
+   Send-Key $hwnd 0x1B
+   Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
    Click-Setting $hwnd 1

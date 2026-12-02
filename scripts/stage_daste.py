@@ -145,6 +145,10 @@ def stage(checkout):
     edit_all('src/OptionsGeneral.cpp','cs.Format(_T("Font - %s (%d)"),','cs.Format(theApp.m_Language.GetString("DasteFontFormat", "Font - %s (%d)"),',3)
     for english,key in [('Click','DasteClick'),('Double Click','DasteDoubleClick'),('Right Click','DasteRightClick'),('Middle Click','DasteMiddleClick')]:
         edit_all('src/QuickPasteKeyboard.cpp','AddString(_T("'+english+'"));','AddString(theApp.m_Language.GetString("'+key+'", "'+english+'"));',2)
+    # Every remaining direct quick-paste entry (group, theme and preference reload)
+    # stays in the native panel unless the user explicitly selected diagnostic mode.
+    edit_all('src/MainFrm.cpp','m_quickPaste.ShowQPasteWnd(this, false, true, FALSE);','if(!dk_native::show(m_hWnd,false)) m_quickPaste.ShowQPasteWnd(this, false, true, FALSE);',2)
+    edit_all('src/MainFrm.cpp','m_quickPaste.ShowQPasteWnd(this, true, false, true);','if(!dk_native::show(m_hWnd,false)) m_quickPaste.ShowQPasteWnd(this, true, false, true);',2)
     # Patch About's generated labels rather than attempting to translate data,
     # names, paths, version numbers or URLs.
     for old,key in [('    Version ','DasteVersion'),('    Sqlite Version ','DasteSqliteVersion'),('    Exe Path ','DasteExePath'),('    DB Path ','DasteDbPath')]:
