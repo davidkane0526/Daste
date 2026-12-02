@@ -44,14 +44,6 @@ def stage(checkout):
         csFile=chinese?_T("Chinese Simplified"):_T("English");
         CGetSetOptions::SetLanguageFile(csFile);
     }''')
-    # Load the Daste language before MainFrm creates its tray menu.
-    edit('src/CP_Main.cpp','\tCString csFile = CGetSetOptions::GetLanguageFile();','''\tCString csFile = CGetSetOptions::GetLanguageFile();
-    wchar_t dkNativeLanguage[4]={};
-    if(!(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",dkNativeLanguage,4)==1 && dkNativeLanguage[0]==L'0')){
-        const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1;
-        csFile=chinese?_T("Chinese Simplified"):_T("English");
-        CGetSetOptions::SetLanguageFile(csFile);
-    }''')
     edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','''DWORD dasteKey=0;
     if(dk::nativeHotkeyEnabled()&&theApp.m_pDittoHotKey){
         auto* legacy=theApp.m_pDittoHotKey;

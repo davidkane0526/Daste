@@ -54,7 +54,7 @@ inline std::wstring registryDittoDb(){
 inline std::string sqliteUtf8Path(const wchar_t* path){
  if(!path||!*path)return {};
  int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,nullptr,0,nullptr,nullptr);if(n<=1)return {};
- std::string out(static_cast<std::size_t>(n),'\\0');
+ std::string out(static_cast<std::size_t>(n),'\0');
  if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,out.data(),n,nullptr,nullptr))return {};
  out.resize(static_cast<std::size_t>(n-1));return out;
 }
