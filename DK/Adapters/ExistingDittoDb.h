@@ -136,4 +136,86 @@ inline long long dittoClipCount(const wchar_t* path){
  if(sqlite3_prepare_v2(db,"SELECT count(*) FROM Main WHERE bIsGroup=0",-1,&st,nullptr)==SQLITE_OK&&sqlite3_step(st)==SQLITE_ROW)count=sqlite3_column_int64(st,0);
  if(st)sqlite3_finalize(st);sqlite3_close_v2(db);return count;
 }
+
+// Merge into a fresh snapshot of Daste, never into either live input.
+// Only exact root duplicates (same payload multiplicity and non-order metadata)
+// are collapsed; different favorites/pins/shortcuts/groups remain separate.
+inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wchar_t* destination){
+ if(!current||!source||!destination||sameDatabasePath(current,source)||sameDatabasePath(current,destination)||sameDatabasePath(source,destination))return false;
+ if(!compatibleDittoDb(source)||!backupDittoDb(current,destination))return false;
+ auto dstPath=sqliteUtf8Path(destination),srcPath=sqliteUtf8Path(source);
+ sqlite3* db=nullptr;
+ bool ok=sqlite3_open_v2(dstPath.c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_URI|SQLITE_OPEN_NOMUTEX,nullptr)==SQLITE_OK;
+ auto run=[&](const std::string& sql){return sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr)==SQLITE_OK;};
+ auto scalar=[&](const std::string& sql,long long& value){
+   sqlite3_stmt* s=nullptr;bool good=sqlite3_prepare_v2(db,sql.c_str(),-1,&s,nullptr)==SQLITE_OK;
+   if(good){good=sqlite3_step(s)==SQLITE_ROW;if(good)value=sqlite3_column_int64(s,0);}
+   sqlite3_finalize(s);return good;
+ };
+ auto columns=[&](const std::string& schema,const std::string& table,std::vector<std::string>& out){
+   sqlite3_stmt* s=nullptr;auto sql="PRAGMA "+schema+".table_info("+table+")";
+   if(sqlite3_prepare_v2(db,sql.c_str(),-1,&s,nullptr)!=SQLITE_OK){sqlite3_finalize(s);return false;}
+   int rc;while((rc=sqlite3_step(s))==SQLITE_ROW){auto name=sqlite3_column_text(s,1);if(name)out.emplace_back(reinterpret_cast<const char*>(name));}
+   sqlite3_finalize(s);return rc==SQLITE_DONE&&!out.empty();
+ };
+ auto quote=[](const std::string& name){std::string q="\"";for(char c:name){q+=c;if(c=='"')q+='"';}return q+"\"";};
+ auto join=[](const std::vector<std::string>& parts){std::string out;for(const auto& p:parts){if(!out.empty())out+=",";out+=p;}return out;};
+ auto matchingColumns=[&](const std::string& table,std::vector<std::string>& out){
+   std::vector<std::string> dst;if(!columns("incoming",table,out)||!columns("main",table,dst))return false;
+   for(const auto& name:out){bool found=false;for(const auto& d:dst)if(d==name){found=true;break;}if(!found)return false;}return true;
+ };
+ if(ok){
+   sqlite3_busy_timeout(db,1500);
+   // URI mode=ro applies to ATTACH as well. Confirm SQLite opened it read-only.
+   std::string uri="file:";const char* hex="0123456789ABCDEF";
+   for(unsigned char ch:srcPath){if(ch=='\\')uri+='/';else if((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='/'||ch==':'||ch=='-'||ch=='_'||ch=='.')uri+=static_cast<char>(ch);else{uri+='%';uri+=hex[ch>>4];uri+=hex[ch&15];}}
+   uri+="?mode=ro";
+   sqlite3_stmt* st=nullptr;
+   ok=sqlite3_prepare_v2(db,"ATTACH DATABASE ? AS incoming",-1,&st,nullptr)==SQLITE_OK;
+   if(ok)ok=sqlite3_bind_text(st,1,uri.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK&&sqlite3_step(st)==SQLITE_DONE;
+   sqlite3_finalize(st);ok=ok&&sqlite3_db_readonly(db,"incoming")==1;
+ }
+ std::vector<std::string> mainCols,dataCols,typeCols,bufferCols;
+ if(ok)ok=run("BEGIN")&&matchingColumns("Main",mainCols)&&matchingColumns("Data",dataCols)&&matchingColumns("Types",typeCols)&&matchingColumns("CopyBuffers",bufferCols);
+ long long offset=0,maxSource=0,bad=0;
+ if(ok)ok=scalar("SELECT max(0,coalesce(max(lID),0)) FROM main.Main",offset)&&
+   scalar("SELECT coalesce(max(lID),0) FROM incoming.Main",maxSource)&&offset<=2147483647LL&&maxSource<=2147483647LL-offset&&
+   scalar("SELECT count(*) FROM incoming.Main s WHERE s.lID<=0 OR (s.lParentID>0 AND NOT EXISTS(SELECT 1 FROM incoming.Main p WHERE p.lID=s.lParentID AND p.bIsGroup<>0))",bad)&&bad==0;
+ if(ok){
+   std::string equality;
+   for(const auto& col:mainCols){
+     if(col=="lID"||col=="lDate"||col=="lastPasteDate"||col=="clipOrder"||col=="clipGroupOrder")continue;
+     auto q=quote(col);equality+=" AND d."+q+" IS s."+q;
+   }
+   ok=run("CREATE TEMP TABLE merge_ids(old_id INTEGER PRIMARY KEY,new_id INTEGER NOT NULL,duplicate INTEGER NOT NULL)")&&
+      run("INSERT INTO merge_ids SELECT s.lID,s.lID+"+std::to_string(offset)+",0 FROM incoming.Main s");
+   // Exact metadata + exact set of format/payload/count tuples; CRC is only
+   // a candidate filter and never sufficient to establish duplicate content.
+   const std::string candidate="SELECT min(d.lID) FROM main.Main d, incoming.Main s WHERE s.lID=merge_ids.old_id AND s.bIsGroup=0 AND s.lParentID<=0 AND d.bIsGroup=0 AND d.lParentID<=0 AND d.CRC=s.CRC"+equality+
+    " AND EXISTS(SELECT 1 FROM incoming.Data WHERE lParentID=s.lID)"
+    " AND NOT EXISTS(SELECT strClipBoardFormat,ooData,count(*) FROM incoming.Data WHERE lParentID=s.lID GROUP BY strClipBoardFormat,ooData EXCEPT SELECT strClipBoardFormat,ooData,count(*) FROM main.Data WHERE lParentID=d.lID GROUP BY strClipBoardFormat,ooData)"
+    " AND NOT EXISTS(SELECT strClipBoardFormat,ooData,count(*) FROM main.Data WHERE lParentID=d.lID GROUP BY strClipBoardFormat,ooData EXCEPT SELECT strClipBoardFormat,ooData,count(*) FROM incoming.Data WHERE lParentID=s.lID GROUP BY strClipBoardFormat,ooData)";
+   if(ok)ok=run("UPDATE merge_ids SET new_id=coalesce(("+candidate+"),new_id),duplicate=CASE WHEN ("+candidate+") IS NULL THEN 0 ELSE 1 END");
+   // Copy rows with all columns (including future compatible metadata).
+   std::vector<std::string> names,values;
+   for(const auto& col:mainCols){auto q=quote(col);names.push_back(q);values.push_back(col=="lID"?"m.new_id":col=="lParentID"?"CASE WHEN s.lParentID>0 THEN (SELECT new_id FROM merge_ids WHERE old_id=s.lParentID) ELSE s.lParentID END":"s."+q);}
+   if(ok)ok=run("INSERT INTO main.Main("+join(names)+") SELECT "+join(values)+" FROM incoming.Main s JOIN merge_ids m ON m.old_id=s.lID WHERE m.duplicate=0");
+   names.clear();values.clear();
+   for(const auto& col:dataCols){if(col=="lID")continue;auto q=quote(col);names.push_back(q);values.push_back(col=="lParentID"?"m.new_id":"s."+q);}
+   if(ok)ok=run("INSERT INTO main.Data("+join(names)+") SELECT "+join(values)+" FROM incoming.Data s JOIN merge_ids m ON m.old_id=s.lParentID WHERE m.duplicate=0");
+   names.clear();values.clear();
+   for(const auto& col:typeCols){if(col=="lID")continue;auto q=quote(col);names.push_back(q);values.push_back("s."+q);}
+   if(ok)ok=run("INSERT INTO main.Types("+join(names)+") SELECT "+join(values)+" FROM incoming.Types s WHERE NOT EXISTS(SELECT 1 FROM main.Types d WHERE d.TypeText IS s.TypeText)");
+   names.clear();values.clear();
+   for(const auto& col:bufferCols){if(col=="lID")continue;auto q=quote(col);names.push_back(q);values.push_back(col=="lClipID"?"m.new_id":"s."+q);}
+   // A copy-buffer slot has one active assignment. Existing Daste wins;
+   // the imported clip itself is always retained.
+   if(ok)ok=run("INSERT INTO main.CopyBuffers("+join(names)+") SELECT "+join(values)+" FROM incoming.CopyBuffers s JOIN merge_ids m ON m.old_id=s.lClipID WHERE NOT EXISTS(SELECT 1 FROM main.CopyBuffers d WHERE d.lCopyBuffer IS s.lCopyBuffer)");
+ }
+ if(ok)ok=run("COMMIT");else if(db)run("ROLLBACK");
+ if(db)sqlite3_close_v2(db);
+ if(ok)ok=compatibleDittoDb(destination);
+ if(!ok)DeleteFileW(destination);
+ return ok;
+}
 }
