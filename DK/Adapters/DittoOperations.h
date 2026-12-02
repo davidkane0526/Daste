@@ -118,6 +118,17 @@ inline bool favorite(std::int64_t id,bool enabled){
         return !q.eof()&&(q.getIntField(_T("lDontAutoDelete"))>0)==enabled;
     }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
+// Reuse Ditto's native sticky order semantics, not the retention/favorite flag.
+inline bool setPinned(std::int64_t id,std::int64_t group,bool pinned){
+ try{if(!exists(id)||group<0||group>INT_MAX||(group&&!groupExists(group)))return false;
+ CClip clip;if(!clip.LoadMainTable(static_cast<int>(id)))return false;
+ int parent=group?static_cast<int>(group):-1;
+ if(pinned)clip.MakeStickyTop(parent);else if(!clip.RemoveStickySetting(parent))return true;
+ clip.ModifyMainTable();
+ auto q=theApp.m_db.execQueryEx(group?_T("SELECT stickyClipGroupOrder FROM Main WHERE lID=%d"):_T("SELECT stickyClipOrder FROM Main WHERE lID=%d"),static_cast<int>(id));
+ return !q.eof()&&((q.getFloatField(0)!=-2147483647.)==pinned);
+ }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
 // Swap only two visible, non-sticky records; preserve all other core fields.
 // Single SQL statement, compare expected orders to fail closed on stale UI.
 inline bool swapOrder(std::int64_t left,std::int64_t right,std::int64_t group,double a,double b){

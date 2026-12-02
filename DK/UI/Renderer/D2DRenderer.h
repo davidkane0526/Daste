@@ -138,6 +138,8 @@ public:
     }
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
     void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
+    // Rounded top corners only; the lower edge is a straight seam.
+    void topRounded(D2D1_RECT_F rect,float radius,UINT32 rgb){if(rect.right<=rect.left||rect.bottom<=rect.top)return;radius=(std::min)(radius,(std::min)((rect.right-rect.left)/2,(rect.bottom-rect.top)/2));rounded(rect,radius,rgb);fill(D2D1::RectF(rect.left,rect.top+radius,rect.right,rect.bottom),rgb);}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
     void insetOutline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){
       float half=stroke*.5f;rect.left+=half;rect.top+=half;rect.right-=half;rect.bottom-=half;
@@ -179,6 +181,7 @@ public:
        case 11:box(4,3,20,21);seg(8,8,16,8);seg(8,12,16,12);seg(8,16,13,16);break;
        case 12:seg(8,6,3,12);seg(3,12,8,18);seg(16,6,21,12);seg(21,12,16,18);seg(14,4,10,20);break;
        case 13:box(5,5,19,21);box(9,2,15,7);seg(9,12,15,12);seg(9,16,15,16);break;
+       case 14:seg(8,4,16,4);seg(9,4,9,10);seg(15,4,15,10);seg(9,10,6,14);seg(15,10,18,14);seg(6,14,18,14);seg(12,14,12,22);break;
       }
     }
     void labelRight(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=label_->GetTextAlignment();auto p=label_->GetParagraphAlignment();label_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetTextAlignment(a);label_->SetParagraphAlignment(p);}

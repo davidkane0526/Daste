@@ -23,6 +23,7 @@ struct HistoryRow { std::int64_t id; std::string summary; };
 struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; };
+enum class HistoryLayer { combined=0, pinned=1, ordinary=2 };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
 struct HistoryPage { std::vector<HistoryRow> rows; bool more=false; };
 // Worker-owned read-only connection, never shares Ditto's SQLite handle.
@@ -136,7 +137,7 @@ public:
         stmt.reset();out.image=preview(id,640);return out;
     }
     // Classification uses real stored formats; text/link is a summary-only heuristic.
-    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false){
+    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false,HistoryLayer layer=HistoryLayer::combined){
         if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>6||board<0)throw std::invalid_argument("Invalid panel query");
         const char* sql=R"SQL(WITH clips AS (
 SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
@@ -154,13 +155,13 @@ SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
 FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND instr(coalesce(m.mText,''),?2)>0 AND (?5=0 OR m.lParentID=?5) AND (?6=0 OR coalesce(m.lDontAutoDelete,0)>0))
 SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,sticky,
  coalesce((SELECT sum(length(d.ooData)) FROM Data d WHERE d.lParentID=clips.lID),0),length(coalesce(mText,''))
- FROM clips WHERE (?4=0 OR kind=?4) AND (?1=0 OR (sticky,ord,lID)<(
+ FROM clips WHERE (?4=0 OR kind=?4) AND (?7=0 OR (?7=1 AND sticky<>-2147483647) OR (?7=2 AND sticky=-2147483647)) AND (?7=1 OR ?1=0 OR (sticky,ord,lID)<(
  SELECT CASE WHEN ?5=0 THEN coalesce(stickyClipOrder,-2147483647) ELSE coalesce(stickyClipGroupOrder,-2147483647) END,
  CASE WHEN ?5=0 THEN coalesce(clipOrder,0) ELSE coalesce(clipGroupOrder,0) END,lID FROM Main WHERE lID=?1))
  ORDER BY sticky DESC,ord DESC,lID DESC LIMIT ?3)SQL";
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
-        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));
+        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));check(sqlite3_bind_int(raw,7,static_cast<int>(layer)));
         PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;
         std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons;
         while((rc=sqlite3_step(raw))==SQLITE_ROW){

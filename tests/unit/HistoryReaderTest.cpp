@@ -95,6 +95,11 @@ int main(int argc,char** argv) {
         auto code=reader.queryPanel({},0,20,6);assert(code.rows.size()==1&&code.rows[0].id==10);
         auto p=reader.queryPanel({},0,2,0);assert(p.rows[0].id==6&&p.rows[1].id==8&&p.more);
         auto q=reader.queryPanel({},p.rows.back().id,2,0);assert(q.rows[0].id==10&&q.rows[1].id==7);
+        auto pin=reader.queryPanel({},0,200,0,0,false,dk::HistoryLayer::pinned);assert(pin.rows.size()==1&&pin.rows[0].id==6);
+        auto normal=reader.queryPanel({},0,2,0,0,false,dk::HistoryLayer::ordinary);assert(normal.rows.size()==2&&normal.rows[0].id==8&&normal.rows[1].id==10&&normal.more);
+        auto next=reader.queryPanel({},normal.rows.back().id,2,0,0,false,dk::HistoryLayer::ordinary);assert(next.rows[0].id==7);
+        auto again=reader.queryPanel({},normal.rows.back().id,200,0,0,false,dk::HistoryLayer::pinned);assert(again.rows.size()==1&&again.rows[0].id==6);
+        assert(reader.queryPanel("picture",0,200,0,0,false,dk::HistoryLayer::pinned).rows.empty());
     }
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     auto insert=[&](bool group,int a,int b,double x,double y,int parent,bool before){
