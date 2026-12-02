@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include "PanelTheme.h"
+#include "../Localization.h"
 #include "AcrylicLayer.h"
 namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
@@ -145,7 +146,7 @@ public:
      MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_ID|MIIM_STATE|MIIM_FTYPE|MIIM_SUBMENU;
      if(!GetMenuItemInfoW(original,i,TRUE,&info)||info.hSubMenu||(info.fType&MFT_OWNERDRAW))return false;
      Entry item;item.id=info.wID;item.state=info.fState;item.separator=(info.fType&MFT_SEPARATOR)!=0;
-     if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(original,i,label,512,MF_BYPOSITION))return false;item.label=label;}
+     if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(original,i,label,512,MF_BYPOSITION))return false;item.label=chinese?dk::translate(label,true):label;}
      entries_.push_back(std::move(item));
    }
    font_=CreateFontW(-px(fontSize_),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");

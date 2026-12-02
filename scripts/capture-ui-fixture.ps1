@@ -256,6 +256,11 @@ function Verify-Panel([IntPtr]$hwnd){
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-update-center.png')}
    Send-Key $hwnd 0x1B
    Click-SettingsTab $hwnd 0
+   $themeBefore=[DasteCapture]::GetProp($hwnd,'Daste.ThemeDark').ToInt64()
+   Click-Setting $hwnd 0
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ThemeDark').ToInt64() -ne $themeBefore } 'Theme selection updates the live palette'
+   Click-Setting $hwnd 0
+   Click-Setting $hwnd 0
    Click-Setting $hwnd 6
    Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Accent color menu opens after click'
    $accentMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
@@ -723,7 +728,7 @@ try {
      if($hwnd -ne $oldPanel){throw 'Native panel was recreated instead of reused'}
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.WindowReused').ToInt64() -eq 1 } 'Global hotkey reuses the hidden native panel'
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HotkeyRegistered').ToInt64() -eq 1 } 'Daste global hotkey is registered'
-     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 1 } 'Hotkey activates panel and focuses search'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 0 } 'Hotkey activates panel without forcing search focus'
      Rows $hwnd 49 'Global-hotkey history loaded'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Hotkey did not retain original target'}
      $search=[DasteCapture]::GetDlgItem($hwnd,100)

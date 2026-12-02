@@ -36,6 +36,22 @@ def stage(checkout):
     # Native activation is independent of Ditto's legacy CHotKey object.
     # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
     edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    # Load the Daste language before MainFrm creates its tray menu.
+    edit('src/CP_Main.cpp','\tCString csFile = CGetSetOptions::GetLanguageFile();','''\tCString csFile = CGetSetOptions::GetLanguageFile();
+    wchar_t dkNativeLanguage[4]={};
+    if(!(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",dkNativeLanguage,4)==1 && dkNativeLanguage[0]==L'0')){
+        const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1;
+        csFile=chinese?_T("Chinese Simplified"):_T("English");
+        CGetSetOptions::SetLanguageFile(csFile);
+    }''')
+    # Load the Daste language before MainFrm creates its tray menu.
+    edit('src/CP_Main.cpp','\tCString csFile = CGetSetOptions::GetLanguageFile();','''\tCString csFile = CGetSetOptions::GetLanguageFile();
+    wchar_t dkNativeLanguage[4]={};
+    if(!(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",dkNativeLanguage,4)==1 && dkNativeLanguage[0]==L'0')){
+        const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1;
+        csFile=chinese?_T("Chinese Simplified"):_T("English");
+        CGetSetOptions::SetLanguageFile(csFile);
+    }''')
     edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','''DWORD dasteKey=0;
     if(dk::nativeHotkeyEnabled()&&theApp.m_pDittoHotKey){
         auto* legacy=theApp.m_pDittoHotKey;
@@ -52,6 +68,46 @@ def stage(checkout):
     # Route Daste WM_HOTKEY directly through CMainFrame. Tray/menu and
     # command-line requests continue through WM_OPEN_CLOSE_WINDOW.
     edit('src/MainFrm.cpp','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{\n    if(dk::primaryHotkey.owns(wParam)) {\n        theApp.m_activeWnd.TrackActiveWnd(true);\n        if(dk_native::show(m_hWnd,true)) { m_quickPaste.HideQPasteWnd(); return TRUE; }\n    }')
+    # Reload the stock tray menu after Daste changes language at runtime.
+    edit('src/MainFrm.cpp','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)\n\tON_MESSAGE(WM_APP+0x53, OnDasteLanguageChanged)')
+    edit('src/MainFrm.h','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);\n    afx_msg LRESULT OnDasteLanguageChanged(WPARAM, LPARAM);')
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)\n{','''LRESULT CMainFrame::OnDasteLanguageChanged(WPARAM, LPARAM)
+{
+    m_trayIcon.SetMenu(NULL, IDR_MENU);
+    theApp.m_Language.UpdateTrayIconRightClickMenu(&m_trayIcon.GetMenu());
+    return TRUE;
+}
+LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
+{''')
+    edit('src/MainFrm.cpp','\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);','''\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);
+    if(pCmdUI->m_pMenu){
+        CString current;
+        pCmdUI->m_pMenu->GetMenuString(ID_FIRST_TOGGLECONNECTCV,current,MF_BYCOMMAND);
+        if(current==_T("Connect To Clipboard"))
+            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteConnectClipboard"),_T("Connect To Clipboard")));
+        else if(current==_T("Disconnect from Clipboard."))
+            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteDisconnectClipboard"),_T("Disconnect from Clipboard.")));
+    }''')
+    # Reload the stock tray menu after Daste changes language at runtime.
+    edit('src/MainFrm.cpp','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)\n\tON_MESSAGE(WM_APP+0x53, OnDasteLanguageChanged)')
+    edit('src/MainFrm.h','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);\n    afx_msg LRESULT OnDasteLanguageChanged(WPARAM, LPARAM);')
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)\n{','''LRESULT CMainFrame::OnDasteLanguageChanged(WPARAM, LPARAM)
+{
+    m_trayIcon.SetMenu(NULL, IDR_MENU);
+    theApp.m_Language.UpdateTrayIconRightClickMenu(&m_trayIcon.GetMenu());
+    return TRUE;
+}
+LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
+{''')
+    edit('src/MainFrm.cpp','\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);','''\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);
+    if(pCmdUI->m_pMenu){
+        CString current;
+        pCmdUI->m_pMenu->GetMenuString(ID_FIRST_TOGGLECONNECTCV,current,MF_BYCOMMAND);
+        if(current==_T("Connect To Clipboard"))
+            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteConnectClipboard"),_T("Connect To Clipboard")));
+        else if(current==_T("Disconnect from Clipboard."))
+            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteDisconnectClipboard"),_T("Disconnect from Clipboard.")));
+    }''')
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
@@ -99,10 +155,19 @@ def stage(checkout):
 {
     if(dk::nativeDaste()){
         if(csDBPath.IsEmpty()&&!dk::debugSession()){
-            auto found=dk::discoverDittoDb();
-            if(!found.empty()){
-                csDBPath=found.c_str();CGetSetOptions::SetDBPath(csDBPath);
-                // Fresh Daste profiles must not purge existing Ditto history.
+            auto original=dk::discoverDittoDb();
+            if(!original.empty()){
+                auto target=dk::defaultDasteDatabasePath();
+                if(!target.empty()&&dk::compatibleDittoDb(target.c_str())){
+                    csDBPath=target.c_str();
+                }else if(!target.empty()&&!dk::existingLocalDb(target.c_str())&&dk::backupDittoDb(original.c_str(),target.c_str())){
+                    CGetSetOptions::SetProfileString(_T("DasteImportedDittoSource"),CString(original.c_str()));
+                    csDBPath=target.c_str();
+                }else{
+                    csDBPath=original.c_str();
+                }
+                CGetSetOptions::SetDBPath(csDBPath);
+                // Preserve imported history, favorites and sticky order on first launch.
                 CGetSetOptions::SetCheckForMaxEntries(FALSE);
                 CGetSetOptions::SetCheckForExpiredEntries(FALSE);
             }

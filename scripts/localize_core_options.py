@@ -56,6 +56,8 @@ def localized_chinese(text):
         ('Daste32Bit',' 32bit',' 32 位'),
         ('DasteCredits','Credits','贡献者'),
         ('DasteAddins','Addins','扩展组件'),
+        ('DasteConnectClipboard','Connect To Clipboard','连接剪贴板'),
+        ('DasteDisconnectClipboard','Disconnect from Clipboard.','断开剪贴板连接'),
     ]: put(strings,key,english,chinese)
     # Visible Chinese translation bodies only; preserve English lookup keys,
     # XML IDs, project credits and URLs. Do not change actual Ditto.db names.

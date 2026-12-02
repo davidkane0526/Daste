@@ -86,6 +86,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Solid",L"\u7eaf\u8272"},
 {L"Mica",L"\u4e91\u6bcd Mica"},
 {L"Mica Alt",L"\u4e91\u6bcd Mica Alt"},
+{L"Mica Glass",L"\u4e91\u6bcd\u73bb\u7483"},
+{L"Mica Alt Glass",L"\u4e91\u6bcd\u73bb\u7483 Alt"},
 {L"Acrylic",L"\u4e9a\u514b\u529b"},
 {L"Aero Glass",L"Aero \u73bb\u7483"},
 {L"Gaussian Blur",L"\u9ad8\u65af\u6a21\u7cca"},
@@ -242,7 +244,13 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Window placement",L"\u7a97\u53e3\u4f4d\u7f6e"},
 {L"Restore default dimensions",L"\u6062\u590d\u9ed8\u8ba4\u5c3a\u5bf8"},
 {L"Bottom of active display",L"\u6d3b\u52a8\u663e\u793a\u5668\u5e95\u90e8"},
-{L"Dimensions unknown",L"\u5c3a\u5bf8\u672a\u77e5"}
+{L"Dimensions unknown",L"\u5c3a\u5bf8\u672a\u77e5"},
+{L"Found existing Ditto database:",L"\u53d1\u73b0\u73b0\u6709 Ditto \u6570\u636e\u5e93\uff1a"},
+{L"Copy the Ditto database into a new Daste database? The original Ditto database will not be modified. Your current Daste database will be preserved unchanged, but the two databases will not be merged in this step. History, groups, favorites and pinned order will be copied. Automatic history cleanup will be disabled to protect the imported records.",L"\u5c06 Ditto \u6570\u636e\u5e93\u590d\u5236\u5230\u65b0\u7684 Daste \u6570\u636e\u5e93\uff1f\u539f Ditto \u6570\u636e\u5e93\u4e0d\u4f1a\u88ab\u4fee\u6539\u3002\u5f53\u524d Daste \u6570\u636e\u5e93\u4f1a\u5b8c\u6574\u4fdd\u7559\uff0c\u4f46\u672c\u6b21\u4e0d\u4f1a\u5c06\u4e24\u4e2a\u6570\u636e\u5e93\u5408\u5e76\u3002\u5c06\u590d\u5236\u5386\u53f2\u3001\u5206\u7ec4\u3001\u6536\u85cf\u548c\u7f6e\u9876\u987a\u5e8f\uff0c\u5e76\u5173\u95ed\u81ea\u52a8\u6e05\u7406\u4ee5\u4fdd\u62a4\u5bfc\u5165\u7684\u8bb0\u5f55\u3002"},
+{L"Could not import the Ditto database. The source was left untouched.",L"\u65e0\u6cd5\u5bfc\u5165 Ditto \u6570\u636e\u5e93\uff0c\u539f\u6587\u4ef6\u672a\u4fee\u6539\u3002"},
+{L"Imported clips: ",L"\u5df2\u5bfc\u5165\u8bb0\u5f55\uff1a"},
+{L"Your previous Daste database remains at:",L"\u539f Daste \u6570\u636e\u5e93\u4ecd\u4fdd\u7559\u5728\uff1a"},
+{L"Daste will reopen using the imported database.",L"Daste \u5c06\u4f7f\u7528\u5bfc\u5165\u540e\u7684\u6570\u636e\u5e93\u91cd\u65b0\u6253\u5f00."}
 ,
 {L"No clipboard items",L"\u6682\u65e0\u526a\u8d34\u677f\u8bb0\u5f55"},{L"Copy something to start your history.",L"\u590d\u5236\u5185\u5bb9\u5373\u53ef\u5f00\u59cb\u8bb0\u5f55\u3002"},{L"Try a different search or filter.",L"\u8bd5\u8bd5\u5176\u4ed6\u5173\u952e\u5b57\u6216\u7b5b\u9009\u6761\u4ef6\u3002"}
 ,

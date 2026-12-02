@@ -103,6 +103,7 @@ public:
             default: opacity=tint_*(dark_?.62f:.32f);break;
           }
         }
+        opacity=(std::max)(0.f,(std::min)(1.f,opacity));
         target_->Clear(D2D1::ColorF(tintColor,opacity));
     }
     // A restrained edge highlight on the true composition path only. The DWM
