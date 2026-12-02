@@ -39,7 +39,9 @@ def stage(checkout):
     edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','''DWORD dasteKey=0;
     if(dk::nativeHotkeyEnabled()&&theApp.m_pDittoHotKey){
         auto* legacy=theApp.m_pDittoHotKey;
-        dasteKey=static_cast<DWORD>(CGetSetOptions::GetProfileLong(_T("DastePrimaryHotkey"),legacy->GetKey()));
+        const long migrated=CGetSetOptions::GetProfileLong(_T("DastePrimaryHotkey"),-1);
+        dasteKey=migrated<0?legacy->GetKey():static_cast<DWORD>(migrated);
+        if(migrated<0)CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),dasteKey);
         if(legacy->IsRegistered())legacy->Unregister();
         legacy->SetKey(0);
     }
