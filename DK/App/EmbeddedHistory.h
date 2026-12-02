@@ -190,7 +190,7 @@ void animateMotion(HWND hwnd){
 void stopTransition(HWND hwnd){KillTimer(hwnd,transitionTimer);transition.cancel();}
 void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);}
 void parkPanel(HWND hwnd){
- focusArmed=false;KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);ShowWindow(hwnd,SW_HIDE);
+ focusArmed=false;searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);ShowWindow(hwnd,SW_HIDE);
 }
 void requestClose(HWND hwnd){
  if(busy||transition.closing())return;
@@ -445,7 +445,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,editKeys,id);return DefSubclassProc(hwnd,msg,wp,lp);}
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
    if(msg==WM_SETFOCUS)HideCaret(hwnd);
-   if(id==searchId&&(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION)){auto parent=GetParent(hwnd);auto r=geometry(parent).search;POINT pt{MulDiv(static_cast<int>(r.left+29),GetDpiForWindow(parent),96),MulDiv(static_cast<int>(r.bottom),GetDpiForWindow(parent),96)};MapWindowPoints(parent,hwnd,&pt,1);if(auto imc=ImmGetContext(hwnd)){CANDIDATEFORM cf{};cf.dwStyle=CFS_CANDIDATEPOS;cf.ptCurrentPos=pt;ImmSetCandidateWindow(imc,&cf);ImmReleaseContext(hwnd,imc);}}
+   if(id==searchId&&(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION)){auto parent=GetParent(hwnd);auto r=geometry(parent).search;POINT pt{MulDiv(static_cast<int>(r.left+29),uiDpi(parent),96),MulDiv(static_cast<int>(r.bottom),uiDpi(parent),96)};MapWindowPoints(parent,hwnd,&pt,1);if(auto imc=ImmGetContext(hwnd)){CANDIDATEFORM cf{};cf.dwStyle=CFS_CANDIDATEPOS;cf.ptCurrentPos=pt;ImmSetCandidateWindow(imc,&cf);ImmReleaseContext(hwnd,imc);}}
    if(msg==WM_KILLFOCUS){searchDragging=false;searchOffset=0.f;}
    switch(msg){case WM_SETFOCUS:case WM_KILLFOCUS:case WM_KEYDOWN:case WM_KEYUP:case WM_CHAR:
      case WM_SETTEXT:case EM_SETSEL:case WM_CUT:case WM_PASTE:case WM_CLEAR:case WM_UNDO:
@@ -559,7 +559,7 @@ void completeRemoteUi(HWND hwnd){
    if(dk::parseUiStyle(result.bytes,candidate)&&dk::installUiBundle(dk::uiDirectory(),result,previous)){
      reloadUiStyle(hwnd);
      if(uiLastText==result.bytes){
-       remoteHighwater=result.manifest.revision;CGetSetOptions::SetProfileLong(_T("DasteUiRemoteRevision24"),remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
+       remoteHighwater=result.manifest.revision;CGetSetOptions::SetProfileLong(_T("DasteUiRemoteRevision25"),remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
      }else{
        dk::rollbackUiBundle(dk::uiDirectory());reloadUiStyle(hwnd);remoteStatus=dk::UiRemoteStatus::error;
      }
@@ -789,7 +789,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
    else if(choice==5)chooseOpacity(hwnd);
    else if(choice==3){const int values[]={80,90,100,110,115,125};uiScalePercent=nextChoice(uiScalePercent,values,6);CGetSetOptions::SetProfileLong(_T("DasteUiScale"),uiScalePercent);renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));placeSearch(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
-   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;CGetSetOptions::SetProfileLong(_T("DasteUiScale"),100);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),0);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;resizePanelWidth(hwnd);}
+   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;CGetSetOptions::SetProfileLong(_T("DasteUiScale"),100);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),0);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
@@ -820,7 +820,7 @@ std::wstring settingValue(int i){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto* key=theApp.m_pDittoHotKey;if(!key||!key->GetKey())return tr(L"Not configured");auto text=key->GetHotKeyDisplay();std::wstring display=text.GetString();if(!key->IsRegistered()){display+=L" | ";display+=tr(L"Not registered");}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
-   case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"24 | ")+remoteStatusText()+L" | a"+rev;}}
+   case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"25 | ")+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return std::to_wstring(acrylicTint)+L"%";}
  }
@@ -846,7 +846,7 @@ dk::PanelRect visibleSearch(dk::PanelRect r){return dk::searchBounds(r,searchFra
 void drawSearch(const dk::PanelRect& full){
  auto desired=GetFocus()==searchBox||!query.empty();if(desired!=searchExpanded){searchExpanded=desired;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),150);if(searchReveal.active())startVisualTimer(panel);}
  auto progress=searchReveal.value(GetTickCount64());searchFraction=searchFrom+((searchExpanded?1.f:0.f)-searchFrom)*progress;
- auto r=visibleSearch(full);
+ auto r=visibleSearch(full);if(panel)SetPropW(panel,L"Daste.SearchWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(r.right-r.left)));
  if(!searchBox||!IsWindowVisible(searchBox))return;
  auto shell=D2D1::RectF(r.left,r.top,r.right,r.bottom);
  bool focused=GetFocus()==searchBox;
@@ -1109,7 +1109,7 @@ void showHiddenPins(HWND hwnd){
  auto fixed=layout.fixedVisible(clientWidth(hwnd));HMENU menu=CreatePopupMenu();if(!menu)return;
  for(std::size_t i=fixed;i<page.pinned;++i){auto label=page.rows[i].summary.substr(0,64);for(auto& c:label)if(c==L'\r'||c==L'\n'||c==L'\t'||c==L'&')c=L' ';if(label.empty())label=tr(kinds[page.rows[i].kind]);AppendMenuW(menu,MF_STRING,4300+i,label.c_str());}
  if(page.pinsMore)AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tr(L"Refine search for more pinned clips"));
- auto r=pinOverflowRect(geometry(hwnd));auto dpi=GetDpiForWindow(hwnd);POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.top),dpi,96)};ClientToScreen(hwnd,&pt);
+ auto r=pinOverflowRect(geometry(hwnd));auto dpi=uiDpi(hwnd);POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.top),dpi,96)};ClientToScreen(hwnd,&pt);
  busy=true;auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=4300+fixed&&choice<4300+page.pinned){layout.selected=choice-4300;selection.click(layout.selected);action(hwnd,0);}
 }
@@ -1183,7 +1183,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),6))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),20)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
-     remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision24"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
+     remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision25"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
@@ -1324,7 +1324,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_SETCURSOR:
    if(LOWORD(lp)==HTCLIENT&&!busy&&!transition.closing()){
      POINT cursor{};GetCursorPos(&cursor);ScreenToClient(hwnd,&cursor);
-     if(resizingHeight||cursor.y<MulDiv(9,GetDpiForWindow(hwnd),96)){SetCursor(LoadCursorW(nullptr,IDC_SIZENS));return TRUE;}
+     if(resizingHeight||cursor.y<MulDiv(9,uiDpi(hwnd),96)){SetCursor(LoadCursorW(nullptr,IDC_SIZENS));return TRUE;}
      auto scale=96.f/uiDpi(hwnd);auto r=visibleSearch(geometry(hwnd).search);if(!settingsOpen&&!boardsOpen&&!previewing&&r.contains(cursor.x*scale,cursor.y*scale)&&cursor.x*scale<r.right-27){SetCursor(LoadCursorW(nullptr,IDC_IBEAM));return TRUE;}
    }break;
  case WM_MOUSEMOVE: {
@@ -1424,7 +1424,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_PAINT: {
    PAINTSTRUCT ps{}; BeginPaint(hwnd,&ps);
    if(renderer.ensure(hwnd)) {
-     renderer.dpi(static_cast<float>(uiDpi(hwnd)));renderer.begin(palette.bg);
+     renderer.dpi(static_cast<float>(uiDpi(hwnd)));SetPropW(hwnd,L"Daste.UiScale",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiScalePercent)));renderer.begin(palette.bg);
      const float w=clientWidth(hwnd),h=clientHeight(hwnd);
      
      renderer.rounded(D2D1::RectF(w/2-18,4,w/2+18,7),1.5f,palette.muted);
@@ -1544,7 +1544,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");focusArmed=false;KillTimer(hwnd,focusDismissTimer);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={}; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");focusArmed=false;KillTimer(hwnd,focusDismissTimer);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={}; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

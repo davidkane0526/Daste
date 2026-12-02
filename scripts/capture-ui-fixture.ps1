@@ -117,21 +117,25 @@ function Get-SettingsWidth([IntPtr]$hwnd){
 }
 function Click-Setting([IntPtr]$hwnd,[int]$index){
  $width=Get-SettingsWidth $hwnd
- $edge=[math]::Max(16,($width-1480)/2)
+ $edge=16
  $usable=$width-2*$edge
  $sidebar=$width -ge 930 -and $usable -ge 820
- $left=if($sidebar){$edge+192}else{$edge}
- $space=if($sidebar){$usable-192}else{$usable}
+ $left=if($sidebar){$edge+180}else{$edge}
+ $space=if($sidebar){$usable-180}else{$usable}
  $step=($space-16)/2
  $top=if($width -lt 930){142}else{105}
  $rowHeight=if($width -lt 930){48}else{58}
+ $sz=New-Object DasteCapture+RECT
+ [void][DasteCapture]::GetClientRect($hwnd,[ref]$sz)
+ $height=$sz.Bottom*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+ $rowHeight=[math]::Min($rowHeight,[math]::Max(24,($height-$top-30)/3))
  Click-Dip $hwnd ($left+($index%2)*($step+16)+$step/2) ($top+[math]::Floor($index/2)*($rowHeight+5)+$rowHeight/2)
 }
 function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
  $width=Get-SettingsWidth $hwnd
- $edge=[math]::Max(16,($width-1480)/2)
+ $edge=16
  $usable=$width-2*$edge
- if($width -ge 930 -and $usable -ge 820){Click-Dip $hwnd ($edge+86) (96+$index*46)}
+ if($width -ge 930 -and $usable -ge 820){Click-Dip $hwnd ($edge+80) (96+$index*46)}
  else{$step=$usable/4;$top=if($width -lt 930){142}else{105};Click-Dip $hwnd ($edge+$index*$step+($step-6)/2) ($top-31)}
 }
 function Write-UiSnapshot([string]$file,[string]$content){
@@ -321,12 +325,15 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::PostMessage($opacityDialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply opacity'}
    Await-State { -not [DasteCapture]::IsWindow($opacityDialog) -and [DasteCapture]::GetPrivateProfileInt('Ditto','DasteAcrylicTint',99,$profile) -eq 63 } 'Arbitrary opacity 63 percent persists'
    Click-Setting $hwnd 2
-   Await-State {
-     $sz=New-Object DasteCapture+RECT
-     [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -eq $r.Bottom -and
-       [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 386 -and
-       [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 220
-   } 'Reset restores original height and card width'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 0 -and [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 220 } 'Reset restores automatic height and default card width'
+   Click-Setting $hwnd 0
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 360 } 'Fixed 360 DIP remains selectable'
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DastePanelHeight',99,$profile) -eq 386 } 'Restore explicit fixture height'
+   # The independent scale setting changes actual paint DPI, then returns to baseline.
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 110 } 'Application scale changes to 110 percent'
+   foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale cycles and persists'}
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
    Send-Key $hwnd 0x09
    Click-Setting $hwnd 4
@@ -354,7 +361,10 @@ function Verify-Panel([IntPtr]$hwnd){
    } 'Top-edge drag restores height without losing history'
  }
  if($VerifyVisual){
-   # Test the actual D2D clear-query hit region with no matching content.
+   # Test the compact search trigger, its expansion and actual D2D clear-query hit region.
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Search is compact when idle'
+   Click-Dip $hwnd ($w-55) 30
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ($w-27) 30
@@ -610,6 +620,7 @@ try {
    if($LASTEXITCODE -ne 0){throw 'Cannot seed real sticky record'}
    $hwnd=Start-Panel
    Rows $hwnd 49 '48 ordinary records plus one independent pinned clip'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 2 } 'Initial selection skips the older pinned card'
    $pin=[DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64()
    $x=[DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64()
    if($pin -le 0 -or $x -le 0 -or [DasteCapture]::GetProp($hwnd,'Daste.PinnedCount').ToInt64() -ne 2){throw 'Fixed pin is absent from rendered layer'}
@@ -677,9 +688,11 @@ try {
      [void][DasteCapture]::SetForegroundWindow($external.Handle)
      [System.Windows.Forms.Application]::DoEvents()
      if([DasteCapture]::GetForegroundWindow() -ne $external.Handle -or -not $input.Focused){throw 'Cannot establish second original caret'}
+     $oldPanel=$hwnd
      [DasteCapture]::OpenHotkey()
      Await-State { [DasteCapture]::Find([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Real global hotkey opens panel in running process'
      $hwnd=[DasteCapture]::Find([uint32]$script:proc.Id)
+     if($hwnd -ne $oldPanel){throw 'Native panel was recreated instead of reused'}
      Rows $hwnd 49 'Global-hotkey history loaded'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Hotkey did not retain original target'}
      $search=[DasteCapture]::GetDlgItem($hwnd,100)

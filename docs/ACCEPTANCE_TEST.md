@@ -323,3 +323,6 @@ Alpha 24: grouped settings geometry and click fixture adapted for sidebar and co
 
 
 Alpha 24 retains the existing Windows build, updater self-test and real caret gates. Added capture of the in-panel update center and adapted settings tab and row hit testing. No live download/install is initiated by the UI fixture. The old Ditto process may still own a conflicting global hotkey; Daste does not steal it. Native UI initialization failure reports an error rather than displaying the legacy UI. The source filename Ditto.exe remains unchanged for the existing updater contract.
+
+
+Alpha 25: updated Windows fixture for left-aligned settings, independent scale, compact search expansion, automatic height, 360 DIP preset, newest ordinary selection in presence of pins, and HWND identity across real hotkey reopening. Unit assertions for height and search geometry. All existing gates retained. Real Windows performance, registration recovery and animation measurements pending.
