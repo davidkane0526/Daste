@@ -68,6 +68,13 @@ def stage(checkout):
     # Notify only after actual persisted batches (including duplicate reordering).
     edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
+    # Visible shell identity only: keep the upstream DB/profile/mutex and EXE
+    # compatibility for previously installed native updater versions.
+    edit('src/MainFrm.cpp','SetWindowText(_T("Ditto"));','SetWindowText(_T("Daste"));')
+    edit('src/MainFrm.cpp','m_trayIcon.Create(this, IDR_MENU, _T("Ditto"),','m_trayIcon.Create(this, IDR_MENU, _T("Daste"),')
+    edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')
+    edit('src/CP_Main.cpp','cs = _T("Ditto ");','cs = _T("Daste ");')
+    edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\\n{','BOOL CCP_MainApp::InitInstance()\\n{\\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
     # Existing compatible Ditto databases: validate read-only and open directly.
     # Do not let upstream ValidDB drop/recreate triggers or rename a user DB.
     edit('src/DatabaseUtilities.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/Adapters/ExistingDittoDb.h"')

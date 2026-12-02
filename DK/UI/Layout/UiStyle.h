@@ -12,7 +12,7 @@ struct UiStyle {
  int tabRadius=9,searchRadius=10,keyRadius=5,settingsRadius=10,settingsWidth=1800,settingsHeight=58,settingsGap=19;
  int bodyFont=14,labelFont=12,headingFont=17,mediumFont=13,editFont=15,codeFont=14;
  int menuFont=13,menuRow=32,menuRadius=6,menuHighlightRadius=4;
- int scrollMs=150,revealMs=160,hoverMs=120,openMs=200,closeMs=150,travel=32,materialTint=-1;
+ int scrollMs=135,revealMs=140,hoverMs=100,openMs=165,closeMs=90,travel=26,materialTint=-1;
 };
 inline constexpr std::size_t uiConfigMaxBytes=8192;
 namespace ui_detail {

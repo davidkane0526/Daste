@@ -11,12 +11,13 @@ inline bool validTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     DWORD actual=0;
     return hwnd && focus && pid && tid && pid!=GetCurrentProcessId() &&
         IsWindow(hwnd) && IsWindow(focus) && GetAncestor(focus,GA_ROOT)==hwnd &&
-        GetWindowThreadProcessId(hwnd,&actual)==tid && actual==pid;
+        GetWindowThreadProcessId(hwnd,&actual)==tid && actual==pid &&
+        GetWindowThreadProcessId(focus,&actual)!=0 && actual==pid;
 }
 inline bool focusedTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
     GUITHREADINFO info{}; info.cbSize=sizeof(info);
     return validTarget(hwnd,focus,pid,tid) && GetForegroundWindow()==hwnd &&
-        GetGUIThreadInfo(tid,&info) && info.hwndFocus==focus;
+        GetGUIThreadInfo(GetWindowThreadProcessId(focus,nullptr),&info) && info.hwndFocus==focus;
 }
 inline bool restoreFocus(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
     if(!validTarget(hwnd,focus,pid,tid)||GetForegroundWindow()!=hwnd)return false;
