@@ -9,7 +9,7 @@ int main(){
     a.count=10; a.selected=8; a.normalize(0); assert(a.first==8);
     a.normalize(5000); assert(a.first==0);
     a.cardWidth=184; assert(a.visible(620)==3);a.cardWidth=268;assert(a.visible(620)==2);a.selected=9;a.normalize(620);assert(a.first==8&&a.x(7)==16-a.stride());
-    dk::CardLayout b;b.count=50;b.pinned=2;b.first=2;b.selected=0;b.normalize(1200);
+    dk::CardLayout b;b.count=50;b.pinned=2;assert(b.newest()==2);b.first=2;b.selected=0;b.normalize(1200);
     assert(b.fixedVisible(1200)==2&&b.fixedX(0)==16&&b.ordinaryLeft(1200)==480&&b.ordinaryVisible(1200)==3);
     b.selected=20;b.normalize(1200);auto first=b.first;assert(first==18);b.selected=1;b.normalize(1200);assert(b.first==first&&b.fixedX(1)==248);
     assert(b.slotIndex(0,1200)==0&&b.slotIndex(2,1200)==18&&b.slotOf(18,1200)==2);

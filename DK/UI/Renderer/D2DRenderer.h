@@ -35,17 +35,17 @@ public:
         return typography(false);
     }
     bool typography(bool chinese,const UiStyle& style=UiStyle{}){
-        const wchar_t* family=L"Segoe UI";
+        const wchar_t* family=L"Microsoft YaHei";
         const wchar_t* locale=chinese?L"zh-CN":L"en-US";
         Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
-        if(chinese&&SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(SUCCEEDED(fonts->FindFamilyName(L"Microsoft YaHei UI",&index,&exists))&&exists)family=L"Microsoft YaHei UI";}
+        if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";}
         Microsoft::WRL::ComPtr<IDWriteTextFormat> body,label,heading,medium,code;
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
           return SUCCEEDED(write_->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,fmt.GetAddressOf()));
         };
-        if(!make(static_cast<float>(style.bodyFont),DWRITE_FONT_WEIGHT_NORMAL,body)||!make(static_cast<float>(style.labelFont),DWRITE_FONT_WEIGHT_NORMAL,label)||!make(static_cast<float>(style.headingFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(static_cast<float>(style.mediumFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
+        if(!make(static_cast<float>(style.bodyFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,body)||!make(static_cast<float>(style.labelFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,label)||!make(static_cast<float>(style.headingFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(static_cast<float>(style.mediumFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
         body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,static_cast<float>(style.bodyFont+(chinese?9:7)),static_cast<float>(style.bodyFont+(chinese?3:2)));
-        if(FAILED(write_->CreateTextFormat(L"Consolas",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(style.codeFont),L"en-US",code.GetAddressOf())))code=body;
+        if(FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(style.codeFont),L"en-US",code.GetAddressOf())))code=body;
         for(auto* format:{label.Get(),heading.Get(),medium.Get()}){
           format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
           DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};

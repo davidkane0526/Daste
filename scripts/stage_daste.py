@@ -33,6 +33,10 @@ def stage(checkout):
         changes[p]=replace_once(data,old,new)
     edit('src/MainFrm.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/App/EmbeddedHistory.h"')
     edit('src/MainFrm.cpp','        //If they still have the shift/ctrl keys down','        if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return 0; }\n        //If they still have the shift/ctrl keys down')
+    # Retry only unregistered configured activation keys on the existing main-window
+    # timer; never grab a shortcut from another process or create a helper.
+    edit('src/MainFrm.cpp','void CMainFrame::OnTimer(UINT_PTR nIDEvent)\n{','void CMainFrame::OnTimer(UINT_PTR nIDEvent)\n{\n    if(nIDEvent==0xDA57){\n        for(auto* key:{theApp.m_pDittoHotKey,theApp.m_pDittoHotKey2,theApp.m_pDittoHotKey3})if(key&&key->GetKey()&&!key->IsRegistered())key->Register();\n        return;\n    }')
+    edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','g_HotKeys.RegisterAll();\n    if(g_HotKeys.m_hWnd)::SetTimer(g_HotKeys.m_hWnd,0xDA57,2500,nullptr);\n\tStartCopyThread();')
     # Route tray/menu/command-line paths, not just WM_HOTKEY.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')

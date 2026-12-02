@@ -18,6 +18,7 @@ struct CardLayout {
     float ordinaryLeft(float viewport)const noexcept{return outerInset+fixedVisible(viewport)*stride();}
     std::size_t ordinaryVisible(float viewport)const noexcept{return visible(viewport)-fixedVisible(viewport);}
     float fixedX(std::size_t i)const noexcept{return outerInset+float(i)*stride();}
+    std::size_t newest()const noexcept{return count>pinned?pinned:0;}
     std::size_t home(float viewport)const noexcept{return fixedVisible(viewport)?0:(std::min)(pinned,count?count-1:0);}
     std::size_t slotIndex(std::size_t slot,float viewport)const noexcept{auto n=fixedVisible(viewport);return slot<n?slot:first+slot-n;}
     std::size_t slotOf(std::size_t index,float viewport)const noexcept{

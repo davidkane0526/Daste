@@ -148,7 +148,7 @@ public:
      if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(original,i,label,512,MF_BYPOSITION))return false;item.label=label;}
      entries_.push_back(std::move(item));
    }
-   font_=CreateFontW(-px(fontSize_),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,chinese?L"Microsoft YaHei UI":L"Segoe UI");
+   font_=CreateFontW(-px(fontSize_),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
    background_=CreateSolidBrush(rgb(theme_.card));menu_=CreatePopupMenu();
    if(!font_||!background_||!menu_)return false;
    MENUINFO mi2{};mi2.cbSize=sizeof(mi2);mi2.fMask=MIM_BACKGROUND;mi2.hbrBack=background_;SetMenuInfo(menu_,&mi2);
