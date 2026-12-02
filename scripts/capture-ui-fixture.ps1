@@ -25,6 +25,16 @@ public static class DasteCapture {
  public static bool DoubleClick(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x203,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
  [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
+ [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+ [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
+ [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
+ [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr dc,int x,int y);
+ public static uint PanelPixel(IntPtr hwnd){
+   var p=new Point {X=8,Y=64};
+   if(!ClientToScreen(hwnd,ref p)||WindowFromPoint(p)!=hwnd)return uint.MaxValue;
+   var dc=GetDC(IntPtr.Zero);
+   try{return GetPixel(dc,p.X,p.Y);}finally{ReleaseDC(IntPtr.Zero,dc);}
+ }
  [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
  public static bool ClickTwice(IntPtr hwnd,int x,int y){
@@ -280,15 +290,18 @@ function Verify-Panel([IntPtr]$hwnd){
    for($i=0;$i -lt 5;$i++){Send-Key $menu 0x28}
    Send-Key $menu 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',0,$profile) -eq 6 } 'Liquid Glass selected on visible panel'
-   $estimated=[DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64()
-   if($estimated -eq 7){
+   Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedPreference').ToInt64() -eq 7 } 'Liquid Glass request painted on the existing HWND'
+   if([DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 7){
      Click-SettingsTab $hwnd 3
+     Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
+     $previousPixel=[DasteCapture]::PanelPixel($hwnd)
      Click-Setting $hwnd 5
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
-     [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'85')
+     [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'100')
      [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
-     Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64() -eq 86 } '85% glass frame presented without reopening settings'
+     Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64() -eq 101 } 'Opaque glass frame presented without reopening settings'
+     Await-State { $pixel=[DasteCapture]::PanelPixel($hwnd);$pixel -ne [uint32]::MaxValue -and $pixel -ne $previousPixel } 'Visible background pixel changes before closing settings'
      Click-SettingsTab $hwnd 0
    }
    Click-Setting $hwnd 3

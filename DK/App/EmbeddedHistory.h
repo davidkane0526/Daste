@@ -563,6 +563,7 @@ HRESULT presentPanel(HWND hwnd){
  const auto hr=renderer.end();
  if(SUCCEEDED(hr)){
    int mode=renderer.acrylicActive()?materialMode:0;
+   SetPropW(hwnd,L"Daste.PresentedPreference",reinterpret_cast<HANDLE>(INT_PTR(materialPreference?materialMode+1:1)));
    SetPropW(hwnd,L"Daste.PresentedMaterial",reinterpret_cast<HANDLE>(INT_PTR(mode+1)));
    SetPropW(hwnd,L"Daste.PresentedOpacity",reinterpret_cast<HANDLE>(INT_PTR(renderer.acrylicActive()?acrylicTint+1:101)));
  }
