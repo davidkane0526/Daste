@@ -13,7 +13,11 @@ on:
       - '.github/workflows/windows-build-on-demand.yml'
       - 'DK/**'
       - 'scripts/stage_daste.py'
+      - 'scripts/check-native-panel.ps1'
+      - 'scripts/DasteUpdate.ps1'
+      - 'scripts/refresh_release_index.py'
       - 'scripts/capture-ui-fixture.ps1'
+      - 'docs/RELEASE_ALPHA*.md'
       - 'tests/unit/**'
       - 'ui/**'
 
