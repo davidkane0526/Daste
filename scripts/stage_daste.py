@@ -120,7 +120,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')
     edit('src/CP_Main.cpp','cs = _T("Ditto ");','cs = _T("Daste ");')
     edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\n{','BOOL CCP_MainApp::InitInstance()\n{\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
-    # Existing compatible Ditto databases: validate read-only and open directly.
+    # Existing compatible Ditto databases: validate read-only, copy, and open the Daste copy.
     # Do not let upstream ValidDB drop/recreate triggers or rename a user DB.
     edit('src/DatabaseUtilities.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/Adapters/ExistingDittoDb.h"')
     edit('src/DatabaseUtilities.cpp','BOOL CheckDBExists(CString csDBPath)\n{','''BOOL CheckDBExists(CString csDBPath)
@@ -136,12 +136,17 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
                     CGetSetOptions::SetProfileString(_T("DasteImportedDittoSource"),CString(original.c_str()));
                     csDBPath=target.c_str();
                 }else{
-                    csDBPath=original.c_str();
+                    // Never open the original Ditto DB writable, even if a backup fails.
+                    // Let the normal first-run path create an independent Daste DB;
+                    // if the intended destination already exists but is incompatible,
+                    // fail closed rather than replacing it.
+                    if(!target.empty()&&dk::existingLocalDb(target.c_str()))return FALSE;
                 }
-                CGetSetOptions::SetDBPath(csDBPath);
-                // Preserve imported history, favorites and sticky order on first launch.
-                CGetSetOptions::SetCheckForMaxEntries(FALSE);
-                CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+                if(!csDBPath.IsEmpty()){
+                    CGetSetOptions::SetDBPath(csDBPath);
+                    CGetSetOptions::SetCheckForMaxEntries(FALSE);
+                    CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+                }
             }
         }
         if(!csDBPath.IsEmpty()&&dk::existingLocalDb(csDBPath.GetString()))
