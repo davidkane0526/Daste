@@ -176,8 +176,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $head = (& git ls-remote origin refs/heads/main | Select-Object -First 1) -split '\s+'
-          if ($LASTEXITCODE -ne 0 -or $head[0] -ne $env:GITHUB_SHA) { throw 'Refusing to publish a superseded commit' }
+          # Use the authenticated GitHub API instead of parsing git ls-remote output.
+          # The latter can fail under checkout's credential isolation and falsely reject the exact current commit.
+          $remoteSha = (& gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteSha)) {
+            throw 'Unable to verify current main SHA through GitHub API; refusing publication'
+          }
+          $remoteSha = $remoteSha.Trim()
+          if ($remoteSha -ne $env:GITHUB_SHA) {
+            throw "Refusing to publish superseded commit: workflow=$env:GITHUB_SHA main=$remoteSha"
+          }
           $tag = 'v0.1.0-alpha.27'
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
