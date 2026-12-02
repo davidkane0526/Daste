@@ -6,7 +6,7 @@ New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
 # Exercise the actual Alpha 25 portable migration while keeping the original bytes.
-Set-Content -LiteralPath (Join-Path $dir 'Daste-native-version.txt') -Value 'DASTE-NATIVE 30' -Encoding ascii
+Set-Content -LiteralPath (Join-Path $dir 'Daste-native-version.txt') -Value 'DASTE-NATIVE 31' -Encoding ascii
 $legacy=Join-Path $dir 'Ditto.Settings'
 @('[Ditto]','DasteAppearance=1','DastePrimaryHotkey=0','MainhWnd=12345678','CheckForUpdates=0','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','DasteUiAutoUpdate=0','[MigrationFixture]','Keep=42') | Set-Content -LiteralPath $legacy -Encoding Unicode
 $legacyHash=(Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash
