@@ -153,3 +153,6 @@ Alpha 16: core Options follows Daste's Simplified Chinese/English preference, in
 
 
 Alpha 19: search is outline-only; Direct2D draws the placeholder, actual Unicode text, selection, caret and IME preedit. Native EDIT retains input/undo/IME and search notifications but has an empty window region and cannot paint a rectangular child background. Settings, boards and preview hide the input window. Fixture checks the actual empty native window region and existing search interactions. Real Windows IME, selection and composition screenshot verification pending.
+
+
+Alpha 20: Card headers use rounded top corners only and a continuous straight lower seam. Icon and two centered 19-DIP text lines share a 28-DIP center. Sticky records use Ditto's native sticky fields (not favorite/retention), are read separately from the 48-record ordinary page, and paint in a fixed left clip layer. Ordinary motion, hit-testing, keyboard shortcuts and pagination exclude hidden pins. On small windows at least one ordinary card slot remains; overflow pins are accessible via a separate footer menu (up to 200 matching pins per query, refine search beyond that). Footer uses the midpoint between the separator and window bottom for all controls. Windows visual and interaction acceptance pending.

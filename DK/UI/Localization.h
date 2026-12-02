@@ -3,6 +3,11 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+{L"Pinned",L"\u7f6e\u9876"},
+{L"Pin card",L"\u7f6e\u9876\u5361\u7247"},
+{L"Unpin card",L"\u53d6\u6d88\u7f6e\u9876"},
+{L"Pin change failed",L"\u7f6e\u9876\u72b6\u6001\u4fee\u6539\u5931\u8d25"},
+{L"Refine search for more pinned clips",L"\u7f29\u5c0f\u641c\u7d22\u8303\u56f4\u4ee5\u67e5\u770b\u66f4\u591a\u7f6e\u9876\u8bb0\u5f55"},
 {L"History",L"\u5386\u53f2"},
 {L"Pinboards",L"\u5206\u7ec4"},
 {L"Favorites",L"\u6536\u85cf"},
