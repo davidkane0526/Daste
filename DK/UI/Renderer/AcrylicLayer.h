@@ -26,15 +26,16 @@ class AcrylicLayer {
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
- static bool accentBlur(HWND hwnd,int state){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,0,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
+ static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0x70151a22u:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
 public:
  ~AcrylicLayer(){reset();}
  static bool allowed(){
   BOOL composition=FALSE;HIGHCONTRASTW high{};high.cbSize=sizeof(high);
-  DWORD value=0,size=sizeof(value);
-  return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&
-    !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON))&&
-    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS&&value!=0;
+  DWORD value=1,size=sizeof(value);
+  const LONG transparency=RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&value,&size);
+  const bool transparencyEnabled=transparency==ERROR_SUCCESS?value!=0:(transparency==ERROR_FILE_NOT_FOUND||transparency==ERROR_PATH_NOT_FOUND);
+  return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&transparencyEnabled&&
+    !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
  void reset(){
   if(context_)context_->SetTarget(nullptr);
@@ -43,7 +44,7 @@ public:
   if(composition_)composition_->Commit();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
-   if(accent_)accentBlur(hwnd_,0);
+   if(accent_)accentBlur(hwnd_,0,false);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
   }
@@ -55,11 +56,11 @@ public:
   BOOL darkMode=dark?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&darkMode,sizeof(darkMode));
   // Do not use a simulated backdrop on older systems; all failures go to solid rendering.
   // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
-  // Public DWM backdrop types: Mica=2, Desktop Acrylic=3, Mica Alt=4.
-  // Glassmorphism uses documented DWM Desktop Acrylic; only explicit Aero mode uses legacy accent blur.
+  // Mica Glass presets intentionally use Desktop Acrylic (3), not native opaque Mica,
+  // so the user-controlled alpha can reveal the desktop while retaining a Mica-like tint.
   if(mode==5||mode==7||mode==0){reset();return false;}
-  DWORD acrylic=mode==1?2:mode==2?4:3;MARGINS margins{-1,-1,-1,-1};
-  if(mode==4)accent_=accentBlur(hwnd,3);
+  DWORD acrylic=3;MARGINS margins{-1,-1,-1,-1};
+  if(mode==4)accent_=accentBlur(hwnd,3,dark);
   if(mode==4&&!accent_){reset();return false;}
   if(!accent_&&(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins)))){reset();return false;}
   auto fail=[&](){reset();return false;};
