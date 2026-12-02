@@ -261,6 +261,7 @@ function Verify-Panel([IntPtr]$hwnd){
    $accentMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
    if($accentMenu -eq [IntPtr]::Zero){throw 'Accent color menu disappeared before keyboard input'}
    Send-Key $accentMenu 0x28
+   Send-Key $accentMenu 0x28
    Send-Key $accentMenu 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteAccentColor',99,$profile) -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.AccentIndex').ToInt64() -eq 1 } 'Accent color choice is applied and persisted'
    Click-Setting $hwnd 6
