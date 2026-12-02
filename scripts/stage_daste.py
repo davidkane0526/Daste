@@ -149,6 +149,22 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
                 }
             }
         }
+        // Repair older Daste installations that had adopted Ditto's live path.
+        if(!csDBPath.IsEmpty()&&!dk::debugSession()){
+            auto original=dk::discoverDittoDb();
+            std::wstring selected(csDBPath.GetString(),csDBPath.GetLength());
+            if(!original.empty()&&dk::sameDatabasePath(selected,original)){
+                auto target=dk::defaultDasteDatabasePath();
+                if(target.empty())return FALSE;
+                if(dk::existingLocalDb(target.c_str()))target=dk::importedDatabasePath(target);
+                if(target.empty()||!dk::backupDittoDb(original.c_str(),target.c_str()))return FALSE;
+                csDBPath=target.c_str();
+                CGetSetOptions::SetDBPath(csDBPath);
+                CGetSetOptions::SetProfileString(_T("DasteImportedDittoSource"),CString(original.c_str()));
+                CGetSetOptions::SetCheckForMaxEntries(FALSE);
+                CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+            }
+        }
         if(!csDBPath.IsEmpty()&&dk::existingLocalDb(csDBPath.GetString()))
             return dk::compatibleDittoDb(csDBPath.GetString())?OpenDatabase(csDBPath):FALSE;
     }''')
