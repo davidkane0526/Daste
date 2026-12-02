@@ -2,7 +2,7 @@
   "version": 1,
   "card.inset": 16,
   "card.gap": 12,
-  "card.radius": 13,
+  "card.radius": 14,
   "card.shadow": 1,
   "card.strokeTenths": 8,
   "card.selectionTenths": 18,

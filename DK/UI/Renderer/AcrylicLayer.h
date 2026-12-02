@@ -56,11 +56,12 @@ public:
   // Do not use a simulated backdrop on older systems; all failures go to solid rendering.
   // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
   // Public DWM backdrop types: Mica=2, Desktop Acrylic=3, Mica Alt=4.
-  // Glassmorphism uses Acrylic plus our own tint/rim; Aero/Gaussian are not public modern DWM backdrops.
+  // Glassmorphism prefers the experimental system blur (no Acrylic grain), with documented Desktop Acrylic fallback.
   if(mode==5||mode==7||mode==0){reset();return false;}
   DWORD acrylic=mode==1?2:mode==2?4:3;MARGINS margins{-1,-1,-1,-1};
-  if(mode==4){accent_=accentBlur(hwnd,3);if(!accent_){reset();return false;}}
-  else if(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins))){reset();return false;}
+  if(mode==4||mode==6)accent_=accentBlur(hwnd,3);
+  if(mode==4&&!accent_){reset();return false;}
+  if(!accent_&&(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins)))){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
   // Intentionally no continuous WARP software rendering: retain low-resource solid fallback.

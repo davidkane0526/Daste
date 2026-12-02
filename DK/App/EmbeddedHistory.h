@@ -38,6 +38,7 @@
 #include "../Adapters/DittoOperations.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/HistoryCommitted.h"
+#include "../Services/DasteHotkeyManager.h"
 #include <shellapi.h>
 #include <string>
 #include <vector>
@@ -697,32 +698,25 @@ bool confirmRetention(HWND hwnd){busy=true;bool ok=prompt(hwnd,tr(L"Changing aut
 int nextChoice(int current,const int* values,int count){for(int i=0;i<count;++i)if(values[i]>current)return values[i];return values[0];}
 void openCoreSettings(HWND hwnd){if(host&&IsWindow(host)){auto owner=host;DestroyWindow(hwnd);PostMessageW(owner,WM_COMMAND,ID_FIRST_OPTION,0);}}
 void changePrimaryHotkey(HWND hwnd){
- if(!theApp.m_pDittoHotKey||busy)return;
- auto* key=theApp.m_pDittoHotKey;
- const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT)};
+ if(busy)return;
+ auto& key=dk::primaryHotkey;
+ const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0};
  HMENU menu=CreatePopupMenu();if(!menu)return;
- for(int i=0;i<4;++i){auto label=CHotKey::GetHotKeyDisplayStatic(presets[i]);AppendMenuW(menu,MF_STRING|(key->GetKey()==presets[i]?MF_CHECKED:0),3000+i,label.GetString());}
- AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,3004,tr(L"Advanced shortcuts..."));
+ for(int i=0;i<5;++i){auto label=CHotKey::GetHotKeyDisplayStatic(presets[i]);AppendMenuW(menu,MF_STRING|(key.key()==presets[i]?MF_CHECKED:0),3000+i,i==4?(language?L"\u7981\u7528":L"Disabled"):label.GetString());}
  RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
- busy=false;
- if(selected==3004){openCoreSettings(hwnd);return;}
- if(selected<3000||selected>3003)return;
- DWORD proposed=presets[selected-3000],old=key->GetKey();
- if(proposed==old&&key->IsRegistered())return;
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(other&&other!=key&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
- busy=true;bool wasRegistered=key->IsRegistered();
- if(wasRegistered&&!key->Unregister()){busy=false;prompt(hwnd,tr(L"Could not release the old shortcut."),L"Daste",MB_OK|MB_ICONWARNING);return;}
- key->SetKey(proposed);
- bool ok=key->Register();
- if(ok)ok=key->SaveKey();
- if(!ok){
-   // If unregistration fails, avoid changing m_Key underneath a registered hotkey.
-   bool released=!key->IsRegistered()||key->Unregister();
-   bool restored=false;
-   if(released){key->SetKey(old);restored=(!wasRegistered||key->Register());}
-   busy=false;prompt(hwnd,tr(restored?L"Shortcut unavailable; previous setting restored.":L"Shortcut change failed; check current registration."),L"Daste",MB_OK|MB_ICONWARNING);
- }else busy=false;
+ busy=false;if(selected<3000||selected>3004)return;
+ DWORD proposed=presets[selected-3000],failure=0;
+ for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=theApp.m_pDittoHotKey&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
+ if(key.change(proposed,failure)){
+   CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),proposed);
+ }else{
+   std::wstring message=language?L"\u65e0\u6cd5\u6ce8\u518c\u70ed\u952e\uff0c\u4fdd\u7559\u539f\u8bbe\u7f6e\u3002 Windows \u9519\u8bef\u7801\uff1a":L"Shortcut unavailable; previous setting retained. Windows error: ";
+   message+=std::to_wstring(failure);
+   if(failure==ERROR_HOTKEY_ALREADY_REGISTERED)message+=language?L"\n\u70ed\u952e\u5df2\u88ab\u5360\u7528\u3002":L"\nShortcut is already owned by another registration.";
+   busy=true;prompt(hwnd,message.c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;
+ }
+ InvalidateRect(hwnd,nullptr,FALSE);
 }
 void toggleCapture(HWND hwnd){
  if(busy)return;
@@ -817,7 +811,7 @@ std::wstring settingValue(int i){
  }else if(settingsPage==1){
    switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Open legacy core options");}
  }else if(settingsPage==2){
-   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto* key=theApp.m_pDittoHotKey;if(!key||!key->GetKey())return tr(L"Not configured");auto text=key->GetHotKeyDisplay();std::wstring display=text.GetString();if(!key->IsRegistered()){display+=L" | ";display+=tr(L"Not registered");}return display;}
+   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
    case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"25 | ")+remoteStatusText()+L" | a"+rev;}}
@@ -1426,7 +1420,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(renderer.ensure(hwnd)) {
      renderer.dpi(static_cast<float>(uiDpi(hwnd)));SetPropW(hwnd,L"Daste.UiScale",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiScalePercent)));renderer.begin(palette.bg);
      const float w=clientWidth(hwnd),h=clientHeight(hwnd);
-     
+     renderer.materialRim(w,h,darkAppearance);
      renderer.rounded(D2D1::RectF(w/2-18,4,w/2+18,7),1.5f,palette.muted);
      const dk::PanelGeometry g(w,h);const float cardTop=g.cardTop,cardBottom=g.cardBottom,footerTop=g.footerTop;
      layout.normalize(w);
@@ -1454,7 +1448,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!highContrast&&uiStyle.cardShadow)renderer.shadow(rect,static_cast<float>(uiStyle.cardRadius),darkAppearance);
        renderer.rounded(rect,static_cast<float>(uiStyle.cardRadius),highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,pinned?1.f:.84f+.16f*reveal));
        auto accent=highContrast?palette.ink:accents[k];
-       if(!highContrast){auto header=D2D1::RectF(x,cardTop,right,cardTop+55);renderer.topRounded(header,float(uiStyle.cardRadius),dk::blendRgb(palette.card,accent,darkAppearance?.15f:.08f));}
+       if(!highContrast){auto header=D2D1::RectF(x,cardTop,right,cardTop+55);renderer.topRounded(header,float(uiStyle.cardRadius),dk::blendRgb(palette.card,accent,darkAppearance?.10f:.045f));}
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
        const bool showActions=i==hovered||selection.contains(i);

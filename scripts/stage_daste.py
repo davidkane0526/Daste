@@ -33,19 +33,29 @@ def stage(checkout):
         changes[p]=replace_once(data,old,new)
     edit('src/MainFrm.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/App/EmbeddedHistory.h"')
     edit('src/MainFrm.cpp','        //If they still have the shift/ctrl keys down','        if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return 0; }\n        //If they still have the shift/ctrl keys down')
-    # Retry only unregistered configured activation keys on the existing main-window
-    # timer; never grab a shortcut from another process or create a helper.
-    edit('src/MainFrm.cpp','void CMainFrame::OnTimer(UINT_PTR nIDEvent)\n{','void CMainFrame::OnTimer(UINT_PTR nIDEvent)\n{\n    if(nIDEvent==0xDA57){\n        if(!::IsWindowEnabled(m_hWnd))return;\n        for(auto* key:{theApp.m_pDittoHotKey,theApp.m_pDittoHotKey2,theApp.m_pDittoHotKey3})if(key&&key->GetKey()&&!key->IsRegistered())key->Register();\n        return;\n    }')
-    edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','g_HotKeys.RegisterAll();\n    if(g_HotKeys.m_hWnd)::SetTimer(g_HotKeys.m_hWnd,0xDA57,2500,nullptr);\n\tStartCopyThread();')
+    # Native activation is independent of Ditto's legacy CHotKey object.
+    # Migrate its configured primary key once, leaving secondary/core keys intact.
+    edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','''DWORD dasteKey=0;
+    if(dk::nativeHotkeyEnabled()&&theApp.m_pDittoHotKey){
+        auto* legacy=theApp.m_pDittoHotKey;
+        dasteKey=static_cast<DWORD>(CGetSetOptions::GetProfileLong(_T("DastePrimaryHotkey"),legacy->GetKey()));
+        if(legacy->IsRegistered())legacy->Unregister();
+        legacy->SetKey(0);
+    }
+    g_HotKeys.RegisterAll();
+    if(dk::nativeHotkeyEnabled())
+        dk::primaryHotkey.start(g_HotKeys.m_hWnd,WM_OPEN_CLOSE_WINDOW,dasteKey);
+\tStartCopyThread();''')
     # Route tray/menu/command-line paths, not just WM_HOTKEY.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
     edit('src/MainFrm.cpp','else if(lParam)\n\t{\n\t\tm_quickPaste.HideQPasteWnd();','else if(lParam)\n\t{\n        dk_native::close();\n\t\tm_quickPaste.HideQPasteWnd();')
     edit('src/MainFrm.cpp','m_thread.Start(this);\n\n    return 0;','m_thread.Start(this);\n    wchar_t previewOpen[4] = {};\n    if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\') {\n        ::SetPropW(m_hWnd,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(10)));\n        ::PostMessageW(m_hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n    }\n\n    return 0;')
-    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{\n        if(dk_native::show(m_hWnd,false)) { m_quickPaste.HideQPasteWnd(); return TRUE; }')
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{\n        if(dk_native::show(m_hWnd,lParam==dk::DasteHotkeyManager::activationTag)) { m_quickPaste.HideQPasteWnd(); return TRUE; }')
     edit('src/CP_Main.cpp','::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);','{\n            wchar_t previewOpen[4] = {};\n            if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\')\n                ::PostMessageW(hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n            else ::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);\n        }')
-    edit('src/MainFrm.cpp','void CMainFrame::OnDestroy()\n{','void CMainFrame::OnDestroy()\n{\n    dk_native::close();')
+    edit('src/MainFrm.cpp','void CMainFrame::OnDestroy()\n{','void CMainFrame::OnDestroy()\n{\n    dk::primaryHotkey.stop();\n    dk_native::close();')
     edit('src/ExternalWindowTracker.h','void SendPaste(bool activateTarget);','void SendPaste(bool activateTarget, HWND expectedTarget = NULL, HWND expectedFocus = NULL);')
     edit('src/ExternalWindowTracker.cpp','void ExternalWindowTracker::SendPaste(bool activateTarget)\n{','void ExternalWindowTracker::SendPaste(bool activateTarget, HWND expectedTarget, HWND expectedFocus)\n{\n    auto stillFocused = [&]() {\n        if(!expectedTarget) return true;\n        GUITHREADINFO info = {}; info.cbSize = sizeof(info);\n        return IsWindow(expectedTarget) && IsWindow(expectedFocus) && ::GetForegroundWindow()==expectedTarget && GetGUIThreadInfo(GetWindowThreadProcessId(expectedTarget,NULL), &info) && info.hwndFocus==expectedFocus;\n    };\n    if(!stillFocused()) return;')
     edit('src/ExternalWindowTracker.cpp',"//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));","if(expectedTarget && pasteAsAdmin) return;\n\t//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));")
