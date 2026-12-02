@@ -27,6 +27,13 @@ class AcrylicLayer {
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
  static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0xA010141Cu:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
+ static void redirect(HWND hwnd,bool composition){
+   const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+   const auto next=composition?style|WS_EX_NOREDIRECTIONBITMAP:style&~LONG_PTR(WS_EX_NOREDIRECTIONBITMAP);
+   if(style==next)return;
+   SetWindowLongPtrW(hwnd,GWL_EXSTYLE,next);
+   SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+ }
 public:
  ~AcrylicLayer(){reset();}
  static bool allowed(){
@@ -41,31 +48,45 @@ public:
   if(context_)context_->SetTarget(nullptr);
   surface_.Reset();context_.Reset();
   if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
-  if(composition_)composition_->Commit();
+  if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
    if(accent_)accentBlur(hwnd_,0,false);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
+   redirect(hwnd_,false);
   }
   hwnd_=nullptr;accent_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
+ bool backdrop(bool dark,int mode){
+  if(!hwnd_)return false;
+  BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
+  if(accent_){accentBlur(hwnd_,0);accent_=false;}
+  DWORD none=1;
+  DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
+  MARGINS frame{};
+  DwmExtendFrameIntoClientArea(hwnd_,&frame);
+  if(mode==7)return true;
+  if(mode==4||mode==6){
+    accent_=accentBlur(hwnd_,3,dark);
+    if(accent_)return true;
+  }
+  DWORD type=mode==1?2:mode==2?4:3;
+  frame={-1,-1,-1,-1};
+  if(SUCCEEDED(DwmSetWindowAttribute(hwnd_,38,&type,sizeof(type)))&&
+     SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd_,&frame)))return true;
+  accent_=accentBlur(hwnd_,4,dark);
+  return accent_;
+ }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
-  reset();if(!width||!height||!allowed())return false;hwnd_=hwnd;
-  BOOL darkMode=dark?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&darkMode,sizeof(darkMode));
-  // Do not use a simulated backdrop on older systems; all failures go to solid rendering.
-  // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
-  // Mica Glass presets intentionally use Desktop Acrylic (3), not native opaque Mica,
-  // so the user-controlled alpha can reveal the desktop while retaining a Mica-like tint.
-  if(mode==5||mode==7||mode==0){reset();return false;}
-  DWORD acrylic=3;MARGINS margins{-1,-1,-1,-1};
-  if(mode==4)accent_=accentBlur(hwnd,3,dark);
-  if(mode==4&&!accent_){reset();return false;}
-  if(!accent_&&(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins)))){reset();return false;}
+  reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
+  hwnd_=hwnd;redirect(hwnd,true);
+  if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
-  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
-  // Intentionally no continuous WARP software rendering: retain low-resource solid fallback.
+  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr))&&
+     FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
+  // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
   DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=width;desc.Height=height;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;

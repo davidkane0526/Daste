@@ -7,46 +7,70 @@
 #include "OrderSwap.h"
 #include "OrderInsert.h"
 namespace dk::ditto {
-inline bool validTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
+inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_SHIFT)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)||(GetAsyncKeyState(VK_LWIN)&0x8000)||(GetAsyncKeyState(VK_RWIN)&0x8000);}
+struct PasteTarget {
+ HWND hwnd=nullptr,focus=nullptr;
+ DWORD pid=0,tid=0,focusProcess=0,focusThread=0;
+ DWORD selectionStart=0,selectionEnd=0;
+ bool hasSelection=false;
+ void bind(HWND root,HWND child){
+   *this={};
+   hwnd=root;focus=child;
+   tid=GetWindowThreadProcessId(hwnd,&pid);
+   focusThread=GetWindowThreadProcessId(focus,&focusProcess);
+   if(!focusThread||focusProcess==GetCurrentProcessId()||!validTarget()){*this={};return;}
+   wchar_t cls[128]{};
+   GetClassNameW(focus,cls,128);
+   if(!_wcsicmp(cls,L"Edit")||!_wcsnicmp(cls,L"WindowsForms10.EDIT.",20)||!_wcsnicmp(cls,L"RichEdit",8)){
+     DWORD_PTR result=0;
+     hasSelection=SendMessageTimeoutW(focus,EM_GETSEL,reinterpret_cast<WPARAM>(&selectionStart),
+       reinterpret_cast<LPARAM>(&selectionEnd),SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result)!=0;
+   }
+ }
+bool validTarget() {
     DWORD actual=0;
     return hwnd && focus && pid && tid && pid!=GetCurrentProcessId() &&
         IsWindow(hwnd) && IsWindow(focus) && GetAncestor(focus,GA_ROOT)==hwnd &&
         GetWindowThreadProcessId(hwnd,&actual)==tid && actual==pid &&
-        GetWindowThreadProcessId(focus,&actual)!=0 && actual==pid;
+        GetWindowThreadProcessId(focus,&actual)==focusThread && actual==focusProcess;
 }
-inline bool focusedTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid) {
+bool focusedTarget() {
     GUITHREADINFO info{}; info.cbSize=sizeof(info);
-    return validTarget(hwnd,focus,pid,tid) && GetForegroundWindow()==hwnd &&
+    return validTarget() && GetForegroundWindow()==hwnd &&
         GetGUIThreadInfo(GetWindowThreadProcessId(focus,nullptr),&info) && info.hwndFocus==focus;
 }
-inline bool restoreFocus(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
-    if(!validTarget(hwnd,focus,pid,tid)||GetForegroundWindow()!=hwnd)return false;
-    if(focusedTarget(hwnd,focus,pid,tid))return true;
+bool restoreFocus(){
+    if(!validTarget()||GetForegroundWindow()!=hwnd)return false;
+    if(focusedTarget())return true;
     DWORD focusPid=0;auto focusTid=GetWindowThreadProcessId(focus,&focusPid);
-    if(focusPid!=pid||!focusTid)return false;
+    if(focusPid!=focusProcess||focusTid!=focusThread)return false;
     auto own=GetCurrentThreadId();bool attached=focusTid!=own;
     if(attached&&!AttachThreadInput(own,focusTid,TRUE))return false;
-    if(validTarget(hwnd,focus,pid,tid)&&GetForegroundWindow()==hwnd)SetFocus(focus);
+    if(validTarget()&&GetForegroundWindow()==hwnd)SetFocus(focus);
     if(attached)AttachThreadInput(own,focusTid,FALSE);
-    return focusedTarget(hwnd,focus,pid,tid);
+    return focusedTarget();
 }
-inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_SHIFT)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)||(GetAsyncKeyState(VK_LWIN)&0x8000)||(GetAsyncKeyState(VK_RWIN)&0x8000);}
-inline bool activateBoundTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
- if(!validTarget(hwnd,focus,pid,tid))return false;
+bool activateBoundTarget(){
+ if(!validTarget())return false;
  if(IsIconic(hwnd))ShowWindowAsync(hwnd,SW_RESTORE);
  SetForegroundWindow(hwnd);
- if(GetForegroundWindow()==hwnd){restoreFocus(hwnd,focus,pid,tid);return true;}
+ if(GetForegroundWindow()==hwnd){restoreFocus();return true;}
  auto own=GetCurrentThreadId();bool attached=own!=tid&&AttachThreadInput(own,tid,TRUE)!=FALSE;
  SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
- if(GetForegroundWindow()==hwnd){restoreFocus(hwnd,focus,pid,tid);return true;}return false;
+ if(GetForegroundWindow()==hwnd){restoreFocus();return true;}return false;
 }
-inline bool sendBoundPaste(HWND hwnd,HWND focus,DWORD pid,DWORD tid,DWORD sequence){
- if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget(hwnd,focus,pid,tid))return false;
+bool sendBoundPaste(DWORD sequence){
+ if(hasSelection && focusedTarget()){
+   DWORD_PTR result=0;
+   if(!SendMessageTimeoutW(focus,EM_SETSEL,selectionStart,selectionEnd,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return false;
+ }
+ if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
  // One input batch; do not use stale tracker state or release user modifiers.
  INPUT keys[4]{};for(auto& k:keys)k.type=INPUT_KEYBOARD;
  keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk='V';keys[2].ki.wVk='V';keys[2].ki.dwFlags=KEYEVENTF_KEYUP;keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
  return SendInput(4,keys,sizeof(INPUT))==4;
 }
+};
 inline bool exists(std::int64_t id) {
     if(id<=0 || id>INT_MAX || !theApp.m_db.IsDatabaseOpen()) return false;
     auto q=theApp.m_db.execQueryEx(_T("SELECT lID FROM Main WHERE lID=%d AND bIsGroup=0"),static_cast<int>(id));

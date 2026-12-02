@@ -51,15 +51,36 @@ def stage(checkout):
         dasteKey=migrated<0?legacy->GetKey():static_cast<DWORD>(migrated);
         if(migrated<0)CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),dasteKey);
         if(legacy->IsRegistered())legacy->Unregister();
-        legacy->SetKey(0);
+        legacy->SetKey(dasteKey);
     }
-    g_HotKeys.RegisterAll();
     if(dk::nativeHotkeyEnabled())
         dk::primaryHotkey.start(m_MainhWnd,dasteKey);
+    g_HotKeys.RegisterAll();
 \tStartCopyThread();''')
+    # Keep the core keyboard page synchronized with the native preset menu.
+    edit('src/OptionsKeyBoard.cpp','#include "OptionsKeyBoard.h"','#include "OptionsKeyBoard.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    edit('src/OptionsKeyBoard.cpp','g_HotKeys.UnregisterAll();','g_HotKeys.UnregisterAll();\n    if(dk::primaryHotkey.active())dk::primaryHotkey.editBinding(true);')
+    edit('src/OptionsKeyBoard.cpp','COptionsKeyBoard::~COptionsKeyBoard()\n{','COptionsKeyBoard::~COptionsKeyBoard()\n{\n    if(dk::primaryHotkey.active())dk::primaryHotkey.editBinding(false);')
+    edit('src/OptionsKeyBoard.cpp','g_HotKeys.SaveAllKeys();','''if(dk::primaryHotkey.active()){
+        auto& primary=dk::primaryHotkey;
+        primary.editBinding(false);
+        DWORD failure=0;
+        if(!primary.change(theApp.m_pDittoHotKey->GetKey(),failure)){
+            g_HotKeys.SetKeys(keys);
+            primary.editBinding(true);
+            CString error;
+            error.Format(_T("Shortcut unavailable (Windows %lu)"), failure);
+            MessageBox(error);
+            return FALSE;
+        }
+        CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),primary.key());
+        primary.editBinding(true);
+    }
+    g_HotKeys.SaveAllKeys();''')
+    edit('src/HotKeys.cpp','*pX = i-1;', '*pX = i;')
     # Route Daste WM_HOTKEY directly through CMainFrame. Tray/menu and
     # command-line requests continue through WM_OPEN_CLOSE_WINDOW.
-    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{\n    if(dk::primaryHotkey.owns(wParam)) {\n        theApp.m_activeWnd.TrackActiveWnd(true);\n        if(dk_native::show(m_hWnd,true)) { m_quickPaste.HideQPasteWnd(); return TRUE; }\n    }')
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{\n    if(dk::primaryHotkey.owns(wParam)) {\n        if(dk_native::show(m_hWnd,true)) { m_quickPaste.HideQPasteWnd(); return TRUE; }\n    }')
     # Reload the stock tray menu after Daste changes language at runtime.
     edit('src/MainFrm.cpp','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)\n\tON_MESSAGE(WM_APP+0x53, OnDasteLanguageChanged)')
     edit('src/MainFrm.h','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);\n    afx_msg LRESULT OnDasteLanguageChanged(WPARAM, LPARAM);')

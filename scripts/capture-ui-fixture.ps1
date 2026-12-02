@@ -23,6 +23,16 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
  public static bool OutsidePanel(IntPtr child,IntPtr parent){RECT a,b;return GetWindowRect(child,out a)&&GetWindowRect(parent,out b)&&(a.Right<=b.Left||a.Left>=b.Right||a.Bottom<=b.Top||a.Top>=b.Bottom);}
  public static bool DoubleClick(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x203,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
+ [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
+ [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
+ [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+ public static bool ClickTwice(IntPtr hwnd,int x,int y){
+   var p=new Point {X=x,Y=y};
+   if(!ClientToScreen(hwnd,ref p)||!SetCursorPos(p.X,p.Y))return false;
+   for(int i=0;i<2;i++){mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
+   return true;
+ }
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
@@ -44,7 +54,7 @@ public static class DasteCapture {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Move(IntPtr hwnd,int x,int y){return PostMessage(hwnd,0x200,IntPtr.Zero,(IntPtr)((y<<16)|(x&65535)));}
  [DllImport("user32.dll")] private static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
- public static void OpenHotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0xC0,0,0,UIntPtr.Zero);keybd_event(0xC0,0,2,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
+ public static void OpenHotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  public static bool DragHeight(IntPtr hwnd,int x,int startY,int delta){var first=(IntPtr)(((startY&65535)<<16)|(x&65535));var move=(IntPtr)((((startY+delta)&65535)<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,first)&&PostMessage(hwnd,0x200,(IntPtr)1,move)&&PostMessage(hwnd,0x202,IntPtr.Zero,first);}
  public static bool Wheel(IntPtr hwnd,int delta,bool horizontal){return PostMessage(hwnd,horizontal?0x20Eu:0x20Au,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
@@ -94,6 +104,7 @@ function Start-Panel {
 function Await-State([scriptblock]$Check,[string]$Label){
  $end=[DateTime]::UtcNow.AddSeconds(15)
  while([DateTime]::UtcNow -lt $end){
+   if($script:pumpEditor){[System.Windows.Forms.Application]::DoEvents()}
    if (& $Check) { Write-Host "PASS: $Label"; return }
    if($script:proc){$script:proc.Refresh();if($script:proc.HasExited){throw "Process exited: $Label"}}
    Start-Sleep -Milliseconds 100
@@ -261,6 +272,31 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ThemeDark').ToInt64() -ne $themeBefore } 'Theme selection updates the live palette'
    Click-Setting $hwnd 0
    Click-Setting $hwnd 0
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Material picker opened'
+   $menu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+   Send-Key $menu 0x24
+   # Home selects Solid. Five enabled steps select Liquid Glass.
+   for($i=0;$i -lt 5;$i++){Send-Key $menu 0x28}
+   Send-Key $menu 0x0D
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',0,$profile) -eq 6 } 'Liquid Glass selected on visible panel'
+   $estimated=[DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64()
+   if($estimated -eq 7){
+     Click-SettingsTab $hwnd 3
+     Click-Setting $hwnd 5
+     Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
+     $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+     [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'85')
+     [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
+     Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64() -eq 86 } '85% glass frame presented without reopening settings'
+     Click-SettingsTab $hwnd 0
+   }
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Material picker reopened'
+   $menu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+   Send-Key $menu 0x24
+   Send-Key $menu 0x0D
+   Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteAcrylic',1,$profile) -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 1 } 'Solid frame presented in same settings window'
    Click-Setting $hwnd 6
    Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Accent color menu opens after click'
    $accentMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
@@ -717,7 +753,7 @@ try {
      if([DasteCapture]::IsWindow($hwnd) -and [DasteCapture]::Visible($hwnd)){throw 'Panel stayed visible after paste'}
      Write-Host 'PASS: actual external text input receives selected clip at original caret after double-click'
      # Same running process, real global hotkey from a focused foreign control.
-     $input.Text='SECOND|TAIL';$external.Activate();$input.Focus();$input.SelectionStart=7;$input.SelectionLength=0
+     $input.Text='SECOND|replaceTAIL';$external.Activate();$input.Focus();$input.Select(7,7);$script:pumpEditor=$true
      [void][DasteCapture]::SetForegroundWindow($external.Handle)
      [System.Windows.Forms.Application]::DoEvents()
      if([DasteCapture]::GetForegroundWindow() -ne $external.Handle -or -not $input.Focused){throw 'Cannot establish second original caret'}
@@ -734,12 +770,14 @@ try {
      $search=[DasteCapture]::GetDlgItem($hwnd,100)
      if(-not [DasteCapture]::SetText($search,'Hello from Daste')){throw 'Cannot search second paste fixture'}
      Rows $hwnd 1 'Second unique paste record'
-     Send-Key $hwnd 0x0D
+     # Simulate an editor changing its selection after Daste takes focus.
+     $input.Select(0,0)
+     if(-not [DasteCapture]::ClickTwice($hwnd,[int](70*$dpi),[int](130*$dpi))){throw 'Cannot send mouse input to the result card'}
      $end=[DateTime]::UtcNow.AddSeconds(12)
      do{[System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}while($input.Text -notlike 'SECOND|Hello from Daste*TAIL' -and [DateTime]::UtcNow -lt $end)
      if($input.Text -notlike 'SECOND|Hello from Daste*Clipboard history, organized at a glance.TAIL'){throw 'Real hotkey original caret paste failed'}
      Write-Host 'PASS: running Daste opens from real global hotkey and pastes into original caret'
-   }finally{$external.Dispose()}
+   }finally{$script:pumpEditor=$false;$external.Dispose()}
  }
 }finally{
  Stop-Panel

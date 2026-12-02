@@ -8,7 +8,37 @@ namespace dk {
 class DasteHotkeyManager {
  HWND timerWindow_=nullptr,host_=nullptr;
  DWORD desired_=0,error_=0;
- bool registered_=false;
+ bool registered_=false,editing_=false;
+ HHOOK graveHook_=nullptr;
+ inline static DasteHotkeyManager* graveOwner_=nullptr;
+ bool graveDown_=false;
+ // Some IMEs consume the physical key or translate scan 29 to another VK.
+ // Only handle this chord while Windows has granted its registration.
+ static LRESULT CALLBACK graveProc(int code,WPARAM wp,LPARAM lp){
+   auto* self=graveOwner_;
+   if(code==HC_ACTION&&self){
+     const auto& event=*reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
+     if(event.scanCode==0x29 && !(event.flags&LLKHF_EXTENDED)){
+       if(event.flags&LLKHF_UP){
+         if(self->graveDown_){self->graveDown_=false;return 1;}
+       }else{
+         if(self->graveDown_)return 1;
+         const auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
+         if(down(VK_CONTROL)&&!down(VK_SHIFT)&&!down(VK_MENU)&&!down(VK_LWIN)&&!down(VK_RWIN)){
+           if(PostMessageW(self->host_,WM_HOTKEY,id_,MAKELPARAM(MOD_CONTROL,VK_OEM_3))){
+             self->graveDown_=true;return 1;
+           }
+         }
+       }
+     }
+   }
+   return CallNextHookEx(nullptr,code,wp,lp);
+ }
+ void removeGraveHook(){
+   if(graveHook_)UnhookWindowsHookEx(graveHook_);
+   if(graveOwner_==this)graveOwner_=nullptr;
+   graveHook_=nullptr;graveDown_=false;
+ }
  void publish()const{
    if(!IsWindow(host_))return;
    SetPropW(host_,L"Daste.HotkeyRegistered",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(registered_?1:0)));
@@ -30,7 +60,7 @@ class DasteHotkeyManager {
    if(!registered_)return true;
    if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
    if(!UnregisterHotKey(host_,id_)){error_=GetLastError();return false;}
-   registered_=false;error_=ERROR_SUCCESS;return true;
+   removeGraveHook();registered_=false;error_=ERROR_SUCCESS;return true;
  }
 public:
  static constexpr LPARAM activationTag=id_;
@@ -43,7 +73,7 @@ public:
  HWND window()const{return timerWindow_;}
  HWND host()const{return host_;}
  bool retry(){
-   if(registered_||!desired_){publish();return registered_;}
+   if(editing_||registered_||!desired_){publish();return registered_;}
    if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
    if(!timerWindow_){error_=ERROR_INVALID_WINDOW_HANDLE;publish();return false;}
    const UINT key=LOBYTE(LOWORD(desired_)),flags=HIBYTE(LOWORD(desired_));
@@ -55,6 +85,10 @@ public:
    SetLastError(ERROR_SUCCESS);
    registered_=RegisterHotKey(host_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();
+   if(registered_&&desired_==MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL)){
+     graveHook_=SetWindowsHookExW(WH_KEYBOARD_LL,graveProc,GetModuleHandleW(nullptr),0);
+     if(graveHook_)graveOwner_=this;
+   }
    if(!registered_&&!error_)error_=ERROR_GEN_FAILURE;
    publish();return registered_;
  }
@@ -72,6 +106,11 @@ public:
  }
  // Transactional rebind: preserve the previous working shortcut if the
  // proposed chord is unavailable. A failed old binding remains retryable.
+ void editBinding(bool editing){
+   editing_=editing;
+   if(editing)release();else retry();
+   publish();
+ }
  bool change(DWORD proposed,DWORD& failure){
    failure=0;
    if(proposed==desired_){if(!proposed){publish();return true;}if(retry())return true;failure=error_;publish();return false;}
@@ -84,7 +123,7 @@ public:
  void stop(){
    if(timerWindow_){KillTimer(timerWindow_,timer_);release();DestroyWindow(timerWindow_);}
    if(IsWindow(host_)){RemovePropW(host_,L"Daste.HotkeyRegistered");RemovePropW(host_,L"Daste.HotkeyError");RemovePropW(host_,L"Daste.HotkeyKey");}
-   timerWindow_=host_=nullptr;registered_=false;desired_=error_=0;
+   removeGraveHook();timerWindow_=host_=nullptr;editing_=registered_=false;desired_=error_=0;
  }
 };
 inline DasteHotkeyManager primaryHotkey;

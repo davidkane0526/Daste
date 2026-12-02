@@ -58,7 +58,12 @@ public:
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
-    void material(bool enabled,bool dark,int mode=3){if(wantsAcrylic_!=enabled||dark_!=dark||materialMode_!=mode){discard();wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;}}
+    void material(bool enabled,bool dark,int mode=3){
+        if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
+        wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;
+        if(enabled&&acrylicActive()&&acrylic_.backdrop(dark,mode))return;
+        discard();
+    }
     void resetMaterial(){discard();acrylicFailed_=false;}
     void retryMaterialIfNeeded(){if(wantsAcrylic_&&acrylicFailed_){discard();acrylicFailed_=false;}}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
@@ -94,27 +99,26 @@ public:
     void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(0,(std::min)(100,percent)))/100.f;}
     void begin(UINT32 background=0x17191f) {
         target_->BeginDraw();
-        float opacity=1.f;UINT32 tintColor=background;
-        if(acrylicActive()){
-          switch(materialMode_){
-            case 1: opacity=tint_*(dark_?.32f:.16f);tintColor=dark_?0x0b1018:0xf3f6fb;break;
-            case 2: opacity=tint_*(dark_?.42f:.22f);tintColor=dark_?0x0d121b:0xeaf0f7;break;
-            case 4: opacity=tint_*(dark_?1.80f:.75f);tintColor=dark_?0x10141c:0xf3f6fa;break;
-            case 6: opacity=tint_*(dark_?.24f:.12f);tintColor=dark_?0x090e15:0xf7f9fc;break;
-            default: opacity=tint_*(dark_?.62f:.32f);break;
-          }
-        }
-        opacity=(std::max)(0.f,(std::min)(1.f,opacity));
-        target_->Clear(D2D1::ColorF(tintColor,opacity));
+        target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
     }
-    // A restrained edge highlight on the true composition path only. The DWM
-    // backdrop remains visible; no wallpaper sampling or simulated blur.
     void materialRim(float w,float h,bool dark){
-      if(!acrylicActive()||w<24||h<24)return;
-      brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?(dark?.08f:.10f):(dark?.055f:.07f)));
-      target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,w-.5f,h-.5f),12,12),brush_.Get(),1.f);
-      brush_->SetColor(D2D1::ColorF(dark?0xffffff:0x697788,dark?.018f:.025f));
-      target_->DrawLine(D2D1::Point2F(14,h-1.5f),D2D1::Point2F(w-14,h-1.5f),brush_.Get(),1.f);
+      if(!acrylicActive()||materialMode_==7||w<24||h<24)return;
+      const auto bounds=D2D1::RoundedRect(D2D1::RectF(1,1,w-1,h-1),12,12);
+      if(materialMode_==6){
+        // A broad cool reflection and a narrow polished edge over live blur.
+        const float sheen=(dark?.13f:.24f)*(1.f-tint_);
+        const D2D1_GRADIENT_STOP stops[]={
+          {0,D2D1::ColorF(0xffffff,sheen)}, {.32f,D2D1::ColorF(0xe0f4ff,sheen*.16f)},
+          {.73f,D2D1::ColorF(0x8092ba,0.f)}, {1,D2D1::ColorF(0xffffff,sheen*.72f)}};
+        Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+        Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> gradient;
+        if(SUCCEEDED(target_->CreateGradientStopCollection(stops,4,collection.GetAddressOf()))&&
+           SUCCEEDED(target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+             D2D1::Point2F(0,0),D2D1::Point2F(w,h)),collection.Get(),gradient.GetAddressOf())))
+          target_->FillRoundedRectangle(bounds,gradient.Get());
+      }
+      brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));
+      target_->DrawRoundedRectangle(bounds,brush_.Get(),1.f);
     }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
@@ -153,7 +157,7 @@ public:
       else rounded(rect,radius,bottom);
     }
     void fill(D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRectangle(rect,brush_.Get());}
-    void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
+    void rounded(D2D1_RECT_F rect,float radius,UINT32 rgb,float alpha=1.f){brush_->SetColor(D2D1::ColorF(rgb,alpha));target_->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());}
     // Rounded top corners only; the lower edge is a straight seam.
     void topRounded(D2D1_RECT_F rect,float radius,UINT32 rgb){if(rect.right<=rect.left||rect.bottom<=rect.top)return;radius=(std::min)(radius,(std::min)((rect.right-rect.left)/2,(rect.bottom-rect.top)/2));rounded(rect,radius,rgb);fill(D2D1::RectF(rect.left,rect.top+radius,rect.right,rect.bottom),rgb);}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
@@ -177,6 +181,30 @@ public:
     void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.
+    void actionGlyph(int type,float x,float y,float size,UINT32 ink,bool filled){
+      if(!filled){glyph(type,x,y,size,ink);return;}
+      static constexpr D2D1_POINT_2F star[]={{12,3},{14.8f,9},{21,9.6f},{16.3f,14},{17.7f,20.5f},{12,17.2f},{6.3f,20.5f},{7.7f,14},{3,9.6f},{9.2f,9}};
+      static constexpr D2D1_POINT_2F pin[]={{8,4},{16,4},{15,6},{15,10},{18,14},{6,14},{9,10},{9,6}};
+      const auto points=type==2?star:pin;
+      const int count=type==2?10:8;
+      Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+      target_->GetFactory(factory.GetAddressOf());
+      Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
+      Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+      if(FAILED(factory->CreatePathGeometry(path.GetAddressOf()))||FAILED(path->Open(sink.GetAddressOf()))){glyph(type,x,y,size,ink);return;}
+      sink->BeginFigure(points[0],D2D1_FIGURE_BEGIN_FILLED);
+      sink->AddLines(points+1,count-1);sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+      if(FAILED(sink->Close())){glyph(type,x,y,size,ink);return;}
+      D2D1::Matrix3x2F old;
+      target_->GetTransform(&old);
+      const auto transform=D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x,y)*old;
+      target_->SetTransform(transform);
+      brush_->SetColor(D2D1::ColorF(ink,.96f));target_->FillGeometry(path.Get(),brush_.Get());
+      target_->SetTransform(D2D1::Matrix3x2F::Scale(.78f,.72f,D2D1::Point2F(12,13))*transform);
+      brush_->SetColor(D2D1::ColorF(0x000000,.22f));target_->FillGeometry(path.Get(),brush_.Get());
+      target_->SetTransform(old);
+      if(type==14)line(x+size*.5f,y+size*14/24,x+size*.5f,y+size*22/24,ink,size/15);
+    }
     void glyph(int type,float x,float y,float size,UINT32 rgb){
       auto X=[&](float v){return x+v*size/24;};auto Y=[&](float v){return y+v*size/24;};float stroke=(std::max)(1.f,size/15);
       auto seg=[&](float a,float b,float c,float d){line(X(a),Y(b),X(c),Y(d),rgb,stroke);};

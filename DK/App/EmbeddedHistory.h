@@ -5,6 +5,8 @@
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "imm32.lib")
 #include <imm.h>
+#include <commdlg.h>
+#pragma comment(lib,"comdlg32.lib")
 // Included once by staged Ditto MainFrm.cpp, after its PCH and before DEBUG_NEW.
 #include "../UI/Renderer/D2DRenderer.h"
 #include "../UI/Renderer/PanelTheme.h"
@@ -94,6 +96,7 @@ dk::PanelTransition transition;
 RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
 int materialMode=6;
+long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 int settingsSelection=0,settingsPage=0;
 dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
@@ -152,8 +155,7 @@ std::string path;
 std::wstring status=L"Loading...";
 HWND searchBox=nullptr;
 HWND panel=nullptr;
-HWND target=nullptr, targetFocus=nullptr;
-DWORD targetPid=0, targetTid=0;
+dk::ditto::PasteTarget pasteTarget;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
 ULONGLONG pasteFocusSince=0;
 std::int64_t refreshSelection=0;unsigned commitEvents=0;ULONGLONG pasteDeadline=0;DWORD pasteSequence=0;
@@ -396,20 +398,28 @@ void showProperties(HWND hwnd){
 void finishFocusPaste(HWND hwnd){
  if(!pastePending)return;
  // Never send to a different foreground window or to a replaced clipboard.
- const bool targetValid=dk::ditto::validTarget(target,targetFocus,targetPid,targetTid);
+ const bool targetValid=pasteTarget.validTarget();
  const bool intact=GetClipboardSequenceNumber()==pasteSequence;
- if(targetValid&&intact&&!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000)&&dk::ditto::focusedTarget(target,targetFocus,targetPid,targetTid)){
+ const bool released=!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
+ if(targetValid&&intact&&released&&IsWindowVisible(hwnd)){
+   // Keep the second mouse-up in the panel. Hiding on the second down can
+   // deliver the release to the editor underneath and move its caret.
+   if(foregroundBelongsToPanel(hwnd)||GetForegroundWindow()==host)pasteTarget.activateBoundTarget();
+   ShowWindow(hwnd,SW_HIDE);
+ }
+ if(targetValid&&intact&&released&&pasteTarget.focusedTarget()){
    auto now=GetTickCount64();if(!pasteFocusSince){pasteFocusSince=now;return;}if(now-pasteFocusSince<45)return;
    KillTimer(hwnd,pasteFocusTimer);pastePending=false;
-   if(dk::ditto::sendBoundPaste(target,targetFocus,targetPid,targetTid,pasteSequence)){
+   if(pasteTarget.sendBoundPaste(pasteSequence)){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),1);busy=false;historyDirty=true;parkPanel(hwnd);return;
    }
    CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),5);busy=false;status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);return;
  }
  pasteFocusSince=0;
  if(targetValid&&intact&&GetTickCount64()<pasteDeadline){
-   auto foreground=GetForegroundWindow();if(foreground==target)dk::ditto::restoreFocus(target,targetFocus,targetPid,targetTid);
-   else if(!foreground||foreground==hwnd||foreground==host)dk::ditto::activateBoundTarget(target,targetFocus,targetPid,targetTid);
+   if(!released)return;
+   auto foreground=GetForegroundWindow();if(foreground==pasteTarget.hwnd)pasteTarget.restoreFocus();
+   else if(!foreground||foreground==hwnd||foreground==host)pasteTarget.activateBoundTarget();
    return;
  }
  KillTimer(hwnd,pasteFocusTimer);pastePending=false;busy=false;
@@ -443,15 +453,14 @@ void action(HWND hwnd, int command, bool plain=false) {
    status=dk::ditto::copy(id,plain)?tr(L"Ditto reported clipboard load"):tr(L"Copy failed");
  } else {
    if(!dk::ditto::copy(id,plain))status=tr(L"Cannot load clip");
-   else if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)){
+   else if(!pasteTarget.validTarget()){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
      pasteSequence=GetClipboardSequenceNumber();pasteDeadline=GetTickCount64()+2500;pasteFocusSince=0;pastePending=true;
-     // Request activation while Daste still owns foreground rights.
-     if(IsIconic(target))ShowWindowAsync(target,SW_RESTORE);
-     dk::ditto::activateBoundTarget(target,targetFocus,targetPid,targetTid);ShowWindow(hwnd,SW_HIDE);
-     if(GetForegroundWindow()==target)dk::ditto::restoreFocus(target,targetFocus,targetPid,targetTid);
-     if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){pasteDeadline=0;finishFocusPaste(hwnd);return;}
+     if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){
+       pastePending=false;busy=false;status=tr(L"Target focus not restored; clip copied only");
+       InvalidateRect(hwnd,nullptr,FALSE);return;
+     }
      finishFocusPaste(hwnd);return;
    }
  }
@@ -550,6 +559,16 @@ void showPreviewText(HWND hwnd){
  if(previewEdit){if(!suppressSearchSurface(previewEdit)||!SetWindowSubclass(previewEdit,editKeys,previewEditId,0)){DestroyWindow(previewEdit);previewEdit=nullptr;return;}rebuildPreviewFont(GetDpiForWindow(hwnd));int tab=16;SendMessageW(previewEdit,EM_SETTABSTOPS,1,reinterpret_cast<LPARAM>(&tab));previewScroll=0;placePreview(hwnd);ShowWindow(previewEdit,SW_SHOW);}
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
+HRESULT presentPanel(HWND hwnd){
+ const auto hr=renderer.end();
+ if(SUCCEEDED(hr)){
+   int mode=renderer.acrylicActive()?materialMode:0;
+   SetPropW(hwnd,L"Daste.PresentedMaterial",reinterpret_cast<HANDLE>(INT_PTR(mode+1)));
+   SetPropW(hwnd,L"Daste.PresentedOpacity",reinterpret_cast<HANDLE>(INT_PTR(renderer.acrylicActive()?acrylicTint+1:101)));
+ }
+ scheduleMaterialRetry(hwnd);
+ return hr;
+}
 void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;
@@ -562,13 +581,9 @@ void applyTheme(HWND hwnd){
  auto themeRevision=reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Daste.ThemeRevision"));
  SetPropW(hwnd,L"Daste.ThemeDark",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(darkAppearance?1:0)));
  SetPropW(hwnd,L"Daste.ThemeRevision",reinterpret_cast<HANDLE>(themeRevision+1));
- renderer.resetMaterial();
  BOOL dwmDark=darkAppearance?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&dwmDark,sizeof(dwmDark));
- renderer.tint(acrylicTint);renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed()&&materialMode!=7,darkAppearance,materialMode);
- // Alpha mode uses documented layered-window opacity. Keep at least 10% visible so settings remain recoverable.
- auto ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);const bool alpha=materialPreference&&!high&&materialMode==7&&dk::AcrylicLayer::allowed();
- if(alpha){if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(hwnd,GWL_EXSTYLE,ex|WS_EX_LAYERED);SetLayeredWindowAttributes(hwnd,0,static_cast<BYTE>(MulDiv((std::max)(10,acrylicTint),255,100)),LWA_ALPHA);}
- else if(ex&WS_EX_LAYERED){SetWindowLongPtrW(hwnd,GWL_EXSTYLE,ex&~WS_EX_LAYERED);RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ALLCHILDREN);}
+ renderer.tint(acrylicTint);
+ renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
  if(previewRich&&high&&previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
  if(searchBox&&(settingsOpen||boardsOpen||previewing))setSearchVisible(hwnd,false);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
  if(IsWindowVisible(hwnd))refreshVisibleMaterial(hwnd);
@@ -764,6 +779,7 @@ void changePrimaryHotkey(HWND hwnd){
  for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=theApp.m_pDittoHotKey&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
  if(key.change(proposed,failure)){
    CGetSetOptions::SetProfileLong(_T("DastePrimaryHotkey"),proposed);
+   if(theApp.m_pDittoHotKey)theApp.m_pDittoHotKey->SetKey(proposed,true);
  }else{
    std::wstring message=language?L"\u65e0\u6cd5\u6ce8\u518c\u70ed\u952e\uff0c\u4fdd\u7559\u539f\u8bbe\u7f6e\u3002 Windows \u9519\u8bef\u7801\uff1a":L"Shortcut unavailable; previous setting retained. Windows error: ";
    message+=std::to_wstring(failure);
@@ -842,13 +858,28 @@ void databaseInfo(HWND hwnd){
  if(result==IDOK)openCoreSettings(hwnd);
 }
 const wchar_t* materialName(int mode){
- const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Acrylic",L"Aero Glass",L"Gaussian Blur",L"Glassmorphism",L"Alpha Transparency"};
+ const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency"};
  return tr(names[(std::max)(0,(std::min)(7,mode))]);
 }
 void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=7;++i){auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";if(i==5)label+=L" ("+std::wstring(tr(L"Unavailable"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0)|(i==5?MF_GRAYED:0),4200+i,label.c_str());}
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING,4210,tr(L"Background color..."));
+ AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id==4210||id==4211){
+   if(id==4210){
+     static COLORREF custom[16]{};
+     CHOOSECOLORW picker{sizeof(picker)};
+     picker.hwndOwner=hwnd;picker.lpCustColors=custom;picker.Flags=CC_FULLOPEN|CC_RGBINIT;
+     picker.rgbResult=winColor(backgroundColor<0?palette.bg:backgroundColor);
+     busy=true;const auto ok=ChooseColorW(&picker);busy=false;
+     if(!ok)return;
+     const auto c=picker.rgbResult;backgroundColor=(GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
+   }else backgroundColor=-1;
+   CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),backgroundColor);applyTheme(hwnd);return;
+ }
  if(id<4200||id>4207||id==4205)return;
  materialPreference=id!=4200;materialMode=id==4200?3:static_cast<int>(id-4200);
  CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),materialPreference?1:0);CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),materialMode);applyTheme(hwnd);
@@ -894,7 +925,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==2)toggleCapture(hwnd);
    else if(choice==3){databaseInfo(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
-   else if(choice==4){themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=6;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),6);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),12);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=6;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),6);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),12);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
@@ -921,7 +952,7 @@ std::wstring settingValue(int i){
     case 0:return tr(themeMode==0?L"System":themeMode==1?L"Light":L"Dark");
     case 1:return language?L"\u7b80\u4f53\u4e2d\u6587":L"English";
     case 2:return on(animationPreference);
-    case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&materialMode!=7&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
+    case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
     case 6:return tr(accentNames[(std::max)(0,(std::min)(5,accentIndex))]);
@@ -996,7 +1027,7 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
        auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
        if(active||drop||toolbarHover==int(index)){
           const auto fill=(active&&!highContrast)?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,highContrast?1.f:hoverStrength);
-          renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),fill);
+          renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),fill,highContrast?1.f:.76f);
           if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.tabRadius),palette.line,.75f);
         }
        if(drop||(active&&highContrast))renderer.outline(rect,static_cast<float>(uiStyle.tabRadius),palette.selection,1.5f);
@@ -1299,6 +1330,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
+     backgroundColor=CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1);
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),6))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12)));accentIndex=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAccentColor"),0));if(accentIndex<0||accentIndex>5)accentIndex=0;language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
@@ -1311,7 +1343,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});};append(pins.rows);append(result.rows);
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
-     SetPropW(hwnd,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(target));SetPropW(hwnd,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(targetFocus));
+     SetPropW(hwnd,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(hwnd,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
      commitEvents=0;dk::historyPosted.store(false);dk::historyPanel.store(hwnd);historyDirty=liveRefresh=false;refreshSelection=0;pastePending=false;
      submit(hwnd);
    } catch(...) { return -1; }
@@ -1558,14 +1590,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_PAINT: {
    PAINTSTRUCT ps{}; BeginPaint(hwnd,&ps);
    if(renderer.ensure(hwnd)) {
-     renderer.dpi(static_cast<float>(uiDpi(hwnd)));SetPropW(hwnd,L"Daste.UiScale",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiScalePercent)));renderer.begin(palette.bg);
+     renderer.dpi(static_cast<float>(uiDpi(hwnd)));SetPropW(hwnd,L"Daste.UiScale",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiScalePercent)));renderer.begin(highContrast||backgroundColor<0?palette.bg:backgroundColor);
      const float w=clientWidth(hwnd),h=clientHeight(hwnd);
      renderer.materialRim(w,h,darkAppearance);
      renderer.rounded(D2D1::RectF(w/2-18,4,w/2+18,7),1.5f,palette.muted);
      const dk::PanelGeometry g(w,h);const float cardTop=g.cardTop,cardBottom=g.cardBottom,footerTop=g.footerTop;
      layout.normalize(w);
-     if(boardsOpen){drawBoards(w,h);auto hr=renderer.end();scheduleMaterialRetry(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
-     if(settingsOpen){drawSettings(w,h);auto hr=renderer.end();scheduleMaterialRetry(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
+     if(boardsOpen){drawBoards(w,h);auto hr=presentPanel(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
+     if(settingsOpen){drawSettings(w,h);auto hr=presentPanel(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);EndPaint(hwnd,&ps);return 0;}
      if(previewing){
        renderer.glyph(6,19,20,16,palette.muted);renderer.middle(tr(L"Back to history"),D2D1::RectF(42,12,w/2,46),palette.foreground);
        renderer.middle(std::wstring(tr(L"Preview"))+L"  /  "+tr(kinds[(std::max)(1,(std::min)(previewKind,6))]),D2D1::RectF(w/2,12,w-20,46),palette.foreground);
@@ -1575,7 +1607,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        else if(detail.image.width){renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);}
        else if(previewEdit){auto n=(std::min)(65536,GetWindowTextLengthW(previewEdit));std::wstring value(static_cast<std::size_t>(n)+1,L'\0');auto length=GetWindowTextW(previewEdit,value.data(),n+1);value.resize(static_cast<std::size_t>(length));renderer.previewText(value,D2D1::RectF(30,72,w-30,h-48),palette.foreground,previewScroll);}
        renderer.label(previewRich?(language?L"RTF  |  \u6587\u5b57\u9884\u89c8  |  Esc":L"RTF  |  Text preview  |  Esc"):tr(L"Preview only | Esc or click Back to return"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
-       const auto hr=renderer.end();scheduleMaterialRetry(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
+       const auto hr=presentPanel(hwnd);if(hr==D2DERR_RECREATE_TARGET)InvalidateRect(hwnd,nullptr,FALSE);
        EndPaint(hwnd,&ps);return 0;
      }
      drawNavigation(w,h);
@@ -1599,12 +1631,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          auto drawQuick=[&](int button,bool on,int glyph,float left,UINT32 active){
            if(!showActions&&!on)return;
            const bool hot=i==hovered&&cardActionHover==button;
-           const auto box=D2D1::RectF(left,cardTop+4,left+24,cardTop+30);
-           if(on)renderer.rounded(box,7,dk::blendRgb(palette.card,active,darkAppearance?.30f:.18f));
-           else if(hot)renderer.rounded(box,7,dk::blendRgb(palette.card,active,.22f*hoverStrength));
-           float offset=hot?1.f-hoverStrength:0.f;
-           auto color=on?active:dk::blendRgb(palette.muted,palette.foreground,hot?.22f:0.f);
-           renderer.glyph(glyph,left+4,cardTop+9+offset,16,color);
+           const float offset=hot?1.f-hoverStrength:0.f;
+           auto color=(on||hot)?active:palette.muted;
+           renderer.actionGlyph(glyph,left+4,cardTop+9+offset,16,color,on);
+
          };
          drawQuick(1,row.favorite,2,right-53,highContrast?palette.ink:0x20c7b4);
          drawQuick(2,pinned,14,right-29,highContrast?palette.ink:0xff453a);
@@ -1662,11 +1692,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,hasHidden?(std::max)(g.footerStatus.left,overflow.left-8):g.footerStatus.right,g.footerStatus.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+29,r.top,r.right-5,r.bottom),palette.foreground);}
      
-     if(g.showTarget)renderer.labelRight(tr(dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
+     if(g.showTarget)renderer.labelRight(tr(pasteTarget.validTarget()?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      for(int i=0;i<2;++i){auto r=i?g.next:g.prev;auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);bool enabled=i?page.more:cursors.size()>1;
        if(enabled)renderer.rounded(rect,7,palette.toolbar);
        renderer.chevron((r.left+r.right)/2,(r.top+r.bottom)/2,i!=0,enabled?palette.foreground:palette.muted);}
-     const auto hr=renderer.end();scheduleMaterialRetry(hwnd);
+     const auto hr=presentPanel(hwnd);
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.RenderRows",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.size()+1)));SetPropW(hwnd,L"Daste.MaterialPath",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(renderer.acrylicActive()?2:1)));SetPropW(hwnd,L"Daste.CardWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardWidth)));SetPropW(hwnd,L"Daste.UiRevision",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiRevision+1)));SetPropW(hwnd,L"Daste.CardGap",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.cardGap)));SetPropW(hwnd,L"Daste.CardRadius",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiStyle.cardRadius)));SetPropW(hwnd,L"Daste.VisibleCards",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.visible(w))));}
      if(SUCCEEDED(hr)&&!loading&&historyReady){SetPropW(hwnd,L"Daste.SelectedCard",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.rows.empty()?0:layout.selected+1)));SetPropW(hwnd,L"Daste.ScrollSettled",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(motion.active()?0:1)));SetPropW(hwnd,L"Daste.PinnedCount",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.pinned+1)));SetPropW(hwnd,L"Daste.FirstPinnedId",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(page.pinned?page.rows[0].id:0)));SetPropW(hwnd,L"Daste.PinnedVisible",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(fixed+1)));SetPropW(hwnd,L"Daste.OrdinaryFirst",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(layout.first+1)));SetPropW(hwnd,L"Daste.FirstPinnedX",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(fixed?layout.fixedX(0)+1:0)));}
      if(FAILED(hr)){RemovePropW(hwnd,L"Daste.RenderRows");RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");}
@@ -1700,16 +1730,15 @@ bool show(HWND owner,bool toggle=true) {
  }
  host=owner;if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
  try {
-   target=GetForegroundWindow();targetPid=0;targetTid=GetWindowThreadProcessId(target,&targetPid);
-   GUITHREADINFO info{};info.cbSize=sizeof(info);
-   targetFocus=targetTid&&GetGUIThreadInfo(targetTid,&info)?info.hwndFocus:nullptr;
-   if(!targetFocus&&target&&info.hwndActive==target)targetFocus=target;
-   // Reuse Ditto's retained external target when opening from its tray/host,
-   // but never substitute a stale target for another active external app.
-   if(targetPid==GetCurrentProcessId()||(target&&theApp.m_activeWnd.NotifyTrayhWnd(target))){
-     target=theApp.m_activeWnd.ActiveWnd();targetFocus=theApp.m_activeWnd.FocusWnd();targetPid=0;targetTid=GetWindowThreadProcessId(target,&targetPid);
+   auto root=GetForegroundWindow();
+   DWORD pid=0;
+   const auto thread=GetWindowThreadProcessId(root,&pid);
+   GUITHREADINFO info{sizeof(info)};
+   HWND child=thread&&GetGUIThreadInfo(thread,&info)?info.hwndFocus:nullptr;
+   if(!root||pid==GetCurrentProcessId()||theApp.m_activeWnd.NotifyTrayhWnd(root)){
+     root=theApp.m_activeWnd.ActiveWnd();child=theApp.m_activeWnd.FocusWnd();
    }
-   if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)){target=nullptr;targetFocus=nullptr;targetPid=targetTid=0;}
+   pasteTarget.bind(root,child?child:root);
    auto dbPath=CGetSetOptions::GetDBPath();
    auto newPath=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
@@ -1721,13 +1750,13 @@ bool show(HWND owner,bool toggle=true) {
      else if(!clean){query.clear();cursors.assign(1,0);requestPage(panel);}
      if(clean){layout.selected=layout.newest();layout.first=layout.pinned;selection.reset(page.rows.size());if(!page.rows.empty())selection.click(layout.selected);layout.normalize(clientWidth(panel));resetMotion(panel);}
      MONITORINFO mi{};mi.cbSize=sizeof(mi);
-     if(GetMonitorInfoW(MonitorFromWindow(target,MONITOR_DEFAULTTONEAREST),&mi)){
+     if(GetMonitorInfoW(MonitorFromWindow(pasteTarget.hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
        auto area=mi.rcWork;auto dpi=GetDpiForWindow(panel);int width=(std::min)(int(area.right-area.left),(std::max)(int((area.right-area.left)*panelWidthPercent/100),MulDiv(320,dpi,96)));
        int height=panelPixels(area,mi.rcMonitor,dpi),x=area.left+(area.right-area.left-width)/2;
        restingRect={x,area.bottom-height,x+width,area.bottom};
        SetWindowPos(panel,HWND_TOPMOST,x,area.bottom-height,width,height,SWP_NOACTIVATE);
      }
-     SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(target));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(targetFocus));
+     SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
      setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);focusArmed=foregroundBelongsToPanel(panel);SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
    }
    if(panel&&IsWindow(panel))DestroyWindow(panel);
@@ -1739,7 +1768,7 @@ bool show(HWND owner,bool toggle=true) {
    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){MessageBoxW(owner,L"Daste window registration failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(2)));
    MONITORINFO mi{}; mi.cbSize=sizeof(mi);
-   auto monitor=MonitorFromWindow(target,MONITOR_DEFAULTTONEAREST);if(!monitor)monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY);
+   auto monitor=MonitorFromWindow(pasteTarget.hwnd,MONITOR_DEFAULTTONEAREST);if(!monitor)monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY);
    if(!monitor||!GetMonitorInfoW(monitor,&mi)){MessageBoxW(owner,L"Daste display initialization failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    auto rc=mi.rcWork;
    panel=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Daste history",WS_POPUP|WS_CLIPCHILDREN,
