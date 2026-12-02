@@ -101,7 +101,7 @@ int filter=0;
 std::int64_t board=0;
 bool favorites=false;
 int themeMode=0,accentIndex=0;
-constexpr UINT32 accentColors[]={0xff9500,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
+constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
 int settingCount(){return settingsPage==0?7:6;}
 dk::PanelTheme palette=dk::darkPanel;
@@ -1646,7 +1646,7 @@ bool show(HWND owner,bool toggle=true) {
    if(busy)return true;
    if(IsWindowVisible(panel)){
      if(toggle)requestClose(panel);
-     else{if(transition.closing())settleTransition(panel);renderer.retryMaterialIfNeeded();ShowWindow(panel,SW_SHOW);activatePanelWindow(panel);focusSearchInput(panel);focusArmed=foregroundBelongsToPanel(panel);}
+     else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);renderer.retryMaterialIfNeeded();renderer.ensure(panel);activatePanelWindow(panel);focusSearchInput(panel);focusArmed=foregroundBelongsToPanel(panel);}
      return true;
    }
  }

@@ -26,7 +26,7 @@ class AcrylicLayer {
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
- static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0x70221a15u:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
+ static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0xA010141Cu:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
 public:
  ~AcrylicLayer(){reset();}
  static bool allowed(){

@@ -96,10 +96,10 @@ public:
         float opacity=1.f;UINT32 tintColor=background;
         if(acrylicActive()){
           switch(materialMode_){
-            case 1: opacity=tint_*(dark_?.55f:.25f);tintColor=dark_?0x101722:0xf3f6fb;break;
-            case 2: opacity=tint_*(dark_?.70f:.32f);tintColor=dark_?0x141a24:0xeaf0f7;break;
+            case 1: opacity=tint_*(dark_?.32f:.16f);tintColor=dark_?0x0b1018:0xf3f6fb;break;
+            case 2: opacity=tint_*(dark_?.42f:.22f);tintColor=dark_?0x0d121b:0xeaf0f7;break;
             case 4: opacity=tint_*(dark_?1.80f:.75f);tintColor=dark_?0x10141c:0xf3f6fa;break;
-            case 6: opacity=tint_*(dark_?.32f:.18f);tintColor=dark_?0x10151d:0xf7f9fc;break;
+            case 6: opacity=tint_*(dark_?.24f:.12f);tintColor=dark_?0x090e15:0xf7f9fc;break;
             default: opacity=tint_*(dark_?.62f:.32f);break;
           }
         }
