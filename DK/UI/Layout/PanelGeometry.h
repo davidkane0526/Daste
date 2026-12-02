@@ -37,10 +37,16 @@ struct PanelGeometry {
 };
 // Shared settings paint/hit-test geometry, centered and bounded on wide monitors.
 struct SettingsGeometry{
- float edge,usable,rowHeight,rowGap,top;int columns;
- explicit SettingsGeometry(float w,float maxWidth=1800,float height=58,float gap=19)noexcept:edge((std::max)(16.f,(w-maxWidth)/2)),usable((std::max)(0.f,w-2*edge)),rowHeight(w<930?(std::min)(height,48.f):height),rowGap(w<930?(std::min)(gap,10.f):gap),top(w<930?142.f:103.f),columns(usable>=1200?3:2){}
- PanelRect tile(int i)const noexcept{float step=usable/columns,x=edge+(i%columns)*step,y=top+(i/columns)*(rowHeight+rowGap);return {x,y,x+step-8,y+rowHeight};}
- PanelRect tab(int i)const noexcept{float step=usable/4;return {edge+i*step,top-48,edge+(i+1)*step-6,top-14};}
+ float edge,usable,rowHeight,rowGap,top,contentLeft,contentWidth;int columns=2;bool sidebar;
+ explicit SettingsGeometry(float w,float maxWidth=1800,float height=58,float gap=19)noexcept:
+  edge((std::max)(16.f,(w-(std::min)(maxWidth,1480.f))/2)),usable((std::max)(0.f,w-2*edge)),
+  rowHeight(w<930?(std::min)(height,48.f):height),rowGap((std::min)(gap,5.f)),top(w<930?142.f:105.f),
+  contentLeft(edge),contentWidth(usable),sidebar(w>=930&&usable>=820){
+  if(sidebar){contentLeft+=192;contentWidth-=192;}
+ }
+ PanelRect tile(int i)const noexcept{float step=(contentWidth-16)/2,x=contentLeft+(i%2)*(step+16),y=top+(i/2)*(rowHeight+rowGap);return {x,y,x+step,y+rowHeight};}
+ PanelRect tab(int i)const noexcept{if(sidebar){float y=top-28+i*46;return {edge,y,edge+172,y+38};}float step=usable/4;return {edge+i*step,top-48,edge+(i+1)*step-6,top-14};}
+ PanelRect group(int i)const noexcept{auto a=tile(i),b=tile(i+4);return {a.left,a.top,b.right,b.bottom};}
 };
 // Accumulate sub-notch trackpad/wheel deltas; never turn each partial event into a whole card.
 class WheelSteps {

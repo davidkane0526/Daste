@@ -57,4 +57,10 @@ def localized_chinese(text):
         ('DasteCredits','Credits','贡献者'),
         ('DasteAddins','Addins','扩展组件'),
     ]: put(strings,key,english,chinese)
-    return text
+    # Visible Chinese translation bodies only; preserve English lookup keys,
+    # XML IDs, project credits and URLs. Do not change actual Ditto.db names.
+    def brand(m):
+        value=m.group(2)
+        if any(x in value.lower() for x in ('http','copyright','license','gpl','.db','dao','sqlite')):return m.group(0)
+        return m.group(1)+re.sub(r'\bDitto\b','Daste',value)+m.group(3)
+    return re.sub(r'(<Item\b[^>]*>)([^<]*)(</Item>)',brand,text)

@@ -110,18 +110,29 @@ function Click-Dip([IntPtr]$hwnd,[double]$x,[double]$y){
  $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
  if(-not [DasteCapture]::Click($hwnd,[int]($x*$scale),[int]($y*$scale))){throw 'Could not post window click'}
 }
-function Click-Setting([IntPtr]$hwnd,[int]$index){
+function Get-SettingsWidth([IntPtr]$hwnd){
  $size=New-Object DasteCapture+RECT
  if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$size)){throw 'Settings window missing'}
- $width=$size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
- $edge=[math]::Max(16,($width-1800)/2)
+ return $size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+}
+function Click-Setting([IntPtr]$hwnd,[int]$index){
+ $width=Get-SettingsWidth $hwnd
+ $edge=[math]::Max(16,($width-1480)/2)
  $usable=$width-2*$edge
- $columns=if($usable -ge 1200){3}else{2}
- $step=$usable/$columns
- $top=if($width -lt 930){142}else{103}
+ $sidebar=$width -ge 930 -and $usable -ge 820
+ $left=if($sidebar){$edge+192}else{$edge}
+ $space=if($sidebar){$usable-192}else{$usable}
+ $step=($space-16)/2
+ $top=if($width -lt 930){142}else{105}
  $rowHeight=if($width -lt 930){48}else{58}
- $rowGap=if($width -lt 930){10}else{19}
- Click-Dip $hwnd ($edge+($index % $columns)*$step+($step-8)/2) ($top+[math]::Floor($index/$columns)*($rowHeight+$rowGap)+$rowHeight/2)
+ Click-Dip $hwnd ($left+($index%2)*($step+16)+$step/2) ($top+[math]::Floor($index/2)*($rowHeight+5)+$rowHeight/2)
+}
+function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
+ $width=Get-SettingsWidth $hwnd
+ $edge=[math]::Max(16,($width-1480)/2)
+ $usable=$width-2*$edge
+ if($width -ge 930 -and $usable -ge 820){Click-Dip $hwnd ($edge+86) (96+$index*46)}
+ else{$step=$usable/4;$top=if($width -lt 930){142}else{105};Click-Dip $hwnd ($edge+$index*$step+($step-6)/2) ($top-31)}
 }
 function Write-UiSnapshot([string]$file,[string]$content){
  $temp=$file+'.tmp'
@@ -267,7 +278,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$settingEdge)/4
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
+   Click-SettingsTab $hwnd 3
    $tileStep=($w-2*$settingEdge)/2
    $left=$settingEdge+($tileStep-8)/2
    $right=$settingEdge+$tileStep+($tileStep-8)/2
@@ -287,7 +298,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
+   Click-SettingsTab $hwnd 3
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Ditto','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
@@ -296,7 +307,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
-   Click-Dip $hwnd ($settingEdge+3*$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
+   Click-SettingsTab $hwnd 3
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Custom opacity dialog opens'
    $opacityDialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
@@ -547,7 +558,7 @@ try {
    Await-State { -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
    $edge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$edge)/4
-   Click-Dip $hwnd ($edge+$tabStep+($tabStep-6)/2) $(if($w -lt 930){111}else{72})
+   Click-SettingsTab $hwnd 1
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Actual core Options window has Chinese title'
    $options=[DasteCapture]::FindOptions([uint32]$script:proc.Id)

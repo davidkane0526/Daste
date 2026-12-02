@@ -166,10 +166,18 @@ def stage(checkout):
     raw=resource.read_bytes()
     enc='utf-16' if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else 'latin-1'
     rc=raw.decode(enc)
-    for key in ('FileDescription','ProductName'):
+    for key in ('FileDescription','ProductName','OriginalFilename'):
         old='VALUE "'+key+'", "Ditto"'
         if rc.count(old)!=1: raise ValueError('Resource brand anchor changed: '+key)
         rc=rc.replace(old,'VALUE "'+key+'", "Daste"',1)
+    # Rebrand only visible dialog/menu captions, not resource IDs, database
+    # names, XML lookup keys, registry keys, URLs, or upstream attribution.
+    import re
+    def brand_caption(m):
+        value=m.group(2)
+        if 'http' in value.lower() or 'copyright' in value.lower() or 'license' in value.lower() or '.db' in value.lower():return m.group(0)
+        return m.group(1)+re.sub(r'\bDitto\b','Daste',value)+m.group(3)
+    rc=re.sub(r'(?m)^(\s*(?:CAPTION|LTEXT|CTEXT|RTEXT|CONTROL|PUSHBUTTON|DEFPUSHBUTTON|MENUITEM|POPUP)\s+")([^"\r\n]*)(")',brand_caption,rc)
     changes[resource]=rc.encode(enc)
     for path,data in changes.items():
         path.write_bytes(data)

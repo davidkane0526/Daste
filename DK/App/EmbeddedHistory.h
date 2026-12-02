@@ -74,6 +74,7 @@ RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
 int materialMode=3;
 int settingsSelection=0,settingsPage=0;
+dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=386,cardWidthDip=220,cacheMiB=4;
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
 bool highContrast=false,darkAppearance=false,historyReady=false;
@@ -774,9 +775,10 @@ void changeSetting(HWND hwnd,int choice){
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
+void animateSettings(HWND hwnd){settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
- resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsPage=0;settingsSelection=0;refreshAccess(hwnd);
+ resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsPage=0;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);
  setSearchVisible(hwnd,false);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
 dk::SettingsGeometry settingsGeometry(float w){return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap));}
@@ -869,29 +871,33 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      
 }
 void drawSettings(float w,float h){
- drawNavigation(w,h);
+ drawNavigation(w,h);auto sg=settingsGeometry(w);
  const wchar_t* tabs[]={L"Appearance",L"History retention",L"System settings",L"Layout"};
- for(int i=0;i<4;++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);if(i==settingsPage||i==settingTabHover)renderer.rounded(rect,8,palette.toolbar);if(i==settingsPage)renderer.insetOutline(rect,8,palette.muted,1.f);renderer.centered(tr(tabs[i]),rect,palette.foreground);}
- for(int i=0;i<6;++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
-   const bool readOnly=(settingsPage==1&&i==4)||(settingsPage==3&&(i==3||i==4));
-   const bool hot=i==settingHover&&!readOnly;
-   renderer.rounded(rect,static_cast<float>(uiStyle.settingsRadius),hot&&!highContrast?dk::blendRgb(palette.card,palette.toolbar,.42f):palette.card);
-   renderer.insetOutline(rect,static_cast<float>(uiStyle.settingsRadius),settingsSelection==i?palette.muted:palette.line,settingsSelection==i?1.15f:.75f);
-   const bool toggle=settingsPage==0&&i==2;
-   const float middle=(r.left+r.right)/2;
-   if(r.right-r.left>=350){renderer.middle(settingName(i),D2D1::RectF(r.left+14,r.top,middle+24,r.bottom),palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+28,r.top,r.right-(toggle?54:32),r.bottom),palette.cardMuted);}
-   else{renderer.medium(settingName(i),D2D1::RectF(r.left+12,r.top+6,r.right-45,r.top+27),palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+12,r.top+26,r.right-45,r.bottom-4),palette.cardMuted);}
-   if(!readOnly){
-     if(settingsPage==0&&i==2){
-       bool on=i==2?animationPreference:materialPreference;float x=r.right-46,y=(r.top+r.bottom-17)/2;
-       renderer.rounded(D2D1::RectF(x,y,x+29,y+17),8.5f,on&&!highContrast?palette.selection:palette.toolbar);
-       renderer.outline(D2D1::RectF(x,y,x+29,y+17),8.5f,palette.line,.8f);
-       float knob=x+(on?15.f:2.f);renderer.rounded(D2D1::RectF(knob,y+2,knob+13,y+15),6.5f,on&&!highContrast?0xffffff:palette.ink);
-     }else{float x=r.right-17,y=(r.top+r.bottom)/2;renderer.line(x-3,y-4,x+1,y,palette.muted,1.3f);renderer.line(x+1,y,x-3,y+4,palette.muted,1.3f);}
-   }
+ const int icons[]={4,0,4,1};
+ auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
+ for(int i=0;i<4;++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
+   bool active=i==settingsPage,hot=i==settingTabHover;
+   if(active||hot)renderer.rounded(rect,8,active?palette.toolbar:dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));
+   if(active){renderer.rounded(D2D1::RectF(r.left+3,r.top+9,r.left+6,r.bottom-9),1.5f,palette.selection);}
+   if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(tabs[i]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
+   else renderer.centered(tr(tabs[i]),rect,palette.foreground);
  }
- 
- 
+ if(sg.sidebar)renderer.label(tr(tabs[settingsPage]),D2D1::RectF(sg.contentLeft+2,sg.top-34,sg.contentLeft+sg.contentWidth,sg.top-6),palette.foreground,true);
+ for(int col=0;col<2;++col){auto r=sg.group(col);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);renderer.rounded(rect,12,highContrast?palette.card:dk::blendRgb(palette.bg,palette.card,.75f+.25f*reveal));if(highContrast)renderer.insetOutline(rect,12,palette.line,1);}
+ for(int i=0;i<6;++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left+5,r.top+3,r.right-5,r.bottom-3);
+   const bool readOnly=(settingsPage==1&&i==4)||(settingsPage==3&&(i==3||i==4));
+   const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
+   if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
+   if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
+   bool toggle=(settingsPage==0&&i==2)||(settingsPage==1&&(i==0||i==2))||(settingsPage==2&&(i==0||i==2));
+   bool on=settingsPage==0?animationPreference:settingsPage==1?(i==0?CGetSetOptions::GetCheckForMaxEntries()!=0:CGetSetOptions::GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:theApp.GetConnectCV());
+   float middle=r.left+(r.right-r.left)*.52f;
+   if(r.right-r.left>=340){renderer.middle(settingName(i),D2D1::RectF(r.left+16,r.top,middle,r.bottom),palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
+   else{renderer.medium(settingName(i),D2D1::RectF(r.left+14,r.top+5,r.right-42,r.top+25),palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+14,r.top+25,r.right-42,r.bottom-4),palette.cardMuted);}
+   if(toggle){float x=r.right-46,y=(r.top+r.bottom-18)/2;renderer.rounded(D2D1::RectF(x,y,x+30,y+18),9,on?palette.selection:palette.toolbar);float knob=x+(on?15.f:2.f);renderer.rounded(D2D1::RectF(knob,y+2,knob+14,y+16),7,on&&!highContrast?0xffffff:palette.ink);}
+   else if(!readOnly){float x=r.right-18,y=(r.top+r.bottom)/2;renderer.line(x-3,y-4,x+1,y,muted,1.3f);renderer.line(x+1,y,x-3,y+4,muted,1.3f);}
+ }
+ if(sg.sidebar){renderer.labelMiddle(L"Daste  /  Alpha "+std::to_wstring(dk::remoteNative),D2D1::RectF(sg.edge+10,sg.top+166,sg.edge+180,sg.top+194),muted);}
 }
 void selectFilter(HWND hwnd){
  if(busy)return;
@@ -1113,7 +1119,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp!=accessSerial||busy||transition.closing()||drag.armed())return 0;
    LONG id=static_cast<LONG>(lp);
    if(boardsOpen){if(id<=-201&&id>=-205)boardCommand(hwnd,-201-id);else if(id==-206||id==-207){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));moveBoardSelection(hwnd,(id==-206?-1:1)*static_cast<int>(grid.capacity()));}else if(id<=-1000&&id>=-1100){auto i=static_cast<std::size_t>(-1000-id);if(i<=page.boards.size()){boardSelection=i;openSelectedBoard(hwnd);}}return 0;}
-   if(settingsOpen){if(id<=-101&&id>=-106)changeSetting(hwnd,-101-id);else if(id<=-301&&id>=-304){settingsPage=-301-id;settingsSelection=0;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
+   if(settingsOpen){if(id<=-101&&id>=-106)changeSetting(hwnd,-101-id);else if(id<=-301&&id>=-304){settingsPage=-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(previewing){if(id==-110)closePreview(hwnd);return 0;}
    if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;case -6:showHiddenPins(hwnd);break;}return 0;}
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
@@ -1199,7 +1205,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==remoteCheckTimer){requestRemoteUi(hwnd);return 0;}
    if(wp==remoteResultTimer){completeRemoteUi(hwnd);return 0;}
    if(wp==uiReloadTimer){KillTimer(hwnd,uiReloadTimer);if(transition.closing())return 0;if(busy||resizingHeight||drag.armed()||transition.active()||(searchBox&&composing(searchBox))){SetTimer(hwnd,uiReloadTimer,250,nullptr);return 0;}reloadUiStyle(hwnd);return 0;}
-   if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);settingsReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active()&&!settingsReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==hoverTimer){hoverStrength=animationsAllowed()?dk::hoverEase(GetTickCount64()-hoverStarted,uiStyle.hoverMs):1.f;if(hoverStrength>=1.f)KillTimer(hwnd,hoverTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==animationTimer){motion.update(GetTickCount64());if(!motion.active())KillTimer(hwnd,animationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==transitionTimer){auto offset=transition.offset(GetTickCount64());if(!transition.active()){if(transition.closing()){ShowWindow(hwnd,SW_HIDE);DestroyWindow(hwnd);return 0;}settleTransition(hwnd);return 0;}if(!SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+offset,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)){if(transition.closing())DestroyWindow(hwnd);else settleTransition(hwnd);}return 0;}break;
@@ -1226,7 +1232,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(transition.closing())return 0;
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));switch(wp){case VK_ESCAPE:closeBoards(hwnd);return 0;case VK_LEFT:moveBoardSelection(hwnd,-1);break;case VK_RIGHT:moveBoardSelection(hwnd,1);break;case VK_UP:moveBoardSelection(hwnd,-static_cast<int>(grid.columns));break;case VK_DOWN:moveBoardSelection(hwnd,static_cast<int>(grid.columns));break;case VK_PRIOR:moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));break;case VK_NEXT:moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));break;case VK_HOME:moveBoardSelection(hwnd,-101);break;case VK_END:moveBoardSelection(hwnd,101);break;case VK_RETURN:case VK_SPACE:openSelectedBoard(hwnd);break;case VK_F2:boardCommand(hwnd,3);break;case VK_DELETE:boardCommand(hwnd,4);break;default:break;}return 0;}
-   if(settingsOpen){switch(wp){case VK_ESCAPE:closeSettings(hwnd);return 0;case VK_TAB:settingsPage=(settingsPage+((GetKeyState(VK_SHIFT)&0x8000)?3:1))%4;settingsSelection=0;break;case VK_UP:settingsSelection=(settingsSelection+6-settingsGeometry(clientWidth(hwnd)).columns)%6;break;case VK_DOWN:settingsSelection=(settingsSelection+settingsGeometry(clientWidth(hwnd)).columns)%6;break;case VK_LEFT:settingsSelection=(settingsSelection+5)%6;break;case VK_RIGHT:settingsSelection=(settingsSelection+1)%6;break;case VK_RETURN:case VK_SPACE:changeSetting(hwnd,settingsSelection);return 0;default:return 0;}refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(settingsOpen){switch(wp){case VK_ESCAPE:closeSettings(hwnd);return 0;case VK_TAB:settingsPage=(settingsPage+((GetKeyState(VK_SHIFT)&0x8000)?3:1))%4;settingsSelection=0;animateSettings(hwnd);break;case VK_UP:settingsSelection=(settingsSelection+6-settingsGeometry(clientWidth(hwnd)).columns)%6;break;case VK_DOWN:settingsSelection=(settingsSelection+settingsGeometry(clientWidth(hwnd)).columns)%6;break;case VK_LEFT:settingsSelection=(settingsSelection+5)%6;break;case VK_RIGHT:settingsSelection=(settingsSelection+1)%6;break;case VK_RETURN:case VK_SPACE:changeSetting(hwnd,settingsSelection);return 0;default:return 0;}refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(previewing&&(wp==VK_UP||wp==VK_DOWN||wp==VK_PRIOR||wp==VK_NEXT||wp==VK_HOME||wp==VK_END)){float amount=(wp==VK_PRIOR||wp==VK_NEXT)?(std::max)(60.f,clientHeight(hwnd)-150.f):28.f;if(wp==VK_HOME)previewScroll=0;else if(wp==VK_END)previewScroll=1000000.f;else previewScroll+=(wp==VK_UP||wp==VK_PRIOR)?-amount:amount;InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(!previewing&&!loading&&(GetKeyState(VK_CONTROL)&0x8000)&&wp>='1'&&wp<='9'){
      // Numbers identify the fully visible cards at the settled viewport.
@@ -1242,7 +1248,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    case VK_ESCAPE: if(!busy){if(previewing)closePreview(hwnd);else if(pickedOrder.id){pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);}else requestClose(hwnd);} return 0;
    case VK_SPACE: requestPreview(hwnd); return 0;
    case VK_TAB: if(GetKeyState(VK_CONTROL)&0x8000){if(!previewing){filter=(filter+1)%7;cursors.assign(1,0);requestPage(hwnd);}}else if(!previewing)SetFocus(searchBox);return 0;
-   case VK_F12: if(!busy) { legacy=true; DestroyWindow(hwnd); } return 0;
+   case VK_F12: return 0; // Never silently switch the running Daste into legacy mode.
    case VK_RETURN: action(hwnd,0,(GetKeyState(VK_SHIFT)&0x8000)!=0); return 0;
    case VK_F2: editClip(hwnd);return 0;
    case VK_DELETE: action(hwnd,2); return 0;
@@ -1298,7 +1304,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    if(boardsOpen)return 0;
    auto scale=96.f/GetDpiForWindow(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
-   if(settingsOpen){int tile=-1,tab=-1;auto w=clientWidth(hwnd);for(int i=0;i<6;++i)if(settingRect(w,i).contains(x,y))tile=i;for(int i=0;i<4;++i)if(settingTab(w,i).contains(x,y))tab=i;if(tile!=settingHover||tab!=settingTabHover){settingHover=tile;settingTabHover=tab;InvalidateRect(hwnd,nullptr,FALSE);}TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;}
+   if(settingsOpen){int tile=-1,tab=-1;auto w=clientWidth(hwnd);for(int i=0;i<6;++i)if(settingRect(w,i).contains(x,y))tile=i;for(int i=0;i<4;++i)if(settingTab(w,i).contains(x,y))tab=i;if(tile!=settingHover||tab!=settingTabHover){settingHover=tile;settingTabHover=tab;beginHover(hwnd);}TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;}
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
@@ -1346,7 +1352,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    if((boardsOpen||settingsOpen)&&msg==WM_LBUTTONDOWN){int tab=geometry(hwnd).tabAt(x,y);if(tab>=0){if(boardsOpen)closeBoards(hwnd);if(settingsOpen)closeSettings(hwnd);switch(tab){case 0:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case 1:selectBoard(hwnd);break;case 2:favorites=true;board=0;cursors.assign(1,0);requestPage(hwnd);break;case 3:selectFilter(hwnd);break;case 4:selectSettings(hwnd);break;}return 0;}}
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));if(msg==WM_LBUTTONDOWN){for(int i=0;i<5;++i)if(grid.toolbar(i).contains(x,y)){boardCommand(hwnd,i);return 0;}if(grid.prev().contains(x,y)){moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));return 0;}if(grid.next().contains(x,y)){moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));return 0;}}auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot)if(grid.tile(slot).contains(x,y)){boardSelection=first+slot;if(msg==WM_LBUTTONDBLCLK)openSelectedBoard(hwnd);else{refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}break;}return 0;}
-   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<4;++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=i;settingsSelection=0;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}for(int i=0;i<6;++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
+   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<4;++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<6;++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
    if(previewing){if(y<56)closePreview(hwnd);return 0;}
    auto searchRect=geometry(hwnd).search;
    if(searchRect.contains(x,y)){SetFocus(searchBox);if(x>searchRect.right-27&&!query.empty()){SetWindowTextW(searchBox,L"");searchOffset=0;return 0;}
@@ -1504,7 +1510,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 }
 
 bool show(HWND owner,bool toggle=true) {
- if(legacy) return false;
+ // Legacy core UI is only an explicit diagnostic launch mode.
  wchar_t value[8]{};
  if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
  if(panel && IsWindow(panel)) { if(toggle&&!busy)requestClose(panel);else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);SetForegroundWindow(panel);}return true; }
@@ -1522,33 +1528,33 @@ bool show(HWND owner,bool toggle=true) {
    if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)){target=nullptr;targetFocus=nullptr;targetPid=targetTid=0;}
    auto dbPath=CGetSetOptions::GetDBPath();
    path=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
-   if(path.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
+   if(path.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
    boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;historyReady=false;toolbarHover=-1;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
    cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.style=CS_DBLCLKS;
-   if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
+   if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){MessageBoxW(owner,L"Daste window registration failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(2)));
    MONITORINFO mi{}; mi.cbSize=sizeof(mi);
    auto monitor=MonitorFromWindow(target,MONITOR_DEFAULTTONEAREST);if(!monitor)monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY);
-   if(!monitor||!GetMonitorInfoW(monitor,&mi)) return false;
+   if(!monitor||!GetMonitorInfoW(monitor,&mi)){MessageBoxW(owner,L"Daste display initialization failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    auto rc=mi.rcWork;
    panel=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"Daste history",WS_POPUP|WS_CLIPCHILDREN,
      rc.left,rc.top,1,1,nullptr,nullptr,instance,nullptr);
-   if(!panel) { worker.reset(); MessageBoxW(owner,L"Daste card panel could not be created. Fallback to legacy history.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
+   if(!panel) { worker.reset(); MessageBoxW(owner,L"Daste card panel could not be created.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(3)));
    int w=(std::min)(static_cast<int>(rc.right-rc.left),(std::max)(static_cast<int>((rc.right-rc.left)*panelWidthPercent/100),MulDiv(320,GetDpiForWindow(panel),96))), h=(std::min)(static_cast<int>(rc.bottom-rc.top),MulDiv(panelHeightDip,GetDpiForWindow(panel),96));
    DWORD corner=2;DwmSetWindowAttribute(panel,33,&corner,sizeof(corner)); // Windows 11 round-corner hint; best effort.
    restingRect={rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,rc.left+(rc.right-rc.left-w)/2+w,rc.bottom};
    transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
    if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_SHOWWINDOW)){
-       DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste preview",MB_OK|MB_ICONWARNING);return false;
+       DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
    ShowWindow(panel,SW_SHOW);SetForegroundWindow(panel);SetFocus(panel);focusArmed=foregroundBelongsToPanel(panel);UpdateWindow(panel);
    if(transition.active()&&!SetTimer(panel,transitionTimer,16,nullptr))settleTransition(panel);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
-   return IsWindowVisible(panel)!=FALSE;
- } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize. Legacy history will open instead.",L"Daste preview",MB_OK|MB_ICONWARNING); return false; }
+   return true;
+ } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
 }
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWindow(host))RemovePropW(host,L"Daste.UiStage");host=nullptr; }
 }

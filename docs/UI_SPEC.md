@@ -162,3 +162,6 @@ Alpha 22: visible text is Direct2D-only in search and Space preview; input/RTF p
 
 
 Alpha 23: selected/hovered cards expose two independent quick buttons; inactive buttons are hidden on other cards while active pin/star badges remain visible. Clicks are handled before drag or double-click paste. Dark search/footer text uses white; window close is capped at 90 ms with a 22 DIP slide; short hover reveal and button micro-motion respect OS animation settings. Shell display uses Daste tray title and AppUserModelID; Ditto.exe name remains for legacy in-app updater compatibility. Focus paste waits for stable target focus and mouse/key release, validates the actual focus thread and never sends to a different foreground target. Real-device focus and visual timing remain unverified.
+
+
+Alpha 24: settings uses a bounded two-column grouped list and left sidebar for wide panels, compact tabs for narrow ones, shared hit geometry, selection/hover transitions, and semantic switches. Native Daste open errors no longer silently route to legacy history; F12 legacy toggle removed, explicit diagnostic environment remains. Visible core captions and localized strings rebranded without changing DB/profile names or attribution. Actual Windows acceptance pending.
