@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 21: in-app native update launcher and verified portable updater.
+# Alpha 21: in-app native update, Windows PowerShell 5.1 compatibility and rollback protection.
 on:
   workflow_dispatch:
     inputs:

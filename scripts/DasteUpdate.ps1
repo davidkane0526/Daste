@@ -53,7 +53,7 @@ function Expand-Managed([string]$Zip,[string]$Stage){
         }
     }finally{$archive.Dispose()}
     if(-not $seen.Contains('Ditto.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt')){throw 'Not a complete Daste update package'}
-    return @($seen)
+    foreach($name in $seen){$name}
 }
 function Apply-Managed([string]$Root,[string]$Stage,[string]$Backup,[string[]]$Names,[int]$FailAfter=-1){
     $changes=New-Object 'System.Collections.Generic.List[object]'
@@ -76,7 +76,7 @@ function Apply-Managed([string]$Root,[string]$Stage,[string]$Backup,[string[]]$N
         }
         return @($changes.ToArray())
     }catch{
-        Undo-Managed $changes.ToArray()
+        Undo-Managed ($changes.ToArray())
         throw
     }
 }
@@ -173,9 +173,9 @@ try{
     if(([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Reparse-point install root refused'}
     $parent=[Diagnostics.Process]::GetProcessById($ParentId)
     if(-not [string]::Equals($parent.MainModule.FileName,$exe,[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected parent executable'}
-    $pidCheck=0u
+    [uint32]$pidCheck=0
     if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$pidCheck) -eq 0 -or $pidCheck -ne $ParentId){throw 'Invalid Daste main window'}
-    $mutex=New-Object Threading.Mutex($false,'Local\DasteNativeUpdate')
+    $mutex=[Threading.Mutex]::new($false,'Local\DasteNativeUpdate')
     try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
     if(-not $locked){throw 'Another Daste update is running'}
     $work=Join-Path $root ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
@@ -200,9 +200,13 @@ try{
     if([Windows.Forms.MessageBox]::Show($form,"Install Alpha $Target and restart Daste? Clipboard history and settings will be kept.","Daste update",'YesNo','Question') -ne 'Yes'){return}
     Show-State 'Closing Daste normally...'
     if(-not $parent.HasExited){
-        $ownerPid=0u
+        [uint32]$ownerPid=0
         if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$ownerPid) -eq 0 -or $ownerPid -ne $ParentId -or -not [DasteUpdateWindow]::PostMessage([IntPtr]$HostHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot request normal shutdown'}
         if(-not $parent.WaitForExit(60000)){throw 'Daste did not exit; no files changed'}
+    }
+    foreach($running in @(Get-Process -Name Ditto -ErrorAction SilentlyContinue)){
+        try{$runningPath=$running.MainModule.FileName}catch{continue}
+        if([string]::Equals($runningPath,$exe,[StringComparison]::OrdinalIgnoreCase)){throw 'Another Daste process is still running; no files changed'}
     }
     $restart=$true
     Show-State 'Installing program files...'
@@ -219,7 +223,7 @@ try{
     [Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null
 }catch{
     $message=$_.Exception.Message
-    if($restart -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
+    if($restart -and $message -notlike 'Rollback incomplete:*' -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
     [Windows.Forms.MessageBox]::Show($form,"Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null
 }finally{
     $form.Dispose()
