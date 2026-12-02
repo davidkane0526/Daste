@@ -84,8 +84,7 @@ def stage(checkout):
     # Notify only after actual persisted batches (including duplicate reordering).
     edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
-    # Visible shell identity only: keep the upstream DB/profile/mutex and EXE
-    # compatibility for previously installed native updater versions.
+    # Visible shell identity; independent executable/profile/mutex patches follow.
     edit('src/MainFrm.cpp','SetWindowText(_T("Ditto"));','SetWindowText(_T("Daste"));')
     edit('src/MainFrm.cpp','m_trayIcon.Create(this, IDR_MENU, _T("Ditto"),','m_trayIcon.Create(this, IDR_MENU, _T("Daste"),')
     edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')

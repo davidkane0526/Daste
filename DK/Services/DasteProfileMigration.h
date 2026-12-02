@@ -29,7 +29,7 @@ inline void migratePortableDasteProfile(){
  if(ok)ok=WritePrivateProfileSectionW(L"Daste",values.data(),temp)!=FALSE;
  if(ok)ok=WritePrivateProfileStringW(L"Ditto",nullptr,nullptr,temp)!=FALSE;
  if(ok)ok=WritePrivateProfileStringW(L"Daste",L"MainhWnd",nullptr,temp)!=FALSE;
- if(ok)ok=WritePrivateProfileStringW(nullptr,nullptr,nullptr,temp)!=FALSE;
+ if(ok)WritePrivateProfileStringW(nullptr,nullptr,nullptr,temp); // cache flush returns zero even on success
  if(ok)ok=MoveFileExW(temp,dest.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
  if(!ok)DeleteFileW(temp);
 }

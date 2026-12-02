@@ -102,12 +102,14 @@ if($SelfTest){
         [IO.File]::WriteAllText((Join-Path $root 'Daste.exe'),'old')
         [IO.File]::WriteAllText((Join-Path $root 'Ditto.db'),'database')
         [IO.File]::WriteAllText((Join-Path $root 'Ditto.Settings'),'settings')
+        [IO.File]::WriteAllText((Join-Path $root 'Daste.Settings'),'daste settings')
+        [IO.File]::WriteAllText((Join-Path $root 'Daste.db'),'daste database')
         [IO.File]::WriteAllText((Join-Path $stage 'Daste.exe'),'new')
         $failed=$false;try{Apply-Managed $root $stage $backup @('Daste.exe') 1}catch{$failed=$true}
         if(-not $failed -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Rollback failed'}
         [IO.File]::WriteAllText((Join-Path $stage 'Daste.exe'),'new')
         $changed=@(Apply-Managed $root $stage $backup @('Daste.exe'))
-        if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings'){throw 'Update preservation test failed'}
+        if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings' -or [IO.File]::ReadAllText((Join-Path $root 'Daste.Settings')) -ne 'daste settings' -or [IO.File]::ReadAllText((Join-Path $root 'Daste.db')) -ne 'daste database'){throw 'Update preservation test failed'}
         Undo-Managed $changed
         if([IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Manual rollback failed'}
     }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}

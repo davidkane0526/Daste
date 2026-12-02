@@ -5,6 +5,11 @@ $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
+# Exercise the actual Alpha 25 portable migration while keeping the original bytes.
+Set-Content -LiteralPath (Join-Path $dir 'Daste-native-version.txt') -Value 'DASTE-NATIVE 27' -Encoding ascii
+$legacy=Join-Path $dir 'Ditto.Settings'
+@('[Ditto]','DasteAppearance=1','DastePrimaryHotkey=0','MainhWnd=12345678','CheckForUpdates=0','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','DasteUiAutoUpdate=0','[MigrationFixture]','Keep=42') | Set-Content -LiteralPath $legacy -Encoding Unicode
+$legacyHash=(Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -56,6 +61,13 @@ try {
    Start-Sleep -Milliseconds 250
  }
  if(-not $ok){Write-Host ([DasteWindowCheck]::Describe([uint32]$proc.Id));throw 'Daste native panel did not become visible. No GUI acceptance claimed.'}
+ if($proc.ProcessName -ne 'Daste'){throw 'Expected independent Daste.exe process'}
+ $newProfile=Join-Path $dir 'Daste.Settings'
+ if(-not (Test-Path -LiteralPath $newProfile -PathType Leaf)){throw 'Daste profile migration failed'}
+ $content=Get-Content -LiteralPath $newProfile -Raw
+ if($content -notmatch '(?m)^\[Daste\]\s*$' -or $content -notmatch '(?m)^DasteAppearance=1\s*$' -or $content -notmatch '(?m)^DastePrimaryHotkey=0\s*$' -or $content -notmatch '(?m)^Keep=42\s*$' -or $content -match '(?m)^\[Ditto\]\s*$' -or $content -match '(?m)^MainhWnd=12345678\s*$'){throw 'Migrated profile values or namespace incorrect'}
+ if((Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -ne $legacyHash){throw 'Legacy settings were modified'}
+ Write-Host 'PASS: Daste.exe and isolated migrated profile; original profile unchanged'
 }finally{
  if($proc){$proc.Refresh();if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force}}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

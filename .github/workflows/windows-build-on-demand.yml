@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 27: independent global hotkey and refined glass rendering.
+# Alpha 27: isolated executable and portable profile migration regression.
 on:
   workflow_dispatch:
     inputs:
@@ -148,7 +148,7 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ((Get-Content (Join-Path $payload 'exe-sha256.txt') -Raw) -notmatch [regex]::Escape($hash)) { throw 'Artifact executable hash mismatch' }
           if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
-          Copy-Item 'docs/PREVIEW_RELEASE.md' (Join-Path $payload 'READ-FIRST.md')
+          Copy-Item 'docs/RELEASE_ALPHA27.md' (Join-Path $payload 'READ-FIRST.md')
           Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
           Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value 'DASTE-NATIVE 27' -Encoding ascii
           New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
@@ -176,6 +176,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $head = (& git ls-remote origin refs/heads/main | Select-Object -First 1) -split '\s+'
+          if ($LASTEXITCODE -ne 0 -or $head[0] -ne $env:GITHUB_SHA) { throw 'Refusing to publish a superseded commit' }
           $tag = 'v0.1.0-alpha.27'
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
