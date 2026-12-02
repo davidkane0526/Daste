@@ -52,7 +52,7 @@ function Expand-Managed([string]$Zip,[string]$Stage){
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$dest,$false)
         }
     }finally{$archive.Dispose()}
-    if(-not $seen.Contains('Ditto.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt')){throw 'Not a complete Daste update package'}
+    if(-not $seen.Contains('Daste.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt')){throw 'Not a complete Daste update package'}
     foreach($name in $seen){$name}
 }
 function Apply-Managed([string]$Root,[string]$Stage,[string]$Backup,[string[]]$Names,[int]$FailAfter=-1){
@@ -91,25 +91,25 @@ function Undo-Managed($Changes){
     if($errors.Count){throw ('Rollback incomplete: '+($errors -join '; '))}
 }
 if($SelfTest){
-    foreach($bad in @('../Ditto.exe','C:/Ditto.exe','/Ditto.exe','Ditto.db','Ditto.Settings','ui/Daste.previous.json','foo/../Ditto.exe','CON.exe','Language/NUL.xml','ui//README.md')){if(Is-Managed $bad){throw "Accepted unsafe path $bad"}}
-    if(-not (Is-Managed 'Ditto.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml')){throw 'Valid payload rejected'}
+    foreach($bad in @('../Daste.exe','C:/Daste.exe','/Daste.exe','Ditto.db','Daste.db','Ditto.Settings','Daste.Settings','ui/Daste.previous.json','foo/../Daste.exe','CON.exe','Language/NUL.xml','ui//README.md')){if(Is-Managed $bad){throw "Accepted unsafe path $bad"}}
+    if(-not (Is-Managed 'Daste.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml')){throw 'Valid payload rejected'}
     $h='a'*64
     if((Get-ExpectedHash "$h  Daste-v0.1.0-alpha.22-win-x64.zip" 'Daste-v0.1.0-alpha.22-win-x64.zip') -ne $h){throw 'Hash parser failed'}
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ('DasteUpdaterTest-'+[Guid]::NewGuid().ToString('N'))
     try{
         foreach($sub in @('root','stage','backup')){[void][IO.Directory]::CreateDirectory((Join-Path $tmp $sub))}
         $root=Join-Path $tmp 'root';$stage=Join-Path $tmp 'stage';$backup=Join-Path $tmp 'backup'
-        [IO.File]::WriteAllText((Join-Path $root 'Ditto.exe'),'old')
+        [IO.File]::WriteAllText((Join-Path $root 'Daste.exe'),'old')
         [IO.File]::WriteAllText((Join-Path $root 'Ditto.db'),'database')
         [IO.File]::WriteAllText((Join-Path $root 'Ditto.Settings'),'settings')
-        [IO.File]::WriteAllText((Join-Path $stage 'Ditto.exe'),'new')
-        $failed=$false;try{Apply-Managed $root $stage $backup @('Ditto.exe') 1}catch{$failed=$true}
-        if(-not $failed -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'old'){throw 'Rollback failed'}
-        [IO.File]::WriteAllText((Join-Path $stage 'Ditto.exe'),'new')
-        $changed=@(Apply-Managed $root $stage $backup @('Ditto.exe'))
-        if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings'){throw 'Update preservation test failed'}
+        [IO.File]::WriteAllText((Join-Path $stage 'Daste.exe'),'new')
+        $failed=$false;try{Apply-Managed $root $stage $backup @('Daste.exe') 1}catch{$failed=$true}
+        if(-not $failed -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Rollback failed'}
+        [IO.File]::WriteAllText((Join-Path $stage 'Daste.exe'),'new')
+        $changed=@(Apply-Managed $root $stage $backup @('Daste.exe'))
+        if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings'){throw 'Update preservation test failed'}
         Undo-Managed $changed
-        if([IO.File]::ReadAllText((Join-Path $root 'Ditto.exe')) -ne 'old'){throw 'Manual rollback failed'}
+        if([IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Manual rollback failed'}
     }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}
     Write-Host 'PASS: update path allowlist, hash parsing, file replacement and rollback'
     exit 0
@@ -173,7 +173,7 @@ $work=$null;$mutex=$null;$locked=$false;$restart=$false;$changes=@()
 try{
     if($Current -lt 21 -or $Target -le $Current -or $Target -gt 9999 -or $ParentId -le 0){throw 'Invalid version request'}
     $root=[IO.Path]::GetFullPath($PSScriptRoot)
-    $exe=Join-Path $root 'Ditto.exe'
+    $exe=Join-Path $root 'Daste.exe'
     if(-not (Test-Path -LiteralPath (Join-Path $root 'portable') -PathType Leaf) -or (Get-Content -LiteralPath (Join-Path $root 'Daste-native-version.txt') -Raw).Trim() -ne "DASTE-NATIVE $Current"){throw 'Only a packaged portable Daste installation can be updated'}
     if(([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Reparse-point install root refused'}
     $parent=[Diagnostics.Process]::GetProcessById($ParentId)
@@ -209,7 +209,7 @@ try{
         if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$ownerPid) -eq 0 -or $ownerPid -ne $ParentId -or -not [DasteUpdateWindow]::PostMessage([IntPtr]$HostHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot request normal shutdown'}
         if(-not $parent.WaitForExit(60000)){throw 'Daste did not exit; no files changed'}
     }
-    foreach($running in @(Get-Process -Name Ditto -ErrorAction SilentlyContinue)){
+    foreach($running in @(Get-Process -Name Daste -ErrorAction SilentlyContinue)){
         try{$runningPath=$running.MainModule.FileName}catch{continue}
         if([string]::Equals($runningPath,$exe,[StringComparison]::OrdinalIgnoreCase)){throw 'Another Daste process is still running; no files changed'}
     }

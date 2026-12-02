@@ -47,7 +47,7 @@ def stage(checkout):
     }
     g_HotKeys.RegisterAll();
     if(dk::nativeHotkeyEnabled())
-        dk::primaryHotkey.start(g_HotKeys.m_hWnd,WM_OPEN_CLOSE_WINDOW,dasteKey);
+        dk::primaryHotkey.start(m_MainhWnd,WM_OPEN_CLOSE_WINDOW,dasteKey);
 \tStartCopyThread();''')
     # Route tray/menu/command-line paths, not just WM_HOTKEY.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
@@ -165,6 +165,30 @@ def stage(checkout):
     # stays in the native panel unless the user explicitly selected diagnostic mode.
     edit_all('src/MainFrm.cpp','m_quickPaste.ShowQPasteWnd(this, false, true, FALSE);','if(!dk_native::show(m_hWnd,false)) m_quickPaste.ShowQPasteWnd(this, false, true, FALSE);',2)
     edit_all('src/MainFrm.cpp','m_quickPaste.ShowQPasteWnd(this, true, false, true);','if(!dk_native::show(m_hWnd,false)) m_quickPaste.ShowQPasteWnd(this, true, false, true);',2)
+    # Separate Daste executable, registry, portable profile, temp directory and mutexes.
+    edit("src/CP_Main.cpp","CString csMutex(\"Ditto Is Now Running\");","CString csMutex(\"Daste.ClipboardHistory.Instance\");")
+    edit("src/CP_Main.cpp","_T(\"DittoAdminPaste_%d\")","_T(\"DasteAdminPaste_%d\")")
+    edit("src/UAC_Thread.cpp","_T(\"DittoAdminPaste_%d\")","_T(\"DasteAdminPaste_%d\")")
+    edit("src/Options.h","\"Software\\\\Ditto\"","\"Software\\\\Daste\"")
+    edit("src/Options.cpp","csPath += \"Ditto.Settings\";","csPath += \"Daste.Settings\";")
+    edit("src/Options.cpp","csPath += \"Ditto_WindowsApp\\\\\";","csPath += \"Daste_WindowsApp\\\\\";")
+    edit("src/Options.cpp","csPath += \"Ditto_ChocolateyApp\\\\\";","csPath += \"Daste_ChocolateyApp\\\\\";")
+    edit("src/Options.cpp","csPath += \"Ditto\\\\\";","csPath += \"Daste\\\\\";")
+    edit("src/Options.cpp","csPath += _T(\"Ditto\\\\\");","csPath += _T(\"Daste\\\\\");")
+    edit_all("src/Options.cpp","CString csApp(_T(\"Ditto\"));","CString csApp(_T(\"Daste\"));",2)
+    edit("src/Options.cpp","WritePrivateProfileInt(_T(\"Ditto\"),","WritePrivateProfileInt(_T(\"Daste\"),")
+    edit("src/Options.cpp","WritePrivateProfileString(_T(\"Ditto\"),","WritePrivateProfileString(_T(\"Daste\"),")
+    edit("src/Options.cpp","CString CGetSetOptions::GetAppName()\n{\n\treturn \"Ditto\";","CString CGetSetOptions::GetAppName()\n{\n\treturn \"Daste\";")
+    edit("src/Options.cpp","void CGetSetOptions::LoadSettings()\n{","void CGetSetOptions::LoadSettings()\n{\n    dk::migratePortableDasteProfile();")
+    edit("src/Options.cpp","#include \"stdafx.h\"","#include \"stdafx.h\"\n#include \"../DK/Services/DasteProfileMigration.h\"")
+    edit("src/Options.cpp","return GetProfileLong(\"MainhWnd\", 0);","return dk::validatedMainWindow(GetProfileLong(\"MainhWnd\", 0));")
+    edit("src/HotKeys.cpp","_T(\"%s_%d\"), m_Name, hkType","_T(\"Daste_%s_%d\"), m_Name, hkType")
+    edit("src/HotKeys.cpp","_T(\"HK_VALIDATE\")","_T(\"Daste_HK_VALIDATE\")")
+    edit("src/DatabaseUtilities.cpp","csDefaultPath + \"Ditto.db\"","csDefaultPath + \"Daste.db\"")
+    edit_all("CP_Main.vcxproj",">Ditto</TargetName>",">Daste</TargetName>",10)
+    edit_all("CP_Main.vcxproj","Ditto.exe</OutputFile>","Daste.exe</OutputFile>",6)
+    edit("src/HotKeys.cpp","bool CHotKey::Register()\n{","bool CHotKey::Register()\n{\n    if(m_Name==_T(\"DittoHotKey\")&&dk::nativeHotkeyEnabled())return true;")
+    edit("src/HotKeys.cpp","#include \"HotKeys.h\"","#include \"HotKeys.h\"\n#include \"../DK/Services/DasteHotkeyManager.h\"")
     # Patch About's generated labels rather than attempting to translate data,
     # names, paths, version numbers or URLs.
     for old,key in [('    Version ','DasteVersion'),('    Sqlite Version ','DasteSqliteVersion'),('    Exe Path ','DasteExePath'),('    DB Path ','DasteDbPath')]:
@@ -190,6 +214,9 @@ def stage(checkout):
         old='VALUE "'+key+'", "Ditto"'
         if rc.count(old)!=1: raise ValueError('Resource brand anchor changed: '+key)
         rc=rc.replace(old,'VALUE "'+key+'", "Daste"',1)
+    old='VALUE "OriginalFilename", "Ditto"'
+    if rc.count(old)!=1: raise ValueError('OriginalFilename resource anchor changed')
+    rc=rc.replace(old,'VALUE "OriginalFilename", "Daste.exe"',1)
     # Rebrand only visible dialog/menu captions, not resource IDs, database
     # names, XML lookup keys, registry keys, URLs, or upstream attribution.
     import re

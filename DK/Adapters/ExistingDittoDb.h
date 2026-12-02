@@ -38,19 +38,7 @@ inline std::wstring expandedPath(const wchar_t* input){
  return n&&n<sizeof(b)/sizeof(*b)?std::wstring(b):std::wstring{};
 }
 inline std::wstring discoverDittoDb(){
- // A user's explicit DBPath3 always takes precedence. This is first-run discovery only.
- wchar_t configured[32768]{};DWORD bytes=sizeof(configured);
- if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Ditto",L"DBPath3",RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ,nullptr,configured,&bytes)==ERROR_SUCCESS){
-   auto p=expandedPath(configured);if(compatibleDittoDb(p.c_str()))return p;
- }
- wchar_t appdata[MAX_PATH]{};
- if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,appdata))){
-   auto dir=std::wstring(appdata)+L"\\Ditto\\";
-   wchar_t value[32768]{};GetPrivateProfileStringW(L"Ditto",L"DBPath3",L"",value,32768,(dir+L"Ditto.Settings").c_str());
-   auto p=expandedPath(value);if(!p.empty()&&p.find(L':')==std::wstring::npos&&p.find(L'\\')!=0)p=dir+p;
-   if(compatibleDittoDb(p.c_str()))return p;
-   p=dir+L"Ditto.db";if(compatibleDittoDb(p.c_str()))return p;
- }
+ // Never automatically attach an original Ditto global profile or database.
  // Portable databases already next to the running executable.
  wchar_t exe[32768]{};auto n=GetModuleFileNameW(nullptr,exe,32768);
  if(n&&n<32768){std::wstring dir(exe,n);auto slash=dir.find_last_of(L"\\/");if(slash!=std::wstring::npos){auto p=dir.substr(0,slash+1)+L"Ditto.db";if(compatibleDittoDb(p.c_str()))return p;}}

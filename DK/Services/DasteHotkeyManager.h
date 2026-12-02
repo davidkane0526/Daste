@@ -9,7 +9,7 @@ class DasteHotkeyManager {
  UINT message_=0;
  DWORD desired_=0,error_=0;
  bool registered_=false;
- static constexpr int id_=0xDA57;
+ static constexpr int id_=0x5A57;
  static constexpr UINT_PTR timer_=1;
  static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
    auto* self=reinterpret_cast<DasteHotkeyManager*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -46,7 +46,7 @@ public:
      error_=ERROR_INVALID_PARAMETER;return false;
    }
    const UINT mods=MOD_NOREPEAT|((flags&HOTKEYF_SHIFT)?MOD_SHIFT:0)|
-       ((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0);
+       ((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0)|((flags&HOTKEYF_EXT)?MOD_WIN:0);
    SetLastError(ERROR_SUCCESS);
    registered_=RegisterHotKey(window_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();

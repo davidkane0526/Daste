@@ -38,7 +38,7 @@ $env:DASTE_NATIVE_PANEL='1'
 $env:DASTE_OPEN_ON_START='1'
 $proc=$null
 try {
- $proc=Start-Process (Join-Path $dir 'Ditto.exe') -WorkingDirectory $dir -PassThru
+ $proc=Start-Process (Join-Path $dir 'Daste.exe') -WorkingDirectory $dir -PassThru
  $end=[DateTime]::UtcNow.AddSeconds(60)
  $ok=$false
  while([DateTime]::UtcNow -lt $end){

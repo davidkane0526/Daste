@@ -3,11 +3,11 @@
 #include <string>
 #include <utility>
 namespace dk {
-inline constexpr int remoteNative=26;
+inline constexpr int remoteNative=27;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";
-inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha26.json";
+inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0527/Daste/main/ui/channel-alpha27.json";
 // Stable program channel, independent of the version-specific UI bundle.
-inline constexpr wchar_t nativeManifestPath[]=L"/davidkane0526/Daste/main/ui/native-release.txt";
+inline constexpr wchar_t nativeManifestPath[]=L"/davidkane0527/Daste/main/ui/native-release.txt";
 inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
  constexpr std::string_view prefix="DASTE-NATIVE 1 ";
  if(text.substr(0,prefix.size())!=prefix)return false;
@@ -20,7 +20,7 @@ inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
 }
 inline std::wstring nativeReleaseUrl(int n){
  if(n<=0||n>9999)return {};
- return L"https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha."+std::to_wstring(n);
+ return L"https://github.com/davidkane0527/Daste/releases/tag/v0.1.0-alpha."+std::to_wstring(n);
 }
 struct UiManifest {int native=0,revision=0,size=0;std::string hash;};
 inline bool parseUiManifest(std::string_view s,UiManifest& out){
@@ -34,7 +34,7 @@ inline bool parseUiManifest(std::string_view s,UiManifest& out){
    else if(key=="native"){if(!p.integer(m.native)||m.native!=remoteNative)return false;}
    else if(key=="revision"){if(!p.integer(m.revision)||m.revision<0||m.revision>9999)return false;}
    else if(key=="size"){if(!p.integer(m.size)||m.size<0||m.size>static_cast<int>(uiConfigMaxBytes))return false;}
-   else if(key=="sha266"){std::string_view v;if(!p.quoted(v)||v.size()!=64)return false;for(char c:v)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;m.hash.assign(v);}
+   else if(key=="sha276"){std::string_view v;if(!p.quoted(v)||v.size()!=64)return false;for(char c:v)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;m.hash.assign(v);}
    else return false;
    if(p.take('}')){
      if(!p.end()||count!=5||m.native!=remoteNative||m.hash.empty())return false;
@@ -47,7 +47,7 @@ inline bool parseUiManifest(std::string_view s,UiManifest& out){
 inline std::wstring remoteAssetPath(int revision){
  if(revision<1||revision>9999)return {};
  auto n=std::to_wstring(revision);n.insert(0,4-n.size(),L'0');
- return L"/davidkane0526/Daste/releases/download/v0.1.0-alpha.26-a"+n+L"/Daste-UI-bundle.json";
+ return L"/davidkane0527/Daste/releases/download/v0.1.0-alpha.27-a"+n+L"/Daste-UI-bundle.json";
 }
 inline bool newerUi(const UiManifest& m,int highwater){return m.native==remoteNative&&m.revision>highwater&&m.revision>0&&m.size>=2;}
 }

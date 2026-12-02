@@ -1,10 +1,10 @@
 name: Windows build validation
-# Alpha 26: independent global hotkey and refined glass rendering.
+# Alpha 27: independent global hotkey and refined glass rendering.
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha26:
-        description: 'Publish v0.1.0-alpha.26 after successful build and tests (never overwrite)'
+      publish_alpha27:
+        description: 'Publish v0.1.0-alpha.27 after successful build and tests (never overwrite)'
         type: boolean
         default: false
   push:
@@ -77,8 +77,9 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           $root = if ($env:VARIANT -eq 'upstream') { 'vendor/Ditto' } else { 'build/daste-upstream' }
-          $exe = @(Get-ChildItem -Path $root -Recurse -File -Filter Ditto.exe | Where-Object { $_.FullName -match 'Release' })
-          if ($exe.Count -ne 1) { $exe | Select-Object -ExpandProperty FullName; throw 'Expected exactly one Release Ditto.exe' }
+          $exeName = if ($env:VARIANT -eq 'upstream') { 'Ditto.exe' } else { 'Daste.exe' }
+          $exe = @(Get-ChildItem -Path $root -Recurse -File -Filter $exeName | Where-Object { $_.FullName -match 'Release' })
+          if ($exe.Count -ne 1) { $exe | Select-Object -ExpandProperty FullName; throw 'Expected exactly one Release executable' }
           New-Item -ItemType Directory -Force 'build/artifact' | Out-Null
           Copy-Item -Path (Join-Path $exe[0].DirectoryName '*') -Destination 'build/artifact' -Recurse
           Copy-Item LICENSE 'build/artifact/LICENSE-Ditto.txt'
@@ -93,7 +94,7 @@ jobs:
             Copy-Item 'docs/UI_REMOTE_UPDATE.md' 'build/artifact/ui/REMOTE-UPDATE.md'
           }
           git rev-parse HEAD | Out-File 'build/artifact/source-commit.txt' -Encoding utf8
-          Get-FileHash 'build/artifact/Ditto.exe' -Algorithm SHA256 | Format-List | Out-File 'build/artifact/exe-sha256.txt' -Encoding utf8
+          Get-FileHash (Join-Path 'build/artifact' $exeName) -Algorithm SHA256 | Format-List | Out-File 'build/artifact/exe-sha256.txt' -Encoding utf8
       - name: Verify actual integrated native panel startup
         if: matrix.variant == 'daste'
         shell: pwsh
@@ -116,16 +117,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-alpha26:
+  publish-alpha27:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha26]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha26))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha27]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha27))
     needs: [native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha26-publication
+      group: daste-alpha27-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -141,7 +142,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $payload = 'build/release-payload'
-          $exe = Join-Path $payload 'Ditto.exe'
+          $exe = Join-Path $payload 'Daste.exe'
           if (-not (Test-Path $exe -PathType Leaf)) { throw 'Missing integrated executable' }
           if ((Get-Content (Join-Path $payload 'source-commit.txt') -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Artifact source SHA mismatch' }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
@@ -149,19 +150,19 @@ jobs:
           if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
           Copy-Item 'docs/PREVIEW_RELEASE.md' (Join-Path $payload 'READ-FIRST.md')
           Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
-          Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value 'DASTE-NATIVE 26' -Encoding ascii
+          Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value 'DASTE-NATIVE 27' -Encoding ascii
           New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
-          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Ditto.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
-          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Ditto.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
+          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
+          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
           New-Item -ItemType Directory -Force build/release | Out-Null
           $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.26-win-x64.zip'
+          $zip = Join-Path $out 'Daste-v0.1.0-alpha.27-win-x64.zip'
           # Archive the integrated build output rather than the separate upstream artifact.
           & 7z a -tzip $zip "./build/release-payload/*"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
           & 7z t $zip
           if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.26-source.zip" HEAD
+          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.27-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
           & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
@@ -175,14 +176,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v0.1.0-alpha.26'
+          $tag = 'v0.1.0-alpha.27'
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
           & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 4) { throw 'Expected binary archive, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.26 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA26.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.27 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA27.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
