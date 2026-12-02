@@ -71,7 +71,7 @@ def stage(checkout):
 }
 LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
 {''')
-    edit('src/MainFrm.cpp','\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);','''\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);
+    edit('src/MainFrm.cpp','    theApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);','''    theApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);
     if(pCmdUI->m_pMenu){
         CString current;
         pCmdUI->m_pMenu->GetMenuString(ID_FIRST_TOGGLECONNECTCV,current,MF_BYCOMMAND);
@@ -91,15 +91,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
 }
 LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
 {''')
-    edit('src/MainFrm.cpp','\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);','''\ttheApp.UpdateMenuConnectCV(pCmdUI->m_pMenu, ID_FIRST_TOGGLECONNECTCV);
-    if(pCmdUI->m_pMenu){
-        CString current;
-        pCmdUI->m_pMenu->GetMenuString(ID_FIRST_TOGGLECONNECTCV,current,MF_BYCOMMAND);
-        if(current==_T("Connect To Clipboard"))
-            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteConnectClipboard"),_T("Connect To Clipboard")));
-        else if(current==_T("Disconnect from Clipboard."))
-            pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteDisconnectClipboard"),_T("Disconnect from Clipboard.")));
-    }''')
+
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
