@@ -125,7 +125,7 @@ def stage(checkout):
     # upstream fallback (DASTE_NATIVE_PANEL=0) keeps its independent preference.
     edit('src/MainFrm.cpp','\t\tm_pOptions = new COptionsSheet(_T(""));','''        wchar_t dkNative[4]={};
         if(!(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",dkNative,4)==1 && dkNative[0]==L'0')){
-            const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1;
+            const bool chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1;
             CString current=CGetSetOptions::GetLanguageFile();
             CString desired=chinese?_T("Chinese Simplified"):_T("English");
             if((chinese || current.IsEmpty() || current==_T("Chinese Simplified") || current==_T("English")) &&

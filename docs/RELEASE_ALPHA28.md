@@ -1,5 +1,10 @@
 # Daste Alpha 28
 
+## Default language
+- Fresh installations and profiles without an explicit language preference default to Simplified Chinese in both the native panel and core Options.
+- Preserve an existing explicit English or Chinese preference across upgrades; never overwrite a user's saved DasteLanguage value.
+- The Windows UI fixture starts without a DasteLanguage key and checks that the first language toggle changes the Chinese default to English, then back to Chinese.
+
 ## Critical update-channel repair
 - Correct the GitHub owner in the native version manifest, UI manifest, release page and UI-only asset URL. The Alpha 27 client pointed to davidkane0527/Daste, which does not exist; the real repository is davidkane0526/Daste. As a result Alpha 27 could not retrieve the native version pointer and could not discover a newer native release.
 - Add regression assertions for both remote manifest paths and release/asset URLs.

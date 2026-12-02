@@ -6,7 +6,7 @@ $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=72','DasteLanguage=0','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
+@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=72','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -257,9 +257,9 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x1B
    Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 1
-   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 0 } 'Fresh-profile Chinese default switches to English and persists'
    Click-Setting $hwnd 1
-   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 0 } 'English preference actually persisted'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCacheMiB',99,$profile) -eq 8 } 'Thumbnail cache budget persisted'
    Click-Setting $hwnd 4
