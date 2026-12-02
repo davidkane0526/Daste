@@ -378,6 +378,10 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd ($w-27) 30
    Await-State { [DasteCapture]::GetText($search) -eq '' } 'Search clear icon clears native EDIT'
    Rows $hwnd 48 'Clear icon restores actual history'
+   Click-Dip $hwnd ([int]($w/2)) 30
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
+   Click-Dip $hwnd ($w-55) 30
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
  }
  if($VerifyVisual){
    $filterX=if($w -lt 930){16+3*$step+($step-4)/2}else{487}

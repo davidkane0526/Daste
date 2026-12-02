@@ -39,7 +39,7 @@
   "light.card": "#fdfefe",
   "light.ink": "#242c39",
   "light.cardMuted": "#627184",
-  "light.selection": "#4778d2",
+  "light.selection": "#FF9500",
   "light.search": "#fafbfd",
   "dark.bg": "#242831",
   "dark.toolbar": "#313640",
@@ -50,6 +50,6 @@
   "dark.card": "#2d333d",
   "dark.ink": "#f2f4f8",
   "dark.cardMuted": "#aebac9",
-  "dark.selection": "#8eb4ff",
+  "dark.selection": "#FF9500",
   "dark.search": "#303640"
 }

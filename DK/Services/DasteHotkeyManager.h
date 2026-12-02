@@ -2,14 +2,14 @@
 #include <windows.h>
 #include <commctrl.h>
 namespace dk {
-// One independent activation key, owned by a message-only HWND on the UI
-// thread. Never inject a keyboard hook or evict another application's key.
+// Register directly on the Daste main-frame HWND so its existing WM_HOTKEY
+// message map owns the activation event. A message-only window is used only
+// for bounded retry scheduling when another application temporarily owns the chord.
 class DasteHotkeyManager {
- HWND window_=nullptr,host_=nullptr;
- UINT message_=0;
+ HWND timerWindow_=nullptr,host_=nullptr;
  DWORD desired_=0,error_=0;
  bool registered_=false;
- static constexpr int id_=0x5A57;
+ static constexpr UINT id_=0x5A57;
  static constexpr UINT_PTR timer_=1;
  static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
    auto* self=reinterpret_cast<DasteHotkeyManager*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -17,30 +17,29 @@ class DasteHotkeyManager {
      self=static_cast<DasteHotkeyManager*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
      SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
    }
-   if(self){
-     if(msg==WM_TIMER&&wp==timer_){if(!self->registered_)self->retry();return 0;}
-     if(msg==WM_HOTKEY&&wp==id_&&self->registered_){
-       if(IsWindow(self->host_))PostMessageW(self->host_,self->message_,TRUE,id_);
-       return 0;
-     }
-   }
+   if(self&&msg==WM_TIMER&&wp==timer_){if(!self->registered_)self->retry();return 0;}
    return DefWindowProcW(hwnd,msg,wp,lp);
  }
  bool release(){
    if(!registered_)return true;
-   if(!UnregisterHotKey(window_,id_)){error_=GetLastError();return false;}
-   registered_=false;return true;
+   if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
+   if(!UnregisterHotKey(host_,id_)){error_=GetLastError();return false;}
+   registered_=false;error_=ERROR_SUCCESS;return true;
  }
 public:
  static constexpr LPARAM activationTag=id_;
+ static constexpr UINT hotkeyId(){return id_;}
+ bool owns(WPARAM id)const{return registered_&&id==id_;}
  DWORD key()const{return desired_;}
  DWORD error()const{return error_;}
  bool registered()const{return registered_;}
- bool active()const{return window_!=nullptr;}
- HWND window()const{return window_;}
+ bool active()const{return timerWindow_!=nullptr;}
+ HWND window()const{return timerWindow_;}
+ HWND host()const{return host_;}
  bool retry(){
    if(registered_||!desired_)return registered_;
-   if(!window_){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
+   if(!IsWindow(host_)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
+   if(!timerWindow_){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
    const UINT key=LOBYTE(LOWORD(desired_)),flags=HIBYTE(LOWORD(desired_));
    if(!key||flags&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)){
      error_=ERROR_INVALID_PARAMETER;return false;
@@ -48,20 +47,21 @@ public:
    const UINT mods=MOD_NOREPEAT|((flags&HOTKEYF_SHIFT)?MOD_SHIFT:0)|
        ((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0)|((flags&HOTKEYF_EXT)?MOD_WIN:0);
    SetLastError(ERROR_SUCCESS);
-   registered_=RegisterHotKey(window_,id_,mods,key)!=FALSE;
+   registered_=RegisterHotKey(host_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();
    if(!registered_&&!error_)error_=ERROR_GEN_FAILURE;
    return registered_;
  }
- bool start(HWND host,UINT message,DWORD desired){
-   if(window_)return true;
-   host_=host;message_=message;desired_=desired;
+ bool start(HWND host,DWORD desired){
+   if(timerWindow_)return host_==host;
+   if(!IsWindow(host)){error_=ERROR_INVALID_WINDOW_HANDLE;return false;}
+   host_=host;desired_=desired;
    WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);
-   cls.lpszClassName=L"Daste.GlobalHotkey";
+   cls.lpszClassName=L"Daste.GlobalHotkey.Retry";
    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){error_=GetLastError();return false;}
-   window_=CreateWindowExW(0,cls.lpszClassName,L"Daste Global Hotkey",0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,this);
-   if(!window_){error_=GetLastError();return false;}
-   if(!SetTimer(window_,timer_,2000,nullptr)){error_=GetLastError();DestroyWindow(window_);window_=nullptr;return false;}
+   timerWindow_=CreateWindowExW(0,cls.lpszClassName,L"Daste Global Hotkey Retry",0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,this);
+   if(!timerWindow_){error_=GetLastError();host_=nullptr;return false;}
+   if(!SetTimer(timerWindow_,timer_,2000,nullptr)){error_=GetLastError();DestroyWindow(timerWindow_);timerWindow_=host_=nullptr;return false;}
    retry();return true;
  }
  // Transactional rebind: preserve the previous working shortcut if the
@@ -76,8 +76,8 @@ public:
    failure=error_;desired_=old;error_=0;retry();return false;
  }
  void stop(){
-   if(window_){KillTimer(window_,timer_);release();DestroyWindow(window_);}
-   window_=host_=nullptr;registered_=false;desired_=error_=0;
+   if(timerWindow_){KillTimer(timerWindow_,timer_);release();DestroyWindow(timerWindow_);}
+   timerWindow_=host_=nullptr;registered_=false;desired_=error_=0;
  }
 };
 inline DasteHotkeyManager primaryHotkey;

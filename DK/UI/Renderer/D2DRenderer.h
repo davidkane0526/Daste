@@ -90,14 +90,18 @@ public:
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
     void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(0,(std::min)(100,percent)))/100.f;}
-    void begin(UINT32 background=0x17191f) { target_->BeginDraw(); target_->Clear(D2D1::ColorF(acrylicActive()&&materialMode_==6?(dark_?0x141821:0xffffff):background,acrylicActive()?tint_:1.f)); }
+    void begin(UINT32 background=0x17191f) {
+        target_->BeginDraw();
+        const float opacity=acrylicActive()?tint_*(dark_?1.35f:.65f):1.f;
+        target_->Clear(D2D1::ColorF(acrylicActive()&&materialMode_==6?(dark_?0x141821:0xffffff):background,opacity));
+    }
     // A restrained edge highlight on the true composition path only. The DWM
     // backdrop remains visible; no wallpaper sampling or simulated blur.
     void materialRim(float w,float h,bool dark){
       if(!acrylicActive()||w<24||h<24)return;
-      brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?(dark?.38f:.75f):(dark?.14f:.35f)));
+      brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?(dark?.16f:.22f):(dark?.10f:.16f)));
       target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,w-.5f,h-.5f),12,12),brush_.Get(),1.f);
-      brush_->SetColor(D2D1::ColorF(dark?0xffffff:0x697788,dark?.05f:.08f));
+      brush_->SetColor(D2D1::ColorF(dark?0xffffff:0x697788,dark?.035f:.05f));
       target_->DrawLine(D2D1::Point2F(14,h-1.5f),D2D1::Point2F(w-14,h-1.5f),brush_.Get(),1.f);
     }
     HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive();discard();if(was){acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
@@ -105,7 +109,7 @@ public:
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
         brush_->SetColor(D2D1::ColorF(selected?0x354a65:0x292c34));
         target_->FillRoundedRectangle(r,brush_.Get());
-        if(selected) { brush_->SetColor(D2D1::ColorF(0x80b6ff)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
+        if(selected) { brush_->SetColor(D2D1::ColorF(0xff9500)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
     }
     void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
     void popClip(){target_->PopAxisAlignedClip();}

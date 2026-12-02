@@ -11,6 +11,11 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/windows-build-on-demand.yml'
+      - 'DK/**'
+      - 'scripts/stage_daste.py'
+      - 'scripts/capture-ui-fixture.ps1'
+      - 'tests/unit/**'
+      - 'ui/**'
 
 permissions:
   contents: read

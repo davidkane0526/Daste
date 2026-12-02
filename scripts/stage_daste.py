@@ -34,7 +34,7 @@ def stage(checkout):
     edit('src/MainFrm.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/App/EmbeddedHistory.h"')
     edit('src/MainFrm.cpp','        //If they still have the shift/ctrl keys down','        if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return 0; }\n        //If they still have the shift/ctrl keys down')
     # Native activation is independent of Ditto's legacy CHotKey object.
-    # Migrate its configured primary key once, leaving secondary/core keys intact.
+    # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
     edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
     edit('src/CP_Main.cpp','g_HotKeys.RegisterAll();\n\tStartCopyThread();','''DWORD dasteKey=0;
     if(dk::nativeHotkeyEnabled()&&theApp.m_pDittoHotKey){
@@ -47,9 +47,11 @@ def stage(checkout):
     }
     g_HotKeys.RegisterAll();
     if(dk::nativeHotkeyEnabled())
-        dk::primaryHotkey.start(m_MainhWnd,WM_OPEN_CLOSE_WINDOW,dasteKey);
+        dk::primaryHotkey.start(m_MainhWnd,dasteKey);
 \tStartCopyThread();''')
-    # Route tray/menu/command-line paths, not just WM_HOTKEY.
+    # Route Daste WM_HOTKEY directly through CMainFrame. Tray/menu and
+    # command-line requests continue through WM_OPEN_CLOSE_WINDOW.
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{\n    if(dk::primaryHotkey.owns(wParam)) {\n        theApp.m_activeWnd.TrackActiveWnd(true);\n        if(dk_native::show(m_hWnd,true)) { m_quickPaste.HideQPasteWnd(); return TRUE; }\n    }')
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')

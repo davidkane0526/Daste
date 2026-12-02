@@ -56,10 +56,10 @@ public:
   // Do not use a simulated backdrop on older systems; all failures go to solid rendering.
   // DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
   // Public DWM backdrop types: Mica=2, Desktop Acrylic=3, Mica Alt=4.
-  // Glassmorphism prefers the experimental system blur (no Acrylic grain), with documented Desktop Acrylic fallback.
+  // Glassmorphism uses documented DWM Desktop Acrylic; only explicit Aero mode uses legacy accent blur.
   if(mode==5||mode==7||mode==0){reset();return false;}
   DWORD acrylic=mode==1?2:mode==2?4:3;MARGINS margins{-1,-1,-1,-1};
-  if(mode==4||mode==6)accent_=accentBlur(hwnd,3);
+  if(mode==4)accent_=accentBlur(hwnd,3);
   if(mode==4&&!accent_){reset();return false;}
   if(!accent_&&(FAILED(DwmSetWindowAttribute(hwnd,38,&acrylic,sizeof(acrylic)))||FAILED(DwmExtendFrameIntoClientArea(hwnd,&margins)))){reset();return false;}
   auto fail=[&](){reset();return false;};

@@ -81,7 +81,7 @@ dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
 bool highContrast=false,darkAppearance=false,historyReady=false;
-int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=20;
+int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12;
 std::uint64_t hoverStarted=0;
 float hoverStrength=1.f;
 const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
@@ -210,6 +210,15 @@ bool foregroundBelongsToPanel(HWND hwnd){
  if(fg==hwnd||IsChild(hwnd,fg))return true;
  for(unsigned i=0;fg&&i<32;++i){fg=GetWindow(fg,GW_OWNER);if(fg==hwnd)return true;}
  return false;
+}
+bool activatePanelWindow(HWND hwnd){
+  if(!IsWindow(hwnd))return false;
+  const DWORD own=GetCurrentThreadId();HWND foreground=GetForegroundWindow();
+  const DWORD other=foreground?GetWindowThreadProcessId(foreground,nullptr):0;
+  const bool attached=other&&other!=own&&AttachThreadInput(own,other,TRUE)!=FALSE;
+  BringWindowToTop(hwnd);SetForegroundWindow(hwnd);SetActiveWindow(hwnd);SetFocus(hwnd);
+  if(attached)AttachThreadInput(own,other,FALSE);
+  return GetForegroundWindow()==hwnd;
 }
 void checkFocusDismiss(HWND hwnd){
  KillTimer(hwnd,focusDismissTimer);
@@ -777,7 +786,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==2)toggleCapture(hwnd);
    else if(choice==3){databaseInfo(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
-   else if(choice==4){themeMode=0;animationPreference=materialPreference=true;materialMode=6;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),6);panelWidthPercent=100;cacheMiB=4;acrylicTint=20;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),20);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){themeMode=0;animationPreference=materialPreference=true;materialMode=6;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),6);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),12);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
@@ -838,7 +847,7 @@ std::wstring searchComposition(DWORD& caret){
 D2D1_RECT_F searchTextRect(const dk::PanelRect& r){return D2D1::RectF(r.left+29,r.top+2,r.right-28,r.bottom-2);}
 dk::PanelRect visibleSearch(dk::PanelRect r){return dk::searchBounds(r,searchFraction);}
 void drawSearch(const dk::PanelRect& full){
- auto desired=GetFocus()==searchBox||!query.empty();if(desired!=searchExpanded){searchExpanded=desired;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),150);if(searchReveal.active())startVisualTimer(panel);}
+ auto desired=GetFocus()==searchBox;if(desired!=searchExpanded){searchExpanded=desired;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),150);if(searchReveal.active())startVisualTimer(panel);}
  auto progress=searchReveal.value(GetTickCount64());searchFraction=searchFrom+((searchExpanded?1.f:0.f)-searchFrom)*progress;
  auto r=visibleSearch(full);if(panel)SetPropW(panel,L"Daste.SearchWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(r.right-r.left)));
  if(!searchBox||!IsWindowVisible(searchBox))return;
@@ -874,7 +883,11 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      auto tab=[&](std::size_t index,std::wstring_view text,bool active){
        auto r=g.tabs[index];bool drop=(index==1&&dropTarget==dk::CardDrop::boards)||(index==2&&dropTarget==dk::CardDrop::favorites);
        auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
-       if(active||drop||toolbarHover==int(index))renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),(active||drop)&&!highContrast?palette.toolbar:dk::blendRgb(palette.bg,palette.toolbar,highContrast?1.f:hoverStrength));
+       if(active||drop||toolbarHover==int(index)){
+          const auto fill=(active&&!highContrast)?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,highContrast?1.f:hoverStrength);
+          renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),fill);
+          if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.tabRadius),palette.line,.75f);
+        }
        if(drop||(active&&highContrast))renderer.outline(rect,static_cast<float>(uiStyle.tabRadius),palette.selection,1.5f);
        if(r.right-r.left>=78){const float tw=(std::min)(renderer.mediumWidth(text),r.right-r.left-36);const float start=(r.left+r.right-24-tw)/2;renderer.glyph(static_cast<int>(index),start,(r.top+r.bottom-16)/2,16,active?palette.selection:palette.muted);renderer.middle(text,D2D1::RectF(start+24,r.top,r.right-5,r.bottom),palette.foreground);}else renderer.mediumCentered(text,rect,palette.foreground);
      };
@@ -906,7 +919,7 @@ void drawSettings(float w,float h){
  auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
  for(int i=0;i<4;++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    bool active=i==settingsPage,hot=i==settingTabHover;
-   if(active||hot)renderer.rounded(rect,8,active?palette.toolbar:dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));
+   if(active||hot){renderer.rounded(rect,8,active?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,8,palette.line,.75f);}
    if(active){renderer.rounded(D2D1::RectF(r.left+3,r.top+9,r.left+6,r.bottom-9),1.5f,palette.selection);}
    if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(tabs[i]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
    else renderer.centered(tr(tabs[i]),rect,palette.foreground);
@@ -1175,7 +1188,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
-     themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),6))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),20)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
+     themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),6))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision28"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
@@ -1394,6 +1407,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(msg==WM_LBUTTONDBLCLK){SendMessageW(searchBox,EM_SETSEL,0,-1);return 0;}
      bool extend=(GetKeyState(VK_SHIFT)&0x8000)!=0;if(extend){DWORD end=0;SendMessageW(searchBox,EM_GETSEL,reinterpret_cast<WPARAM>(&searchAnchor),reinterpret_cast<LPARAM>(&end));}
      selectSearchAt(hwnd,x,extend);searchDragging=true;SetCapture(hwnd);if(GetCapture()!=hwnd)searchDragging=false;return 0;}
+    if(msg==WM_LBUTTONDOWN&&searchBox&&GetFocus()==searchBox)SetFocus(hwnd);
    switch(geometry(hwnd).tabAt(x,y)){
     case 0:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return 0;
     case 1:selectBoard(hwnd);return 0;
@@ -1461,11 +1475,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            const bool hot=i==hovered&&cardActionHover==button;
            if(hot)renderer.rounded(D2D1::RectF(left,cardTop+4,left+24,cardTop+30),7,dk::blendRgb(palette.card,palette.active,hoverStrength));
            float offset=hot?1.f-hoverStrength:0.f;
-           auto color=on?active:dk::blendRgb(palette.card,palette.foreground,showActions?(i==hovered&&!selection.contains(i)?.55f+.45f*hoverStrength:1.f):1.f);
+           auto color=on?active:dk::blendRgb(palette.card,active,showActions?(i==hovered&&!selection.contains(i)?.72f+.28f*hoverStrength:.84f):.62f);
            renderer.glyph(glyph,left+4,cardTop+9+offset,16,color);
          };
          drawQuick(1,row.favorite,2,right-53,highContrast?palette.ink:0xe5ae50);
-         drawQuick(2,pinned,14,right-29,palette.selection);
+         drawQuick(2,pinned,14,right-29,highContrast?palette.ink:0x4b9dff);
        }
        if(highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),palette.line,uiStyle.cardStroke/10.f);
        
@@ -1579,7 +1593,7 @@ bool show(HWND owner,bool toggle=true) {
        SetWindowPos(panel,HWND_TOPMOST,x,area.bottom-height,width,height,SWP_NOACTIVATE);
      }
      SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(target));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(targetFocus));
-     setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);SetForegroundWindow(panel);SetFocus(panel);focusArmed=foregroundBelongsToPanel(panel);refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
+     setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);activatePanelWindow(panel);focusArmed=foregroundBelongsToPanel(panel);refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
    }
    if(panel&&IsWindow(panel))DestroyWindow(panel);
    path=std::move(newPath);
@@ -1604,7 +1618,7 @@ bool show(HWND owner,bool toggle=true) {
    if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_SHOWWINDOW)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
-   ShowWindow(panel,SW_SHOW);SetForegroundWindow(panel);SetFocus(panel);focusArmed=foregroundBelongsToPanel(panel);UpdateWindow(panel);
+   ShowWindow(panel,SW_SHOW);activatePanelWindow(panel);focusArmed=foregroundBelongsToPanel(panel);UpdateWindow(panel);
    if(transition.active()&&!SetTimer(panel,transitionTimer,16,nullptr))settleTransition(panel);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
