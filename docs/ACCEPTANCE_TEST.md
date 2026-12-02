@@ -314,3 +314,6 @@ Alpha 21: bundled native updater self-test under Windows PowerShell 5.1 is requi
 
 
 Alpha 22 adds region-empty AND outside-client tests for search and preview, plus actual external multiline textbox caret placement, verified HWND binding, real double-click paste, and exact resulting text. The test exercises real SendInput into a separate process (PowerShell fixture); it is not merely an HWND state check. RTF native parser is kept but visual preview is text-only in this iteration. No Windows run result claimed at submission. Prior gates retained, except RTF paint assertion now checks the offscreen parser text and absence of a native paint region rather than original rich styling.
+
+
+Alpha 23: click native quick favorite and pin controls in real HWND fixture, verify identity and row counts, then re-pin via filtered history. Real paste gate additionally activates a real Ctrl+grave registered global hotkey in a running Daste process, validates the captured target and checks inserted external text. DasteLastPasteResult profile records 1=input submitted, 2=invalid target, 3=clipboard changed, 4=focus or release timeout, 5=input submission failed (no clipboard content). Existing test gates preserved. Actual Windows run and visual acceptance pending.

@@ -348,9 +348,9 @@ void finishFocusPaste(HWND hwnd){
    auto now=GetTickCount64();if(!pasteFocusSince){pasteFocusSince=now;return;}if(now-pasteFocusSince<45)return;
    KillTimer(hwnd,pasteFocusTimer);pastePending=false;
    if(dk::ditto::sendBoundPaste(target,targetFocus,targetPid,targetTid,pasteSequence)){
-     busy=false;DestroyWindow(hwnd);return;
+     CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),1);busy=false;DestroyWindow(hwnd);return;
    }
-   busy=false;status=tr(L"Target focus not restored; clip copied only");ShowWindow(hwnd,SW_HIDE);DestroyWindow(hwnd);return;
+   CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),5);busy=false;status=tr(L"Target focus not restored; clip copied only");ShowWindow(hwnd,SW_HIDE);DestroyWindow(hwnd);return;
  }
  pasteFocusSince=0;
  if(targetValid&&intact&&GetTickCount64()<pasteDeadline){
@@ -359,6 +359,7 @@ void finishFocusPaste(HWND hwnd){
    return;
  }
  KillTimer(hwnd,pasteFocusTimer);pastePending=false;busy=false;
+ CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),!targetValid?2:!intact?3:4);
  // Do not steal focus from a newly chosen application.
  status=tr(L"Target focus not restored; clip copied only");ShowWindow(hwnd,SW_HIDE);DestroyWindow(hwnd);
 }
@@ -389,7 +390,7 @@ void action(HWND hwnd, int command, bool plain=false) {
  } else {
    if(!dk::ditto::copy(id,plain))status=tr(L"Cannot load clip");
    else if(!dk::ditto::validTarget(target,targetFocus,targetPid,targetTid)){
-     status=tr(L"Target focus not restored; clip copied only");
+     CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
      pasteSequence=GetClipboardSequenceNumber();pasteDeadline=GetTickCount64()+2500;pasteFocusSince=0;pastePending=true;
      // Request activation while Daste still owns foreground rights.
@@ -549,7 +550,7 @@ void completeRemoteUi(HWND hwnd){
    if(dk::parseUiStyle(result.bytes,candidate)&&dk::installUiBundle(dk::uiDirectory(),result,previous)){
      reloadUiStyle(hwnd);
      if(uiLastText==result.bytes){
-       remoteHighwater=result.manifest.revision;CGetSetOptions::SetProfileLong(_T("DasteUiRemoteRevision22"),remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
+       remoteHighwater=result.manifest.revision;CGetSetOptions::SetProfileLong(_T("DasteUiRemoteRevision23"),remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
      }else{
        dk::rollbackUiBundle(dk::uiDirectory());reloadUiStyle(hwnd);remoteStatus=dk::UiRemoteStatus::error;
      }
@@ -799,7 +800,7 @@ std::wstring settingValue(int i){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto* key=theApp.m_pDittoHotKey;if(!key||!key->GetKey())return tr(L"Not configured");auto text=key->GetHotKeyDisplay();std::wstring display=text.GetString();if(!key->IsRegistered()){display+=L" | ";display+=tr(L"Not registered");}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
-   case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"22 | ")+remoteStatusText()+L" | a"+rev;}}
+   case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"23 | ")+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return std::to_wstring(panelHeightDip)+L" DIP";case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(panel?MulDiv(GetDpiForWindow(panel),100,96):100)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return std::to_wstring(acrylicTint)+L"%";}
  }
@@ -1140,7 +1141,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),42)));language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),0)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),386));if(panelHeightDip<360||panelHeightDip>720)panelHeightDip=386;cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
-     remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision22"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
+     remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision23"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
        dk::HistoryReader reader(dbPath);
@@ -1364,7 +1365,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    auto index=cardAt(hwnd,x,y);
    bool modifier=(GetKeyState(VK_CONTROL)&0x8000)||(GetKeyState(VK_SHIFT)&0x8000);
    if(index<page.rows.size()){
-     if(auto button=quickCardAction(hwnd,index,x,y)){if(msg==WM_LBUTTONDOWN)quickCardToggle(hwnd,index,button);return 0;}
+     if(auto button=quickCardAction(hwnd,index,x,y)){if(index==hovered||selection.contains(index)||(button==1&&page.rows[index].favorite)||(button==2&&index<page.pinned)){if(msg==WM_LBUTTONDOWN)quickCardToggle(hwnd,index,button);return 0;}}
      if(msg==WM_LBUTTONDBLCLK&&!modifier){cancelDrag(hwnd);selection.click(index);layout.selected=index;action(hwnd,0);return 0;}
      // Preserve an existing multi-selection when starting a plain drag from one of its members.
      if(!modifier&&selection.size()>1&&selection.contains(index)){layout.selected=index;SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}

@@ -74,7 +74,7 @@ def stage(checkout):
     edit('src/MainFrm.cpp','m_trayIcon.Create(this, IDR_MENU, _T("Ditto"),','m_trayIcon.Create(this, IDR_MENU, _T("Daste"),')
     edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')
     edit('src/CP_Main.cpp','cs = _T("Ditto ");','cs = _T("Daste ");')
-    edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\\n{','BOOL CCP_MainApp::InitInstance()\\n{\\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
+    edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\n{','BOOL CCP_MainApp::InitInstance()\n{\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
     # Existing compatible Ditto databases: validate read-only and open directly.
     # Do not let upstream ValidDB drop/recreate triggers or rename a user DB.
     edit('src/DatabaseUtilities.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/Adapters/ExistingDittoDb.h"')
