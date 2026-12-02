@@ -18,5 +18,5 @@ int main(){
  dk::ScrollMotion scroll;scroll.retarget(2,100,true,s.scrollMs);scroll.update(250);assert(scroll.active());scroll.update(400);assert(!scroll.active()&&scroll.value()==2);
  dk::PanelTransition t;t.begin(32,0,false,true,300,150);t.offset(200);assert(t.active());assert(t.offset(300)==0&&!t.active());
  assert(dk::hoverEase(120,240)<1.f&&dk::hoverEase(240,240)==1.f);
- assert(dk::parseUiStyle("\xef\xbb\xbf{}",s)&&s.cardGap==12&&s.light.bg==dk::lightPanel.bg&&s.materialTint==-1);
+ assert(dk::parseUiStyle("\xef\xbb\xbf{}",s)&&s.cardGap==12&&s.cardRadius==14&&s.light.bg==dk::lightPanel.bg&&s.materialTint==-1);
 }

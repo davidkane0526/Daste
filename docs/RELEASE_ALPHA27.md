@@ -9,3 +9,5 @@
 - Windows build and real desktop acceptance must succeed before publication. No result is claimed yet.
 
 - Added actual portable-profile migration smoke check and preservation assertions for both old and new profiles; Windows results pending.
+
+- CI runs 46839742049, 46842316008, 46842602363: compiled successfully; stopped at stale 13 DIP radius assertion (current default 14 DIP). Latest run verified Daste.exe startup and isolated profile migration. Updated both UI integration and unit assertions; full rerun required before release.

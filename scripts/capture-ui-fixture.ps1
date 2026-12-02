@@ -98,6 +98,14 @@ function Await-State([scriptblock]$Check,[string]$Label){
    if($script:proc){$script:proc.Refresh();if($script:proc.HasExited){throw "Process exited: $Label"}}
    Start-Sleep -Milliseconds 100
  }
+ if($script:proc -and -not $script:proc.HasExited){
+   $diagnostic=[DasteCapture]::Find([uint32]$script:proc.Id)
+   if($diagnostic -ne [IntPtr]::Zero){
+     foreach($property in @('Daste.UiConfigState','Daste.UiRevision','Daste.CardGap','Daste.CardRadius','Daste.RenderRows','Daste.SelectedCard','Daste.MaterialPath')){
+       Write-Host ("Diagnostic {0}={1}" -f $property,[DasteCapture]::GetProp($diagnostic,$property).ToInt64())
+     }
+   }
+ }
  throw "Interaction not verified: $Label"
 }
 function Rows([IntPtr]$hwnd,[int]$count,[string]$label){
@@ -149,7 +157,7 @@ function Verify-Panel([IntPtr]$hwnd){
    $config=Join-Path $dir 'ui/Daste.ui.json'
    if(-not (Test-Path $config -PathType Leaf)){throw 'Release missing live UI configuration'}
    $original=Get-Content $config -Raw
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 } 'Bundled visual config applied on startup'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 14 } 'Bundled visual config applied on startup'
    $before=[DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64()
    Write-UiSnapshot $config '{"version":1,"card.gap":24,"card.radius":20,"card.inset":28,"light.bg":"#ece6df","font.label":11,"motion.scrollMs":280}'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -gt $before -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 24 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 20 } 'Live JSON changes actual rendered geometry without restarting'
@@ -159,7 +167,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Write-UiSnapshot $config '{"card.gap":999}'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 3 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -eq $valid -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 24 } 'Malformed or out-of-range update retains last good render'
    Write-UiSnapshot $config '{}'
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -gt $valid -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 13 } 'Empty JSON resets default visual metrics live'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiConfigState').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.UiRevision').ToInt64() -gt $valid -and [DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64() -eq 12 -and [DasteCapture]::GetProp($hwnd,'Daste.CardRadius').ToInt64() -eq 14 } 'Empty JSON resets default visual metrics live'
    Write-UiSnapshot $config $original
    Rows $hwnd 48 'Restore bundled style retains history'
  }

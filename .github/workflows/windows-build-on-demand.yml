@@ -1,5 +1,5 @@
 name: Windows build validation
-# Alpha 27: isolated executable and portable profile migration regression.
+# Alpha 27: verify independent executable and profile migration; reset radius is 14 DIP.
 on:
   workflow_dispatch:
     inputs:
@@ -104,7 +104,7 @@ jobs:
         shell: pwsh
         run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese -VerifyFocusDismiss -VerifyPinned -VerifyRealPaste
       - uses: actions/upload-artifact@v4
-        if: matrix.variant == 'daste'
+        if: always() && matrix.variant == 'daste'
         with:
           name: native-ui-evidence
           path: build/ui-evidence/
