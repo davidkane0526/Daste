@@ -80,19 +80,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
         else if(current==_T("Disconnect from Clipboard."))
             pCmdUI->SetText(theApp.m_Language.GetString(_T("DasteDisconnectClipboard"),_T("Disconnect from Clipboard.")));
     }''')
-    # Reload the stock tray menu after Daste changes language at runtime.
-    edit('src/MainFrm.cpp','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)','ON_MESSAGE(WM_OPTIONS_CLOSED, OnOptionsClosed)\n\tON_MESSAGE(WM_APP+0x53, OnDasteLanguageChanged)')
-    edit('src/MainFrm.h','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);','afx_msg LRESULT OnOptionsClosed(WPARAM wParam, LPARAM lParam);\n    afx_msg LRESULT OnDasteLanguageChanged(WPARAM, LPARAM);')
-    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)\n{','''LRESULT CMainFrame::OnDasteLanguageChanged(WPARAM, LPARAM)
-{
-    m_trayIcon.SetMenu(NULL, IDR_MENU);
-    theApp.m_Language.UpdateTrayIconRightClickMenu(&m_trayIcon.GetMenu());
-    return TRUE;
-}
-LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
-{''')
-
-    edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
+        edit('src/MainFrm.cpp','void CMainFrame::OnFirstShowquickpaste()\n{','void CMainFrame::OnFirstShowquickpaste()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
     edit('src/MainFrm.cpp','else if(lParam)\n\t{\n\t\tm_quickPaste.HideQPasteWnd();','else if(lParam)\n\t{\n        dk_native::close();\n\t\tm_quickPaste.HideQPasteWnd();')
