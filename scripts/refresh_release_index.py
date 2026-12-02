@@ -33,9 +33,16 @@ def classify(releases):
             ui.append((int(b[1]), int(b[2])))
     return sorted(set(native), reverse=True), sorted(set(ui), reverse=True)
 
-def listing():
+def listing(published_tag=None):
     pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
-    return classify([item for page in pages for item in page])
+    releases = [item for page in pages for item in page]
+    if published_tag:
+        if not NATIVE.fullmatch(published_tag):
+            raise ValueError("Expected a native release tag")
+        # The paginated list can lag behind a newly published release. Verify
+        # that exact tag and its uploaded assets before advancing either file.
+        releases.append(json.loads(api(f"releases/tags/{published_tag}")))
+    return classify(releases)
 
 def render(native, ui):
     root = f"https://github.com/{REPO}/releases"
@@ -97,7 +104,7 @@ def main():
         return
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise RuntimeError("Only the fixed main-branch workflow may write release metadata")
-    native, ui = listing()
+    native, ui = listing(args.published_tag)
     if args.check_new:
         match = NATIVE.fullmatch(args.check_new)
         if not match or (native and int(match[1]) <= native[0]):

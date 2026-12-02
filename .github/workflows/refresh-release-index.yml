@@ -1,6 +1,11 @@
 name: Refresh release index
 on:
   workflow_dispatch:
+    inputs:
+      published_tag:
+        description: 'Optional native release tag to verify directly'
+        type: string
+        required: false
 permissions:
   contents: write
 concurrency:
@@ -17,7 +22,12 @@ jobs:
           persist-credentials: false
       - name: Verify and refresh release metadata without rebuilding
         env:
+          PUBLISHED_TAG: ${{ inputs.published_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/refresh_release_index.py --self-test
-          python3 scripts/refresh_release_index.py --refresh
+          if [[ -n "$PUBLISHED_TAG" ]]; then
+            python3 scripts/refresh_release_index.py --published-tag "$PUBLISHED_TAG"
+          else
+            python3 scripts/refresh_release_index.py --refresh
+          fi
