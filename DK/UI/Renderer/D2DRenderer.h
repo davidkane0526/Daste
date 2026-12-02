@@ -225,13 +225,21 @@ public:
       if(focused&&first<last&&!value.empty()){
         DWRITE_HIT_TEST_METRICS hit[1025]{};UINT32 count=0;
         if(SUCCEEDED(layout->HitTestTextRange(first,last-first,x,y,hit,1025,&count))){
-          brush_->SetColor(D2D1::ColorF(accent,.35f));for(UINT32 i=0;i<count;++i)target_->FillRectangle(D2D1::RectF(hit[i].left,hit[i].top,hit[i].left+hit[i].width,hit[i].top+hit[i].height),brush_.Get());
+          for(UINT32 i=0;i<count;++i)line(hit[i].left,hit[i].top+hit[i].height-1,hit[i].left+hit[i].width,hit[i].top+hit[i].height-1,accent,1.5f);
         }
       }
       brush_->SetColor(D2D1::ColorF(value.empty()?muted:ink));target_->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
       if(compLength){DWRITE_HIT_TEST_METRICS hit[1025]{};UINT32 count=0;if(SUCCEEDED(layout->HitTestTextRange(compStart,compLength,x,y,hit,1025,&count)))for(UINT32 i=0;i<count;++i)line(hit[i].left,hit[i].top+hit[i].height-1,hit[i].left+hit[i].width,hit[i].top+hit[i].height-1,accent,1.f);}
       if(focused)line(x+cx,y+2,x+cx,y+metrics.height-2,ink,1.f);
       popClip();
+    }
+    void previewText(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink,float& scroll){
+      if(rect.right<=rect.left||rect.bottom<=rect.top||value.empty())return;
+      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),text_.Get(),rect.right-rect.left,1000000.f,layout.GetAddressOf())))return;
+      DWRITE_TEXT_METRICS m{};if(FAILED(layout->GetMetrics(&m)))return;
+      scroll=(std::max)(0.f,(std::min)(scroll,(std::max)(0.f,m.height-(rect.bottom-rect.top))));
+      pushClip(rect);brush_->SetColor(D2D1::ColorF(ink));target_->DrawTextLayout(D2D1::Point2F(rect.left,rect.top-scroll),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);popClip();
     }
     void text(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb=0xe5e7eb) {
         brush_->SetColor(D2D1::ColorF(rgb));

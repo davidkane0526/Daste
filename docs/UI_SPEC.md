@@ -156,3 +156,6 @@ Alpha 19: search is outline-only; Direct2D draws the placeholder, actual Unicode
 
 
 Alpha 20: Card headers use rounded top corners only and a continuous straight lower seam. Icon and two centered 19-DIP text lines share a 28-DIP center. Sticky records use Ditto's native sticky fields (not favorite/retention), are read separately from the 48-record ordinary page, and paint in a fixed left clip layer. Ordinary motion, hit-testing, keyboard shortcuts and pagination exclude hidden pins. On small windows at least one ordinary card slot remains; overflow pins are accessible via a separate footer menu (up to 200 matching pins per query, refine search beyond that). Footer uses the midpoint between the separator and window bottom for all controls. Windows visual and interaction acceptance pending.
+
+
+Alpha 22: visible text is Direct2D-only in search and Space preview; input/RTF parsing controls remain offscreen and region-empty, selection uses underline, and no distinct background surface is drawn. RTF preview currently renders extracted text (not original rich formatting); stored RTF is unchanged. Navigation reads the actual executable icon, DWM owns the outer corner contour, separator strokes removed in favor of whitespace/tonal transitions. Windows live visual, IME and focus acceptance pending.

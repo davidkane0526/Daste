@@ -79,7 +79,7 @@ public:
   if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return fail();
   context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
-     FAILED(composition_->CreateTargetForHwnd(hwnd,FALSE,compositionTarget_.GetAddressOf()))||
+     FAILED(composition_->CreateTargetForHwnd(hwnd,TRUE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
   return true;

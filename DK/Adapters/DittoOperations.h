@@ -33,11 +33,11 @@ inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAs
 inline bool activateBoundTarget(HWND hwnd,HWND focus,DWORD pid,DWORD tid){
  if(!validTarget(hwnd,focus,pid,tid))return false;
  if(IsIconic(hwnd))ShowWindowAsync(hwnd,SW_RESTORE);
- auto own=GetCurrentThreadId();bool attached=own!=tid&&AttachThreadInput(own,tid,TRUE)!=FALSE;
  SetForegroundWindow(hwnd);
- if(GetForegroundWindow()==hwnd)SetFocus(focus);
- if(attached)AttachThreadInput(own,tid,FALSE);
- return GetForegroundWindow()==hwnd;
+ if(GetForegroundWindow()==hwnd){restoreFocus(hwnd,focus,pid,tid);return true;}
+ auto own=GetCurrentThreadId();bool attached=own!=tid&&AttachThreadInput(own,tid,TRUE)!=FALSE;
+ SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
+ if(GetForegroundWindow()==hwnd){restoreFocus(hwnd,focus,pid,tid);return true;}return false;
 }
 inline bool sendBoundPaste(HWND hwnd,HWND focus,DWORD pid,DWORD tid,DWORD sequence){
  if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget(hwnd,focus,pid,tid))return false;
