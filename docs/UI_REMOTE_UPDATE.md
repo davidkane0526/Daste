@@ -1,22 +1,22 @@
-# Daste GitHub UI 更新协议 — Alpha 18
+# Daste GitHub UI 更新协议 — Alpha 19
 
 ## 用户使用
 
-安装一次完整 Alpha 18 后，打开 Daste → 设置 → 系统设置 → 更新。可立即检查、开启/关闭自动 UI 更新、恢复上一配置、打开 GitHub Releases。自动更新默认开启，打开面板时检查，面板保持打开时每 15 分钟检查；关闭面板停止调度，已在途的检查只返回内存结果，不会在后台写文件。短时间重复开关面板不会重复发起自动网络请求。手动检查允许立即重试。网络故障不阻塞剪贴板面板。
+安装一次完整 Alpha 19 后，打开 Daste → 设置 → 系统设置 → 更新。可立即检查、开启/关闭自动 UI 更新、恢复上一配置、打开 GitHub Releases。自动更新默认开启，打开面板时检查，面板保持打开时每 15 分钟检查；关闭面板停止调度，已在途的检查只返回内存结果，不会在后台写文件。短时间重复开关面板不会重复发起自动网络请求。手动检查允许立即重试。网络故障不阻塞剪贴板面板。
 
 固定发布源：
 
-- 指针：`https://raw.githubusercontent.com/davidkane0526/Daste/main/ui/channel-alpha18.json`
-- UI 资产：`https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.18-aNNNN/Daste-UI-bundle.json`
+- 指针：`https://raw.githubusercontent.com/davidkane0526/Daste/main/ui/channel-alpha19.json`
+- UI 资产：`https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.19-aNNNN/Daste-UI-bundle.json`
 
 公开仓库，无用户令牌；只请求公开配置，不上传剪贴板、设备 ID 或文件路径。使用系统 TLS 校验和 HTTPS，不允许降级 HTTP。版本、revision、字节长度、SHA256、JSON 视觉参数白名单全部校验。SHA256 与受信任 GitHub 发布指针绑定，不是独立数字签名；仓库权限或账号失陷不在此保证内。
 
 ## 版本与发布
 
-- 完整程序：`v0.1.0-alpha.18`，本地基线 a0000。
-- UI-only：`v0.1.0-alpha.18-a0001` 等，唯一 revision 来自专用手动 workflow 的 run_number，允许空档，不覆盖旧标签。
-- 纯视觉配置修改只编辑 `ui/Daste.ui.json`，提交 main，再手动运行 **Publish Daste UI-only revision**，勾选 publish。使用真实 C++ 解析器校验配置及 manifest contract，检查完整 Alpha 18 标签存在，拒绝相对 Alpha 18 的任何非白名单原生代码变更。创建新 release，重新下载核对实际资产，最后以 CAS 更新发布指针。不会运行完整 Windows 编译。
-- 新增 C++ 绘制能力、控件行为、数据库和更新器变更须完整发行并升级 native 版本；Alpha 18 不会接受其他 native 版本的 UI 包。未来原生版本可使用各自独立频道。
+- 完整程序：`v0.1.0-alpha.19`，本地基线 a0000。
+- UI-only：`v0.1.0-alpha.19-a0001` 等，唯一 revision 来自专用手动 workflow 的 run_number，允许空档，不覆盖旧标签。
+- 纯视觉配置修改只编辑 `ui/Daste.ui.json`，提交 main，再手动运行 **Publish Daste UI-only revision**，勾选 publish。使用真实 C++ 解析器校验配置及 manifest contract，检查完整 Alpha 19 标签存在，拒绝相对 Alpha 19 的任何非白名单原生代码变更。创建新 release，重新下载核对实际资产，最后以 CAS 更新发布指针。不会运行完整 Windows 编译。
+- 新增 C++ 绘制能力、控件行为、数据库和更新器变更须完整发行并升级 native 版本；Alpha 19 不会接受其他 native 版本的 UI 包。未来原生版本可使用各自独立频道。
 
 ## 本地恢复
 
@@ -24,9 +24,9 @@
 
 ## 仍未交付
 
-完整 EXE 自动替换/退出后安装尚未实现，当前完整版本升级通过 Releases 手动下载；不自动覆盖未签名的程序包。真实 GitHub 网络下载及本机热更新须在 Alpha 18 完整发行且实际 UI-only 发布后验收。测试包含离线 manifest、SHA256、非法配置及原子文件回滚，不代替真机网络验收。
+完整 EXE 自动替换/退出后安装尚未实现，当前完整版本升级通过 Releases 手动下载；不自动覆盖未签名的程序包。真实 GitHub 网络下载及本机热更新须在 Alpha 19 完整发行且实际 UI-only 发布后验收。测试包含离线 manifest、SHA256、非法配置及原子文件回滚，不代替真机网络验收。
 
 
 ## Independent native program detection
 
-`ui/native-release.txt` is a stable program release pointer (`DASTE-NATIVE 1 N`, where N is the highest published native Alpha number). It is not a UI bundle and is checked independently of the per-native UI channel, including prereleases. The release workflow advances it only after confirming the binary archive is present in the published release. Update center displays a newer native version and opens its fixed GitHub tag page. No unsigned executable is automatically installed. Alpha 16/17 cannot retroactively read the new pointer: upgrade once to Alpha 18 or later. Network failures are distinct from confirmed current program versions.
+`ui/native-release.txt` is a stable program release pointer (`DASTE-NATIVE 1 N`, where N is the highest published native Alpha number). It is not a UI bundle and is checked independently of the per-native UI channel, including prereleases. The release workflow advances it only after confirming the binary archive is present in the published release. Update center displays a newer native version and opens its fixed GitHub tag page. No unsigned executable is automatically installed. Alpha 16/17 cannot retroactively read the new pointer: upgrade once to Alpha 19 or later. Network failures are distinct from confirmed current program versions.

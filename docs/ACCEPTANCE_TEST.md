@@ -299,3 +299,6 @@ Alpha 18: test stable program pointer parsing, numeric ordering inputs and fixed
 
 
 Alpha 18 run #39 (46684008631) failed before job creation; the inline native-pointer regex was split across YAML lines. Removed the inline script and added standalone numeric release index maintenance with asset filtering, monotonic native version checks, and an offline self-test. Existing build and runtime gates unchanged; new run pending.
+
+
+Alpha 19 removes the native EDIT paint region and uses Direct2D for all visible search pixels. Fixture retains existing query, clear and page transition checks and asserts the actual Win32 GetWindowRgn returns NULLREGION. Real visual and IME acceptance pending. No prior gates removed.
