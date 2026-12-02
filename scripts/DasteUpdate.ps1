@@ -1,5 +1,5 @@
 # Daste native release updater. Local, user-initiated, never elevated.
-param([int]$Current,[int]$Target,[int]$ParentId,[long]$HostHandle,[int]$Chinese=0,[switch]$SelfTest)
+param([int]$Current,[int]$Target,[int]$ParentId,[long]$HostHandle,[int]$Chinese=0,[switch]$SelfTest,[switch]$Embedded)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
@@ -126,6 +126,8 @@ public static class DasteUpdateWindow {
 '@
 # Use English in the source file for Windows PowerShell 5.1 compatibility.
 # The native Daste menu itself is localized.
+$form=$null;$label=$null;$bar=$null
+if(-not $Embedded){
 $form=New-Object Windows.Forms.Form
 $form.Text="Daste - Alpha $Target"
 $form.Width=440;$form.Height=148;$form.StartPosition='CenterScreen'
@@ -135,8 +137,10 @@ $label.Left=18;$label.Top=15;$label.Width=392;$label.Height=38
 $bar=New-Object Windows.Forms.ProgressBar
 $bar.Left=18;$bar.Top=61;$bar.Width=392;$bar.Height=20;$bar.Style='Marquee'
 $form.Controls.Add($label);$form.Controls.Add($bar)
-function Show-State([string]$Message){$label.Text=$Message;[Windows.Forms.Application]::DoEvents()}
-function Download-Asset([string]$Url,[string]$Dest,[long]$Limit){
+}
+function Show-State([string]$Message){if(-not $Embedded){$label.Text=$Message;[Windows.Forms.Application]::DoEvents()}}
+function Report([int]$Phase,[long]$Done=0,[long]$Total=0){if($Embedded){try{[Console]::WriteLine("P $Phase $Done $Total");[Console]::Out.Flush()}catch{}}}
+function Download-Asset([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
     $uri=[Uri]$Url
     for($r=0;$r -lt 6;$r++){
         if($uri.Scheme -ne 'https' -or $uri.Host -notin @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')){throw 'Unexpected download host'}
@@ -148,16 +152,17 @@ function Download-Asset([string]$Url,[string]$Dest,[long]$Limit){
             if([int]$resp.StatusCode -ne 200 -or $resp.ContentLength -gt $Limit){throw 'Invalid download response'}
             $stream=$resp.GetResponseStream();$output=[IO.File]::Open($Dest,[IO.FileMode]::CreateNew)
             try{
-                $buf=New-Object byte[] 65536;$total=0L;$timer=[Diagnostics.Stopwatch]::StartNew()
+                $buf=New-Object byte[] 65536;$total=0L;$timer=[Diagnostics.Stopwatch]::StartNew();$lastReport=-1000L
                 while(($n=$stream.Read($buf,0,$buf.Length)) -gt 0){
                     $total+=$n
                     if($total -gt $Limit -or $timer.Elapsed.TotalMinutes -gt 15){throw 'Download limit exceeded'}
                     $output.Write($buf,0,$n)
-                    if($resp.ContentLength -gt 0){$bar.Style='Continuous';$bar.Value=[int][Math]::Min(100,[Math]::Floor(100*$total/$resp.ContentLength))}
+                    if(-not $Embedded -and $resp.ContentLength -gt 0){$bar.Style='Continuous';$bar.Value=[int][Math]::Min(100,[Math]::Floor(100*$total/$resp.ContentLength))}
+                    if($timer.ElapsedMilliseconds-$lastReport -ge 150){Report $Phase $total ([Math]::Max(0L,$resp.ContentLength));$lastReport=$timer.ElapsedMilliseconds}
                     Show-State ("Downloading: {0:N1} MiB" -f ($total/1MB))
                 }
                 if($total -le 0 -or ($resp.ContentLength -ge 0 -and $total -ne $resp.ContentLength)){throw 'Incomplete download'}
-                $output.Flush()
+                $output.Flush();Report $Phase $total ([Math]::Max(0L,$resp.ContentLength))
             }finally{$output.Dispose();$stream.Dispose()}
             return
         }finally{$resp.Dispose()}
@@ -182,23 +187,23 @@ try{
     [void][IO.Directory]::CreateDirectory($work)
     $stage=Join-Path $work 'stage';$backup=Join-Path $work 'backup'
     [void][IO.Directory]::CreateDirectory($stage);[void][IO.Directory]::CreateDirectory($backup)
-    $form.Show()
+    if(-not $Embedded){$form.Show()}
     $tag="v0.1.0-alpha.$Target";$name="Daste-$tag-win-x64.zip"
     $url="https://github.com/davidkane0526/Daste/releases/download/$tag"
     $sum=Join-Path $work 'SHA256SUMS.txt';$zip=Join-Path $work $name
     Show-State 'Downloading release checksum...'
-    Download-Asset "$url/SHA256SUMS.txt" $sum 65536
+    Report 1;Download-Asset "$url/SHA256SUMS.txt" $sum 65536 1
     $expected=Get-ExpectedHash ([IO.File]::ReadAllText($sum)) $name
-    Download-Asset "$url/$name" $zip 536870912
-    Show-State 'Verifying SHA-256 and preparing files...'
+    Report 2;Download-Asset "$url/$name" $zip 536870912 2
+    Report 3;Show-State 'Verifying SHA-256 and preparing files...'
     if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Release checksum mismatch'}
     $names=@(Expand-Managed $zip $stage)
     if([IO.File]::ReadAllText((Join-Path $stage 'Daste-native-version.txt')).Trim() -ne "DASTE-NATIVE $Target"){throw 'Release version marker mismatch'}
     foreach($n in $names){[void](Safe-Path $root $n)}
-    $bar.Style='Continuous';$bar.Value=100
+    if(-not $Embedded){$bar.Style='Continuous';$bar.Value=100}
     Show-State 'Verified. Ready to install.'
-    if([Windows.Forms.MessageBox]::Show($form,"Install Alpha $Target and restart Daste? Clipboard history and settings will be kept.","Daste update",'YesNo','Question') -ne 'Yes'){return}
-    Show-State 'Closing Daste normally...'
+    if(-not $Embedded -and [Windows.Forms.MessageBox]::Show($form,"Install Alpha $Target and restart Daste? Clipboard history and settings will be kept.","Daste update",'YesNo','Question') -ne 'Yes'){return}
+    Report 4;Show-State 'Closing Daste normally...'
     if(-not $parent.HasExited){
         [uint32]$ownerPid=0
         if([DasteUpdateWindow]::GetWindowThreadProcessId([IntPtr]$HostHandle,[ref]$ownerPid) -eq 0 -or $ownerPid -ne $ParentId -or -not [DasteUpdateWindow]::PostMessage([IntPtr]$HostHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Cannot request normal shutdown'}
@@ -216,17 +221,19 @@ try{
     try{Start-Process -FilePath $exe -WorkingDirectory $root -ErrorAction Stop}
     catch{Undo-Managed $changes;$changes=@();throw}
     $restart=$false
-    Show-State 'Update installed.'
+    Report 6;Show-State 'Update installed.'
     # Keep the previous program files for manual recovery; remove only staging.
     Remove-Item -LiteralPath $zip,$sum -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    [Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null
+    if(-not $Embedded){[Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null}
 }catch{
     $message=$_.Exception.Message
     if($restart -and $message -notlike 'Rollback incomplete:*' -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
-    [Windows.Forms.MessageBox]::Show($form,"Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null
+    Report 5
+    if(-not $Embedded -or $restart){[Windows.Forms.MessageBox]::Show("Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null}
+    if($Embedded){exit 1}
 }finally{
-    $form.Dispose()
+    if($form){$form.Dispose()}
     # Failed installs with backup files are retained; never delete recovery data.
     if($work -and (Test-Path -LiteralPath $work) -and @(Get-ChildItem -LiteralPath (Join-Path $work 'backup') -File -Recurse -ErrorAction SilentlyContinue).Count -eq 0){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     if($locked){$mutex.ReleaseMutex()}

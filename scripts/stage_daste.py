@@ -166,7 +166,7 @@ def stage(checkout):
     raw=resource.read_bytes()
     enc='utf-16' if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else 'latin-1'
     rc=raw.decode(enc)
-    for key in ('FileDescription','ProductName','OriginalFilename'):
+    for key in ('FileDescription','ProductName'):
         old='VALUE "'+key+'", "Ditto"'
         if rc.count(old)!=1: raise ValueError('Resource brand anchor changed: '+key)
         rc=rc.replace(old,'VALUE "'+key+'", "Daste"',1)
