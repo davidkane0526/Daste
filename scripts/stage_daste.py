@@ -297,6 +297,13 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     from localize_core_options import localized_chinese
     lang=checkout/'Debug/Language/Chinese Simplified.xml'
     changes[lang]=localized_chinese(lang.read_text(encoding='utf-8-sig')).encode('utf-8')
+    main_unit = r'<ClCompile Include="src\MainFrm.cpp" />'
+    edit('CP_Main.vcxproj', main_unit, main_unit + r'''
+    <ClCompile Include="DK\UI\Renderer\LiquidGlass.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+    </ClCompile>''')
     # The pinned CP_Main uses C++17 and MSVC's legacy conformance mode.
     # EmbeddedHistory and its transitive headers are C++17-compatible.
     # Do not change the project/PCH language mode; standalone CMake modules remain C++20.

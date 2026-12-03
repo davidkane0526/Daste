@@ -1,0 +1,159 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "LiquidGlass.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <d2d1effects.h>
+#include <dwmapi.h>
+#include <DispatcherQueue.h>
+#include <windows.graphics.effects.interop.h>
+#include <windows.ui.composition.interop.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Graphics.Effects.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Composition.Desktop.h>
+
+#pragma comment(lib,"windowsapp.lib")
+#pragma comment(lib,"CoreMessaging.lib")
+#pragma comment(lib,"dwmapi.lib")
+#pragma comment(lib,"dxguid.lib")
+
+namespace dk {
+namespace fx = winrt::Windows::Graphics::Effects;
+namespace comp = winrt::Windows::UI::Composition;
+namespace sys = winrt::Windows::System;
+namespace abiFx = ABI::Windows::Graphics::Effects;
+namespace abiDesktop = ABI::Windows::UI::Composition::Desktop;
+using winrt::Windows::Foundation::PropertyValue;
+using winrt::Windows::Foundation::Numerics::float3x2;
+
+// Describe one affine sample of the live host backdrop. Every bevel band
+// reuses the compiled factory and supplies its own optical magnification.
+struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
+                                          fx::IGraphicsEffectSource, abiFx::IGraphicsEffectD2D1Interop> {
+    winrt::hstring name{L"Lens"};
+    comp::CompositionEffectSourceParameter input{L"Scene"};
+    winrt::hstring Name() const { return name; }
+    void Name(winrt::hstring const& value) { name=value; }
+    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* id) noexcept final { *id=CLSID_D2D12DAffineTransform;return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* count) noexcept final { *count=1;return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* count) noexcept final { *count=4;return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetSource(UINT index,abiFx::IGraphicsEffectSource** source) noexcept final {
+        *source=nullptr;
+        return index?E_INVALIDARG:winrt::get_unknown(input)->QueryInterface(IID_PPV_ARGS(source));
+    }
+    HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR property,UINT* index,abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept final {
+        if(wcscmp(property,L"Transform"))return E_INVALIDARG;
+        *index=D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX;
+        *mapping=abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetProperty(UINT index,ABI::Windows::Foundation::IPropertyValue** value) noexcept final {
+        *value=nullptr;
+        try {
+            winrt::Windows::Foundation::IInspectable result{nullptr};
+            switch(index){
+            case D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE:result=PropertyValue::CreateUInt32(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR);break;
+            case D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE:result=PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD);break;
+            case D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX:{
+                constexpr float identity[]={1,0,0,1,0,0};
+                result=PropertyValue::CreateSingleArray(identity);break;}
+            case D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS:result=PropertyValue::CreateSingle(0);break;
+            default:return E_INVALIDARG;
+            }
+            return winrt::get_unknown(result)->QueryInterface(IID_PPV_ARGS(value));
+        }catch(...){return winrt::to_hresult();}
+    }
+};
+
+struct LiquidGlass::Scene {
+    HWND hwnd;
+    comp::Compositor compositor{nullptr};
+    comp::Desktop::DesktopWindowTarget target{nullptr};
+    comp::ContainerVisual root{nullptr};
+    struct Band {
+        comp::SpriteVisual visual{nullptr};
+        comp::CompositionRoundedRectangleGeometry contour{nullptr};
+        comp::CompositionEffectBrush sample{nullptr};
+    };
+    std::array<Band,9> bands;
+    explicit Scene(HWND window):hwnd(window) {}
+    void stage(int value){SetPropW(hwnd,L"Daste.LensStage",reinterpret_cast<HANDLE>(INT_PTR(value)));}
+    void build(){
+        stage(1);
+        // MFC owns the STA and its message loop. Reuse its thread queue, or
+        // create one once for all subsequent material changes on this thread.
+        if(!sys::DispatcherQueue::GetForCurrentThread()){
+            static thread_local sys::DispatcherQueueController controller{nullptr};
+            DispatcherQueueOptions options{sizeof(options),DQTYPE_THREAD_CURRENT,DQTAT_COM_STA};
+            winrt::check_hresult(CreateDispatcherQueueController(options,
+                reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(controller))));
+        }
+        stage(2);
+        BOOL on=TRUE;winrt::check_hresult(DwmSetWindowAttribute(hwnd,17,&on,sizeof(on)));
+        stage(3);
+        compositor=comp::Compositor();
+        winrt::check_hresult(compositor.as<abiDesktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
+            hwnd,FALSE,reinterpret_cast<abiDesktop::IDesktopWindowTarget**>(winrt::put_abi(target))));
+        stage(4);
+        root=compositor.CreateContainerVisual();
+        auto source=compositor.CreateHostBackdropBrush();
+        stage(5);
+        auto effect=compositor.CreateEffectFactory(winrt::make<BackdropSample>(),{L"Lens.Transform"});
+        stage(6);
+        for(auto& band:bands){
+            band.sample=effect.CreateBrush();
+            band.sample.SetSourceParameter(L"Scene",source);
+            band.visual=compositor.CreateSpriteVisual();
+            band.visual.Brush(band.sample);
+            band.contour=compositor.CreateRoundedRectangleGeometry();
+            band.visual.Clip(compositor.CreateGeometricClip(band.contour));
+            root.Children().InsertAtTop(band.visual);
+        }
+        stage(7);
+        target.Root(root);
+    }
+    void layout(float w,float h,float scale){
+        stage(8);
+        const float bevel=(std::min)({12.f*scale,w*.22f,h*.22f});
+        const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
+        for(size_t i=0;i<bands.size();++i){
+            const float u=float(i)/float(bands.size()-1);
+            const float inset=u*bevel;
+            // A quarter-round bevel: the surface normal turns toward the eye
+            // in the centre. Snell's law with glass IOR 1.48 gives the shift.
+            const float incidence=std::asin(.93f*(1.f-u));
+            const float offset=bevel*.82f*std::tan(incidence-std::asin(std::sin(incidence)/1.48f));
+            auto& band=bands[i];
+            band.visual.Size({w,h});
+            band.contour.Offset({inset,inset});
+            band.contour.Size({w-2*inset,h-2*inset});
+            band.contour.CornerRadius({radius-inset,radius-inset});
+            band.sample.Properties().InsertMatrix3x2(L"Lens.Transform",
+                float3x2{1.f+2.f*offset/w,0,0,1.f+2.f*offset/h,-offset,-offset});
+        }
+    }
+    ~Scene(){
+        try {if(target){target.Root(nullptr);target.Close();}}catch(...){}
+        BOOL off=FALSE;DwmSetWindowAttribute(hwnd,17,&off,sizeof(off));
+    }
+};
+LiquidGlass::LiquidGlass()=default;
+LiquidGlass::~LiquidGlass()=default;
+void LiquidGlass::reset() noexcept {scene_.reset();}
+void LiquidGlass::attach(HWND hwnd) noexcept {
+    if(scene_)return;
+    try{
+        auto scene=std::make_unique<Scene>(hwnd);
+        scene->build();
+        RECT rc{};GetClientRect(hwnd,&rc);
+        scene->layout(float((std::max)(1L,rc.right)),float((std::max)(1L,rc.bottom)),GetDpiForWindow(hwnd)/96.f);
+        RemovePropW(hwnd,L"Daste.LensError");
+        scene_=std::move(scene);
+    }catch(...){SetPropW(hwnd,L"Daste.LensError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(winrt::to_hresult()))));reset();}
+}
+void LiquidGlass::resize(UINT width,UINT height,float dpi) noexcept {
+    if(scene_&&width&&height){try{scene_->layout(float(width),float(height),dpi/96.f);}catch(...){SetPropW(scene_->hwnd,L"Daste.LensError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(winrt::to_hresult()))));reset();}}
+}
+}

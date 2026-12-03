@@ -18,6 +18,7 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> glassLight_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     float tint_=0.42f;int materialMode_=3;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
@@ -62,7 +63,7 @@ public:
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
-    void discard() { for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;
@@ -106,21 +107,38 @@ public:
         target_->BeginDraw();
         target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
     }
-    void materialRim(float w,float h,bool dark){
+    bool refracting()const{return acrylic_.refracting();}
+    void materialRim(float w,float h,bool dark,float lightX){
       if(!acrylicActive()||materialMode_==7||w<24||h<24)return;
       const auto bounds=D2D1::RoundedRect(D2D1::RectF(1,1,w-1,h-1),12,12);
       if(materialMode_==6){
-        // A broad cool reflection and a narrow polished edge over live blur.
-        const float sheen=(dark?.13f:.24f)*(1.f-tint_);
-        const D2D1_GRADIENT_STOP stops[]={
-          {0,D2D1::ColorF(0xffffff,sheen)}, {.32f,D2D1::ColorF(0xe0f4ff,sheen*.16f)},
-          {.73f,D2D1::ColorF(0x8092ba,0.f)}, {1,D2D1::ColorF(0xffffff,sheen*.72f)}};
-        Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-        Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> gradient;
-        if(SUCCEEDED(target_->CreateGradientStopCollection(stops,4,collection.GetAddressOf()))&&
-           SUCCEEDED(target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
-             D2D1::Point2F(0,0),D2D1::Point2F(w,h)),collection.Get(),gradient.GetAddressOf())))
-          target_->FillRoundedRectangle(bounds,gradient.Get());
+        // Directional reflection, a bright crown and a faint inner shadow.
+        // All strokes stay inside the surface. The optical scene underneath
+        // supplies the displaced background pixels independently of the UI.
+        D2D1_GRADIENT_STOP stops[]={
+          {0,D2D1::ColorF(0xc7ebff,.58f)}, {.27f,D2D1::ColorF(0xffffff,.9f)},
+          {.52f,D2D1::ColorF(0xffffff,.08f)}, {.78f,D2D1::ColorF(0x829ac6,.3f)},
+          {1,D2D1::ColorF(0xffeff7,.67f)}};
+        if(!glassLight_){
+          Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+          if(SUCCEEDED(target_->CreateGradientStopCollection(stops,5,collection.GetAddressOf())))
+            target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+              D2D1::Point2F(),D2D1::Point2F(w,h)),collection.Get(),glassLight_.GetAddressOf());
+        }
+        if(glassLight_){
+          glassLight_->SetStartPoint(D2D1::Point2F(w*(lightX*.24f-.12f),0));
+          glassLight_->SetEndPoint(D2D1::Point2F(w*(.78f+lightX*.22f),h));
+          for(int i=0;i<6;++i){
+            const float inset=.7f+i*1.18f;
+            const float weight=1.f-float(i)/6.f;
+            glassLight_->SetOpacity((dark?.68f:.84f)*weight*weight);
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(inset,inset,w-inset,h-inset),
+                14.f-inset,14.f-inset),glassLight_.Get(),i?1.25f:1.f);
+          }
+        }
+        brush_->SetColor(D2D1::ColorF(0x273353,dark?.12f:.09f));
+        target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(6,6,w-6,h-6),8,8),brush_.Get(),1.f);
+        return;
       }
       brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));
       target_->DrawRoundedRectangle(bounds,brush_.Get(),1.f);
@@ -215,11 +233,21 @@ public:
           target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(6,2),D2D1::Point2F(17,23)),collection.Get(),icon.enamel.GetAddressOf());
       }
       D2D1::Matrix3x2F old;target_->GetTransform(&old);
-      auto turn=D2D1::Matrix3x2F::Rotation(star?-7.f*pulse:28.f+6.f*pulse,D2D1::Point2F(12,12));
+      auto turn=D2D1::Matrix3x2F::Rotation(star?-4.f*pulse:19.f+4.f*pulse,D2D1::Point2F(12,12));
       target_->SetTransform(turn*D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x,y)*old);
       brush_->SetColor(D2D1::ColorF(ink,filled?1.f:.13f));
       target_->FillGeometry(icon.shape.Get(),filled&&!monochrome&&icon.enamel?static_cast<ID2D1Brush*>(icon.enamel.Get()):brush_.Get());
-      brush_->SetColor(D2D1::ColorF(ink));target_->DrawGeometry(icon.shape.Get(),brush_.Get(),filled?1.f:1.65f);
+      brush_->SetColor(D2D1::ColorF(ink));target_->DrawGeometry(icon.shape.Get(),brush_.Get(),filled?.85f:1.45f);
+      if(filled&&!monochrome){
+        // Separate the lit facet from the shaded face within the silhouette.
+        if(star){
+          line(12.f,4.6f,12.f,11.6f,0xffdf78,.8f);line(12.f,11.6f,17.2f,14.6f,0xffdf78,.72f);
+          line(12.f,11.8f,7.4f,18.6f,0xf69815,.75f);
+        }else{
+          line(8.3f,4.8f,15.5f,4.8f,0xffb4c8,1.f);line(10.1f,7.f,10.1f,10.7f,0xffb4c8,.95f);
+          line(6.7f,14.8f,16.9f,14.8f,0xc72459,.85f);
+        }
+      }
       target_->SetTransform(old);
     }
     void glyph(int type,float x,float y,float size,UINT32 rgb){

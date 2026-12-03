@@ -295,6 +295,11 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',0,$profile) -eq 6 } 'Liquid Glass selected on visible panel'
    Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedPreference').ToInt64() -eq 7 } 'Liquid Glass request painted on the existing HWND'
    if([DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 7){
+     if([Environment]::OSVersion.Version.Build -ge 22000 -and [DasteCapture]::GetProp($hwnd,'Daste.LensActive').ToInt64() -ne 1){
+       $stage=[DasteCapture]::GetProp($hwnd,'Daste.LensStage').ToInt64()
+       $code=[DasteCapture]::GetProp($hwnd,'Daste.LensError').ToInt64()
+       throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}' -f $stage,$code)
+     }
      Click-SettingsTab $hwnd 3
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
      $previousPixel=[DasteCapture]::PanelPixel($hwnd)
@@ -606,7 +611,7 @@ try {
      $evidence.capture='solid fallback window'
    }
    $evidence | ConvertTo-Json | Set-Content (Join-Path $parent 'material-path.json') -Encoding UTF8
-   # Exercise actual animated-preference navigation, including reduced-motion fallback.
+   # Exercise actual animated-preference navigation, through the Daste motion setting.
    Send-Key $hwnd 0x23
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 48 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'End reaches last card'
    Send-Key $hwnd 0x25

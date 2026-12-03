@@ -3,9 +3,9 @@
 #include <string>
 #include <utility>
 namespace dk {
-inline constexpr int remoteNative=33;
+inline constexpr int remoteNative=34;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";
-inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha33.json";
+inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha34.json";
 // Stable program channel, independent of the version-specific UI bundle.
 inline constexpr wchar_t nativeManifestPath[]=L"/davidkane0526/Daste/main/ui/native-release.txt";
 inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
@@ -47,7 +47,7 @@ inline bool parseUiManifest(std::string_view s,UiManifest& out){
 inline std::wstring remoteAssetPath(int revision){
  if(revision<1||revision>9999)return {};
  auto n=std::to_wstring(revision);n.insert(0,4-n.size(),L'0');
- return L"/davidkane0526/Daste/releases/download/v0.1.0-alpha.33-a"+n+L"/Daste-UI-bundle.json";
+ return L"/davidkane0526/Daste/releases/download/v0.1.0-alpha.34-a"+n+L"/Daste-UI-bundle.json";
 }
 inline bool newerUi(const UiManifest& m,int highwater){return m.native==remoteNative&&m.revision>highwater&&m.revision>0&&m.size>=2;}
 }

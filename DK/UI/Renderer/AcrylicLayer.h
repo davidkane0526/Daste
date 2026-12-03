@@ -6,6 +6,7 @@
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
 #include <dcomp.h>
+#include "LiquidGlass.h"
 #include <wrl/client.h>
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"d3d11.lib")
@@ -16,6 +17,7 @@
 namespace dk {
 class AcrylicLayer {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
+ LiquidGlass lens_;
  HWND hwnd_=nullptr;bool accent_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
@@ -44,7 +46,9 @@ public:
   return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&transparencyEnabled&&
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
+ bool refracting()const{return lens_.refracting();}
  void reset(){
+  lens_.reset();
   if(context_)context_->SetTarget(nullptr);
   surface_.Reset();context_.Reset();
   if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
@@ -61,6 +65,7 @@ public:
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
+  if(mode!=6)lens_.reset();
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
   if(accent_){accentBlur(hwnd_,0);accent_=false;}
   DWORD none=1;
@@ -68,7 +73,8 @@ public:
   MARGINS frame{};
   DwmExtendFrameIntoClientArea(hwnd_,&frame);
   if(mode==7)return true;
-  if(mode==4||mode==6){
+  if(mode==6){lens_.attach(hwnd_);return true;}
+  if(mode==4){
     accent_=accentBlur(hwnd_,3,dark);
     if(accent_)return true;
   }
@@ -114,7 +120,7 @@ public:
   Ptr<IDXGISurface> buffer;if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return false;
   auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
   if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return false;
-  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);return true;
+  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
  HRESULT present(){return swap_?swap_->Present(1,0):E_FAIL;}
 };
