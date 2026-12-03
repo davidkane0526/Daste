@@ -29,12 +29,19 @@ class AcrylicLayer {
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
  static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0xA010141Cu:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
- static void redirect(HWND hwnd,bool composition){
+ static void redirect(HWND hwnd,bool composition,bool layered=false){
    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
-   const auto next=composition?style|WS_EX_NOREDIRECTIONBITMAP:style&~LONG_PTR(WS_EX_NOREDIRECTIONBITMAP);
-   if(style==next)return;
-   SetWindowLongPtrW(hwnd,GWL_EXSTYLE,next);
-   SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+   auto next=style;
+   if(composition)next|=WS_EX_NOREDIRECTIONBITMAP;
+   else next&=~LONG_PTR(WS_EX_NOREDIRECTIONBITMAP);
+   if(layered)next|=WS_EX_LAYERED;
+   else if(!composition)next&=~LONG_PTR(WS_EX_LAYERED);
+   if(style!=next)SetWindowLongPtrW(hwnd,GWL_EXSTYLE,next);
+   if(composition&&layered){
+     const BOOL ok=SetLayeredWindowAttributes(hwnd,0,255,LWA_ALPHA);
+     SetPropW(hwnd,L"Daste.LensLayeredAlpha",reinterpret_cast<HANDLE>(UINT_PTR(ok?S_OK:HRESULT_FROM_WIN32(GetLastError()))));
+   }
+   if(style!=next||composition)SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
  }
 public:
  ~AcrylicLayer(){reset();}
@@ -61,7 +68,7 @@ public:
    BOOL alpha=FALSE;DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
-   redirect(hwnd_,false);
+   redirect(hwnd_,false,true);
   }
   hwnd_=nullptr;accent_=false;
  }
@@ -98,7 +105,7 @@ public:
  }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
-  hwnd_=hwnd;redirect(hwnd,true);
+  hwnd_=hwnd;redirect(hwnd,true,mode==6);
   if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr))&&
