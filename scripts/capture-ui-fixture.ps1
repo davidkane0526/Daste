@@ -289,9 +289,15 @@ function Verify-Panel([IntPtr]$hwnd){
    $menu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
    Send-Key $menu 0x24
    if($CaptureVariants){Save-Window $menu (Join-Path (Split-Path -Parent $Output) 'native-material-menu.png') 180}
-   # Home selects Solid. Five enabled steps select Liquid Glass.
-   for($i=0;$i -lt 5;$i++){Send-Key $menu 0x28}
-   Send-Key $menu 0x0D
+   # Select the real Liquid Glass row with a client-area click. The custom
+   # popup runs its own GetMessage loop; posting synthetic key messages can
+   # race focus/capture changes on hosted Windows runners.
+   $menuDpi=[DasteCapture]::GetDpiForWindow($menu)
+   $menuPad=[math]::Max(1,[int][math]::Round(6*$menuDpi/96.0))
+   $menuRow=[math]::Max(1,[int][math]::Round(32*$menuDpi/96.0))
+   $glassRowY=$menuPad+(6*$menuRow)+[math]::Max(1,[int][math]::Round(16*$menuDpi/96.0))
+   $glassRowX=[math]::Max(12,[int][math]::Round(40*$menuDpi/96.0))
+   if(-not [DasteCapture]::Click($menu,$glassRowX,$glassRowY)){throw 'Could not click Liquid Glass menu row'}
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',0,$profile) -eq 6 } 'Liquid Glass selected on visible panel'
    Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedPreference').ToInt64() -eq 7 } 'Liquid Glass request painted on the existing HWND'
    if([DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 7){
