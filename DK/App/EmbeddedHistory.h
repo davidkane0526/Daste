@@ -13,6 +13,7 @@
 #include "../UI/Renderer/NativeMenu.h"
 #include "../UI/Renderer/NativePrompt.h"
 #include "../UI/Renderer/NameDialog.h"
+#include "../UI/Renderer/AcrylicTuningDialog.h"
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include <uxtheme.h>
 #pragma comment(lib,"uxtheme.lib")
@@ -108,6 +109,7 @@ int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
 bool highContrast=false,darkAppearance=false,historyReady=false;
 int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12;
+ int systemAcrylicTint=12,systemAcrylicLuminosity=65;
 std::uint64_t hoverStarted=0;
 float hoverStrength=1.f;
 const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
@@ -633,6 +635,7 @@ void applyTheme(HWND hwnd){
  SetPropW(hwnd,L"Daste.ThemeRevision",reinterpret_cast<HANDLE>(themeRevision+1));
  BOOL dwmDark=darkAppearance?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&dwmDark,sizeof(dwmDark));
  renderer.tint(acrylicTint);
+ renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),systemAcrylicTint,systemAcrylicLuminosity);
  renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
  if(previewRich&&high&&previewEdit){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
  if(searchBox&&(settingsOpen||boardsOpen||previewing))setSearchVisible(hwnd,false);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
@@ -989,13 +992,36 @@ const wchar_t* materialName(int mode){
  const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency"};
  return tr(names[(std::max)(0,(std::min)(7,mode))]);
 }
+void saveAcrylicParameters(){
+ CGetSetOptions::SetProfileLong(_T("DasteSystemAcrylicTint"),systemAcrylicTint);
+ CGetSetOptions::SetProfileLong(_T("DasteSystemAcrylicLuminosity"),systemAcrylicLuminosity);
+ CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),acrylicTint);
+}
+void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
+ systemAcrylicTint=tint;systemAcrylicLuminosity=luminosity;acrylicTint=overlay;
+ renderer.tint(acrylicTint);
+ renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),tint,luminosity);
+ InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
+void chooseAcrylicParameters(HWND hwnd){
+ if(!materialPreference||materialMode!=3)return;
+ const int oldTint=systemAcrylicTint,oldLum=systemAcrylicLuminosity,oldOverlay=acrylicTint;
+ dk::AcrylicTuningDialog dialog{};
+ dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;
+ dialog.theme=palette;dialog.tint=oldTint;dialog.luminosity=oldLum;dialog.overlay=oldOverlay;
+ dialog.nativeActive=renderer.nativeAcrylicActive();dialog.preview=previewAcrylicParameters;
+ busy=true;const bool ok=dialog.run();busy=false;
+ if(ok)saveAcrylicParameters();else previewAcrylicParameters(hwnd,oldTint,oldLum,oldOverlay);
+}
 void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=7;++i){auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";if(i==5)label+=L" ("+std::wstring(tr(L"Unavailable"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0)|(i==5?MF_GRAYED:0),4200+i,label.c_str());}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING|(materialPreference&&materialMode==3?0:MF_GRAYED),4212,tr(L"Acrylic parameters..."));
  AppendMenuW(menu,MF_STRING,4210,tr(L"Background color..."));
  AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id==4212){chooseAcrylicParameters(hwnd);return;}
  if(id==4210||id==4211){
    if(id==4210){
      static COLORREF custom[16]{};
@@ -1055,7 +1081,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==3){databaseInfo(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)importProtectedClips(hwnd);
-   else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=defaultMaterial;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),12);CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=defaultMaterial;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;saveAcrylicParameters();CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
@@ -1521,6 +1547,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
      backgroundColor=CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1);
+     systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicTint"),12))));
+     systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicLuminosity"),65))));
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12)));accentIndex=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAccentColor"),0));if(accentIndex<0||accentIndex>5)accentIndex=0;language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;

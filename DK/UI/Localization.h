@@ -3,6 +3,7 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Acrylic parameters...",L"\u4e9a\u514b\u529b\u53c2\u6570..."},
 {L"Pinned",L"\u7f6e\u9876"},
 {L"Pin card",L"\u7f6e\u9876\u5361\u7247"},
 {L"Unpin card",L"\u53d6\u6d88\u7f6e\u9876"},

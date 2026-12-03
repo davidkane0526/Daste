@@ -1,0 +1,77 @@
+#pragma once
+#include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <string>
+#include "PanelTheme.h"
+#pragma comment(lib,"comctl32.lib")
+namespace dk {
+struct AcrylicTuningDialog {
+ HWND owner=nullptr;
+ bool chinese=false,dark=false,high=false,nativeActive=false;
+ PanelTheme theme{};
+ int tint=12,luminosity=65,overlay=12;
+ void(*preview)(HWND,int,int,int)=nullptr;
+ HFONT font=nullptr;HBRUSH bg=nullptr;
+ HWND sliders[3]{},values[3]{};
+ const wchar_t* label(const wchar_t* en,const wchar_t* zh)const{return chinese?zh:en;}
+ static COLORREF color(UINT32 c){return RGB(c>>16,(c>>8)&255,c&255);}
+ ~AcrylicTuningDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);}
+ void sync(bool apply){
+  int* data[]={&tint,&luminosity,&overlay};
+  for(int i=0;i<3;++i){*data[i]=static_cast<int>(SendMessageW(sliders[i],TBM_GETPOS,0,0));auto s=std::to_wstring(*data[i])+L"%";SetWindowTextW(values[i],s.c_str());}
+  if(apply&&preview)preview(owner,tint,luminosity,overlay);
+ }
+ static INT_PTR CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
+  auto* s=reinterpret_cast<AcrylicTuningDialog*>(GetWindowLongPtrW(h,DWLP_USER));
+  if(m==WM_INITDIALOG){
+   s=reinterpret_cast<AcrylicTuningDialog*>(lp);SetWindowLongPtrW(h,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
+   SetWindowTextW(h,s->label(L"Acrylic parameters",L"\u4e9a\u514b\u529b\u53c2\u6570"));
+   UINT dpi=GetDpiForWindow(h);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
+   RECT r{0,0,px(420),px(300)};AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE)),dpi);
+   RECT before{};GetWindowRect(h,&before);int w=r.right-r.left,ht=r.bottom-r.top;
+   SetWindowPos(h,nullptr,(before.left+before.right-w)/2,(before.top+before.bottom-ht)/2,w,ht,SWP_NOZORDER|SWP_NOACTIVATE);
+   s->font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+   s->bg=CreateSolidBrush(color(s->theme.bg));BOOL on=s->dark;if(!s->high)DwmSetWindowAttribute(h,20,&on,sizeof(on));
+   auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int ht){
+    HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(ht),h,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+    if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;
+   };
+   auto status=s->nativeActive?s->label(L"System Acrylic controller active",L"\u7cfb\u7edf\u4e9a\u514b\u529b\u63a7\u5236\u5668\u5df2\u542f\u7528"):s->label(L"Preset fallback: system sliders unavailable",L"\u9884\u8bbe\u56de\u9000\uff1a\u7cfb\u7edf\u53c2\u6570\u6682\u4e0d\u53ef\u8c03");
+   child(L"STATIC",status,SS_LEFT,100,20,16,380,22);
+   const wchar_t* names[]={s->label(L"Tint opacity",L"\u8272\u8c03\u4e0d\u900f\u660e\u5ea6"),s->label(L"Luminosity opacity",L"\u4eae\u5ea6\u4e0d\u900f\u660e\u5ea6"),s->label(L"Panel overlay opacity",L"\u9762\u677f\u53e0\u52a0\u4e0d\u900f\u660e\u5ea6")};
+   int initial[]={s->tint,s->luminosity,s->overlay};
+   for(int i=0;i<3;++i){
+    int y=48+58*i;child(L"STATIC",names[i],SS_LEFT,110+i,20,y,300,21);
+    s->values[i]=child(L"STATIC",L"",SS_RIGHT,120+i,350,y,50,21);
+    s->sliders[i]=child(TRACKBAR_CLASSW,L"",WS_TABSTOP|TBS_HORZ|TBS_NOTICKS,130+i,20,y+22,380,28);
+    if(!s->sliders[i]||!s->values[i]){EndDialog(h,IDCANCEL);return TRUE;}
+    SendMessageW(s->sliders[i],TBM_SETRANGE,TRUE,MAKELPARAM(0,100));SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,initial[i]);
+    SendMessageW(s->sliders[i],TBM_SETPAGESIZE,0,10);EnableWindow(s->sliders[i],s->nativeActive||i==2);
+   }
+   child(L"BUTTON",s->label(L"Reset",L"\u6062\u590d\u9ed8\u8ba4"),WS_TABSTOP|BS_PUSHBUTTON,140,20,251,112,30);
+   child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_DEFPUSHBUTTON,IDOK,190,251,100,30);
+   child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_PUSHBUTTON,IDCANCEL,300,251,100,30);
+   s->sync(false);return TRUE;
+  }
+  if(!s)return FALSE;
+  if(m==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->bg);
+  if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
+  if(m==WM_HSCROLL){for(auto slider:s->sliders)if(reinterpret_cast<HWND>(lp)==slider){s->sync(true);return TRUE;}}
+  if(m==WM_COMMAND){
+   switch(LOWORD(wp)){
+    case 140:{int defaults[]={12,65,12};for(int i=0;i<3;++i)if(IsWindowEnabled(s->sliders[i]))SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,defaults[i]);s->sync(true);return TRUE;}
+    case IDOK:s->sync(true);EndDialog(h,IDOK);return TRUE;
+    case IDCANCEL:EndDialog(h,IDCANCEL);return TRUE;
+   }
+  }
+  if(m==WM_CLOSE){EndDialog(h,IDCANCEL);return TRUE;}return FALSE;
+ }
+ bool run(){
+  INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_BAR_CLASSES};if(!InitCommonControlsEx(&cc))return false;
+  struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
+  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;t.header.dwExtendedStyle=WS_EX_DLGMODALFRAME;t.header.cx=300;t.header.cy=210;
+  return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,owner,proc,reinterpret_cast<LPARAM>(this))==IDOK;
+ }
+};
+}

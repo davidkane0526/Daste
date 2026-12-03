@@ -77,6 +77,8 @@ public:
     void resetMaterial(){discard();acrylicFailed_=false;}
     void retryMaterialIfNeeded(){if(wantsAcrylic_&&acrylicFailed_){discard();acrylicFailed_=false;}}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
+    bool nativeAcrylicActive()const{return acrylic_.nativeAcrylicActive();}
+    void acrylicParameters(UINT32 rgb,int tint,int luminosity){if(!acrylic_.nativeParameters(rgb,tint,luminosity))resetMaterial();}
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
     void visible(bool value){acrylic_.visible(value);}
     bool ensure(HWND hwnd) {

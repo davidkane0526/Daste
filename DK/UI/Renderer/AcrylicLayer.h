@@ -7,6 +7,7 @@
 #include <d2d1_1helper.h>
 #include <dcomp.h>
 #include "LiquidGlass.h"
+#include "NativeAcrylicBridge.h"
 #include <wrl/client.h>
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"d3d11.lib")
@@ -18,6 +19,8 @@ namespace dk {
 class AcrylicLayer {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
  LiquidGlass lens_;
+ NativeAcrylicBridge native_;
+ bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
  HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
@@ -55,9 +58,17 @@ public:
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
  bool refracting()const{return lens_.refracting();}
+ bool nativeAcrylicActive()const{return native_.active();}
+ bool nativeParameters(UINT32 rgb,int tint,int luminosity){
+  const bool changed=!nativeWanted_||nativeRgb_!=rgb||nativeTint_!=tint||nativeLuminosity_!=luminosity;
+  nativeWanted_=true;nativeRgb_=rgb;nativeTint_=tint;nativeLuminosity_=luminosity;
+  return !changed||!native_.active()||native_.update(rgb,tint,luminosity);
+ }
  void visible(bool value){lens_.visible(value);}
  void reset(){
   lens_.reset();
+  native_.reset();
+  if(hwnd_)RemovePropW(hwnd_,L"Daste.AcrylicBackend");
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   surface_.Reset();context_.Reset();
@@ -82,10 +93,20 @@ public:
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
   if(mode!=6)lens_.reset();
+  if(mode!=3)native_.reset();
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
   if(accent_){accentBlur(hwnd_,0);accent_=false;}
   DWORD none=1;
   DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
+  if(mode==3&&nativeWanted_){
+   if(native_.active()&&native_.update(nativeRgb_,nativeTint_,nativeLuminosity_))return true;
+   redirect(hwnd_,true,false);
+   if(native_.start(hwnd_,nativeRgb_,nativeTint_,nativeLuminosity_)){
+    SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(1)));
+    return true;
+   }
+   redirect(hwnd_,false);
+  }
   if(mode==7)return true;
   if(mode==6){
    // Opt the top-level HWND into DWM per-pixel alpha composition. The
@@ -124,8 +145,12 @@ public:
   DWORD type=mode==1?2:mode==2?4:3;
   frame={-1,-1,-1,-1};
   if(SUCCEEDED(DwmSetWindowAttribute(hwnd_,38,&type,sizeof(type)))&&
-     SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd_,&frame)))return true;
+     SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd_,&frame))){
+    if(mode==3)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(2)));
+    return true;
+  }
   accent_=accentBlur(hwnd_,4,dark);
+  if(mode==3&&accent_)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
   return accent_;
  }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
