@@ -304,7 +304,10 @@ function Verify-Panel([IntPtr]$hwnd){
      if([Environment]::OSVersion.Version.Build -ge 22000 -and [DasteCapture]::GetProp($hwnd,'Daste.LensActive').ToInt64() -ne 1){
        $stage=[DasteCapture]::GetProp($hwnd,'Daste.LensStage').ToInt64()
        $code=[DasteCapture]::GetProp($hwnd,'Daste.LensError').ToInt64()
-       throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}' -f $stage,$code)
+       $hostProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensHostProbe').ToInt64()
+       $backdropProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensBackdropProbe').ToInt64()
+       $colorProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensColorProbe').ToInt64()
+       throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}; host source 0x{2:X8}; backdrop probe 0x{3:X8}; color probe 0x{4:X8}' -f $stage,$code,$hostProbe,$backdropProbe,$colorProbe)
      }
      Click-SettingsTab $hwnd 3
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
