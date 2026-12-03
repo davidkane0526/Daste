@@ -771,6 +771,12 @@ try {
    Stop-Panel
    $profile=Join-Path $dir 'Daste.Settings'
    $content=Get-Content $profile -Raw
+   # This fixture verifies the inactive-retention editing path. Portable
+   # Ditto defaults CheckForMaxEntries to true when absent, which would
+   # intentionally open a separate destructive-operation confirmation.
+   # Set explicit disposable-profile preconditions, not production defaults.
+   $content=$content -replace '(?m)^(CheckForMaxEntries|CheckForExpiredEntries|DisableExpireClipsConfig|MaxEntries)=[^\r\n]*\r?\n',''
+   $content=$content -replace '(?m)^\[Daste\](?=\r?$)',("[Daste]" + "`r`nCheckForMaxEntries=0`r`nCheckForExpiredEntries=0`r`nDisableExpireClipsConfig=0`r`nMaxEntries=100")
    $content=$content -replace '(?m)^DasteLanguage=\d+(?=\r?$)','DasteLanguage=1'
    $content=$content -replace '(?m)^ConnectedToClipboard=\d+(?=\r?$)','ConnectedToClipboard=0'
    $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=0'
@@ -790,9 +796,19 @@ try {
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native Chinese retention editor opens'
    $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
-   [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'1234')
-   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
-   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetPrivateProfileInt('Daste','MaxEntries',0,$profile) -eq 1234 } 'Native settings remain open and retention value persisted'
+   if([DasteCapture]::GetPrivateProfileInt('Daste','CheckForMaxEntries',1,$profile) -ne 0 -or [DasteCapture]::GetPrivateProfileInt('Daste','MaxEntries',0,$profile) -ne 100){throw 'Retention fixture preconditions not loaded'}
+   $edit=[DasteCapture]::GetDlgItem($dialog,2301)
+   if([DasteCapture]::GetText($edit) -ne '100'){throw 'Retention editor did not load the current value'}
+   if(-not [DasteCapture]::SetText($edit,'1234')){throw 'Cannot enter retention value'}
+   if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply retention value'}
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Native retention editor closes and settings remain interactive'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','MaxEntries',0,$profile) -eq 1234 } 'Exact retention value persisted'
+   Click-Setting $hwnd 1
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Retention editor reopens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($dialog,2301)) -ne '1234'){throw 'Retention editor did not reload saved value'}
+   if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Cannot close retention editor'}
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) } 'Native retention editor cancelled without leaving settings'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window'}
    Write-Host 'PASS: native Chinese retention editor without legacy settings window'
  }
