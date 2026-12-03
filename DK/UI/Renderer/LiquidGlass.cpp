@@ -138,7 +138,26 @@ struct LiquidGlass::Scene {
             stage(diagnosticBase+0);
             band.sample=effect.CreateBrush();
             stage(diagnosticBase+1);
-            band.sample.SetSourceParameter(L"Scene",source);
+            try{
+                band.sample.SetSourceParameter(L"Scene",source);
+            }catch(...){
+                const HRESULT hostError=winrt::to_hresult();
+                // Distinguish a malformed effect-source graph from a host
+                // backdrop brush rejected by this desktop compositor.
+                const auto probe=[&](auto const& candidate) noexcept {
+                    try{
+                        auto test=effect.CreateBrush();
+                        test.SetSourceParameter(L"Scene",candidate);
+                        return static_cast<UINT>(S_OK);
+                    }catch(...){return static_cast<UINT>(winrt::to_hresult());}
+                };
+                const auto backdropProbe=probe(compositor.CreateBackdropBrush());
+                const auto colorProbe=probe(compositor.CreateColorBrush({.08f,.12f,.18f,1.f}));
+                SetPropW(hwnd,L"Daste.LensHostProbe",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(hostError))));
+                SetPropW(hwnd,L"Daste.LensBackdropProbe",reinterpret_cast<HANDLE>(UINT_PTR(backdropProbe?backdropProbe:1)));
+                SetPropW(hwnd,L"Daste.LensColorProbe",reinterpret_cast<HANDLE>(UINT_PTR(colorProbe?colorProbe:1)));
+                throw;
+            }
             stage(diagnosticBase+2);
             band.visual=compositor.CreateSpriteVisual();
             stage(diagnosticBase+3);
