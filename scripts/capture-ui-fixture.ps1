@@ -637,7 +637,9 @@ function Assert-LiveGlassBackdrop([IntPtr]$hwnd){
  $expected=$script:glassBackdropBitmap.GetPixel($bx,$by)
  $opacity=[DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64()
  $alphaAttribute=[DasteCapture]::GetProp($hwnd,'Daste.LensAlphaAttribute').ToInt64()
- Write-Host ("Liquid Glass alpha diagnostics: presented opacity marker {0}, DWM alpha HRESULT 0x{1:X8}" -f $opacity,$alphaAttribute)
+ $bufferAlpha=[DasteCapture]::GetProp($hwnd,'Daste.LensBackbufferAlpha').ToInt64()
+ $bufferBgra=[DasteCapture]::GetProp($hwnd,'Daste.LensBackbufferBGRA').ToInt64()
+ Write-Host ("Liquid Glass alpha diagnostics: opacity marker {0}, DWM alpha HRESULT 0x{1:X8}, swapchain BGRA 0x{2:X8}, buffer alpha {3}" -f $opacity,$alphaAttribute,$bufferBgra,$bufferAlpha)
  if($opacity -ne 21){throw "Expected 20% glass tint (marker 21), got $opacity"}
  $pixel=[DasteCapture]::PanelPixel($hwnd)
  if($pixel -eq [uint32]::MaxValue){throw 'Glass sample point is not owned by the Daste window'}

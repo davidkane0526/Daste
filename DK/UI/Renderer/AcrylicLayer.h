@@ -18,7 +18,7 @@ namespace dk {
 class AcrylicLayer {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
  LiquidGlass lens_;
- HWND hwnd_=nullptr;bool accent_=false;
+ HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
@@ -50,6 +50,7 @@ public:
  void visible(bool value){lens_.visible(value);}
  void reset(){
   lens_.reset();
+  alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   surface_.Reset();context_.Reset();
   if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
@@ -133,6 +134,35 @@ public:
   if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return false;
   context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
- HRESULT present(){if(!swap_)return E_FAIL;lens_.sync();return swap_->Present(1,0);}
+ void probeGlassBackbufferAlpha() noexcept {
+  if(alphaProbeDone_||!lens_.refracting()||!swap_||!d3d_||!context_||!surface_||!hwnd_)return;
+  alphaProbeDone_=true;
+  context_->SetTarget(nullptr);
+  UINT32 packed=0;UINT alpha=0;
+  do {
+   Ptr<ID3D11Texture2D> source;
+   if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(source.GetAddressOf()))))break;
+   D3D11_TEXTURE2D_DESC desc{};source->GetDesc(&desc);
+   if(desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.Width<=30||desc.Height<=64||desc.SampleDesc.Count!=1)break;
+   desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.MiscFlags=0;
+   Ptr<ID3D11Texture2D> staging;
+   if(FAILED(d3d_->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))break;
+   Ptr<ID3D11DeviceContext> immediate;d3d_->GetImmediateContext(immediate.GetAddressOf());
+   if(!immediate)break;
+   immediate->CopyResource(staging.Get(),source.Get());
+   D3D11_MAPPED_SUBRESOURCE mapped{};
+   if(FAILED(immediate->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))break;
+   const auto* pixel=static_cast<const BYTE*>(mapped.pData)+UINT64(64)*mapped.RowPitch+UINT64(30)*4;
+   packed=UINT32(pixel[0])|(UINT32(pixel[1])<<8)|(UINT32(pixel[2])<<16)|(UINT32(pixel[3])<<24);
+   alpha=pixel[3];
+   immediate->Unmap(staging.Get(),0);
+  } while(false);
+  context_->SetTarget(surface_.Get());
+  if(alpha){
+   SetPropW(hwnd_,L"Daste.LensBackbufferBGRA",reinterpret_cast<HANDLE>(UINT_PTR(packed)));
+   SetPropW(hwnd_,L"Daste.LensBackbufferAlpha",reinterpret_cast<HANDLE>(UINT_PTR(alpha)));
+  }
+ }
+ HRESULT present(){if(!swap_)return E_FAIL;probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
 };
 }
