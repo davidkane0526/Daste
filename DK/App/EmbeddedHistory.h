@@ -1419,7 +1419,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    return 0;
  case WM_DWMCOMPOSITIONCHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: renderer.resetMaterial();applyTheme(hwnd);if(!animationsAllowed()){resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.closing()){parkPanel(hwnd);return 0;}if(transition.active())settleTransition(hwnd);}return 0;
- case WM_ERASEBKGND: return 1;
+ case WM_ERASEBKGND:
+   if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){
+     RECT erase{};GetClientRect(hwnd,&erase);
+     if(erase.right>0&&erase.bottom>0)PatBlt(reinterpret_cast<HDC>(wp),0,0,erase.right,erase.bottom,BLACKNESS);
+   }
+   return 1;
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
@@ -1816,7 +1821,7 @@ bool show(HWND owner,bool toggle=true) {
    boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;historyReady=false;toolbarHover=-1;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
-   cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.style=CS_DBLCLKS;
+   cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.hbrBackground=static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)); cls.style=CS_DBLCLKS;
    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){MessageBoxW(owner,L"Daste window registration failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(2)));
    MONITORINFO mi{}; mi.cbSize=sizeof(mi);

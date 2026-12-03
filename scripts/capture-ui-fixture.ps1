@@ -636,10 +636,12 @@ function Assert-LiveGlassBackdrop([IntPtr]$hwnd){
  if($bx -lt 0 -or $by -lt 0 -or $bx -ge $script:glassBackdropBitmap.Width -or $by -ge $script:glassBackdropBitmap.Height){throw 'Glass sample point is outside the backdrop fixture'}
  $expected=$script:glassBackdropBitmap.GetPixel($bx,$by)
  $opacity=[DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64()
- $alphaAttribute=[DasteCapture]::GetProp($hwnd,'Daste.LensAlphaAttribute').ToInt64()
+ $alphaComposition=[DasteCapture]::GetProp($hwnd,'Daste.LensAlphaComposition').ToInt64()
+ $alphaEnabled=[DasteCapture]::GetProp($hwnd,'Daste.LensAlphaEnabled').ToInt64()
  $bufferAlpha=[DasteCapture]::GetProp($hwnd,'Daste.LensBackbufferAlpha').ToInt64()
  $bufferBgra=[DasteCapture]::GetProp($hwnd,'Daste.LensBackbufferBGRA').ToInt64()
- Write-Host ("Liquid Glass alpha diagnostics: opacity marker {0}, DWM alpha HRESULT 0x{1:X8}, swapchain BGRA 0x{2:X8}, buffer alpha {3}" -f $opacity,$alphaAttribute,$bufferBgra,$bufferAlpha)
+ Write-Host ("Liquid Glass alpha diagnostics: opacity marker {0}, DwmEnableBlurBehindWindow HRESULT 0x{1:X8}, enabled {2}, swapchain BGRA 0x{3:X8}, buffer alpha {4}" -f $opacity,$alphaComposition,$alphaEnabled,$bufferBgra,$bufferAlpha)
+ if($alphaComposition -ne 0 -or $alphaEnabled -ne 1){throw "DWM per-pixel alpha composition was not enabled (HRESULT 0x$('{0:X8}' -f $alphaComposition))"}
  if($opacity -ne 21){throw "Expected 20% glass tint (marker 21), got $opacity"}
  $pixel=[DasteCapture]::PanelPixel($hwnd)
  if($pixel -eq [uint32]::MaxValue){throw 'Glass sample point is not owned by the Daste window'}

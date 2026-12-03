@@ -66,7 +66,12 @@ public:
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
    if(accent_)accentBlur(hwnd_,0,false);
-   BOOL alpha=FALSE;DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
+   if(GetPropW(hwnd_,L"Daste.LensAlphaEnabled")){
+    DWM_BLURBEHIND blur{};blur.dwFlags=DWM_BB_ENABLE;blur.fEnable=FALSE;
+    DwmEnableBlurBehindWindow(hwnd_,&blur);
+    RemovePropW(hwnd_,L"Daste.LensAlphaEnabled");
+    RemovePropW(hwnd_,L"Daste.LensAlphaComposition");
+   }
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
    redirect(hwnd_,false);
@@ -81,18 +86,33 @@ public:
   if(accent_){accentBlur(hwnd_,0);accent_=false;}
   DWORD none=1;
   DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
-  MARGINS frame{};
-  DwmExtendFrameIntoClientArea(hwnd_,&frame);
   if(mode==7)return true;
   if(mode==6){
-   // Windows 11 24H2+ defaults the redirection bitmap alpha channel to
-   // ignored. Explicitly enable premultiplied per-pixel alpha for the glass
-   // surface; older builds safely reject this attribute and retain DComp alpha.
-   BOOL alpha=TRUE;
-   const HRESULT alphaHr=DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
-   SetPropW(hwnd_,L"Daste.LensAlphaAttribute",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(alphaHr))));
+   // Opt the top-level HWND into DWM per-pixel alpha composition. The
+   // one-pixel region lies outside the client area: unlike NULL/empty regions,
+   // it enables alpha without adding the Win11 dark blur-behind layer.
+   HRGN alphaRegion=CreateRectRgn(0,0,-1,-1);
+   if(!alphaRegion)return false;
+   DWM_BLURBEHIND blur{};
+   blur.dwFlags=DWM_BB_ENABLE|DWM_BB_BLURREGION;
+   blur.fEnable=TRUE;
+   blur.hRgnBlur=alphaRegion;
+   const HRESULT alphaHr=DwmEnableBlurBehindWindow(hwnd_,&blur);
+   DeleteObject(alphaRegion);
+   SetPropW(hwnd_,L"Daste.LensAlphaComposition",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(alphaHr))));
+   if(FAILED(alphaHr))return false;
+   SetPropW(hwnd_,L"Daste.LensAlphaEnabled",reinterpret_cast<HANDLE>(UINT_PTR(1)));
+   // WM_ERASEBKGND also clears to BLACKNESS while this property is present.
+   // Clear the existing redirection surface immediately before DComp presents.
+   RECT client{};
+   if(GetClientRect(hwnd_,&client)){
+    HDC dc=GetDC(hwnd_);
+    if(dc){PatBlt(dc,0,0,client.right,client.bottom,BLACKNESS);ReleaseDC(hwnd_,dc);}
+   }
    lens_.attach(hwnd_);return true;
   }
+  MARGINS frame{};
+  DwmExtendFrameIntoClientArea(hwnd_,&frame);
   if(mode==4){
     accent_=accentBlur(hwnd_,3,dark);
     if(accent_)return true;
@@ -106,7 +126,10 @@ public:
  }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
-  hwnd_=hwnd;redirect(hwnd,true,mode==6);
+  hwnd_=hwnd;
+  // Liquid Glass needs the ordinary DWM redirection surface for per-pixel
+  // alpha; other system materials retain the no-redirection composition path.
+  redirect(hwnd,mode!=6,false);
   if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr))&&
