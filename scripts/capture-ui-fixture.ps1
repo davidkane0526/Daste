@@ -301,13 +301,11 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',0,$profile) -eq 6 } 'Liquid Glass selected on visible panel'
    Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedPreference').ToInt64() -eq 7 } 'Liquid Glass request painted on the existing HWND'
    if([DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 7){
+     if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-liquid-glass.png') 180}
      if([Environment]::OSVersion.Version.Build -ge 22000 -and [DasteCapture]::GetProp($hwnd,'Daste.LensActive').ToInt64() -ne 1){
        $stage=[DasteCapture]::GetProp($hwnd,'Daste.LensStage').ToInt64()
        $code=[DasteCapture]::GetProp($hwnd,'Daste.LensError').ToInt64()
-       $hostProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensHostProbe').ToInt64()
-       $backdropProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensBackdropProbe').ToInt64()
-       $colorProbe=[DasteCapture]::GetProp($hwnd,'Daste.LensColorProbe').ToInt64()
-       throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}; host source 0x{2:X8}; backdrop probe 0x{3:X8}; color probe 0x{4:X8}' -f $stage,$code,$hostProbe,$backdropProbe,$colorProbe)
+       throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}' -f $stage,$code)
      }
      Click-SettingsTab $hwnd 3
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'

@@ -5,97 +5,20 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <d2d1effects.h>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
-#include <windows.graphics.effects.interop.h>
 #include <windows.ui.composition.interop.h>
-#include <winrt/Windows.Foundation.Collections.h>
-#include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 
 #pragma comment(lib,"windowsapp.lib")
 #pragma comment(lib,"CoreMessaging.lib")
 #pragma comment(lib,"dwmapi.lib")
-#pragma comment(lib,"dxguid.lib")
 
 namespace dk {
-namespace fx = winrt::Windows::Graphics::Effects;
 namespace comp = winrt::Windows::UI::Composition;
 namespace sys = winrt::Windows::System;
-namespace abiFx = ABI::Windows::Graphics::Effects;
 namespace abiDesktop = ABI::Windows::UI::Composition::Desktop;
-using winrt::Windows::Foundation::PropertyValue;
-using winrt::Windows::Foundation::Numerics::float3x2;
-
-// Describe one affine sample of the live host backdrop. Every bevel band
-// reuses the compiled factory and supplies its own optical magnification.
-struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
-                                          fx::IGraphicsEffectSource, abiFx::IGraphicsEffectD2D1Interop> {
-    winrt::hstring name{L"Lens"};
-    // Keep the effect input as the exact interface consumed by the
-    // Composition effect-graph compiler. Returning the ABI pointer with
-    // copy_to_abi avoids a hand-written QueryInterface path here.
-    fx::IGraphicsEffectSource input{comp::CompositionEffectSourceParameter{L"Scene"}};
-    winrt::hstring Name() const { return name; }
-    void Name(winrt::hstring const& value) { name=value; }
-    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* id) noexcept final {
-        if(!id)return E_POINTER;
-        *id=CLSID_D2D12DAffineTransform;return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* count) noexcept final {
-        if(!count)return E_POINTER;
-        *count=1;return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* count) noexcept final {
-        if(!count)return E_POINTER;
-        *count=4;return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetSource(UINT index,abiFx::IGraphicsEffectSource** source) noexcept final {
-        if(!source)return E_POINTER;
-        *source=nullptr;
-        if(index!=0)return E_BOUNDS;
-        try{
-            winrt::copy_to_abi(input,*reinterpret_cast<void**>(source));
-            return *source?S_OK:E_UNEXPECTED;
-        }catch(...){return winrt::to_hresult();}
-    }
-    HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR property,UINT* index,abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept final {
-        if(!property||!index||!mapping)return E_POINTER;
-        // Composition may query the complete Direct2D effect schema while
-        // compiling the graph, not only the animated property path supplied
-        // to CreateEffectFactory. Expose every property declared by the
-        // affine-transform effect, matching the Win2D Transform2DEffect map.
-        const auto equals=[&](LPCWSTR expected) noexcept {
-            return CompareStringOrdinal(property,-1,expected,-1,TRUE)==CSTR_EQUAL;
-        };
-        if(equals(L"InterpolationMode"))*index=D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE;
-        else if(equals(L"BorderMode"))*index=D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE;
-        else if(equals(L"TransformMatrix"))*index=D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX;
-        else if(equals(L"Sharpness"))*index=D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS;
-        else return E_INVALIDARG;
-        *mapping=abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetProperty(UINT index,ABI::Windows::Foundation::IPropertyValue** value) noexcept final {
-        if(!value)return E_POINTER;
-        *value=nullptr;
-        try {
-            winrt::Windows::Foundation::IInspectable result{nullptr};
-            switch(index){
-            case D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE:result=PropertyValue::CreateUInt32(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR);break;
-            case D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE:result=PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD);break;
-            case D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX:{
-                constexpr float identity[]={1,0,0,1,0,0};
-                result=PropertyValue::CreateSingleArray(identity);break;}
-            case D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS:result=PropertyValue::CreateSingle(0);break;
-            default:return E_INVALIDARG;
-            }
-            return winrt::get_unknown(result)->QueryInterface(IID_PPV_ARGS(value));
-        }catch(...){return winrt::to_hresult();}
-    }
-};
 
 struct LiquidGlass::Scene {
     HWND hwnd;
@@ -103,9 +26,11 @@ struct LiquidGlass::Scene {
     comp::Desktop::DesktopWindowTarget target{nullptr};
     comp::ContainerVisual root{nullptr};
     struct Band {
+        comp::ContainerVisual mask{nullptr};
         comp::SpriteVisual visual{nullptr};
         comp::CompositionRoundedRectangleGeometry contour{nullptr};
-        comp::CompositionEffectBrush sample{nullptr};
+        comp::CompositionGeometricClip clip{nullptr};
+        comp::CompositionBackdropBrush sample{nullptr};
     };
     std::array<Band,9> bands;
     explicit Scene(HWND window):hwnd(window) {}
@@ -121,6 +46,7 @@ struct LiquidGlass::Scene {
                 reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(controller))));
         }
         stage(2);
+        // Host backdrop sampling must be explicitly enabled for this HWND.
         BOOL on=TRUE;winrt::check_hresult(DwmSetWindowAttribute(hwnd,17,&on,sizeof(on)));
         stage(3);
         compositor=comp::Compositor();
@@ -128,48 +54,32 @@ struct LiquidGlass::Scene {
             hwnd,FALSE,reinterpret_cast<abiDesktop::IDesktopWindowTarget**>(winrt::put_abi(target))));
         stage(4);
         root=compositor.CreateContainerVisual();
-        auto source=compositor.CreateHostBackdropBrush();
         stage(5);
-        auto effect=compositor.CreateEffectFactory(winrt::make<BackdropSample>(),{L"Lens.TransformMatrix"});
-        stage(6);
         for(size_t i=0;i<bands.size();++i){
             auto& band=bands[i];
             const int diagnosticBase=60+static_cast<int>(i)*8;
             stage(diagnosticBase+0);
-            band.sample=effect.CreateBrush();
+            // A CompositionBackdropBrush is valid as a SpriteVisual brush.
+            // Keep it direct: routing it through D2D1AffineTransform causes
+            // SetSourceParameter(E_INVALIDARG) on the desktop compositor.
+            band.sample=compositor.CreateHostBackdropBrush();
             stage(diagnosticBase+1);
-            try{
-                band.sample.SetSourceParameter(L"Scene",source);
-            }catch(...){
-                const HRESULT hostError=winrt::to_hresult();
-                // Distinguish a malformed effect-source graph from a host
-                // backdrop brush rejected by this desktop compositor.
-                const auto probe=[&](auto const& candidate) noexcept {
-                    try{
-                        auto test=effect.CreateBrush();
-                        test.SetSourceParameter(L"Scene",candidate);
-                        return static_cast<UINT>(S_OK);
-                    }catch(...){return static_cast<UINT>(winrt::to_hresult());}
-                };
-                const auto backdropProbe=probe(compositor.CreateBackdropBrush());
-                const auto colorProbe=probe(compositor.CreateColorBrush({255,20,31,46}));
-                SetPropW(hwnd,L"Daste.LensHostProbe",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(hostError))));
-                SetPropW(hwnd,L"Daste.LensBackdropProbe",reinterpret_cast<HANDLE>(UINT_PTR(backdropProbe?backdropProbe:1)));
-                SetPropW(hwnd,L"Daste.LensColorProbe",reinterpret_cast<HANDLE>(UINT_PTR(colorProbe?colorProbe:1)));
-                throw;
-            }
-            stage(diagnosticBase+2);
             band.visual=compositor.CreateSpriteVisual();
-            stage(diagnosticBase+3);
+            stage(diagnosticBase+2);
             band.visual.Brush(band.sample);
+            stage(diagnosticBase+3);
+            // The parent owns a fixed clip; the child can magnify the sampled
+            // desktop independently without scaling the visible glass contour.
+            band.mask=compositor.CreateContainerVisual();
             stage(diagnosticBase+4);
             band.contour=compositor.CreateRoundedRectangleGeometry();
             stage(diagnosticBase+5);
-            auto clip=compositor.CreateGeometricClip(band.contour);
+            band.clip=compositor.CreateGeometricClip(band.contour);
             stage(diagnosticBase+6);
-            band.visual.Clip(clip);
+            band.mask.Clip(band.clip);
             stage(diagnosticBase+7);
-            root.Children().InsertAtTop(band.visual);
+            band.mask.Children().InsertAtTop(band.visual);
+            root.Children().InsertAtTop(band.mask);
         }
         stage(7);
         target.Root(root);
@@ -181,17 +91,21 @@ struct LiquidGlass::Scene {
         for(size_t i=0;i<bands.size();++i){
             const float u=float(i)/float(bands.size()-1);
             const float inset=u*bevel;
-            // A quarter-round bevel: the surface normal turns toward the eye
-            // in the centre. Snell's law with glass IOR 1.48 gives the shift.
+            // Snell's law with glass IOR 1.48 determines the per-band
+            // magnification. Nested fixed clips expose a smooth bevel profile.
             const float incidence=std::asin(.93f*(1.f-u));
             const float offset=bevel*.82f*std::tan(incidence-std::asin(std::sin(incidence)/1.48f));
+            const float sx=1.f+2.f*offset/w;
+            const float sy=1.f+2.f*offset/h;
             auto& band=bands[i];
+            band.mask.Size({w,h});
             band.visual.Size({w,h});
+            band.visual.CenterPoint({w*.5f,h*.5f,0.f});
+            band.visual.Scale({sx,sy,1.f});
+            band.visual.Offset({0.f,0.f,0.f});
             band.contour.Offset({inset,inset});
             band.contour.Size({w-2*inset,h-2*inset});
             band.contour.CornerRadius({radius-inset,radius-inset});
-            band.sample.Properties().InsertMatrix3x2(L"Lens.TransformMatrix",
-                float3x2{1.f+2.f*offset/w,0,0,1.f+2.f*offset/h,-offset,-offset});
         }
     }
     ~Scene(){
