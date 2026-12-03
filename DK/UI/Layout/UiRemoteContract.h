@@ -3,8 +3,8 @@
 #include <string>
 #include <utility>
 namespace dk {
-inline constexpr int programVersion=37;
-// Alpha 37 still uses the Alpha 34 UI bundle contract.
+inline constexpr int programVersion=38;
+// Alpha 38 still uses the Alpha 34 UI bundle contract.
 inline constexpr int remoteNative=34;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";
 inline constexpr wchar_t remoteManifestPath[]=L"/davidkane0526/Daste/main/ui/channel-alpha34.json";

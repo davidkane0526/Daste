@@ -847,6 +847,7 @@ bool editRetentionNumber(HWND hwnd,bool days){
  if(n<1||n>1000000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}
  if(n==current)return true;
  if((days?CGetSetOptions::GetCheckForExpiredEntries():CGetSetOptions::GetCheckForMaxEntries())&&!confirmRetention(hwnd))return false;
+ if(CGetSetOptions::GetDisableExpireClipsConfig()){prompt(hwnd,tr(L"Retention changes are disabled by configuration."),L"Daste",MB_OK);return false;}
  if(days)CGetSetOptions::SetExpiredEntries(n);else CGetSetOptions::SetMaxEntries(n);
  return true;
 }
@@ -982,7 +983,7 @@ void switchActiveDatabase(HWND hwnd){
  busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;
  if(answer!=IDYES)return;
  CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),old);
- CGetSetOptions::SetDBPath(CString(selected.c_str()));
+ if(!CGetSetOptions::SetDBPath(CString(selected.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
  CGetSetOptions::SetCheckForMaxEntries(FALSE);CGetSetOptions::SetCheckForExpiredEntries(FALSE);
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
 }

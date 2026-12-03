@@ -792,7 +792,7 @@ try {
    $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
    [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'1234')
    [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
-   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) } 'Native settings remain open'
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetPrivateProfileInt('Daste','MaxEntries',0,$profile) -eq 1234 } 'Native settings remain open and retention value persisted'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window'}
    Write-Host 'PASS: native Chinese retention editor without legacy settings window'
  }
