@@ -779,8 +779,8 @@ const wchar_t* settingName(int i){
  static const wchar_t* names[][8]={
  {L"Theme",L"Language",L"Smooth animations",L"Backdrop material",L"Panel width",L"Thumbnail cache",L"Accent color",L"Background opacity"},
  {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards"},
- {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Advanced retention",L""},
- {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database and advanced settings",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins"}};
+ {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Application capture rules",L""},
+ {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database management",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -832,7 +832,43 @@ void updateLanguage(HWND hwnd){
 }
 bool confirmRetention(HWND hwnd){busy=true;bool ok=prompt(hwnd,tr(L"Changing automatic retention may permanently delete unprotected history. Continue?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;return ok;}
 int nextChoice(int current,const int* values,int count){for(int i=0;i<count;++i)if(values[i]>current)return values[i];return values[0];}
-void openCoreSettings(HWND hwnd){if(host&&IsWindow(host)){auto owner=host;DestroyWindow(hwnd);PostMessageW(owner,WM_COMMAND,ID_FIRST_OPTION,0);}}
+// Only an explicit compatibility action may open the old settings sheet.
+bool legacySettingsRequested=false;
+void openCoreSettings(HWND hwnd){
+ if(!host||!IsWindow(host))return;
+ auto owner=host;DestroyWindow(hwnd);
+ legacySettingsRequested=true;SendMessageW(owner,WM_COMMAND,ID_FIRST_OPTION,0);legacySettingsRequested=false;
+}
+bool editRetentionNumber(HWND hwnd,bool days){
+ const long current=days?CGetSetOptions::GetExpiredEntries():CGetSetOptions::GetMaxEntries();
+ dk::NameDialog dialog{tr(days?L"Retention days":L"Maximum records"),tr(days?L"Retention days":L"Maximum records"),tr(L"Enter a positive integer (1-1000000)."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast};
+ busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return false;
+ long n=0;for(auto c:dialog.value){if(c<L'0'||c>L'9'||n>100000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}n=n*10+(c-L'0');}
+ if(n<1||n>1000000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}
+ if(n==current)return true;
+ if((days?CGetSetOptions::GetCheckForExpiredEntries():CGetSetOptions::GetCheckForMaxEntries())&&!confirmRetention(hwnd))return false;
+ if(days)CGetSetOptions::SetExpiredEntries(n);else CGetSetOptions::SetMaxEntries(n);
+ return true;
+}
+void editCaptureFilter(HWND hwnd,bool exclude){
+ auto current=exclude?CGetSetOptions::GetCopyAppExclude():CGetSetOptions::GetCopyAppInclude();
+ std::wstring value(current.GetString(),current.GetLength());
+ dk::NameDialog dialog{tr(exclude?L"Excluded applications":L"Included applications"),tr(exclude?L"Excluded applications":L"Included applications"),tr(L"Separate executable names with semicolons."),tr(L"Apply"),tr(L"Cancel"),value,palette,darkAppearance,highContrast};
+ busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
+ CString updated(dialog.value.c_str());if(exclude)CGetSetOptions::SetCopyAppExclude(updated);else CGetSetOptions::SetCopyAppInclude(updated);
+}
+void captureRules(HWND hwnd){
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING,5600,tr(L"Included applications"));
+ AppendMenuW(menu,MF_STRING,5601,tr(L"Excluded applications"));
+ AppendMenuW(menu,MF_STRING,5602,tr(L"Reset application filters"));
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING,5603,tr(L"Legacy advanced settings"));
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+190,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id==5600||id==5601)editCaptureFilter(hwnd,id==5601);
+ else if(id==5602){CGetSetOptions::SetCopyAppInclude(_T("*"));CGetSetOptions::SetCopyAppExclude(_T(""));}
+ else if(id==5603)openCoreSettings(hwnd);
+}
 void changePrimaryHotkey(HWND hwnd){
  if(busy)return;
  auto& key=dk::primaryHotkey;
@@ -866,11 +902,11 @@ void toggleCapture(HWND hwnd){
  if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
  busy=false;
 }
-std::wstring pickDittoDatabase(HWND hwnd){
+std::wstring pickDittoDatabase(HWND hwnd,bool active=false){
  wchar_t path[32768]{};
  OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
  dialog.lpstrFilter=language==1?L"\u526a\u8d34\u677f\u6570\u636e\u5e93 (*.db;*.sqlite;*.sqlite3)\0*.db;*.sqlite;*.sqlite3\0\u6240\u6709\u6587\u4ef6 (*.*)\0*.*\0":L"Clipboard databases (*.db;*.sqlite;*.sqlite3)\0*.db;*.sqlite;*.sqlite3\0All files (*.*)\0*.*\0";
- dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.lpstrTitle=language==1?L"\u9009\u62e9 Ditto \u5386\u53f2\u6570\u636e\u5e93":L"Select Ditto history database";
+ dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.lpstrTitle=active?tr(L"Select existing database"):(language==1?L"\u9009\u62e9 Ditto \u5386\u53f2\u6570\u636e\u5e93":L"Select Ditto history database");
  dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY;
  busy=true;auto accepted=GetOpenFileNameW(&dialog);busy=false;
  return accepted?std::wstring(path):std::wstring{};
@@ -935,6 +971,21 @@ void completeProtectedImport(HWND hwnd){
  busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
 }
+void switchActiveDatabase(HWND hwnd){
+ auto old=CGetSetOptions::GetDBPath();
+ auto selected=pickDittoDatabase(hwnd,true);if(selected.empty())return;
+ if(dk::sameDatabasePath(std::wstring(old.GetString(),old.GetLength()),selected))return;
+ if(!dk::compatibleDittoDb(selected.c_str())){
+   busy=true;prompt(hwnd,tr(L"Select a compatible clipboard database."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
+ }
+ auto question=std::wstring(tr(L"Switch to this existing database? Current history remains in the old file. Automatic cleanup will be disabled."))+L"\n\n"+selected;
+ busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;
+ if(answer!=IDYES)return;
+ CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),old);
+ CGetSetOptions::SetDBPath(CString(selected.c_str()));
+ CGetSetOptions::SetCheckForMaxEntries(FALSE);CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+ requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
+}
 void databaseInfo(HWND hwnd){
  auto db=CGetSetOptions::GetDBPath();
  std::wstring current(db.GetString(),db.GetLength());
@@ -945,9 +996,9 @@ void databaseInfo(HWND hwnd){
  if(!importedSource.IsEmpty()&&!source.empty()&&dk::sameDatabasePath(source,std::wstring(importedSource.GetString(),importedSource.GetLength())))source.clear();
  if(dk::sameDatabasePath(current,source))source.clear();
  if(source.empty()){
-   auto question=info+L"\r\n\r\n"+(language==1?L"\u624b\u52a8\u9009\u62e9 Ditto \u6570\u636e\u5e93\u8fdb\u884c\u5408\u5e76\uff1f\u9009\u62e9“\u5426”\u53ef\u6253\u5f00\u9ad8\u7ea7\u6570\u636e\u5e93\u8bbe\u7f6e\u3002":L"Choose a Ditto database to merge manually? Choose No for advanced database settings.");
+   auto question=info+L"\r\n\r\n"+(language==1?L"\u624b\u52a8\u9009\u62e9 Ditto \u6570\u636e\u5e93\u8fdb\u884c\u5408\u5e76\uff1f\u9009\u62e9“\u5426”\u53ef\u6253\u5f00\u6570\u636e\u5e93\u5207\u6362\u3002":L"Choose a Ditto database to merge manually? Choose No to switch to an existing database.");
    busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2);busy=false;
-   if(answer==IDNO){openCoreSettings(hwnd);return;}
+   if(answer==IDNO){switchActiveDatabase(hwnd);return;}
    if(answer!=IDYES)return;
    source=pickDittoDatabase(hwnd);if(source.empty())return;
    if(dk::sameDatabasePath(current,source)||!dk::compatibleDittoDb(source.c_str())){
@@ -978,7 +1029,7 @@ void databaseInfo(HWND hwnd){
      busy=true;prompt(hwnd,done.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
      requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);return;
    }
-   if(result==IDNO)openCoreSettings(hwnd);
+   if(result==IDNO)switchActiveDatabase(hwnd);
    return;
  }
  auto previous=CGetSetOptions::GetProfileString(_T("DastePreviousDBPath"),_T(""));
@@ -986,7 +1037,7 @@ void databaseInfo(HWND hwnd){
    info+=L"\r\n\r\n";info+=tr(L"Your previous Daste database remains at:");info+=L"\r\n";info+=previous.GetString();
  }
  busy=true;auto result=prompt(hwnd,info.c_str(),L"Daste",MB_OKCANCEL|MB_ICONINFORMATION|MB_DEFBUTTON2);busy=false;
- if(result==IDOK)openCoreSettings(hwnd);
+ if(result==IDOK)switchActiveDatabase(hwnd);
 }
 const wchar_t* materialName(int mode){
  const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency"};
@@ -1070,10 +1121,10 @@ void changeSetting(HWND hwnd,int choice){
    }
  }else if(settingsPage==historyPage){
    if(choice==0){auto enabled=CGetSetOptions::GetCheckForMaxEntries();if(enabled||confirmRetention(hwnd))CGetSetOptions::SetCheckForMaxEntries(!enabled);}
-   else if(choice==1){const int values[]={100,500,1000,5000,10000};if(!CGetSetOptions::GetCheckForMaxEntries()||confirmRetention(hwnd))CGetSetOptions::SetMaxEntries(nextChoice(static_cast<int>(CGetSetOptions::GetMaxEntries()),values,5));}
+   else if(choice==1)editRetentionNumber(hwnd,false);
    else if(choice==2){auto enabled=CGetSetOptions::GetCheckForExpiredEntries();if(enabled||confirmRetention(hwnd))CGetSetOptions::SetCheckForExpiredEntries(!enabled);}
-   else if(choice==3){const int values[]={1,7,30,90,365};if(!CGetSetOptions::GetCheckForExpiredEntries()||confirmRetention(hwnd))CGetSetOptions::SetExpiredEntries(nextChoice(static_cast<int>(CGetSetOptions::GetExpiredEntries()),values,5));}
-   else if(choice==5){openCoreSettings(hwnd);return;}
+   else if(choice==3)editRetentionNumber(hwnd,true);
+   else if(choice==5){captureRules(hwnd);if(!IsWindow(hwnd))return;}
  }else if(settingsPage==systemPage){
    if(choice==0)toggleStartup(hwnd);
    else if(choice==1){changePrimaryHotkey(hwnd);if(!IsWindow(hwnd))return;}
@@ -1114,11 +1165,11 @@ std::wstring settingValue(int i){
     case 7:return std::to_wstring(acrylicTint)+L"%";
    }
  }else if(settingsPage==historyPage){
-   switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Open legacy core options");}
+   switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");}
  }else if(settingsPage==systemPage){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.bound()&&!key.registered())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
-   case 3:return tr(L"View active database");
+   case 3:return tr(L"View / switch / import database");
    case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);}
@@ -2058,6 +2109,12 @@ bool show(HWND owner,bool toggle=true) {
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
  } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
+}
+bool showSettings(HWND owner){
+ if(legacySettingsRequested)return false;
+ if(!show(owner,false))return false;
+ if(panel&&IsWindow(panel)&&!busy){closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}
+ return true;
 }
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWindow(host))RemovePropW(host,L"Daste.UiStage");host=nullptr; }
 }

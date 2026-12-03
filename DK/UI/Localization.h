@@ -3,6 +3,19 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Application capture rules",L"\u5e94\u7528\u7a0b\u5e8f\u6355\u83b7\u89c4\u5219"},
+ {L"Included applications",L"\u5305\u542b\u7684\u5e94\u7528\u7a0b\u5e8f"},
+ {L"Excluded applications",L"\u6392\u9664\u7684\u5e94\u7528\u7a0b\u5e8f"},
+ {L"Reset application filters",L"\u91cd\u7f6e\u5e94\u7528\u7a0b\u5e8f\u8fc7\u6ee4"},
+ {L"Legacy advanced settings",L"\u517c\u5bb9\u65e7\u7248\u9ad8\u7ea7\u8bbe\u7f6e"},
+ {L"Include / exclude applications",L"\u5305\u542b / \u6392\u9664\u5e94\u7528\u7a0b\u5e8f"},
+ {L"Database management",L"\u6570\u636e\u5e93\u7ba1\u7406"},
+ {L"View / switch / import database",L"\u67e5\u770b / \u5207\u6362 / \u5bfc\u5165\u6570\u636e\u5e93"},
+ {L"Select existing database",L"\u9009\u62e9\u73b0\u6709\u6570\u636e\u5e93"},
+ {L"Select a compatible clipboard database.",L"\u8bf7\u9009\u62e9\u517c\u5bb9\u7684\u526a\u8d34\u677f\u6570\u636e\u5e93\u3002"},
+ {L"Switch to this existing database? Current history remains in the old file. Automatic cleanup will be disabled.",L"\u5207\u6362\u81f3\u6b64\u6570\u636e\u5e93\uff1f\u539f\u5386\u53f2\u4ecd\u4fdd\u5b58\u5728\u65e7\u6587\u4ef6\u4e2d\uff0c\u81ea\u52a8\u6e05\u7406\u5c06\u5173\u95ed\u3002"},
+ {L"Enter a positive integer (1-1000000).",L"\u8bf7\u8f93\u5165 1\u20131000000 \u7684\u6b63\u6574\u6570\u3002"},
+ {L"Separate executable names with semicolons.",L"\u4f7f\u7528\u5206\u53f7\u5206\u9694\u53ef\u6267\u884c\u6587\u4ef6\u540d\u3002"},
  {L"Acrylic parameters...",L"\u4e9a\u514b\u529b\u53c2\u6570..."},
 {L"Pinned",L"\u7f6e\u9876"},
 {L"Pin card",L"\u7f6e\u9876\u5361\u7247"},

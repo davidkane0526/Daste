@@ -787,19 +787,14 @@ try {
    $edge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$edge)/4
    Click-SettingsTab $hwnd 2
-   Click-Setting $hwnd 5
-   Await-State { [DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Actual core Options window has Chinese title'
-   $options=[DasteCapture]::FindOptions([uint32]$script:proc.Id)
-   Await-State { [DasteCapture]::GeneralPage($options) -ne [IntPtr]::Zero } 'Core general settings page is visible'
-   $general=[DasteCapture]::GeneralPage($options)
-   # Verify actual control strings, not only the packaged XML.
-   foreach($pair in @(@(2004,'开机自动启动 Daste'),@(2008,'保存记录上限'),@(2009,'记录保留期限'),@(2175,'预览'),@(2172,'隐私政策'),@(2069,'语言'))){
-     $actual=[DasteCapture]::GetText([DasteCapture]::GetDlgItem($general,[int]$pair[0]))
-     if($actual -ne $pair[1]){throw "Core Chinese control $($pair[0]) expected $($pair[1]) but got $actual"}
-   }
-   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,1)) -ne '确定'){throw 'Core OK is not Chinese'}
-   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,2)) -ne '取消'){throw 'Core Cancel is not Chinese'}
-   Write-Host 'PASS: actual core Chinese General page title and selected controls'
+   Click-Setting $hwnd 1
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native Chinese retention editor opens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'1234')
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) } 'Native settings remain open'
+   if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window'}
+   Write-Host 'PASS: native Chinese retention editor without legacy settings window'
  }
  # The full-screen topmost color fixture is only for the material tests.
  # Remove it before exercising real foreground activation and paste targets.

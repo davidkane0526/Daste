@@ -36,6 +36,8 @@ def stage(checkout):
     # Native activation is independent of Ditto's legacy CHotKey object.
     # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
     edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    # Route normal tray and command-line settings to the native center.
+    edit('src/MainFrm.cpp','void CMainFrame::OnFirstOption()\n{','void CMainFrame::OnFirstOption()\n{\n    if(dk_native::showSettings(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     # Load the Daste language before MainFrm creates its tray menu.
     edit('src/CP_Main.cpp','\tCString csFile = CGetSetOptions::GetLanguageFile();','''\tCString csFile = CGetSetOptions::GetLanguageFile();
     wchar_t dkNativeLanguage[4]={};
