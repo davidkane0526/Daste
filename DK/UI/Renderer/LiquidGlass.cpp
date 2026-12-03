@@ -45,7 +45,7 @@ struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
         return index?E_INVALIDARG:winrt::get_unknown(input)->QueryInterface(IID_PPV_ARGS(source));
     }
     HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR property,UINT* index,abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept final {
-        if(wcscmp(property,L"Transform"))return E_INVALIDARG;
+        if(wcscmp(property,L"TransformMatrix"))return E_INVALIDARG;
         *index=D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX;
         *mapping=abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;return S_OK;
     }
@@ -100,7 +100,7 @@ struct LiquidGlass::Scene {
         root=compositor.CreateContainerVisual();
         auto source=compositor.CreateHostBackdropBrush();
         stage(5);
-        auto effect=compositor.CreateEffectFactory(winrt::make<BackdropSample>(),{L"Lens.Transform"});
+        auto effect=compositor.CreateEffectFactory(winrt::make<BackdropSample>(),{L"Lens.TransformMatrix"});
         stage(6);
         for(auto& band:bands){
             band.sample=effect.CreateBrush();
@@ -130,7 +130,7 @@ struct LiquidGlass::Scene {
             band.contour.Offset({inset,inset});
             band.contour.Size({w-2*inset,h-2*inset});
             band.contour.CornerRadius({radius-inset,radius-inset});
-            band.sample.Properties().InsertMatrix3x2(L"Lens.Transform",
+            band.sample.Properties().InsertMatrix3x2(L"Lens.TransformMatrix",
                 float3x2{1.f+2.f*offset/w,0,0,1.f+2.f*offset/h,-offset,-offset});
         }
     }
