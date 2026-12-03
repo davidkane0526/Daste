@@ -45,9 +45,21 @@ struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
         return index?E_INVALIDARG:winrt::get_unknown(input)->QueryInterface(IID_PPV_ARGS(source));
     }
     HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR property,UINT* index,abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept final {
-        if(wcscmp(property,L"TransformMatrix"))return E_INVALIDARG;
-        *index=D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX;
-        *mapping=abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;return S_OK;
+        if(!property||!index||!mapping)return E_POINTER;
+        // Composition may query the complete Direct2D effect schema while
+        // compiling the graph, not only the animated property path supplied
+        // to CreateEffectFactory. Expose every property declared by the
+        // affine-transform effect, matching the Win2D Transform2DEffect map.
+        const auto equals=[&](LPCWSTR expected) noexcept {
+            return CompareStringOrdinal(property,-1,expected,-1,TRUE)==CSTR_EQUAL;
+        };
+        if(equals(L"InterpolationMode"))*index=D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE;
+        else if(equals(L"BorderMode"))*index=D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE;
+        else if(equals(L"TransformMatrix"))*index=D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX;
+        else if(equals(L"Sharpness"))*index=D2D1_2DAFFINETRANSFORM_PROP_SHARPNESS;
+        else return E_INVALIDARG;
+        *mapping=abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProperty(UINT index,ABI::Windows::Foundation::IPropertyValue** value) noexcept final {
         *value=nullptr;
