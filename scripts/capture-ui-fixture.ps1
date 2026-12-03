@@ -31,10 +31,14 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
  [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr dc,int x,int y);
  public static uint PanelPixel(IntPtr hwnd){
-   var p=new Point {X=8,Y=64};
+   var p=new Point {X=30,Y=64};
    if(!ClientToScreen(hwnd,ref p)||WindowFromPoint(p)!=hwnd)return uint.MaxValue;
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,p.X,p.Y);}finally{ReleaseDC(IntPtr.Zero,dc);}
+ }
+ public static uint ScreenPixel(int x,int y){
+   var dc=GetDC(IntPtr.Zero);
+   try{return GetPixel(dc,x,y);}finally{ReleaseDC(IntPtr.Zero,dc);}
  }
  [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
@@ -312,8 +316,8 @@ function Verify-Panel([IntPtr]$hwnd){
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
      $previousPixel=[DasteCapture]::PanelPixel($hwnd)
      if($script:glassBackdrop){
-       Assert-LiveGlassBackdrop $hwnd
        if($CaptureVariants){Save-DesktopWindow $hwnd (Join-Path (Split-Path -Parent $Output) 'native-liquid-glass-desktop.png')}
+       Assert-LiveGlassBackdrop $hwnd
      }
      Click-Setting $hwnd 5
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
@@ -597,7 +601,7 @@ function Start-GlassBackdropFixture {
  $form.StartPosition=[System.Windows.Forms.FormStartPosition]::Manual
  $form.Bounds=$bounds
  $form.ShowInTaskbar=$false
- $form.TopMost=$false
+ $form.TopMost=$true
  $form.BackgroundImage=$bitmap
  $form.BackgroundImageLayout=[System.Windows.Forms.ImageLayout]::Stretch
  $form.Text='Daste Liquid Glass Backdrop Fixture'
@@ -627,7 +631,7 @@ function Save-DesktopWindow([IntPtr]$hwnd,[string]$destination){
 function Assert-LiveGlassBackdrop([IntPtr]$hwnd){
  $rect=New-Object DasteCapture+RECT
  if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$rect)){throw 'Cannot locate glass window'}
- $sx=$rect.Left+8;$sy=$rect.Top+64
+ $sx=$rect.Left+30;$sy=$rect.Top+64
  $bx=$sx-$script:glassBackdropBounds.Left;$by=$sy-$script:glassBackdropBounds.Top
  if($bx -lt 0 -or $by -lt 0 -or $bx -ge $script:glassBackdropBitmap.Width -or $by -ge $script:glassBackdropBitmap.Height){throw 'Glass sample point is outside the backdrop fixture'}
  $expected=$script:glassBackdropBitmap.GetPixel($bx,$by)
@@ -635,6 +639,13 @@ function Assert-LiveGlassBackdrop([IntPtr]$hwnd){
  if($pixel -eq [uint32]::MaxValue){throw 'Glass sample point is not owned by the Daste window'}
  $actualR=[int]($pixel -band 255);$actualG=[int](($pixel -shr 8)-band 255);$actualB=[int](($pixel -shr 16)-band 255)
  $expectedR=[int]$expected.R;$expectedG=[int]$expected.G;$expectedB=[int]$expected.B
+ $outsideX=if($rect.Right+8 -lt $script:glassBackdropBounds.Right){$rect.Right+8}else{$rect.Left-8}
+ $outsideY=$sy
+ $outsideExpected=$script:glassBackdropBitmap.GetPixel($outsideX-$script:glassBackdropBounds.Left,$outsideY-$script:glassBackdropBounds.Top)
+ $outsidePixel=[DasteCapture]::ScreenPixel($outsideX,$outsideY)
+ $outsideR=[int]($outsidePixel -band 255);$outsideG=[int](($outsidePixel -shr 8)-band 255);$outsideB=[int](($outsidePixel -shr 16)-band 255)
+ $outsideDistance=[math]::Sqrt([math]::Pow($outsideR-$outsideExpected.R,2)+[math]::Pow($outsideG-$outsideExpected.G,2)+[math]::Pow($outsideB-$outsideExpected.B,2))
+ Write-Host ("Backdrop fixture outside panel: expected RGB({0},{1},{2}), actual RGB({3},{4},{5}), distance {6:N1}" -f $outsideExpected.R,$outsideExpected.G,$outsideExpected.B,$outsideR,$outsideG,$outsideB,$outsideDistance)
  $distance=[math]::Sqrt([math]::Pow($actualR-$expectedR,2)+[math]::Pow($actualG-$expectedG,2)+[math]::Pow($actualB-$expectedB,2))
  # The sample is taken with a 20% D2D tint, so a strong magenta/cyan/yellow
  # component must remain visible through the host backdrop rather than a flat fill.
