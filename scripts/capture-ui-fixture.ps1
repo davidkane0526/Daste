@@ -61,7 +61,6 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
- [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach,uint attachTo,bool attachState);
  [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hwnd);
  [DllImport("user32.dll")] private static extern IntPtr SetActiveWindow(IntPtr hwnd);
@@ -802,6 +801,10 @@ try {
    if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($options,2)) -ne '取消'){throw 'Core Cancel is not Chinese'}
    Write-Host 'PASS: actual core Chinese General page title and selected controls'
  }
+ # The full-screen topmost color fixture is only for the material tests.
+ # Remove it before exercising real foreground activation and paste targets.
+ if($script:glassBackdrop){$script:glassBackdrop.Close();$script:glassBackdrop.Dispose();$script:glassBackdrop=$null}
+ if($script:glassBackdropBitmap){$script:glassBackdropBitmap.Dispose();$script:glassBackdropBitmap=$null}
  if($VerifyFocusDismiss){
    Stop-Panel
    $hwnd=Start-Panel

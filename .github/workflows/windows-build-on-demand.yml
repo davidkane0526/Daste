@@ -70,6 +70,19 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      - name: Validate UI test script and embedded C# before native build
+        if: matrix.variant == 'daste'
+        shell: pwsh
+        run: |
+          $path = (Resolve-Path 'scripts/capture-ui-fixture.ps1').Path
+          $tokens = $null
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+          $blocks = [regex]::Matches((Get-Content -LiteralPath $path -Raw), "(?ms)^Add-Type @'\r?\n(.*?)\r?\n'@")
+          if ($blocks.Count -ne 1) { throw 'Expected exactly one embedded DasteCapture C# block' }
+          Add-Type -TypeDefinition ($blocks[0].Groups[1].Value) -ErrorAction Stop
+          Write-Host 'PASS: UI test script parsed and DasteCapture compiled'
       - name: Locate MSBuild
         shell: pwsh
         run: |
