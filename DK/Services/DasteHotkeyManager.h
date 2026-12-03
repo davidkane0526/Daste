@@ -18,7 +18,7 @@ class DasteHotkeyManager {
    auto* self=graveOwner_;
    if(code==HC_ACTION&&self){
      const auto& event=*reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
-     if(event.scanCode==0x29 && !(event.flags&LLKHF_EXTENDED)){
+     if((event.scanCode==0x29||event.vkCode==VK_OEM_3) && !(event.flags&LLKHF_EXTENDED)){
        if(event.flags&LLKHF_UP){
          if(self->graveDown_){self->graveDown_=false;return 1;}
        }else{
@@ -96,11 +96,12 @@ public:
    SetLastError(ERROR_SUCCESS);
    registered_=RegisterHotKey(host_,id_,mods,key)!=FALSE;
    error_=registered_?ERROR_SUCCESS:GetLastError();
-   if(registered_&&desired_==MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL)){
-     installGraveHook();
+   if(desired_==MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL)&&(registered_||error_==ERROR_HOTKEY_ALREADY_REGISTERED)){
+     if(installGraveHook())error_=ERROR_SUCCESS;
+     else if(!registered_)error_=GetLastError();
    }
-   if(!registered_&&!error_)error_=ERROR_GEN_FAILURE;
-   publish();return registered_;
+   if(!bound()&&!error_)error_=ERROR_GEN_FAILURE;
+   publish();return bound();
  }
  bool start(HWND host,DWORD desired){
    if(timerWindow_){publish();return host_==host;}

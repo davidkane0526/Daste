@@ -64,6 +64,8 @@ public static class DasteCapture {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Move(IntPtr hwnd,int x,int y){return PostMessage(hwnd,0x200,IntPtr.Zero,(IntPtr)((y<<16)|(x&65535)));}
  [DllImport("user32.dll")] private static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint vk);
+ [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd,int id);
  public static void OpenHotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
  public static bool Click(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  public static bool DragHeight(IntPtr hwnd,int x,int startY,int delta){var first=(IntPtr)(((startY&65535)<<16)|(x&65535));var move=(IntPtr)((((startY+delta)&65535)<<16)|(x&65535));return PostMessage(hwnd,0x201,(IntPtr)1,first)&&PostMessage(hwnd,0x200,(IntPtr)1,move)&&PostMessage(hwnd,0x202,IntPtr.Zero,first);}
@@ -286,6 +288,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Material picker opened'
    $menu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
    Send-Key $menu 0x24
+   if($CaptureVariants){Save-Window $menu (Join-Path (Split-Path -Parent $Output) 'native-material-menu.png') 180}
    # Home selects Solid. Five enabled steps select Liquid Glass.
    for($i=0;$i -lt 5;$i++){Send-Key $menu 0x28}
    Send-Key $menu 0x0D
@@ -727,6 +730,7 @@ try {
    Click-Dip $hwnd ($right-41) ($top+16)
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.QuickFavoriteId').ToInt64() -eq $pin } 'Favorite quick button modifies the pinned clip without triggering paste'
    Start-Sleep -Milliseconds 650
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-action-icons.png')}
    Click-Dip $hwnd ($right-17) ($top+16)
    Rows $hwnd 48 'Pin quick button removes the independent pin'
    $search=[DasteCapture]::GetDlgItem($hwnd,100)
@@ -752,6 +756,7 @@ try {
      [void][DasteCapture]::SetForegroundWindow($external.Handle)
      [System.Windows.Forms.Application]::DoEvents()
      if([DasteCapture]::GetForegroundWindow() -ne $external.Handle -or -not $input.Focused){throw 'Cannot establish external original caret'}
+     if(-not [DasteCapture]::RegisterHotKey($external.Handle,73,2,0xC0)){throw 'Cannot establish competing Ctrl+grave owner'}
      $hwnd=Start-Panel
      Rows $hwnd 49 'Pinned fixture panel opened from external text input'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Original external focus was not captured'}
@@ -776,7 +781,7 @@ try {
      $hwnd=[DasteCapture]::Find([uint32]$script:proc.Id)
      if($hwnd -ne $oldPanel){throw 'Native panel was recreated instead of reused'}
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.WindowReused').ToInt64() -eq 1 } 'Global hotkey reuses the hidden native panel'
-     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HotkeyRegistered').ToInt64() -eq 1 } 'Daste global hotkey is registered'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HotkeyRegistered').ToInt64() -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.HotkeyBound').ToInt64() -eq 1 } 'Default Ctrl+grave activates while the external editor owns its virtual registration'
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 0 } 'Hotkey activates panel without forcing search focus'
      Rows $hwnd 49 'Global-hotkey history loaded'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Hotkey did not retain original target'}
@@ -790,7 +795,7 @@ try {
      do{[System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}while($input.Text -notlike 'SECOND|Hello from Daste*TAIL' -and [DateTime]::UtcNow -lt $end)
      if($input.Text -notlike 'SECOND|Hello from Daste*Clipboard history, organized at a glance.TAIL'){throw 'Real hotkey original caret paste failed'}
      Write-Host 'PASS: running Daste opens from real global hotkey and pastes into original caret'
-   }finally{$script:pumpEditor=$false;$external.Dispose()}
+   }finally{[void][DasteCapture]::UnregisterHotKey($external.Handle,73);$script:pumpEditor=$false;$external.Dispose()}
  }
 }finally{
  Stop-Panel

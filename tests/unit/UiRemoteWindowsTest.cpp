@@ -1,7 +1,7 @@
 #include "UiRemoteUpdate.h"
 #include <cassert>
 int main(){
- assert(dk::remoteNative==32);
+ assert(dk::remoteNative==33);
  assert(dk::uiSha256("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
  std::string payload="{\"card.gap\":18}";
  dk::UiRemoteResult r;r.status=dk::UiRemoteStatus::ready;r.manifest={dk::remoteNative,1,static_cast<int>(payload.size()),dk::uiSha256(payload)};r.bytes=payload;

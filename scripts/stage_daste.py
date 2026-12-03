@@ -80,6 +80,20 @@ def stage(checkout):
     }
     g_HotKeys.SaveAllKeys();''')
     edit('src/HotKeys.cpp','*pX = i-1;', '*pX = i;')
+    # The diagnostic list keeps Ditto's secondary rows but the primary
+    # activation row belongs to the native manager, including physical mode.
+    edit('src/GlobalClips.cpp','#include "GlobalClips.h"','#include "GlobalClips.h"\n#include "../DK/Services/DasteHotkeyManager.h"\n#include "../DK/UI/Localization.h"')
+    edit('src/GlobalClips.cpp','if(pHotKey->m_Key <= 0)','''const auto& primary=dk::primaryHotkey;
+        const bool activation=primary.active()&&pHotKey==theApp.m_pDittoHotKey;
+        const DWORD key=activation?LOWORD(primary.key()):pHotKey->m_Key;
+        if(key==0)''')
+    edit('src/GlobalClips.cpp','strItem = pHotKey->m_Name;', 'strItem = activation?CString(L"Daste"):pHotKey->m_Name;')
+    edit('src/GlobalClips.cpp','strItem = pHotKey->GetHotKeyDisplay();','strItem = CHotKey::GetHotKeyDisplayStatic(key);')
+    edit('src/GlobalClips.cpp','if(pHotKey->IsRegistered())','''if(activation&&primary.bound()&&!primary.registered())
+        {
+            strItem=dk::translate(L"Physical key priority",CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1);
+        }
+        else if(activation?primary.registered():pHotKey->IsRegistered())''')
     # Route Daste WM_HOTKEY directly through CMainFrame. Tray/menu and
     # command-line requests continue through WM_OPEN_CLOSE_WINDOW.
     edit('src/MainFrm.cpp','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{','LRESULT CMainFrame::OnHotKey(WPARAM wParam, LPARAM lParam)\n{\n    if(dk::primaryHotkey.owns(wParam)) {\n        if(dk_native::show(m_hWnd,true)) { m_quickPaste.HideQPasteWnd(); return TRUE; }\n    }')

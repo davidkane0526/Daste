@@ -1,6 +1,10 @@
 #include "VisualMetrics.h"
+#include "../../DK/UI/Localization.h"
 #include <cassert>
 int main(){
+ assert(std::wcscmp(dk::translate(L"Use theme background color",true),L"\u4f7f\u7528\u4e3b\u9898\u80cc\u666f\u8272")==0);
+ assert(std::wcscmp(dk::translate(L"Background color...",true),L"\u80cc\u666f\u989c\u8272\u2026")==0);
+ assert(std::wcscmp(dk::translate(L"Liquid Glass",true),L"\u6db2\u6001\u73bb\u7483")==0);
  assert(dk::searchHitPosition(5,2,2,false)==2&&dk::searchHitPosition(5,2,2,true)==4);
  assert(dk::searchHitPosition(5,4,2,true)==5&&dk::searchHitPosition(5,99,2,true)==5);
  assert(dk::searchHitPosition(0,0,1,true)==0&&dk::searchHitPosition(5,2,0xffffffffu,true)==5);

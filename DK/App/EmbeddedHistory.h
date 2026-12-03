@@ -127,6 +127,8 @@ int settingCount(){return settingsPage==0?7:6;}
 dk::PanelTheme palette=dk::darkPanel;
 HWND host=nullptr;
 std::size_t hovered=static_cast<std::size_t>(-1);
+dk::VisualProgress actionPulse;
+int lastQuickButton=0;
 int cardActionHover=0;std::int64_t lastQuickId=0;ULONGLONG lastQuickTick=0;
 bool previewing=false,detailLoading=false;
 dk::ClipDetail detail;
@@ -199,7 +201,7 @@ bool animationsAllowed(){
 void resetHover(HWND hwnd){KillTimer(hwnd,hoverTimer);hoverStrength=1.f;settingHover=settingTabHover=-1;}
 void beginHover(HWND hwnd){KillTimer(hwnd,hoverTimer);hoverStarted=GetTickCount64();hoverStrength=animationsAllowed()?0.f:1.f;if(hoverStrength==0&&!SetTimer(hwnd,hoverTimer,16,nullptr))hoverStrength=1.f;InvalidateRect(hwnd,nullptr,FALSE);}
 void resetMotion(HWND hwnd){KillTimer(hwnd,animationTimer);motion.reset(layout.first);}
-void resetVisual(HWND hwnd){KillTimer(hwnd,visualTimer);pageReveal.reset();selectionReveal.reset();settingsReveal.reset();searchReveal.reset();searchFraction=searchExpanded?1.f:0.f;visualSelection=static_cast<std::size_t>(-1);}
+void resetVisual(HWND hwnd){KillTimer(hwnd,visualTimer);pageReveal.reset();selectionReveal.reset();actionPulse.reset();settingsReveal.reset();searchReveal.reset();searchFraction=searchExpanded?1.f:0.f;visualSelection=static_cast<std::size_t>(-1);}
 void startVisualTimer(HWND hwnd){if(!SetTimer(hwnd,visualTimer,16,nullptr))resetVisual(hwnd);}
 void animateMotion(HWND hwnd){
  if(layout.selected!=visualSelection){
@@ -253,6 +255,7 @@ void focusSearchInput(HWND hwnd){
   SetFocus(hwnd);
   SetPropW(hwnd,L"Daste.ActivationForeground",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(GetForegroundWindow()==hwnd?1:0)));
   SetPropW(hwnd,L"Daste.ActivationSearchFocus",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(searchBox&&GetFocus()==searchBox?1:0)));
+  SetPropW(hwnd,L"Daste.HotkeyBound",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.bound()?1:0)));
   SetPropW(hwnd,L"Daste.HotkeyRegistered",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.registered()?1:0)));
   SetPropW(hwnd,L"Daste.HotkeyError",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.error())));
   InvalidateRect(hwnd,nullptr,FALSE);
@@ -962,7 +965,7 @@ std::wstring settingValue(int i){
  }else if(settingsPage==1){
    switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Open legacy core options");}
  }else if(settingsPage==2){
-   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.key()==dk::DasteHotkeyManager::physicalGrave&&key.bound())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
+   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.bound()&&!key.registered())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return tr(L"View active database");
    case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::remoteNative?nativeStatusText():std::wstring(L"30 | ")+remoteStatusText()+L" | a"+rev;}}
@@ -1176,22 +1179,23 @@ int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
  if(index>=page.rows.size()||loading||busy)return 0;
  auto w=clientWidth(hwnd);auto g=geometry(hwnd);
  float right=(index<page.pinned?layout.fixedX(index):motion.x(index,layout.ordinaryLeft(w),layout.stride()))+layout.cardWidth;
- if(y<g.cardTop+4||y>=g.cardTop+30)return 0;
- if(x>=right-29&&x<right-5)return 2;
- if(x>=right-53&&x<right-29)return 1;
+ if(y<g.cardTop+2||y>=g.cardTop+34)return 0;
+ if(x>=right-34&&x<right-4)return 2;
+ if(x>=right-64&&x<right-34)return 1;
  return 0;
 }
 void quickCardToggle(HWND hwnd,std::size_t index,int button){
  if(busy||loading||index>=page.rows.size()||!sameDatabase())return;
  auto id=page.rows[index].id;auto now=GetTickCount64();
- if(lastQuickId==id&&now-lastQuickTick<GetDoubleClickTime())return;
- lastQuickId=id;lastQuickTick=now;cancelDrag(hwnd);busy=true;
+ if(lastQuickId==id&&lastQuickButton==button&&now-lastQuickTick<GetDoubleClickTime())return;
+ lastQuickId=id;lastQuickButton=button;lastQuickTick=now;cancelDrag(hwnd);busy=true;
  bool ok=false;
  if(button==1){bool next=!page.rows[index].favorite;ok=dk::ditto::favorite(id,next);if(ok)page.rows[index].favorite=next;}
  else if(button==2){bool next=index>=page.pinned;ok=dk::ditto::setPinned(id,board,next);}
  busy=false;
  if(!ok){status=tr(button==2?L"Pin change failed":L"Favorites update failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
- if(button==2||favorites){cursors.assign(1,0);requestPage(hwnd);return;}
+ if(button==2||favorites){cursors.assign(1,0);requestPage(hwnd);refreshSelection=id;return;}
+ actionPulse.begin(now,animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);
  // Favorite does not affect ordinary history order; update in place, no flicker.
  SetPropW(hwnd,L"Daste.QuickFavoriteId",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(id)));
  beginHover(hwnd);
@@ -1376,6 +1380,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          if(!operationNotice.empty()){status=operationNotice;operationNotice.clear();}
        } else { page={}; selection.reset(0);layout.count=layout.pinned=0; status=tr(L"Cannot read database");operationNotice.clear(); }
        layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);visualSelection=layout.selected;
+       if(keep&&keep==lastQuickId&&GetTickCount64()-lastQuickTick<650){actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);}
        if(historyReady&&!page.rows.empty()){pageReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}
        InvalidateRect(hwnd,nullptr,FALSE);
      }
@@ -1394,7 +1399,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==remoteCheckTimer){requestRemoteUi(hwnd);return 0;}
    if(wp==remoteResultTimer){completeRemoteUi(hwnd);return 0;}
    if(wp==uiReloadTimer){KillTimer(hwnd,uiReloadTimer);if(transition.closing())return 0;if(busy||resizingHeight||drag.armed()||transition.active()||(searchBox&&composing(searchBox))){SetTimer(hwnd,uiReloadTimer,250,nullptr);return 0;}reloadUiStyle(hwnd);return 0;}
-   if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);settingsReveal.value(now);searchReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active()&&!settingsReveal.active()&&!searchReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);actionPulse.value(now);settingsReveal.value(now);searchReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active()&&!settingsReveal.active()&&!actionPulse.active()&&!searchReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==hoverTimer){hoverStrength=animationsAllowed()?dk::hoverEase(GetTickCount64()-hoverStarted,uiStyle.hoverMs):1.f;if(hoverStrength>=1.f)KillTimer(hwnd,hoverTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==animationTimer){motion.update(GetTickCount64());if(!motion.active())KillTimer(hwnd,animationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==materialRetryTimer){
@@ -1615,8 +1620,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      drawNavigation(w,h);
      const auto visualNow=GetTickCount64();const float reveal=pageReveal.value(visualNow),focusReveal=selectionReveal.value(visualNow);
      const auto fixed=layout.fixedVisible(w);const float normalLeft=layout.ordinaryLeft(w);
+     const bool hoverMotion=animationsAllowed();
      auto drawCard=[&](std::size_t i,float x){
        const auto& row=page.rows[i];const bool pinned=i<page.pinned;float right=x+layout.cardWidth;
+       const float lift=(i==hovered?hoverStrength*2.f:0.f)*(hoverMotion?1.f:0.f);
+       const float offset=(1.f-reveal)*5.f-lift;
+       const float cardTop=g.cardTop+offset,cardBottom=g.cardBottom+offset;
        int k=row.kind>=1&&row.kind<=6?row.kind:1;
        auto rect=D2D1::RectF(x,cardTop,right,cardBottom);
        if(!highContrast&&uiStyle.cardShadow)renderer.shadow(rect,static_cast<float>(uiStyle.cardRadius),darkAppearance);
@@ -1626,20 +1635,21 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44),8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
        const bool showActions=i==hovered||selection.contains(i);
-       const float textRight=right-58;
+       const float textRight=right-67;
        renderer.middle(row.ownerExe.empty()?std::wstring(tr(kinds[k])):dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,cardTop+9,textRight,cardTop+28),palette.ink);
-       renderer.labelMiddle(row.ownerExe.empty()?std::wstring(tr(row.time.c_str())):std::wstring(tr(kinds[k]))+L"  \u00b7  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+28,right-12,cardTop+47),palette.cardMuted);
+       renderer.labelMiddle(row.ownerExe.empty()?std::wstring(tr(row.time.c_str())):std::wstring(tr(kinds[k]))+L"  \u00b7  "+tr(row.time.c_str()),D2D1::RectF(x+53,cardTop+28,textRight,cardTop+47),palette.cardMuted);
        if(showActions||row.favorite||pinned){
          auto drawQuick=[&](int button,bool on,int glyph,float left,UINT32 active){
            if(!showActions&&!on)return;
            const bool hot=i==hovered&&cardActionHover==button;
-           const float offset=hot?1.f-hoverStrength:0.f;
-           auto color=(on||hot)?active:palette.muted;
-           renderer.actionGlyph(glyph,left+4,cardTop+9+offset,16,color,on);
-
+           float progress=(row.id==lastQuickId&&button==lastQuickButton)?actionPulse.value(visualNow):1.f;
+           float pulse=4.f*progress*(1.f-progress);
+           float size=23.f+(hot?1.5f*hoverStrength:0.f)+3.f*pulse;
+           UINT32 color=(on||hot||highContrast)?active:dk::blendRgb(palette.muted,active,.48f);
+           renderer.actionGlyph(glyph,left+(30.f-size)*.5f,cardTop+18.f-size*.5f,size,color,on,highContrast,pulse);
          };
-         drawQuick(1,row.favorite,2,right-53,highContrast?palette.ink:0x20c7b4);
-         drawQuick(2,pinned,14,right-29,highContrast?palette.ink:0xff453a);
+         drawQuick(1,row.favorite,2,right-64,highContrast?palette.ink:darkAppearance?0xffc52f:0xd98500);
+         drawQuick(2,pinned,14,right-34,highContrast?palette.ink:darkAppearance?0xff5382:0xe72263);
        }
        if(highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),palette.line,uiStyle.cardStroke/10.f);
        

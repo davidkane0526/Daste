@@ -42,6 +42,8 @@ int main(){
  // A user may explicitly bind just the physical grave chord when an IME
  // or another application owns the corresponding virtual shortcut.
  assert(RegisterHotKey(host,2,MOD_CONTROL,VK_OEM_3));
+ assert(manager.change(MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),failure));
+ assert(manager.bound()&&!manager.registered()&&manager.error()==ERROR_SUCCESS);
  assert(manager.change(dk::DasteHotkeyManager::physicalGrave,failure));
  assert(manager.bound()&&!manager.registered()&&manager.owns(manager.hotkeyId()));
  manager.editBinding(true);
