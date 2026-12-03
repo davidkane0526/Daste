@@ -6,7 +6,7 @@ $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=72','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
+@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=20','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -21,6 +21,7 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd,out RECT rect);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
  public static bool OutsidePanel(IntPtr child,IntPtr parent){RECT a,b;return GetWindowRect(child,out a)&&GetWindowRect(parent,out b)&&(a.Right<=b.Left||a.Left>=b.Right||a.Bottom<=b.Top||a.Top>=b.Bottom);}
  public static bool DoubleClick(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x203,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
@@ -108,7 +109,7 @@ function Start-Panel {
    $script:proc.Refresh()
    if($script:proc.HasExited){throw 'Application exited before visible window'}
    $hwnd=[DasteCapture]::Find([uint32]$script:proc.Id)
-   if($hwnd -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 1200;return $hwnd}
+   if($hwnd -ne [IntPtr]::Zero){[void][DasteCapture]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x13);Start-Sleep -Milliseconds 1200;return $hwnd}
    Start-Sleep -Milliseconds 250
  }
  throw 'No visible native window'
@@ -310,6 +311,10 @@ function Verify-Panel([IntPtr]$hwnd){
      Click-SettingsTab $hwnd 3
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
      $previousPixel=[DasteCapture]::PanelPixel($hwnd)
+     if($script:glassBackdrop){
+       Assert-LiveGlassBackdrop $hwnd
+       if($CaptureVariants){Save-DesktopWindow $hwnd (Join-Path (Split-Path -Parent $Output) 'native-liquid-glass-desktop.png')}
+     }
      Click-Setting $hwnd 5
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
@@ -565,10 +570,88 @@ function Save-Window([IntPtr]$hwnd,[string]$destination,[int]$minimumWidth=300){
    Write-Host "Captured actual Daste window: $($bitmap.Width)x$($bitmap.Height); synthetic data only; visual review still required."
  }finally{$graphics.Dispose();$bitmap.Dispose()}
 }
+function Start-GlassBackdropFixture {
+ Add-Type -AssemblyName System.Windows.Forms
+ $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+ $bitmap=[System.Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+ $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+ try {
+   $graphics.Clear([System.Drawing.Color]::FromArgb(245,20,145))
+   $colors=@(
+     [System.Drawing.Color]::FromArgb(245,20,145),
+     [System.Drawing.Color]::FromArgb(20,185,235),
+     [System.Drawing.Color]::FromArgb(245,190,25),
+     [System.Drawing.Color]::FromArgb(75,70,225)
+   )
+   $stripe=[math]::Max(240,[int]($bounds.Width/4))
+   for($x=0;$x -lt $bounds.Width;$x+=$stripe){
+     $brush=[System.Drawing.SolidBrush]::new($colors[[int](($x/$stripe)%$colors.Count)])
+     try{$graphics.FillRectangle($brush,$x,0,[math]::Min($stripe,$bounds.Width-$x),$bounds.Height)}finally{$brush.Dispose()}
+   }
+   # High-contrast horizontal markers make live sampling/refraction visible.
+   $graphics.FillRectangle([System.Drawing.Brushes]::White,0,[int]($bounds.Height*.34),$bounds.Width,[int]($bounds.Height*.035))
+   $graphics.FillRectangle([System.Drawing.Brushes]::Black,0,[int]($bounds.Height*.68),$bounds.Width,[int]($bounds.Height*.035))
+ } finally {$graphics.Dispose()}
+ $form=New-Object System.Windows.Forms.Form
+ $form.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::None
+ $form.StartPosition=[System.Windows.Forms.FormStartPosition]::Manual
+ $form.Bounds=$bounds
+ $form.ShowInTaskbar=$false
+ $form.TopMost=$false
+ $form.BackgroundImage=$bitmap
+ $form.BackgroundImageLayout=[System.Windows.Forms.ImageLayout]::Stretch
+ $form.Text='Daste Liquid Glass Backdrop Fixture'
+ $form.Show()
+ [System.Windows.Forms.Application]::DoEvents()
+ [void][DasteCapture]::SetWindowPos($form.Handle,[IntPtr]1,0,0,0,0,0x13)
+ $script:glassBackdrop=$form
+ $script:glassBackdropBitmap=$bitmap
+ $script:glassBackdropBounds=$bounds
+}
+function Save-DesktopWindow([IntPtr]$hwnd,[string]$destination){
+ $rect=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$rect)){throw 'Cannot locate glass window for desktop capture'}
+ $left=[math]::Max($script:glassBackdropBounds.Left,$rect.Left-80)
+ $top=[math]::Max($script:glassBackdropBounds.Top,$rect.Top-80)
+ $right=[math]::Min($script:glassBackdropBounds.Right,$rect.Right+80)
+ $bottom=[math]::Min($script:glassBackdropBounds.Bottom,$rect.Bottom+80)
+ $bitmap=[System.Drawing.Bitmap]::new($right-$left,$bottom-$top)
+ $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+ try {
+   $graphics.CopyFromScreen($left,$top,0,0,$bitmap.Size)
+   $parent=Split-Path -Parent $destination
+   New-Item -ItemType Directory -Force $parent | Out-Null
+   $bitmap.Save([IO.Path]::GetFullPath($destination),[System.Drawing.Imaging.ImageFormat]::Png)
+   Write-Host "Captured live desktop composition: $($bitmap.Width)x$($bitmap.Height)"
+ } finally {$graphics.Dispose();$bitmap.Dispose()}
+}
+function Assert-LiveGlassBackdrop([IntPtr]$hwnd){
+ $rect=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$rect)){throw 'Cannot locate glass window'}
+ $sx=$rect.Left+8;$sy=$rect.Top+64
+ $bx=$sx-$script:glassBackdropBounds.Left;$by=$sy-$script:glassBackdropBounds.Top
+ if($bx -lt 0 -or $by -lt 0 -or $bx -ge $script:glassBackdropBitmap.Width -or $by -ge $script:glassBackdropBitmap.Height){throw 'Glass sample point is outside the backdrop fixture'}
+ $expected=$script:glassBackdropBitmap.GetPixel($bx,$by)
+ $pixel=[DasteCapture]::PanelPixel($hwnd)
+ if($pixel -eq [uint32]::MaxValue){throw 'Glass sample point is not owned by the Daste window'}
+ $actualR=[int]($pixel -band 255);$actualG=[int](($pixel -shr 8)-band 255);$actualB=[int](($pixel -shr 16)-band 255)
+ $expectedR=[int]$expected.R;$expectedG=[int]$expected.G;$expectedB=[int]$expected.B
+ $distance=[math]::Sqrt([math]::Pow($actualR-$expectedR,2)+[math]::Pow($actualG-$expectedG,2)+[math]::Pow($actualB-$expectedB,2))
+ # The sample is taken with a 20% D2D tint, so a strong magenta/cyan/yellow
+ # component must remain visible through the host backdrop rather than a flat fill.
+ $dominant=($expectedR -gt $expectedG+50 -and $expectedB -gt $expectedG+30 -and $actualR -gt $actualG+8 -and $actualB -gt $actualG+8) -or
+           ($expectedG -gt $expectedR+50 -and $expectedB -gt $expectedR+30 -and $actualG -gt $actualR+8 -and $actualB -gt $actualR+8) -or
+           ($expectedR -gt $expectedB+50 -and $expectedG -gt $expectedB+30 -and $actualR -gt $actualB+8 -and $actualG -gt $actualB+8)
+ if(-not $dominant -or $distance -gt 230){
+   throw ("Host backdrop did not show the known desktop pattern; expected RGB({0},{1},{2}), actual RGB({3},{4},{5}), distance {6:N1}" -f $expectedR,$expectedG,$expectedB,$actualR,$actualG,$actualB,$distance)
+ }
+ Write-Host ("PASS: Live Liquid Glass samples the known desktop backdrop; expected RGB({0},{1},{2}), actual RGB({3},{4},{5})" -f $expectedR,$expectedG,$expectedB,$actualR,$actualG,$actualB)
+}
 function Stop-Panel {
  if($script:proc){$script:proc.Refresh();if(-not $script:proc.HasExited){Stop-Process -Id $script:proc.Id -Force;$script:proc.WaitForExit()};$script:proc=$null}
 }
 try {
+ Start-GlassBackdropFixture
  $null=Start-Panel
  Stop-Panel
  if($CaptureVariants -and $VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards visual}elseif($VerifyBoards){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54 boards}elseif($VerifyInteractions){python "$PSScriptRoot/seed-ui-fixture.py" $dir 54}else{python "$PSScriptRoot/seed-ui-fixture.py" $dir}
@@ -811,6 +894,8 @@ try {
  }
 }finally{
  Stop-Panel
+ if($script:glassBackdrop){$script:glassBackdrop.Close();$script:glassBackdrop.Dispose();$script:glassBackdrop=$null}
+ if($script:glassBackdropBitmap){$script:glassBackdropBitmap.Dispose();$script:glassBackdropBitmap=$null}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue
  Remove-Item Env:DASTE_OPEN_ON_START -ErrorAction SilentlyContinue
  Remove-Item Env:DASTE_DEBUG_SESSION -ErrorAction SilentlyContinue
