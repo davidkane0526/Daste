@@ -1688,11 +1688,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            float progress=(row.id==lastQuickId&&button==lastQuickButton)?actionPulse.value(visualNow):1.f;
            float pulse=4.f*progress*(1.f-progress);
            float size=(glyph==2?17.5f:17.f)+(hot?.7f*hoverStrength:0.f)+1.6f*pulse;
-           UINT32 color=(on||hot||highContrast)?active:dk::blendRgb(palette.muted,active,.48f);
-           renderer.actionGlyph(glyph,left+(30.f-size)*.5f,cardTop+18.f-size*.5f,size,color,on,highContrast,pulse);
+           // Hover and pulse may change size, but never color an inactive action.
+           const UINT32 neutral=darkAppearance?0xa3a3a3:0x858585;
+           const UINT32 color=highContrast?palette.ink:(on?active:neutral);
+           renderer.actionGlyph(glyph,left+(30.f-size)*.5f,cardTop+18.f-size*.5f,size,color,on,highContrast);
          };
-         drawQuick(1,row.favorite,2,right-64,highContrast?palette.ink:darkAppearance?0xffc52f:0xd98500);
-         drawQuick(2,pinned,14,right-34,highContrast?palette.ink:darkAppearance?0xff5382:0xe72263);
+         drawQuick(1,row.favorite,2,right-64,highContrast?palette.ink:darkAppearance?0xffb020:0xffa000);
+         drawQuick(2,pinned,14,right-34,highContrast?palette.ink:darkAppearance?0xff5389:0xf23470);
        }
        if(highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),palette.line,uiStyle.cardStroke/10.f);
        

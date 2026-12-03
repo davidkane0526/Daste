@@ -25,7 +25,6 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_;
     struct ActionIcon {
         Microsoft::WRL::ComPtr<ID2D1PathGeometry> shape;
-        Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> enamel;
     };
     ActionIcon actionIcons_[2];
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
@@ -205,50 +204,56 @@ public:
     void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.
-    void actionGlyph(int type,float x,float y,float size,UINT32 ink,bool filled,bool monochrome,float pulse){
+    void actionGlyph(int type,float x,float y,float size,UINT32 ink,bool filled,bool monochrome){
       const bool star=type==2;
       auto& icon=actionIcons_[star?0:1];
-      static constexpr D2D1_POINT_2F starPoints[]={{12,1.4f},{15.2f,8.2f},{22.8f,9.3f},{17.3f,14.6f},{18.6f,22.1f},{12,18.5f},{5.4f,22.1f},{6.7f,14.6f},{1.2f,9.3f},{8.8f,8.2f}};
-      static constexpr D2D1_POINT_2F pinPoints[]={{6.7f,2},{17.3f,2},{18,5.2f},{16.1f,6.6f},{16.1f,10.8f},{20.2f,15.3f},{20,16.7f},{13.2f,16.7f},{12.3f,23.4f},{11.1f,22},{10.6f,16.7f},{4,16.7f},{3.8f,15.3f},{7.9f,10.8f},{7.9f,6.6f},{6,5.2f}};
       if(!icon.shape){
-        const auto points=star?starPoints:pinPoints;
-        const int count=star?_countof(starPoints):_countof(pinPoints);
         Microsoft::WRL::ComPtr<ID2D1Factory> factory;target_->GetFactory(factory.GetAddressOf());
         Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
         if(FAILED(factory->CreatePathGeometry(icon.shape.GetAddressOf()))||FAILED(icon.shape->Open(sink.GetAddressOf()))){icon.shape.Reset();glyph(type,x,y,size,ink);return;}
-        // Ease the corner of each drawn point, keeping the silhouette readable at small sizes.
-        auto nearPoint=[](D2D1_POINT_2F a,D2D1_POINT_2F b){return D2D1::Point2F(a.x+.13f*(b.x-a.x),a.y+.13f*(b.y-a.y));};
-        sink->BeginFigure(nearPoint(points[0],points[count-1]),D2D1_FIGURE_BEGIN_FILLED);
-        for(int i=0;i<count;++i){
-          auto next=(i+1)%count;
-          sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(points[i],nearPoint(points[i],points[next])));
-          sink->AddLine(nearPoint(points[next],points[i]));
+        if(star){
+          // Upright, symmetric five-point star with gently rounded corners.
+          static constexpr D2D1_POINT_2F points[]={{12,2},{15.1f,8.65f},{22.1f,9.55f},{17,14.5f},{18.25f,21.4f},{12,18.1f},{5.75f,21.4f},{7,14.5f},{1.9f,9.55f},{8.9f,8.65f}};
+          auto nearPoint=[](D2D1_POINT_2F a,D2D1_POINT_2F b){return D2D1::Point2F(a.x+.11f*(b.x-a.x),a.y+.11f*(b.y-a.y));};
+          constexpr int count=_countof(points);
+          sink->BeginFigure(nearPoint(points[0],points[count-1]),D2D1_FIGURE_BEGIN_FILLED);
+          for(int i=0;i<count;++i){
+            const int next=(i+1)%count;
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(points[i],nearPoint(points[i],points[next])));
+            sink->AddLine(nearPoint(points[next],points[i]));
+          }
+        }else{
+          // Flat, vertical pushpin: one mirrored outline and a straight stem.
+          // Bezier curves form the rounded cap, concave waist and wide base.
+          auto curve=[&](float ax,float ay,float bx,float by,float cx,float cy){
+            sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(ax,ay),D2D1::Point2F(bx,by),D2D1::Point2F(cx,cy)));
+          };
+          sink->BeginFigure(D2D1::Point2F(7.4f,2.1f),D2D1_FIGURE_BEGIN_FILLED);
+          sink->AddLine(D2D1::Point2F(16.6f,2.1f));
+          curve(18.7f,2.1f,19.2f,4.1f,17.8f,5.6f);
+          curve(15.3f,8.1f,16.2f,12.1f,19.2f,14.0f);
+          curve(21.2f,15.4f,20.6f,17.2f,18.7f,17.2f);
+          sink->AddLine(D2D1::Point2F(5.3f,17.2f));
+          curve(3.4f,17.2f,2.8f,15.4f,4.8f,14.0f);
+          curve(7.8f,12.1f,8.7f,8.1f,6.2f,5.6f);
+          curve(4.8f,4.1f,5.3f,2.1f,7.4f,2.1f);
         }
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         if(FAILED(sink->Close())){icon.shape.Reset();glyph(type,x,y,size,ink);return;}
       }
-      if(filled&&!monochrome&&!icon.enamel){
-        D2D1_GRADIENT_STOP stops[]={{0,D2D1::ColorF(star?0xffef77:0xff91bf)},{.45f,D2D1::ColorF(star?0xffbd20:0xff426c)},{1,D2D1::ColorF(star?0xff7800:0xde1761)}};
-        Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-        if(SUCCEEDED(target_->CreateGradientStopCollection(stops,3,collection.GetAddressOf())))
-          target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(6,2),D2D1::Point2F(17,23)),collection.Get(),icon.enamel.GetAddressOf());
-      }
+      // No rotation, gradients, facets or shadows. State changes only the
+      // outline/fill color; the caller provides neutral gray when inactive.
       D2D1::Matrix3x2F old;target_->GetTransform(&old);
-      auto turn=D2D1::Matrix3x2F::Rotation(star?-4.f*pulse:19.f+4.f*pulse,D2D1::Point2F(12,12));
-      target_->SetTransform(turn*D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x,y)*old);
-      brush_->SetColor(D2D1::ColorF(ink,filled?1.f:.13f));
-      target_->FillGeometry(icon.shape.Get(),filled&&!monochrome&&icon.enamel?static_cast<ID2D1Brush*>(icon.enamel.Get()):brush_.Get());
-      brush_->SetColor(D2D1::ColorF(ink));target_->DrawGeometry(icon.shape.Get(),brush_.Get(),filled?.85f:1.45f);
-      if(filled&&!monochrome){
-        // Separate the lit facet from the shaded face within the silhouette.
-        if(star){
-          line(12.f,4.6f,12.f,11.6f,0xffdf78,.8f);line(12.f,11.6f,17.2f,14.6f,0xffdf78,.72f);
-          line(12.f,11.8f,7.4f,18.6f,0xf69815,.75f);
-        }else{
-          line(8.3f,4.8f,15.5f,4.8f,0xffb4c8,1.f);line(10.1f,7.f,10.1f,10.7f,0xffb4c8,.95f);
-          line(6.7f,14.8f,16.9f,14.8f,0xc72459,.85f);
-        }
+      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x,y)*old);
+      constexpr float stroke=1.45f;
+      if(!star){
+        brush_->SetColor(D2D1::ColorF(ink));
+        target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(12-stroke/2,17.2f,12+stroke/2,23.f),stroke/2,stroke/2),brush_.Get());
       }
+      const float fillAlpha=monochrome?(filled?1.f:0.f):(filled?.17f:.09f);
+      if(fillAlpha>0.f){brush_->SetColor(D2D1::ColorF(ink,fillAlpha));target_->FillGeometry(icon.shape.Get(),brush_.Get());}
+      brush_->SetColor(D2D1::ColorF(ink));
+      target_->DrawGeometry(icon.shape.Get(),brush_.Get(),stroke);
       target_->SetTransform(old);
     }
     void glyph(int type,float x,float y,float size,UINT32 rgb){
