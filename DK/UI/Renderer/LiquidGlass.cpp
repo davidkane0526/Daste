@@ -7,6 +7,7 @@
 #include <cmath>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <windows.ui.composition.interop.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
