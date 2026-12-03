@@ -57,6 +57,7 @@ public:
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
    if(accent_)accentBlur(hwnd_,0,false);
+   BOOL alpha=FALSE;DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
    redirect(hwnd_,false);
@@ -74,7 +75,15 @@ public:
   MARGINS frame{};
   DwmExtendFrameIntoClientArea(hwnd_,&frame);
   if(mode==7)return true;
-  if(mode==6){lens_.attach(hwnd_);return true;}
+  if(mode==6){
+   // Windows 11 24H2+ defaults the redirection bitmap alpha channel to
+   // ignored. Explicitly enable premultiplied per-pixel alpha for the glass
+   // surface; older builds safely reject this attribute and retain DComp alpha.
+   BOOL alpha=TRUE;
+   const HRESULT alphaHr=DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
+   SetPropW(hwnd_,L"Daste.LensAlphaAttribute",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(alphaHr))));
+   lens_.attach(hwnd_);return true;
+  }
   if(mode==4){
     accent_=accentBlur(hwnd_,3,dark);
     if(accent_)return true;
