@@ -152,7 +152,7 @@ struct LiquidGlass::Scene {
                     }catch(...){return static_cast<UINT>(winrt::to_hresult());}
                 };
                 const auto backdropProbe=probe(compositor.CreateBackdropBrush());
-                const auto colorProbe=probe(compositor.CreateColorBrush({.08f,.12f,.18f,1.f}));
+                const auto colorProbe=probe(compositor.CreateColorBrush({255,20,31,46}));
                 SetPropW(hwnd,L"Daste.LensHostProbe",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(hostError))));
                 SetPropW(hwnd,L"Daste.LensBackdropProbe",reinterpret_cast<HANDLE>(UINT_PTR(backdropProbe?backdropProbe:1)));
                 SetPropW(hwnd,L"Daste.LensColorProbe",reinterpret_cast<HANDLE>(UINT_PTR(colorProbe?colorProbe:1)));
