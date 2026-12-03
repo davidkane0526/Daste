@@ -32,10 +32,11 @@ class AcrylicLayer {
  static void redirect(HWND hwnd,bool composition,bool layered=false){
    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
    auto next=style;
-   if(composition)next|=WS_EX_NOREDIRECTIONBITMAP;
-   else next&=~LONG_PTR(WS_EX_NOREDIRECTIONBITMAP);
-   if(layered)next|=WS_EX_LAYERED;
-   else if(!composition)next&=~LONG_PTR(WS_EX_LAYERED);
+   if(composition){
+     next|=WS_EX_NOREDIRECTIONBITMAP;
+     if(layered)next|=WS_EX_LAYERED;
+     else next&=~LONG_PTR(WS_EX_LAYERED);
+   }else next&=~LONG_PTR(WS_EX_NOREDIRECTIONBITMAP|WS_EX_LAYERED);
    if(style!=next)SetWindowLongPtrW(hwnd,GWL_EXSTYLE,next);
    if(composition&&layered){
      const BOOL ok=SetLayeredWindowAttributes(hwnd,0,255,LWA_ALPHA);
@@ -68,7 +69,7 @@ public:
    BOOL alpha=FALSE;DwmSetWindowAttribute(hwnd_,39,&alpha,sizeof(alpha));
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
-   redirect(hwnd_,false,true);
+   redirect(hwnd_,false);
   }
   hwnd_=nullptr;accent_=false;
  }
