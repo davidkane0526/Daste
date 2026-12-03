@@ -237,7 +237,7 @@ void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,
 void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
- focusArmed=false;searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);ShowWindow(hwnd,SW_HIDE);
+ focusArmed=false;searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);ShowWindow(hwnd,SW_HIDE);
 }
 void requestClose(HWND hwnd){
  if(busy||transition.closing())return;
@@ -264,6 +264,7 @@ bool activatePanelWindow(HWND hwnd){
   const bool attached=other&&other!=own&&AttachThreadInput(own,other,TRUE)!=FALSE;
   ShowWindow(hwnd,SW_SHOW);
   SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW|SWP_NOACTIVATE);
+  renderer.visible(true);
   BringWindowToTop(hwnd);AllowSetForegroundWindow(GetCurrentProcessId());
   SetForegroundWindow(hwnd);SetActiveWindow(hwnd);SetFocus(hwnd);
   if(attached)AttachThreadInput(own,other,FALSE);

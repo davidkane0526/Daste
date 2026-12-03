@@ -47,6 +47,7 @@ public:
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
  bool refracting()const{return lens_.refracting();}
+ void visible(bool value){lens_.visible(value);}
  void reset(){
   lens_.reset();
   if(context_)context_->SetTarget(nullptr);
@@ -111,6 +112,7 @@ public:
      FAILED(composition_->CreateTargetForHwnd(hwnd,TRUE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
+  if(mode==6)lens_.visible(true);
   return true;
  }
  bool resize(UINT width,UINT height,float dpi){
@@ -122,6 +124,6 @@ public:
   if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return false;
   context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
- HRESULT present(){return swap_?swap_->Present(1,0):E_FAIL;}
+ HRESULT present(){if(!swap_)return E_FAIL;lens_.sync();return swap_->Present(1,0);}
 };
 }

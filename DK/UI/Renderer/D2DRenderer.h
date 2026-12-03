@@ -74,6 +74,7 @@ public:
     void retryMaterialIfNeeded(){if(wantsAcrylic_&&acrylicFailed_){discard();acrylicFailed_=false;}}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
+    void visible(bool value){acrylic_.visible(value);}
     bool ensure(HWND hwnd) {
         if(target_) return true;
         RECT rc{}; GetClientRect(hwnd,&rc);
