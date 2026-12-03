@@ -109,7 +109,11 @@ public:
     HDC dc=GetDC(hwnd_);
     if(dc){PatBlt(dc,0,0,client.right,client.bottom,BLACKNESS);ReleaseDC(hwnd_,dc);}
    }
-   lens_.attach(hwnd_);return true;
+   lens_.attach(hwnd_);
+   // Alpha opt-in is applied during the first D2D paint. Schedule one follow-up
+   // erase/paint so DWM observes the alpha policy before the next BeginPaint.
+   InvalidateRect(hwnd_,nullptr,TRUE);
+   return true;
   }
   MARGINS frame{};
   DwmExtendFrameIntoClientArea(hwnd_,&frame);

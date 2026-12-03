@@ -60,6 +60,22 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+ [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach,uint attachTo,bool attachState);
+ [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hwnd);
+ [DllImport("user32.dll")] private static extern IntPtr SetActiveWindow(IntPtr hwnd);
+ [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr hwnd);
+ [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd,int command);
+ public static bool ActivateForeground(IntPtr hwnd){
+   uint current=GetCurrentThreadId(),pid=0;
+   uint foregroundThread=GetWindowThreadProcessId(GetForegroundWindow(),out pid);
+   bool attached=foregroundThread!=0&&foregroundThread!=current&&AttachThreadInput(current,foregroundThread,true);
+   try{
+     ShowWindow(hwnd,5);BringWindowToTop(hwnd);SetForegroundWindow(hwnd);SetActiveWindow(hwnd);SetFocus(hwnd);
+     return GetForegroundWindow()==hwnd;
+   }finally{if(attached)AttachThreadInput(current,foregroundThread,false);}
+ }
  [DllImport("user32.dll",EntryPoint="IsWindowVisible")] public static extern bool Visible(IntPtr hwnd);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,string text,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr GetTextMessage(IntPtr hwnd,uint msg,IntPtr wp,StringBuilder text,uint flags,uint timeout,out IntPtr result);
@@ -800,7 +816,7 @@ try {
    try {
      $external.Show()
      $external.Activate()
-     [void][DasteCapture]::SetForegroundWindow($external.Handle)
+     [void][DasteCapture]::ActivateForeground($external.Handle)
      [System.Windows.Forms.Application]::DoEvents()
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'Independent process owns actual foreground'
      Await-State { -not [DasteCapture]::IsWindow($hwnd) -or -not [DasteCapture]::Visible($hwnd) } 'Daste dismisses on real external activation'
