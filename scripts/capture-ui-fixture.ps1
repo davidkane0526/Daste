@@ -174,7 +174,7 @@ function Click-Setting([IntPtr]$hwnd,[int]$index){
  $left=if($sidebar){$edge+180}else{$edge}
  $space=if($sidebar){$usable-180}else{$usable}
  $step=($space-16)/2
- $top=if($width -lt 930){142}else{105}
+ $top=if($width -lt 930){142}else{77}
  $rowHeight=if($width -lt 930){48}else{58}
  $sz=New-Object DasteCapture+RECT
  [void][DasteCapture]::GetClientRect($hwnd,[ref]$sz)
@@ -294,7 +294,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tileStep=($w-2*$settingEdge)/2
-   Click-SettingsTab $hwnd 2
+   Click-SettingsTab $hwnd 3
    Click-Setting $hwnd 5
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-update-center.png')}
    Send-Key $hwnd 0x1B
@@ -327,14 +327,13 @@ function Verify-Panel([IntPtr]$hwnd){
        $code=[DasteCapture]::GetProp($hwnd,'Daste.LensError').ToInt64()
        throw ('Live glass visual failed at stage {0}, HRESULT 0x{1:X8}' -f $stage,$code)
      }
-     Click-SettingsTab $hwnd 3
      Await-State { [DasteCapture]::PanelPixel($hwnd) -ne [uint32]::MaxValue } 'Settings background visible at the sample point'
      $previousPixel=[DasteCapture]::PanelPixel($hwnd)
      if($script:glassBackdrop){
        if($CaptureVariants){Save-DesktopWindow $hwnd (Join-Path (Split-Path -Parent $Output) 'native-liquid-glass-desktop.png')}
        Assert-LiveGlassBackdrop $hwnd
      }
-     Click-Setting $hwnd 5
+     Click-Setting $hwnd 7
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
      [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'100')
@@ -401,7 +400,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$settingEdge)/4
-   Click-SettingsTab $hwnd 3
+   Click-SettingsTab $hwnd 1
    $tileStep=($w-2*$settingEdge)/2
    $left=$settingEdge+($tileStep-8)/2
    $right=$settingEdge+$tileStep+($tileStep-8)/2
@@ -421,7 +420,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
-   Click-SettingsTab $hwnd 3
+   Click-SettingsTab $hwnd 1
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
@@ -430,14 +429,15 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
-   Click-SettingsTab $hwnd 3
-   Click-Setting $hwnd 5
+   Click-SettingsTab $hwnd 0
+   Click-Setting $hwnd 7
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Custom opacity dialog opens'
    $opacityDialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
    $opacityEdit=[DasteCapture]::GetDlgItem($opacityDialog,2301)
    if(-not [DasteCapture]::SetText($opacityEdit,'63')){throw 'Cannot enter custom opacity'}
    if(-not [DasteCapture]::PostMessage($opacityDialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply opacity'}
    Await-State { -not [DasteCapture]::IsWindow($opacityDialog) -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteAcrylicTint',99,$profile) -eq 63 } 'Arbitrary opacity 63 percent persists'
+   Click-SettingsTab $hwnd 1
    Click-Setting $hwnd 2
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelHeight',99,$profile) -eq 0 -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 220 } 'Reset restores automatic height and default card width'
    Click-Setting $hwnd 0
@@ -449,7 +449,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 110 } 'Application scale changes to 110 percent'
    foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale cycles and persists'}
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
-   Send-Key $hwnd 0x09
+   Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 4
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width cycles to 72'
    Send-Key $hwnd 0x0D
@@ -786,7 +786,7 @@ try {
    Await-State { -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
    $edge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$edge)/4
-   Click-SettingsTab $hwnd 1
+   Click-SettingsTab $hwnd 2
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Actual core Options window has Chinese title'
    $options=[DasteCapture]::FindOptions([uint32]$script:proc.Id)
@@ -844,13 +844,16 @@ try {
    $first=[DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64()
    Send-Key $hwnd 0x23
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 49 -and [DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64() -gt $first -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Ordinary scroll reaches end independently'
+   $selectedColumn=[DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64()-[DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64()
    if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin -or [DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64() -ne $x){throw 'Pin moved during ordinary scrolling'}
    Send-Key $hwnd 0x22
    Rows $hwnd ($total-48) 'Next page retains one pin outside ordinary pagination'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64()-[DasteCapture]::GetProp($hwnd,'Daste.OrdinaryFirst').ToInt64() -eq $selectedColumn } 'Next page keeps selection in the same visible column'
    if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin -or [DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedX').ToInt64() -ne $x){throw 'Pin moved during page change'}
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-page2.png')}
    Send-Key $hwnd 0x21
    Rows $hwnd 49 'Previous page restores ordinary records plus identical pin'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 49 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Previous page restores the trailing viewport and selected column'
    if([DasteCapture]::GetProp($hwnd,'Daste.FirstPinnedId').ToInt64() -ne $pin){throw 'Pin changed on previous page'}
    Write-Host 'PASS: real sticky record remains in fixed independent layer across scroll and pages'
    $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0

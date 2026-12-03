@@ -22,7 +22,7 @@ class D2DRenderer {
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     float tint_=0.42f;int materialMode_=3;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_,caption_;
     struct ActionIcon {
         Microsoft::WRL::ComPtr<ID2D1PathGeometry> shape;
     };
@@ -44,11 +44,14 @@ public:
         const wchar_t* locale=chinese?L"zh-CN":L"en-US";
         Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
         if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";}
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> body,label,heading,medium,code;
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> body,label,heading,medium,code,caption;
         auto make=[&](float size,DWRITE_FONT_WEIGHT weight,Microsoft::WRL::ComPtr<IDWriteTextFormat>& fmt){
           return SUCCEEDED(write_->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,fmt.GetAddressOf()));
         };
         if(!make(static_cast<float>(style.bodyFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,body)||!make(static_cast<float>(style.labelFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,label)||!make(static_cast<float>(style.headingFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(static_cast<float>(style.mediumFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
+        if(!make(11.f,DWRITE_FONT_WEIGHT_SEMI_BOLD,caption))return false;
+        caption->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        caption->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,static_cast<float>(style.bodyFont+(chinese?9:7)),static_cast<float>(style.bodyFont+(chinese?3:2)));
         if(FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(style.codeFont),L"en-US",code.GetAddressOf())))code=body;
         for(auto* format:{label.Get(),heading.Get(),medium.Get()}){
@@ -57,7 +60,7 @@ public:
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
           if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
         }
-        text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);
+        text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
@@ -65,8 +68,10 @@ public:
     void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
+        const bool sameMode=materialMode_==mode;
         wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;
-        if(enabled&&acrylicActive()&&acrylic_.backdrop(dark,mode))return;
+        // Each surface needs the window styles and DWM state configured for its material.
+        if(enabled&&sameMode&&acrylicActive()&&acrylic_.backdrop(dark,mode))return;
         discard();
     }
     void resetMaterial(){discard();acrylicFailed_=false;}
@@ -201,6 +206,40 @@ public:
     }
     float mediumWidth(std::wstring_view value){Microsoft::WRL::ComPtr<IDWriteTextLayout> l;DWRITE_TEXT_METRICS metrics{};if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),2048.f,64.f,l.GetAddressOf()))||FAILED(l->GetMetrics(&metrics)))return 0;return metrics.widthIncludingTrailingWhitespace;}
     void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=medium_->GetTextAlignment();auto p=medium_->GetParagraphAlignment();medium_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetTextAlignment(a);medium_->SetParagraphAlignment(p);}
+    void cardHeaderText(std::wstring_view value,D2D1_RECT_F bounds,UINT32 rgb,bool bottom){
+        if(value.empty()||bounds.right<=bounds.left)return;
+        auto* format=bottom?label_.Get():medium_.Get();
+        constexpr float layoutHeight=64.f;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),format,
+            bounds.right-bounds.left,layoutHeight,layout.GetAddressOf())))return;
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        DWRITE_OVERHANG_METRICS ink{};
+        if(FAILED(layout->GetOverhangMetrics(&ink)))return;
+        const float y=bottom?bounds.bottom-layoutHeight-ink.bottom:bounds.top+ink.top;
+        brush_->SetColor(D2D1::ColorF(rgb));
+        target_->DrawTextLayout(D2D1::Point2F(bounds.left,y),layout.Get(),brush_.Get());
+    }
+    float mediumInkTop(std::wstring_view value,D2D1_RECT_F bounds,bool centered){
+      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+      DWRITE_OVERHANG_METRICS ink{};
+      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),
+          bounds.right-bounds.left,bounds.bottom-bounds.top,layout.GetAddressOf())))return bounds.top;
+      layout->SetParagraphAlignment(centered?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+      return SUCCEEDED(layout->GetOverhangMetrics(&ink))?bounds.top-ink.top:bounds.top;
+    }
+    float captionWidth(std::wstring_view value){
+      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+      DWRITE_TEXT_METRICS metrics{};
+      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),caption_.Get(),200.f,24.f,layout.GetAddressOf()))||
+         FAILED(layout->GetMetrics(&metrics)))return 0.f;
+      return metrics.width;
+    }
+    void caption(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool trailing=false){
+      caption_->SetTextAlignment(trailing?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+      brush_->SetColor(D2D1::ColorF(rgb));
+      target_->DrawText(value.data(),static_cast<UINT32>(value.size()),caption_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
     void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.

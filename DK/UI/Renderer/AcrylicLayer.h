@@ -131,9 +131,9 @@ public:
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
   hwnd_=hwnd;
-  // Liquid Glass needs the ordinary DWM redirection surface for per-pixel
-  // alpha; other system materials retain the no-redirection composition path.
-  redirect(hwnd,mode!=6,false);
+  // Desktop Acrylic extends the DWM frame into the redirection surface.
+  // Liquid Glass also needs that surface for its per-pixel alpha policy.
+  redirect(hwnd,mode!=3&&mode!=6,false);
   if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr))&&

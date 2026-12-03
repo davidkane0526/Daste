@@ -39,16 +39,16 @@ inline int panelHeightPixels(int available,int monitorHeight,unsigned dpi,int di
 inline PanelRect searchBounds(PanelRect full,float progress)noexcept{auto width=full.right-full.left;auto collapsed=(std::min)(width,92.f);full.left=full.right-collapsed-(width-collapsed)*(std::max)(0.f,(std::min)(1.f,progress));return full;}
 // Shared settings paint/hit-test geometry, flush to the same left inset as history.
 struct SettingsGeometry{
- float edge,usable,rowHeight,rowGap,top,contentLeft,contentWidth;int columns=2;bool sidebar;int rows=3;
+ float edge,usable,rowHeight,rowGap,top,contentLeft,contentWidth,tabStep;int columns=2;bool sidebar;int rows=3;
  explicit SettingsGeometry(float w,float maxWidth=1800,float height=58,float gap=19,float panelHeight=386,int rowCount=3)noexcept:
   edge(16.f),usable((std::max)(0.f,w-2*edge)),
-  rowHeight(w<930?(std::min)(height,48.f):height),rowGap((std::min)(gap,5.f)),top(w<930?142.f:105.f),
-  contentLeft(edge),contentWidth(usable),sidebar(w>=930&&usable>=820),rows((std::max)(1,rowCount)){
+  rowHeight(w<930?(std::min)(height,48.f):height),rowGap((std::min)(gap,5.f)),top(w<930?142.f:77.f),
+  contentLeft(edge),contentWidth(usable),tabStep((std::clamp)((panelHeight-top-48.f)/4.f,28.f,46.f)),sidebar(w>=930&&usable>=820),rows((std::max)(1,rowCount)){
   (void)maxWidth;rowHeight=(std::min)(rowHeight,(std::max)(24.f,(panelHeight-top-20-(rows-1)*rowGap)/rows));
   if(sidebar){contentLeft+=180;contentWidth-=180;}
  }
  PanelRect tile(int i)const noexcept{float step=(contentWidth-16)/2,x=contentLeft+(i%2)*(step+16),y=top+(i/2)*(rowHeight+rowGap);return {x,y,x+step,y+rowHeight};}
- PanelRect tab(int i)const noexcept{if(sidebar){float y=top-28+i*46;return {edge,y,edge+160,y+38};}float step=usable/4;return {edge+i*step,top-48,edge+(i+1)*step-6,top-14};}
+ PanelRect tab(int i)const noexcept{if(sidebar){float y=top+i*tabStep;return {edge,y,edge+160,y+tabStep-8};}float step=usable/4;return {edge+i*step,top-48,edge+(i+1)*step-6,top-14};}
  PanelRect group(int i)const noexcept{auto a=tile(i),b=tile(i+(rows-1)*columns);return {a.left,a.top,b.right,b.bottom};}
 };
 // Accumulate sub-notch trackpad/wheel deltas; never turn each partial event into a whole card.

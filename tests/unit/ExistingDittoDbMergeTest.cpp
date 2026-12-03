@@ -56,6 +56,17 @@ int main(){
  assert(query(db,"SELECT count(*) FROM CopyBuffers b JOIN Main m ON m.lID=b.lClipID WHERE b.lCopyBuffer=2 AND m.mText='child'")==1);
  assert(query(db,"SELECT count(*) FROM Types")==2);
  sqlite3_close(db);
+ auto protectedOnly=freshPath();
+ assert(dk::dittoClipCount(source.c_str(),true)==2);
+ assert(dk::mergeDittoDb(current.c_str(),source.c_str(),protectedOnly.c_str(),true));
+ db=open(protectedOnly,SQLITE_OPEN_READONLY);
+ assert(query(db,"SELECT count(*) FROM Main")==3);
+ assert(query(db,"SELECT count(*) FROM Data")==2);
+ assert(query(db,"SELECT count(*) FROM Main WHERE lID=1 AND lDontAutoDelete=200 AND stickyClipOrder=5")==1);
+ assert(query(db,"SELECT count(*) FROM Main c JOIN Main p ON p.lID=c.lParentID JOIN Data d ON d.lParentID=c.lID WHERE p.bIsGroup=1 AND c.stickyClipGroupOrder=3 AND d.ooData=X'010203'")==1);
+ assert(query(db,"SELECT count(*) FROM CopyBuffers")==1);
+ sqlite3_close(db);
+ DeleteFileW(protectedOnly.c_str());
  assert(!dk::mergeDittoDb(current.c_str(),source.c_str(),merged.c_str()));
  db=open(current,SQLITE_OPEN_READONLY);assert(query(db,"SELECT count(*) FROM Main")==1);sqlite3_close(db);
  db=open(source);assert(query(db,"SELECT count(*) FROM Main")==5);exec(db,"UPDATE Main SET lParentID=999 WHERE lID=4");sqlite3_close(db);

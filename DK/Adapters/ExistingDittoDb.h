@@ -129,18 +129,21 @@ inline bool backupDittoDb(const wchar_t* source,const wchar_t* destination){
  if(!ok)DeleteFileW(destination);
  return ok;
 }
-inline long long dittoClipCount(const wchar_t* path){
+inline constexpr char protectedClipFilter[]=
+ "bIsGroup=0 AND (coalesce(lDontAutoDelete,0)>0 OR coalesce(stickyClipOrder,-2147483647)>-2147483647 OR coalesce(stickyClipGroupOrder,-2147483647)>-2147483647)";
+inline long long dittoClipCount(const wchar_t* path,bool protectedOnly=false){
  auto utf8=sqliteUtf8Path(path);if(utf8.empty())return -1;
  sqlite3* db=nullptr;if(sqlite3_open_v2(utf8.c_str(),&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr)!=SQLITE_OK){if(db)sqlite3_close_v2(db);return -1;}
  sqlite3_stmt* st=nullptr;long long count=-1;
- if(sqlite3_prepare_v2(db,"SELECT count(*) FROM Main WHERE bIsGroup=0",-1,&st,nullptr)==SQLITE_OK&&sqlite3_step(st)==SQLITE_ROW)count=sqlite3_column_int64(st,0);
+ const auto sql=std::string("SELECT count(*) FROM Main WHERE ")+(protectedOnly?protectedClipFilter:"bIsGroup=0");
+ if(sqlite3_prepare_v2(db,sql.c_str(),-1,&st,nullptr)==SQLITE_OK&&sqlite3_step(st)==SQLITE_ROW)count=sqlite3_column_int64(st,0);
  if(st)sqlite3_finalize(st);sqlite3_close_v2(db);return count;
 }
 
 // Merge into a fresh snapshot of Daste, never into either live input.
 // Only exact root duplicates (same payload multiplicity and non-order metadata)
 // are collapsed; different favorites/pins/shortcuts/groups remain separate.
-inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wchar_t* destination){
+inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wchar_t* destination,bool protectedOnly=false){
  if(!current||!source||!destination||sameDatabasePath(current,source)||sameDatabasePath(current,destination)||sameDatabasePath(source,destination))return false;
  if(!compatibleDittoDb(source)||!backupDittoDb(current,destination))return false;
  auto dstPath=sqliteUtf8Path(destination),srcPath=sqliteUtf8Path(source);
@@ -186,10 +189,16 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
    std::string equality;
    for(const auto& col:mainCols){
      if(col=="lID"||col=="lDate"||col=="lastPasteDate"||col=="clipOrder"||col=="clipGroupOrder")continue;
+     if(protectedOnly&&(col=="lDontAutoDelete"||col=="stickyClipOrder"||col=="stickyClipGroupOrder"))continue;
      auto q=quote(col);equality+=" AND d."+q+" IS s."+q;
    }
+   const std::string selected=protectedOnly?
+      std::string("WITH RECURSIVE selected(id) AS (SELECT lID FROM incoming.Main WHERE ")+protectedClipFilter+
+          " UNION SELECT parent.lID FROM selected JOIN incoming.Main child ON child.lID=selected.id"
+          " JOIN incoming.Main parent ON parent.lID=child.lParentID WHERE parent.bIsGroup<>0) " : "";
    ok=run("CREATE TEMP TABLE merge_ids(old_id INTEGER PRIMARY KEY,new_id INTEGER NOT NULL,duplicate INTEGER NOT NULL)")&&
-      run("INSERT INTO merge_ids SELECT s.lID,s.lID+"+std::to_string(offset)+",0 FROM incoming.Main s");
+      run(selected+"INSERT INTO merge_ids SELECT s.lID,s.lID+"+std::to_string(offset)+
+          ",0 FROM incoming.Main s"+(protectedOnly?" JOIN selected ON selected.id=s.lID":""));
    // Exact metadata + exact set of format/payload/count tuples; CRC is only
    // a candidate filter and never sufficient to establish duplicate content.
    std::vector<std::string> payloadCols;
@@ -202,6 +211,12 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
     " AND NOT EXISTS("+incomingPayload+" EXCEPT "+currentPayload+")"
     " AND NOT EXISTS("+currentPayload+" EXCEPT "+incomingPayload+")";
    if(ok)ok=run("UPDATE merge_ids SET new_id=coalesce(("+candidate+"),new_id),duplicate=CASE WHEN ("+candidate+") IS NULL THEN 0 ELSE 1 END");
+   if(ok&&protectedOnly){
+     ok=run("UPDATE main.Main AS d SET "
+       " lDontAutoDelete=max(coalesce(d.lDontAutoDelete,0),coalesce((SELECT max(s.lDontAutoDelete) FROM merge_ids m JOIN incoming.Main s ON s.lID=m.old_id WHERE m.duplicate=1 AND m.new_id=d.lID),0)),"
+       " stickyClipOrder=max(coalesce(d.stickyClipOrder,-2147483647),coalesce((SELECT max(s.stickyClipOrder) FROM merge_ids m JOIN incoming.Main s ON s.lID=m.old_id WHERE m.duplicate=1 AND m.new_id=d.lID),-2147483647))"
+       " WHERE d.lID IN (SELECT new_id FROM merge_ids WHERE duplicate=1)");
+   }
    // Copy rows with all columns (including future compatible metadata).
    std::vector<std::string> names,values;
    for(const auto& col:mainCols){auto q=quote(col);names.push_back(q);values.push_back(col=="lID"?"m.new_id":col=="lParentID"?"CASE WHEN s.lParentID>0 THEN (SELECT new_id FROM merge_ids WHERE old_id=s.lParentID) ELSE s.lParentID END":"s."+q);}
@@ -216,7 +231,7 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
    for(const auto& col:bufferCols){if(col=="lID")continue;auto q=quote(col);names.push_back(q);values.push_back(col=="lClipID"?"m.new_id":"s."+q);}
    // A copy-buffer slot has one active assignment. Existing Daste wins;
    // the imported clip itself is always retained.
-   if(ok)ok=run("INSERT INTO main.CopyBuffers("+join(names)+") SELECT "+join(values)+" FROM incoming.CopyBuffers s JOIN merge_ids m ON m.old_id=s.lClipID WHERE NOT EXISTS(SELECT 1 FROM main.CopyBuffers d WHERE d.lCopyBuffer IS s.lCopyBuffer)");
+   if(ok&&!protectedOnly)ok=run("INSERT INTO main.CopyBuffers("+join(names)+") SELECT "+join(values)+" FROM incoming.CopyBuffers s JOIN merge_ids m ON m.old_id=s.lClipID WHERE NOT EXISTS(SELECT 1 FROM main.CopyBuffers d WHERE d.lCopyBuffer IS s.lCopyBuffer)");
  }
  if(ok)ok=run("COMMIT");else if(db)run("ROLLBACK");
  if(db)sqlite3_close_v2(db);

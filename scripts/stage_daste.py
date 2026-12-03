@@ -153,6 +153,14 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')
     # Visible shell identity; independent executable/profile/mutex patches follow.
     edit('src/MainFrm.cpp','SetWindowText(_T("Ditto"));','SetWindowText(_T("Daste"));')
+    edit('src/MainFrm.cpp','m_trayIcon.SetBalloonDetails(msg, _T("Ditto"), CTrayNotifyIcon::BalloonStyle::Info, CGetSetOptions::GetBalloonTimeout());',
+         'm_trayIcon.SetBalloonDetails(msg, _T("Daste"), CTrayNotifyIcon::BalloonStyle::Info, CGetSetOptions::GetBalloonTimeout());')
+    edit('src/MainFrm.cpp','m_trayIcon.SetBalloonDetails(pMsg->GetBuffer(), _T("Ditto"),',
+         'm_trayIcon.SetBalloonDetails(pMsg->GetBuffer(), _T("Daste"),')
+    edit('src/NoDbFrameWnd.cpp','m_trayIcon.SetBalloonDetails(msg, _T("Ditto"),',
+         'm_trayIcon.SetBalloonDetails(msg, _T("Daste"),')
+    edit('src/MainFrm.cpp','Ditto is running minimized, Ditto can be opened by hot keys or by clicking the task tray icon',
+         'Daste is running minimized, Daste can be opened by hot keys or by clicking the task tray icon')
     edit('src/MainFrm.cpp','m_trayIcon.Create(this, IDR_MENU, _T("Ditto"),','m_trayIcon.Create(this, IDR_MENU, _T("Daste"),')
     edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')
     edit('src/CP_Main.cpp','cs = _T("Ditto ");','cs = _T("Daste ");')

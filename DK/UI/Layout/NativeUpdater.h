@@ -29,7 +29,7 @@ public:
  unsigned long long received()const{return received_;}unsigned long long total()const{return total_;}
  void detach(){release();}
  bool start(int version,HWND host,bool chinese){
-  if(running()||version<=remoteNative||version>9999||!host||!IsWindow(host))return false;
+  if(running()||version<=programVersion||version>9999||!host||!IsWindow(host))return false;
   DWORD pid=0;GetWindowThreadProcessId(host,&pid);if(pid!=GetCurrentProcessId())return false;
   wchar_t exe[32768]{},sys[32768]{};
   DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));UINT m=GetSystemDirectoryW(sys,static_cast<UINT>(std::size(sys)));
@@ -39,7 +39,7 @@ public:
   if(a==INVALID_FILE_ATTRIBUTES||(a&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
   auto ps=std::wstring(sys,m)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
   std::wstring cmd=L"\""+ps+L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script+
-    L"\" -Current "+std::to_wstring(remoteNative)+L" -Target "+std::to_wstring(version)+
+    L"\" -Current "+std::to_wstring(programVersion)+L" -Target "+std::to_wstring(version)+
     L" -ParentId "+std::to_wstring(pid)+L" -HostHandle "+std::to_wstring(reinterpret_cast<UINT_PTR>(host))+
     L" -Chinese "+std::to_wstring(chinese?1:0)+L" -Embedded";
   SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE input=nullptr,output=nullptr;

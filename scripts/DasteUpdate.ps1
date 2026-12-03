@@ -141,7 +141,11 @@ $bar.Left=18;$bar.Top=61;$bar.Width=392;$bar.Height=20;$bar.Style='Marquee'
 $form.Controls.Add($label);$form.Controls.Add($bar)
 }
 function Show-State([string]$Message){if(-not $Embedded){$label.Text=$Message;[Windows.Forms.Application]::DoEvents()}}
-function Report([int]$Phase,[long]$Done=0,[long]$Total=0){if($Embedded){try{[Console]::WriteLine("P $Phase $Done $Total");[Console]::Out.Flush()}catch{}}}
+$phase=0
+function Report([int]$Phase,[long]$Done=0,[long]$Total=0){
+    $script:phase=$Phase
+    if($Embedded){try{[Console]::WriteLine("P $Phase $Done $Total");[Console]::Out.Flush()}catch{}}
+}
 function Download-Asset([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
     $uri=[Uri]$Url
     for($r=0;$r -lt 6;$r++){
@@ -229,7 +233,11 @@ try{
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     if(-not $Embedded){[Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null}
 }catch{
-    $message=$_.Exception.Message
+    $message=$_.Exception.GetBaseException().Message
+    try{
+        $diagnostic='{0:o} Alpha {1} -> {2}; phase {3}; {4}' -f [DateTimeOffset]::Now,$Current,$Target,$phase,$message
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'DasteUpdate.last-error.txt'),$diagnostic)
+    }catch{}
     if($restart -and $message -notlike 'Rollback incomplete:*' -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
     Report 5
     if(-not $Embedded -or $restart){[Windows.Forms.MessageBox]::Show("Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null}
