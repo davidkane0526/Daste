@@ -811,6 +811,29 @@ try {
    Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) } 'Native retention editor cancelled without leaving settings'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window'}
    Write-Host 'PASS: native Chinese retention editor without legacy settings window'
+   Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 5 } 'Native capture page opens'
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Maximum clip size editor opens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if(-not [DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'1048576')){throw 'Cannot set clip size'}
+   if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot save clip size'}
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) } 'Clip size applied'
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Clip size reopens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($dialog,2301)) -ne '1048576'){throw 'Clip size did not persist'}
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Clip size editor closed'
+   Click-SettingsTab $hwnd 1
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 6 } 'Native paste page opens'
+   Click-SettingsTab $hwnd 2
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 7 } 'Native shortcuts page opens'
+   Click-SettingsTab $hwnd 3
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 8 } 'Native statistics page opens'
+   Click-Setting $hwnd 7
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 4 } 'Return to basic settings'
+   if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window after advanced navigation'}
  }
  # The full-screen topmost color fixture is only for the material tests.
  # Remove it before exercising real foreground activation and paste targets.

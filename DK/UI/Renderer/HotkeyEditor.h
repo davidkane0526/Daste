@@ -1,0 +1,51 @@
+#pragma once
+#include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+#include "PanelTheme.h"
+namespace dk {
+struct HotkeyEditor{
+ PanelTheme theme{};bool chinese=false,dark=false,high=false;DWORD key=0;
+ HFONT font=nullptr;HBRUSH bg=nullptr;
+ ~HotkeyEditor(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);}
+ const wchar_t* tr(const wchar_t* en,const wchar_t* zh)const{return chinese?zh:en;}
+ static COLORREF rgb(UINT32 c){return RGB(c>>16,(c>>8)&255,c&255);}
+ static INT_PTR CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+  auto* s=reinterpret_cast<HotkeyEditor*>(GetWindowLongPtrW(hwnd,DWLP_USER));
+  if(msg==WM_INITDIALOG){
+   s=reinterpret_cast<HotkeyEditor*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
+   SetWindowTextW(hwnd,s->tr(L"Edit shortcut",L"\u7f16\u8f91\u5feb\u6377\u952e"));
+   UINT dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
+   RECT outer{0,0,px(390),px(190)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+   RECT r{};GetWindowRect(hwnd,&r);int w=outer.right-outer.left,h=outer.bottom-outer.top;SetWindowPos(hwnd,nullptr,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
+   s->font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+   s->bg=CreateSolidBrush(rgb(s->theme.bg));BOOL dark=s->dark;if(!s->high)DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+   auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int h){
+    auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(h),hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;};
+   child(L"STATIC",s->tr(L"Press the desired shortcut.",L"\u6309\u4e0b\u6240\u9700\u7684\u5feb\u6377\u952e\u3002"),SS_LEFT,100,20,18,350,24);
+   auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|WS_BORDER,2310,20,48,350,28);
+   auto win=child(L"BUTTON",L"Windows (Win)",WS_TABSTOP|BS_AUTOCHECKBOX,2311,20,86,200,24);
+   child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP,2312,20,139,96,30);
+   child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_DEFPUSHBUTTON,IDOK,168,139,96,30);
+   child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP,IDCANCEL,274,139,96,30);
+   if(!edit||!win){EndDialog(hwnd,IDCANCEL);return TRUE;}
+   SendMessageW(edit,HKM_SETHOTKEY,MAKEWORD(LOBYTE(s->key),HIBYTE(s->key)&~HOTKEYF_EXT),0);
+   CheckDlgButton(hwnd,2311,(HIBYTE(s->key)&HOTKEYF_EXT)?BST_CHECKED:BST_UNCHECKED);SetFocus(edit);return FALSE;
+  }
+  if(!s)return FALSE;
+  if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->bg);
+  if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,rgb(s->theme.foreground));SetBkColor(dc,rgb(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
+  if(msg==WM_COMMAND){switch(LOWORD(wp)){
+   case 2312:s->key=0;EndDialog(hwnd,IDOK);return TRUE;
+   case IDOK:{auto k=static_cast<DWORD>(SendDlgItemMessageW(hwnd,2310,HKM_GETHOTKEY,0,0));if(!LOBYTE(k))return TRUE;auto mods=(HIBYTE(k)&~HOTKEYF_EXT)|(IsDlgButtonChecked(hwnd,2311)==BST_CHECKED?HOTKEYF_EXT:0);s->key=MAKEWORD(LOBYTE(k),mods);EndDialog(hwnd,IDOK);return TRUE;}
+   case IDCANCEL:EndDialog(hwnd,IDCANCEL);return TRUE;}}
+  if(msg==WM_CLOSE){EndDialog(hwnd,IDCANCEL);return TRUE;}return FALSE;
+ }
+ bool run(HWND hwnd){
+  INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_HOTKEY_CLASS};if(!InitCommonControlsEx(&cc))return false;
+  struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
+  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;t.header.cdit=0;t.header.cx=290;t.header.cy=140;
+  return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,hwnd,proc,reinterpret_cast<LPARAM>(this))==IDOK;
+ }
+};
+}

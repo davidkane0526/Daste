@@ -1,0 +1,5 @@
+# Alpha 39 — expanded native settings
+
+Four additional Daste settings pages: Capture, Paste, Shortcuts, Statistics. Open from System > More settings or History > Capture settings / Statistics. Each page has real editable values using the existing core APIs; the shortcut editor supports keyboard input, Windows modifier, disable, conflict detection and rollback. Clipboard format changes update the Types table transactionally and reload the capture thread. Copy buffer shortcuts cover five buffers, each with copy/paste/cut plus sound. Statistics shows total and trip counts, stored clip count and about information. Existing native basic pages remain.
+
+Legacy options are still available explicitly while remaining networking/friends, specialized legacy list controls, advanced script/filter settings and complete hotkey options are migrated. Daste-native layout/appearance controls replace old list-only style settings. Real desktop acceptance and functional validation of all new controls is still required. CI exercises page navigation and clip-size round trip without the old window.

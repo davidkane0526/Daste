@@ -14,6 +14,7 @@ struct NameDialog {
  PanelTheme theme;
  bool dark=false,high=false;
  HFONT font=nullptr; HBRUSH bg=nullptr,edit=nullptr;
+ bool allowEmpty=false;
  static COLORREF rgb(UINT32 c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
  ~NameDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);if(edit)DeleteObject(edit);}
  static std::wstring trimmed(HWND hwnd){
@@ -47,7 +48,7 @@ struct NameDialog {
      auto cancel=child(L"BUTTON",self->cancel,WS_TABSTOP|BS_OWNERDRAW,0,IDCANCEL,width-margin-buttonWidth,buttonY,buttonWidth,px(30));
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
      SendMessageW(input,EM_SETLIMITTEXT,128,0);SendMessageW(input,EM_SETSEL,0,-1);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
-     EnableWindow(ok,!trimmed(hwnd).empty());SetFocus(input);return FALSE;
+     EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);return FALSE;
    }
    if(!self)return FALSE;
    switch(msg){
@@ -73,8 +74,8 @@ struct NameDialog {
      auto oldFont=SelectObject(dc,self->font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(color));DrawTextW(dc,primary?self->ok:self->cancel,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
      SelectObject(dc,oldFont);if(draw->itemState&ODS_FOCUS){InflateRect(&r,-4,-4);DrawFocusRect(dc,&r);}return TRUE;}
    case WM_COMMAND:
-     if(LOWORD(wp)==inputId&&HIWORD(wp)==EN_CHANGE){EnableWindow(GetDlgItem(hwnd,IDOK),!trimmed(hwnd).empty());return TRUE;}
-     if(LOWORD(wp)==IDOK){auto text=trimmed(hwnd);if(!text.empty()){self->value=std::move(text);EndDialog(hwnd,IDOK);}return TRUE;}
+     if(LOWORD(wp)==inputId&&HIWORD(wp)==EN_CHANGE){EnableWindow(GetDlgItem(hwnd,IDOK),self->allowEmpty||!trimmed(hwnd).empty());return TRUE;}
+     if(LOWORD(wp)==IDOK){auto text=trimmed(hwnd);if(self->allowEmpty||!text.empty()){self->value=std::move(text);EndDialog(hwnd,IDOK);}return TRUE;}
      if(LOWORD(wp)==IDCANCEL){EndDialog(hwnd,IDCANCEL);return TRUE;}break;
    case WM_CLOSE:EndDialog(hwnd,IDCANCEL);return TRUE;
    }
