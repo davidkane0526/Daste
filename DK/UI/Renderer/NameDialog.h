@@ -14,11 +14,12 @@ struct NameDialog {
  PanelTheme theme;
  bool dark=false,high=false;
  HFONT font=nullptr; HBRUSH bg=nullptr,edit=nullptr;
- bool allowEmpty=false;
+ bool allowEmpty=false,password=false;
+ unsigned maxLength=128;
  static COLORREF rgb(UINT32 c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
  ~NameDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);if(edit)DeleteObject(edit);}
  static std::wstring trimmed(HWND hwnd){
-   wchar_t b[129]{};GetDlgItemTextW(hwnd,inputId,b,129);std::wstring text=b;
+   auto input=GetDlgItem(hwnd,inputId);auto count=GetWindowTextLengthW(input);std::wstring text(static_cast<size_t>(count)+1,L'\0');auto n=GetWindowTextW(input,text.data(),count+1);text.resize(static_cast<size_t>(n));
    auto first=text.find_first_not_of(L" \t\r\n"),last=text.find_last_not_of(L" \t\r\n");
    return first==std::wstring::npos?std::wstring{}:text.substr(first,last-first+1);
  }
@@ -42,12 +43,12 @@ struct NameDialog {
      };
      int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonWidth=px(100),buttonY=height-px(48);
      auto label=child(L"STATIC",self->label,SS_LEFT,0,labelId,margin,px(16),width-2*margin,px(25));
-     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,0,inputId,margin+px(2),px(44),width-2*margin-px(4),px(25));
+     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0),0,inputId,margin+px(2),px(44),width-2*margin-px(4),px(25));
      auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,px(78),width-2*margin,px(36));
      auto ok=child(L"BUTTON",self->ok,WS_TABSTOP|BS_OWNERDRAW,0,IDOK,width-margin-2*buttonWidth-px(8),buttonY,buttonWidth,px(30));
      auto cancel=child(L"BUTTON",self->cancel,WS_TABSTOP|BS_OWNERDRAW,0,IDCANCEL,width-margin-buttonWidth,buttonY,buttonWidth,px(30));
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
-     SendMessageW(input,EM_SETLIMITTEXT,128,0);SendMessageW(input,EM_SETSEL,0,-1);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
+     SendMessageW(input,EM_SETLIMITTEXT,self->maxLength,0);SendMessageW(input,EM_SETSEL,0,-1);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
      EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);return FALSE;
    }
    if(!self)return FALSE;

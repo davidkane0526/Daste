@@ -54,6 +54,7 @@
 #include <iterator>
 #include <ctime>
 #include <future>
+#include <regex>
 #include <commctrl.h>
 namespace dk_native {
 dk::D2DRenderer renderer;
@@ -102,8 +103,8 @@ bool animationPreference=true,materialPreference=true,settingsOpen=false;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage };
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics"};
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage };
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools"};
 int settingsSelection=0,settingsPage=appearancePage;
 dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
@@ -132,7 +133,7 @@ int themeMode=0,accentIndex=0;
 constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
 int settingCount(){return settingsPage==layoutPage?5:settingsPage==historyPage?8:8;}
-int settingBank(){return settingsPage>=capturePage?4:0;}
+int settingBank(){return (settingsPage/4)*4;}
 dk::PanelTheme palette=dk::darkPanel;
 HWND host=nullptr;
 std::size_t hovered=static_cast<std::size_t>(-1);
@@ -783,10 +784,14 @@ const wchar_t* settingName(int i){
  {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards"},
  {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Application capture rules",L"Capture settings",L"Statistics"},
  {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database management",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins",L"More settings"},
- {L"Supported clipboard formats",L"Allow duplicate clips",L"Allow consecutive duplicates",L"Maximum clip size (bytes)",L"Ignore rapid copies (ms)",L"Clipboard save delay (ms)",L"Application capture rules",L"Back to basic settings"},
+ {L"Supported clipboard formats",L"Allow duplicate clips",L"Allow consecutive duplicates",L"Maximum clip size (bytes)",L"Ignore rapid copies (ms)",L"Clipboard save delay (ms)",L"Advanced settings",L"Back to basic settings"},
  {L"Save multi-pastes",L"Reverse multi-paste order",L"Multi-paste separator",L"Clipboard restore delay (ms)",L"Confirm deletion",L"Update time on paste",L"Send paste key delay (ms)",L"Back to basic settings"},
  {L"Primary activation",L"Secondary activation",L"History position shortcuts",L"Text-only paste",L"Save clipboard shortcuts",L"Copy buffer shortcuts",L"Paste on position shortcut",L"Back to basic settings"},
- {L"Total copies",L"Total pastes",L"Session copies",L"Session pastes",L"Stored clips",L"Reset session counters",L"About Daste",L"Back to basic settings"}};
+ {L"Total copies",L"Total pastes",L"Session copies",L"Session pastes",L"Stored clips",L"Reset session counters",L"About Daste",L"Back to basic settings"},
+ {L"Capture all formats",L"Honor clipboard ignore formats",L"Keep clipboard connected",L"Update description on edit",L"Update order on copy",L"Copy and save delay (ms)",L"Add file drop on drag",L"Back to more settings"},
+ {L"Enable network friends",L"Receive network clips",L"Network friends list",L"Network port",L"Network bind address",L"Network password",L"Log network errors",L"Back to more settings"},
+ {L"Included applications",L"Excluded applications",L"Regex exclusion rules",L"Ignore bitmap from apps",L"Reset application filters",L"Default copy keys",L"Default paste keys",L"Back to more settings"},
+ {L"Text editor path",L"Image editor path",L"RTF editor path",L"Compare application",L"Copy sound file",L"UTF-8 comparison files",L"File debug logging",L"Back to more settings"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -861,6 +866,7 @@ void editCaptureFilter(HWND hwnd,bool exclude){
  auto current=exclude?CGetSetOptions::GetCopyAppExclude():CGetSetOptions::GetCopyAppInclude();
  std::wstring value(current.GetString(),current.GetLength());
  dk::NameDialog dialog{tr(exclude?L"Excluded applications":L"Included applications"),tr(exclude?L"Excluded applications":L"Included applications"),tr(L"Separate executable names with semicolons."),tr(L"Apply"),tr(L"Cancel"),value,palette,darkAppearance,highContrast};
+ dialog.allowEmpty=true;dialog.maxLength=2048;
  busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
  CString updated(dialog.value.c_str());if(exclude)CGetSetOptions::SetCopyAppExclude(updated);else CGetSetOptions::SetCopyAppInclude(updated);
 }
@@ -1206,7 +1212,134 @@ void editSeparator(HWND hwnd){
  dk::NameDialog d{tr(L"Multi-paste separator"),tr(L"Multi-paste separator"),tr(L"Use [LF] for a new line. Empty is allowed."),tr(L"Apply"),tr(L"Cancel"),std::wstring(s.GetString(),s.GetLength()),palette,darkAppearance,highContrast};
  d.allowEmpty=true;busy=true;bool ok=d.run(hwnd);busy=false;if(ok)CGetSetOptions::SetMultiPasteSeparator(CString(d.value.c_str()));
 }
+bool editOptionText(HWND hwnd,const wchar_t* title,const wchar_t* hint,const CString& initial,CString& result,bool password=false){
+ dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(initial.GetString(),initial.GetLength()),palette,darkAppearance,highContrast};
+ d.allowEmpty=true;d.maxLength=2048;d.password=password;
+ busy=true;bool ok=d.run(hwnd);busy=false;
+ if(ok)result=CString(d.value.c_str());return ok;
+}
+bool confirmOption(HWND hwnd,const wchar_t* question){
+ busy=true;auto answer=prompt(hwnd,tr(question),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING);busy=false;
+ return answer==IDYES;
+}
+void restartNetworkNotice(HWND hwnd){
+ busy=true;prompt(hwnd,tr(L"Network configuration saved. Restart Daste to apply listener changes."),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
+}
+void editFriend(HWND hwnd){
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(int i=0;i<MAX_SEND_CLIENTS;++i){
+  const auto& c=CGetSetOptions::m_SendClients[i];
+  std::wstring s=std::to_wstring(i+1)+L"  "+(c.csIP.IsEmpty()?std::wstring(tr(L"Empty")):std::wstring(c.csIP.GetString()));
+  if(!c.csDescription.IsEmpty())s+=L" / "+std::wstring(c.csDescription.GetString());
+  AppendMenuW(menu,MF_STRING|(c.bSendAll?MF_CHECKED:0),6100+i,s.c_str());
+ }
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id<6100||id>=6100+MAX_SEND_CLIENTS)return;
+ int slot=id-6100;auto c=CGetSetOptions::GetSendClients(slot);
+ menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING,6200,tr(L"Friend host or IP"));
+ AppendMenuW(menu,MF_STRING,6201,tr(L"Friend description"));
+ AppendMenuW(menu,MF_STRING|(c.bSendAll?MF_CHECKED:0),6202,tr(L"Automatically send all copies"));
+ AppendMenuW(menu,MF_STRING,6203,tr(L"Remove friend"));
+ busy=true;id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ CString value;
+ if(id==6200){
+  if(!editOptionText(hwnd,L"Friend host or IP",L"Enter a trusted device hostname or IP address.",c.csIP,value))return;
+  if(value!=c.csIP)c.bSendAll=FALSE;
+  c.csIP=value;
+ }else if(id==6201){if(!editOptionText(hwnd,L"Friend description",L"Empty is allowed.",c.csDescription,value))return;c.csDescription=value;}
+ else if(id==6202){
+  if(!c.bSendAll&&(c.csIP.IsEmpty()||!confirmOption(hwnd,L"Automatically send new clipboard contents to this device? Only enable for a trusted recipient.")))return;
+  c.bSendAll=!c.bSendAll;
+ }else if(id==6203){if(!confirmOption(hwnd,L"Remove this friend and stop automatic sending?"))return;c=CSendClients();}
+ else return;
+ CGetSetOptions::SetSendClients(c,slot);CGetSetOptions::GetClientSendCount();
+}
+void editRegexRule(HWND hwnd){
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(int i=0;i<15;++i){auto re=CGetSetOptions::GetRegexFilter(i);auto s=std::wstring(tr(L"Rule"))+L" "+std::to_wstring(i+1)+L" / "+tr(re.IsEmpty()?L"Empty":L"Configured");AppendMenuW(menu,MF_STRING,6300+i,s.c_str());}
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id<6300||id>=6315)return;
+ int slot=id-6300;menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING,6400,tr(L"Exclusion regular expression"));AppendMenuW(menu,MF_STRING,6401,tr(L"Matching process names"));AppendMenuW(menu,MF_STRING,6402,tr(L"Clear rule"));
+ busy=true;id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ CString value;
+ if(id==6400){
+  if(!editOptionText(hwnd,L"Exclusion regular expression",L"Full text match excludes the clip. Empty disables the rule.",CGetSetOptions::GetRegexFilter(slot),value))return;
+  try{if(!value.IsEmpty()){std::wregex test(value.GetString());}}catch(const std::regex_error&){prompt(hwnd,tr(L"Invalid regular expression; no change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+  CGetSetOptions::SetRegexFilter(value,slot);
+ }else if(id==6401){
+  if(editOptionText(hwnd,L"Matching process names",L"Separate executable names with semicolons.",CGetSetOptions::GetRegexFilterByProcessName(slot),value))CGetSetOptions::SetRegexFilterByProcessName(value,slot);
+ }else if(id==6402){CGetSetOptions::SetRegexFilter(_T(""),slot);CGetSetOptions::SetRegexFilterByProcessName(_T(""),slot);}
+}
+bool extraToggle(int i,bool& on){
+ if(settingsPage==enginePage){switch(i){
+  case 0:on=CGetSetOptions::GetSupportAllTypes();return true;
+  case 1:on=CGetSetOptions::GetEnforceClipboardIgnoreFormats();return true;
+  case 2:on=CGetSetOptions::GetEnsureConnectToClipboard();return true;
+  case 3:on=CGetSetOptions::GetUpdateDescWhenSavingClip();return true;
+  case 4:on=CGetSetOptions::GetUpdateClipOrderOnCtrlC();return true;
+  case 6:on=CGetSetOptions::GetAddCFHDROP_OnDrag();return true;
+ }}
+ if(settingsPage==networkPage){if(i==0){on=CGetSetOptions::GetAllowFriends();return true;}if(i==1){on=!CGetSetOptions::GetDisableRecieve();return true;}if(i==6){on=CGetSetOptions::GetLogSendReceiveErrors();return true;}}
+ if(settingsPage==toolsPage){if(i==5){on=CGetSetOptions::GetPreferUtf8ForCompare();return true;}if(i==6){on=CGetSetOptions::GetEnableDebugLogging();return true;}}
+ return false;
+}
+std::wstring optionText(const CString& s){return s.IsEmpty()?std::wstring(tr(L"Empty")):std::wstring(s.GetString(),s.GetLength());}
+std::wstring extraValue(int i){
+ bool on=false;if(extraToggle(i,on))return tr(on?L"On":L"Off");
+ if(i==7)return tr(L"Open more settings");
+ if(settingsPage==enginePage&&i==5)return std::to_wstring(CGetSetOptions::GetCopyAndSveDelay());
+ if(settingsPage==networkPage){switch(i){case 2:{int n=0;for(int j=0;j<MAX_SEND_CLIENTS;++j)if(!CGetSetOptions::m_SendClients[j].csIP.IsEmpty())++n;return std::to_wstring(n)+L" / "+std::to_wstring(MAX_SEND_CLIENTS);}case 3:return std::to_wstring(CGetSetOptions::GetPort());case 4:return optionText(CGetSetOptions::GetNetworkBindIPAddress());case 5:return tr(L"Change password");}}
+ if(settingsPage==filtersPage){switch(i){case 0:return optionText(CGetSetOptions::GetCopyAppInclude());case 1:return optionText(CGetSetOptions::GetCopyAppExclude());case 2:{int n=0;for(int j=0;j<15;++j)if(!CGetSetOptions::GetRegexFilter(j).IsEmpty())++n;return std::to_wstring(n)+L" / 15";}case 3:return optionText(CGetSetOptions::GetIgnoreAnnoyingCFDIB());case 4:return tr(L"Reset");case 5:return optionText(CGetSetOptions::GetDefaultCopyString());case 6:return optionText(CGetSetOptions::GetDefaultPasteString());}}
+ if(settingsPage==toolsPage){switch(i){case 0:return optionText(CGetSetOptions::GetTextEditorPath());case 1:return optionText(CGetSetOptions::GetImageEditorPath());case 2:return optionText(CGetSetOptions::GetRTFEditorPath());case 3:return optionText(CGetSetOptions::GetDiffApp());case 4:return optionText(CGetSetOptions::GetPlaySoundOnCopy());}}
+ return {};
+}
+void extraSetting(HWND hwnd,int choice){
+ if(choice==7){goSettingsPage(hwnd,capturePage);return;}
+ CString value;
+ if(settingsPage==enginePage){
+  switch(choice){
+   case 0:CGetSetOptions::SetSupportAllTypes(!CGetSetOptions::GetSupportAllTypes());theApp.ReloadTypes();break;
+   case 1:if(CGetSetOptions::GetEnforceClipboardIgnoreFormats()&&!confirmOption(hwnd,L"Disable clipboard ignore formats? Sensitive apps may no longer be excluded."))return;CGetSetOptions::SetEnforceClipboardIgnoreFormats(!CGetSetOptions::GetEnforceClipboardIgnoreFormats());break;
+   case 2:CGetSetOptions::SetEnsureConnectToClipboard(!CGetSetOptions::GetEnsureConnectToClipboard());break;
+   case 3:CGetSetOptions::SetUpdateDescWhenSavingClip(!CGetSetOptions::GetUpdateDescWhenSavingClip());break;
+   case 4:CGetSetOptions::SetUpdateClipOrderOnCtrlC(!CGetSetOptions::GetUpdateClipOrderOnCtrlC());break;
+   case 5:{auto v=editCoreNumber(hwnd,L"Copy and save delay (ms)",CGetSetOptions::GetCopyAndSveDelay(),600000);if(v>=0)CGetSetOptions::SetCopyAndSveDelay(static_cast<int>(v));break;}
+   case 6:CGetSetOptions::SetAddCFHDROP_OnDrag(!CGetSetOptions::GetAddCFHDROP_OnDrag());break;
+  }
+ }else if(settingsPage==networkPage){
+  switch(choice){
+   case 0:{bool enable=!CGetSetOptions::GetAllowFriends();if(enable&&!confirmOption(hwnd,L"Enable network clipboard sharing? Existing automatic-send rules may resume."))return;CGetSetOptions::SetAllowFriends(enable);if(!enable)theApp.StopServerThread();restartNetworkNotice(hwnd);break;}
+   case 1:{bool enable=CGetSetOptions::GetDisableRecieve()!=FALSE;if(enable&&!confirmOption(hwnd,L"Allow incoming clipboard connections on trusted networks?"))return;CGetSetOptions::SetDisableRecieve(!enable);if(!enable)theApp.StopServerThread();restartNetworkNotice(hwnd);break;}
+   case 2:editFriend(hwnd);break;
+   case 3:{auto v=editCoreNumber(hwnd,L"Network port",CGetSetOptions::GetPort(),65535);if(v>0){CGetSetOptions::SetPort(v);restartNetworkNotice(hwnd);}else if(v==0)prompt(hwnd,tr(L"Value is out of range."),L"Daste",MB_OK);break;}
+   case 4:if(editOptionText(hwnd,L"Network bind address",L"Use * for all interfaces, or a local IP address.",CGetSetOptions::GetNetworkBindIPAddress(),value)){CGetSetOptions::SetNetworkBindIPAddress(value.IsEmpty()?CString(_T("*")):value);restartNetworkNotice(hwnd);}break;
+   case 5:if(editOptionText(hwnd,L"Network password",L"Enter a new password. Empty clears the existing password.",CString(),value,true)){if(value.IsEmpty()&&!confirmOption(hwnd,L"Clear the network password?"))return;CGetSetOptions::SetNetworkPassword(value);}break;
+   case 6:CGetSetOptions::SetLogSendReceiveErrors(!CGetSetOptions::GetLogSendReceiveErrors());break;
+  }
+ }else if(settingsPage==filtersPage){
+  switch(choice){
+   case 0:editCaptureFilter(hwnd,false);break;case 1:editCaptureFilter(hwnd,true);break;case 2:editRegexRule(hwnd);break;
+   case 3:if(editOptionText(hwnd,L"Ignore bitmap from apps",L"Separate executable names with semicolons.",CGetSetOptions::GetIgnoreAnnoyingCFDIB(),value))CGetSetOptions::SetIgnoreAnnoyingCFDIB(value);break;
+   case 4:if(confirmOption(hwnd,L"Reset application include and exclude lists?")){CGetSetOptions::SetCopyAppInclude(_T("*"));CGetSetOptions::SetCopyAppExclude(_T(""));}break;
+   case 5:if(editOptionText(hwnd,L"Default copy keys",L"Use the existing SendKeys syntax.",CGetSetOptions::GetDefaultCopyString(),value))CGetSetOptions::SetDefaultCopyString(value);break;
+   case 6:if(editOptionText(hwnd,L"Default paste keys",L"Use the existing SendKeys syntax.",CGetSetOptions::GetDefaultPasteString(),value))CGetSetOptions::SetDefaultPasteString(value);break;
+  }
+ }else if(settingsPage==toolsPage){
+  switch(choice){
+   case 0:if(editOptionText(hwnd,L"Text editor path",L"Empty uses the system default.",CGetSetOptions::GetTextEditorPath(),value))CGetSetOptions::SetTextEditorPath(value);break;
+   case 1:if(editOptionText(hwnd,L"Image editor path",L"Empty uses the system default.",CGetSetOptions::GetImageEditorPath(),value))CGetSetOptions::SetImageEditorPath(value);break;
+   case 2:if(editOptionText(hwnd,L"RTF editor path",L"Empty uses the system default.",CGetSetOptions::GetRTFEditorPath(),value))CGetSetOptions::SetRTFEditorPath(value);break;
+   case 3:if(editOptionText(hwnd,L"Compare application",L"Enter an executable path.",CGetSetOptions::GetDiffApp(),value))CGetSetOptions::SetDiffApp(value);break;
+   case 4:if(editOptionText(hwnd,L"Copy sound file",L"Enter a WAV file path or leave empty.",CGetSetOptions::GetPlaySoundOnCopy(),value))CGetSetOptions::SetPlaySoundOnCopy(value);break;
+   case 5:CGetSetOptions::SetPreferUtf8ForCompare(!CGetSetOptions::GetPreferUtf8ForCompare());break;
+   case 6:if(!CGetSetOptions::GetEnableDebugLogging()&&!confirmOption(hwnd,L"Enable debug logging? Logs may contain clipboard-related information."))return;CGetSetOptions::SetEnableDebugLogging(!CGetSetOptions::GetEnableDebugLogging());break;
+  }
+ }
+}
 void advancedSetting(HWND hwnd,int choice){
+ if(settingsPage>=enginePage){extraSetting(hwnd,choice);return;}
  if(choice==7){goSettingsPage(hwnd,systemPage);return;}
  if(settingsPage==capturePage){
   switch(choice){
@@ -1216,7 +1349,7 @@ void advancedSetting(HWND hwnd,int choice){
    case 3:{auto v=editCoreNumber(hwnd,L"Maximum clip size (bytes)",CGetSetOptions::GetMaxClipSizeInBytes(),2147483647L);if(v>=0)CGetSetOptions::SetMaxClipSizeInBytes(v);break;}
    case 4:{auto v=editCoreNumber(hwnd,L"Ignore rapid copies (ms)",CGetSetOptions::GetSaveClipDelay(),600000);if(v>=0)CGetSetOptions::SetSaveClipDelay(v);break;}
    case 5:{auto v=editCoreNumber(hwnd,L"Clipboard save delay (ms)",CGetSetOptions::GetProcessDrawClipboardDelay(),600000);if(v>=0)CGetSetOptions::SetProcessDrawClipboardDelay(v);break;}
-   case 6:captureRules(hwnd);break;
+   case 6:goSettingsPage(hwnd,enginePage);break;
   }
  }else if(settingsPage==pastePage){
   switch(choice){
@@ -1236,14 +1369,16 @@ void advancedSetting(HWND hwnd,int choice){
  }
 }
 bool advancedToggle(int i,bool& on){
+ if(settingsPage>=enginePage)return extraToggle(i,on);
  if(settingsPage==capturePage){if(i==1){on=CGetSetOptions::GetAllowDuplicates();return true;}if(i==2){on=CGetSetOptions::GetAllowBackToBackDuplicates();return true;}}
  if(settingsPage==pastePage){if(i==0){on=CGetSetOptions::GetSaveMultiPaste();return true;}if(i==1){on=CGetSetOptions::GetMultiPasteReverse();return true;}if(i==4){on=CGetSetOptions::GetPromptWhenDeletingClips();return true;}if(i==5){on=CGetSetOptions::GetUpdateTimeOnPaste();return true;}}
  if(settingsPage==shortcutsPage&&i==6){on=CGetSetOptions::GetSendPasteOnFirstTenHotKeys();return true;}return false;
 }
 std::wstring advancedValue(int i){
+ if(settingsPage>=enginePage)return extraValue(i);
  bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(L"Open basic settings");
- if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(CGetSetOptions::GetMaxClipSizeInBytes());case 4:return std::to_wstring(CGetSetOptions::GetSaveClipDelay());case 5:return std::to_wstring(CGetSetOptions::GetProcessDrawClipboardDelay());case 6:return tr(L"Include / exclude applications");}}
+ if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(CGetSetOptions::GetMaxClipSizeInBytes());case 4:return std::to_wstring(CGetSetOptions::GetSaveClipDelay());case 5:return std::to_wstring(CGetSetOptions::GetProcessDrawClipboardDelay());case 6:return tr(L"Engine / network / filters / tools");}}
  if(settingsPage==pastePage){switch(i){case 2:{auto s=CGetSetOptions::GetMultiPasteSeparator(false);return s.IsEmpty()?tr(L"Empty"):s.GetString();}case 3:return std::to_wstring(CGetSetOptions::GetDittoRestoreClipboardDelay());case 6:return std::to_wstring(CGetSetOptions::RealSendKeysDelay());}}
  if(settingsPage==shortcutsPage){if(i==0)return hotkeyDisplay(theApp.m_pDittoHotKey);if(i==3)return hotkeyDisplay(theApp.m_pTextOnlyPaste);return tr(L"Configure");}
  if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(CGetSetOptions::GetTotalCopyCount());case 1:return std::to_wstring(CGetSetOptions::GetTotalPasteCount());case 2:return std::to_wstring(CGetSetOptions::GetTripCopyCount());case 3:return std::to_wstring(CGetSetOptions::GetTripPasteCount());case 4:try{return std::to_wstring(theApp.m_db.execScalar(_T("SELECT COUNT(lID) FROM Main WHERE bIsGroup=0")));}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}

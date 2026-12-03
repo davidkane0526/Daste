@@ -833,6 +833,30 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 8 } 'Native statistics page opens'
    Click-Setting $hwnd 7
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 4 } 'Return to basic settings'
+   Click-Setting $hwnd 7
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 5 } 'More settings opens'
+   Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 9 } 'Advanced engine page opens'
+   Click-Setting $hwnd 5
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Engine delay editor opens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if(-not [DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'321')){throw 'Cannot enter copy delay'}
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Engine delay editor closes'
+   Click-Setting $hwnd 5
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Engine delay editor reopens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if([DasteCapture]::GetText([DasteCapture]::GetDlgItem($dialog,2301)) -ne '321'){throw 'Engine delay did not persist'}
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Engine delay editor cancelled'
+   Click-SettingsTab $hwnd 1
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 10 } 'Network page opens without enabling network'
+   Click-SettingsTab $hwnd 2
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 11 } 'Filters page opens'
+   Click-SettingsTab $hwnd 3
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 12 } 'Tools page opens'
+   Click-Setting $hwnd 7
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 5 } 'Advanced page returns to more settings'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window after advanced navigation'}
  }
  # The full-screen topmost color fixture is only for the material tests.
