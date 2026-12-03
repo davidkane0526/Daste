@@ -603,7 +603,6 @@ function Start-GlassBackdropFixture {
  $form.Text='Daste Liquid Glass Backdrop Fixture'
  $form.Show()
  [System.Windows.Forms.Application]::DoEvents()
- [void][DasteCapture]::SetWindowPos($form.Handle,[IntPtr]1,0,0,0,0,0x13)
  $script:glassBackdrop=$form
  $script:glassBackdropBitmap=$bitmap
  $script:glassBackdropBounds=$bounds
