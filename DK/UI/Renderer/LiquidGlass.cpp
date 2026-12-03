@@ -114,13 +114,24 @@ struct LiquidGlass::Scene {
         stage(5);
         auto effect=compositor.CreateEffectFactory(winrt::make<BackdropSample>(),{L"Lens.TransformMatrix"});
         stage(6);
-        for(auto& band:bands){
+        for(size_t i=0;i<bands.size();++i){
+            auto& band=bands[i];
+            const int diagnosticBase=60+static_cast<int>(i)*8;
+            stage(diagnosticBase+0);
             band.sample=effect.CreateBrush();
+            stage(diagnosticBase+1);
             band.sample.SetSourceParameter(L"Scene",source);
+            stage(diagnosticBase+2);
             band.visual=compositor.CreateSpriteVisual();
+            stage(diagnosticBase+3);
             band.visual.Brush(band.sample);
+            stage(diagnosticBase+4);
             band.contour=compositor.CreateRoundedRectangleGeometry();
-            band.visual.Clip(compositor.CreateGeometricClip(band.contour));
+            stage(diagnosticBase+5);
+            auto clip=compositor.CreateGeometricClip(band.contour);
+            stage(diagnosticBase+6);
+            band.visual.Clip(clip);
+            stage(diagnosticBase+7);
             root.Children().InsertAtTop(band.visual);
         }
         stage(7);
