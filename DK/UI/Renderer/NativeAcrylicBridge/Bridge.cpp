@@ -5,7 +5,9 @@
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
+#ifndef DASTE_SELF_CONTAINED
 #include <MddBootstrap.h>
+#endif
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.System.h>
@@ -16,18 +18,25 @@
 #pragma comment(lib,"windowsapp.lib")
 #pragma comment(lib,"CoreMessaging.lib")
 #pragma comment(lib,"dwmapi.lib")
+#ifndef DASTE_SELF_CONTAINED
 #pragma comment(lib,"Microsoft.WindowsAppRuntime.Bootstrap.lib")
+#endif
 namespace {
 namespace comp=winrt::Windows::UI::Composition;
 namespace sys=winrt::Windows::System;
 namespace back=winrt::Microsoft::UI::Composition::SystemBackdrops;
 namespace abi=ABI::Windows::UI::Composition::Desktop;
 bool runtimeAvailable(){
+#ifdef DASTE_SELF_CONTAINED
+ // The SDK reg-free initializer loads the private framework before activation.
+ return true;
+#else
  // Explicit initialization; absence of the optional runtime is nonfatal.
  static const bool available=[]{
   PACKAGE_VERSION minimum{};
   return SUCCEEDED(MddBootstrapInitialize2(0x00010008,L"",minimum,MddBootstrapInitializeOptions_None));
  }();return available;
+#endif
 }
 void ensureQueue(){
  if(sys::DispatcherQueue::GetForCurrentThread())return;

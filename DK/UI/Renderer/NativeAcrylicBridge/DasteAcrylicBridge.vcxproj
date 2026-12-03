@@ -5,13 +5,14 @@
   <ProjectGuid>{5AD5F4BB-B70F-4823-B8C1-D008D64DACA1}</ProjectGuid><Keyword>Win32Proj</Keyword><RootNamespace>DasteAcrylicBridge</RootNamespace>
   <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion><WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
   <RestoreProjectStyle>PackageReference</RestoreProjectStyle><NuGetTargetPlatformVersion>$(WindowsTargetPlatformVersion)</NuGetTargetPlatformVersion>
-  <WindowsPackageType>None</WindowsPackageType><WindowsAppSDKBootstrapInitialize>false</WindowsAppSDKBootstrapInitialize><WindowsAppSDKDeploymentManagerInitialize>false</WindowsAppSDKDeploymentManagerInitialize><WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+  <WindowsPackageType>None</WindowsPackageType><WindowsAppSDKBootstrapInitialize>false</WindowsAppSDKBootstrapInitialize><WindowsAppSDKDeploymentManagerInitialize>false</WindowsAppSDKDeploymentManagerInitialize><WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)'==''">false</WindowsAppSDKSelfContained><WindowsAppSdkUndockedRegFreeWinRTInitialize Condition="'$(WindowsAppSDKSelfContained)'=='true'">true</WindowsAppSdkUndockedRegFreeWinRTInitialize>
  </PropertyGroup>
  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" /><PackageReference Include="Microsoft.Windows.CppWinRT" Version="2.0.240405.15" /></ItemGroup>
  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
  <PropertyGroup Label="Configuration"><ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
  <ItemDefinitionGroup><ClCompile><LanguageStandard>stdcpp20</LanguageStandard><ConformanceMode>true</ConformanceMode><PrecompiledHeader>NotUsing</PrecompiledHeader><ExceptionHandling>Sync</ExceptionHandling><RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary><PreprocessorDefinitions>UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile><Link><SubSystem>Windows</SubSystem></Link></ItemDefinitionGroup>
+ <ItemDefinitionGroup Condition="'$(WindowsAppSDKSelfContained)'=='true'"><ClCompile><PreprocessorDefinitions>DASTE_SELF_CONTAINED;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile></ItemDefinitionGroup>
  <ItemGroup><ClCompile Include="Bridge.cpp" /></ItemGroup>
  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

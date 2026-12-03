@@ -12,6 +12,8 @@ function Is-Managed([string]$Name){
     }
     if($Name -match '^[^/]+\.(exe|dll|manifest|pdb)$'){return $true}
     if($Name -in @('DasteUpdate.ps1','Start-Daste.cmd','Start-Daste-preview.cmd','READ-FIRST.md','LICENSE-Ditto.txt','source-commit.txt','exe-sha256.txt','Daste-native-version.txt','ui/Daste.ui.json','ui/README.md','ui/REMOTE-UPDATE.md')){return $true}
+    # Private SDK runtime directory: never accept database/profile/script files.
+    if($Name -match '^AcrylicRuntime/(?:[^/]+/)*[^/]+\.(dll|exe|pri|winmd|manifest|json|xml|png|jpg|jpeg|bmp|ico|txt|md|dat|bin|xaml|xbf|mui|res|config|onnx|msix|cat|lic|license|html|css|js|ttf|otf|wav|map|pem|p7x|appx)$'){return $true}
     return $Name -match '^(Language|Themes|Addins)/[^/]+\.(xml|dll|png|ico|bmp|txt)$'
 }
 function Get-ExpectedHash([string]$Text,[string]$Name){
@@ -92,7 +94,8 @@ function Undo-Managed($Changes){
 }
 if($SelfTest){
     foreach($bad in @('../Daste.exe','C:/Daste.exe','/Daste.exe','Ditto.db','Daste.db','Ditto.Settings','Daste.Settings','ui/Daste.previous.json','foo/../Daste.exe','CON.exe','Language/NUL.xml','ui//README.md')){if(Is-Managed $bad){throw "Accepted unsafe path $bad"}}
-    if(-not (Is-Managed 'Daste.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml')){throw 'Valid payload rejected'}
+    if(-not (Is-Managed 'Daste.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml') -or -not (Is-Managed 'AcrylicRuntime/Microsoft.WindowsAppRuntime.dll') -or -not (Is-Managed 'AcrylicRuntime/en-US/resources.pri')){throw 'Valid payload rejected'}
+    foreach($bad in @('AcrylicRuntime/Daste.db','AcrylicRuntime/../Daste.exe','AcrylicRuntime/Daste.Settings','AcrylicRuntime/test.ps1')){if(Is-Managed $bad){throw "Accepted unmanaged runtime path $bad"}}
     $h='a'*64
     if((Get-ExpectedHash "$h  Daste-v0.1.0-alpha.22-win-x64.zip" 'Daste-v0.1.0-alpha.22-win-x64.zip') -ne $h){throw 'Hash parser failed'}
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ('DasteUpdaterTest-'+[Guid]::NewGuid().ToString('N'))
@@ -194,7 +197,7 @@ try{
     $stage=Join-Path $work 'stage';$backup=Join-Path $work 'backup'
     [void][IO.Directory]::CreateDirectory($stage);[void][IO.Directory]::CreateDirectory($backup)
     if(-not $Embedded){$form.Show()}
-    $tag="v0.1.0-alpha.$Target";$name="Daste-$tag-win-x64.zip"
+    $tag="v0.1.0-alpha.$Target";$name=if(Test-Path -LiteralPath (Join-Path $root 'Daste-installed.txt') -PathType Leaf){"Daste-$tag-installed-update-x64.zip"}else{"Daste-$tag-win-x64.zip"}
     $url="https://github.com/davidkane0526/Daste/releases/download/$tag"
     $sum=Join-Path $work 'SHA256SUMS.txt';$zip=Join-Path $work $name
     Show-State 'Downloading release checksum...'

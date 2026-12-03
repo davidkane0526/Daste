@@ -13,8 +13,18 @@ class NativeAcrylicBridge {
    if(!n||n>=32768)return a;
    std::wstring full(path,n);auto slash=full.find_last_of(L"\\/");
    if(slash==std::wstring::npos)return a;
-   full.resize(slash+1);full+=L"DasteAcrylicBridge.dll";
-   a.module=LoadLibraryExW(full.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+   full.resize(slash+1);
+   const auto privateDir=full+L"AcrylicRuntime";
+   const auto privateDll=privateDir+L"\\DasteAcrylicBridge.dll";
+   const auto privateRuntime=privateDir+L"\\Microsoft.WindowsAppRuntime.dll";
+   if(GetFileAttributesW(privateDll.c_str())!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(privateRuntime.c_str())!=INVALID_FILE_ATTRIBUTES){
+    SetEnvironmentVariableW(L"MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY",privateDir.c_str());
+    a.module=LoadLibraryExW(privateDll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+   }
+   if(!a.module){
+    full+=L"DasteAcrylicBridge.dll";
+    a.module=LoadLibraryExW(full.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+   }
    if(!a.module)return a;
    a.create=reinterpret_cast<Create>(GetProcAddress(a.module,"DasteAcrylicCreate"));
    a.update=reinterpret_cast<Update>(GetProcAddress(a.module,"DasteAcrylicUpdate"));

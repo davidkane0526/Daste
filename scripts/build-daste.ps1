@@ -34,4 +34,15 @@ try {
     }
     if (-not (Test-Path $dll) -or -not (Test-Path $bootstrap)) { throw 'Acrylic SDK bridge or bootstrap DLL missing' }
     Copy-Item $dll,$bootstrap $exe[0].DirectoryName -Force
+    # Separate self-contained build; deploy the SDK's complete runtime output.
+    $portableOut = Join-Path $root 'build/acrylic-portable'
+    $portableObj = Join-Path $root 'build/acrylic-portable-obj'
+    New-Item -ItemType Directory -Force $portableOut,$portableObj | Out-Null
+    Invoke-Checked msbuild.exe @($bridgeProject,'/restore','/t:Rebuild','/p:Configuration=Release','/p:Platform=x64','/p:WindowsAppSDKSelfContained=true',"/p:OutDir=$portableOut/","/p:IntDir=$portableObj/")
+    foreach ($required in @('DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.dll')) {
+        if (-not (Test-Path (Join-Path $portableOut $required) -PathType Leaf)) { throw "Missing self-contained runtime file: $required" }
+    }
+    $privateRuntime = Join-Path $exe[0].DirectoryName 'AcrylicRuntime'
+    New-Item -ItemType Directory -Force $privateRuntime | Out-Null
+    Get-ChildItem -LiteralPath $portableOut -Force | Where-Object { $_.PSIsContainer -or $_.Extension -notin @('.pdb','.lib','.exp','.ilk','.obj') } | Copy-Item -Destination $privateRuntime -Recurse -Force
 } finally { Pop-Location }
