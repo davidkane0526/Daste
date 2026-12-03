@@ -34,15 +34,32 @@ using winrt::Windows::Foundation::Numerics::float3x2;
 struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
                                           fx::IGraphicsEffectSource, abiFx::IGraphicsEffectD2D1Interop> {
     winrt::hstring name{L"Lens"};
-    comp::CompositionEffectSourceParameter input{L"Scene"};
+    // Keep the effect input as the exact interface consumed by the
+    // Composition effect-graph compiler. Returning the ABI pointer with
+    // copy_to_abi avoids a hand-written QueryInterface path here.
+    fx::IGraphicsEffectSource input{comp::CompositionEffectSourceParameter{L"Scene"}};
     winrt::hstring Name() const { return name; }
     void Name(winrt::hstring const& value) { name=value; }
-    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* id) noexcept final { *id=CLSID_D2D12DAffineTransform;return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* count) noexcept final { *count=1;return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* count) noexcept final { *count=4;return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* id) noexcept final {
+        if(!id)return E_POINTER;
+        *id=CLSID_D2D12DAffineTransform;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* count) noexcept final {
+        if(!count)return E_POINTER;
+        *count=1;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* count) noexcept final {
+        if(!count)return E_POINTER;
+        *count=4;return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetSource(UINT index,abiFx::IGraphicsEffectSource** source) noexcept final {
+        if(!source)return E_POINTER;
         *source=nullptr;
-        return index?E_INVALIDARG:winrt::get_unknown(input)->QueryInterface(IID_PPV_ARGS(source));
+        if(index!=0)return E_BOUNDS;
+        try{
+            winrt::copy_to_abi(input,*reinterpret_cast<void**>(source));
+            return *source?S_OK:E_UNEXPECTED;
+        }catch(...){return winrt::to_hresult();}
     }
     HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR property,UINT* index,abiFx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept final {
         if(!property||!index||!mapping)return E_POINTER;
@@ -62,6 +79,7 @@ struct BackdropSample : winrt::implements<BackdropSample, fx::IGraphicsEffect,
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProperty(UINT index,ABI::Windows::Foundation::IPropertyValue** value) noexcept final {
+        if(!value)return E_POINTER;
         *value=nullptr;
         try {
             winrt::Windows::Foundation::IInspectable result{nullptr};
