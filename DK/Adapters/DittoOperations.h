@@ -89,7 +89,7 @@ inline bool copyMany(const std::vector<std::int64_t>& ids,bool plain) {
         return true;
     } catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
-inline bool copy(std::int64_t id,bool plain) {
+inline bool copy(std::int64_t id,bool plain,const CString& scriptGuid=CString()) {
     try {
         if(!exists(id)) return false;
         CProcessPaste paste;
@@ -97,6 +97,7 @@ inline bool copy(std::int64_t id,bool plain) {
         paste.m_bActivateTarget=false;
         paste.m_pasteOptions.m_pasteAsPlainText=plain;
         paste.GetClipIDs().Add(static_cast<int>(id));
+        paste.m_pasteOptions.m_pasteScriptGuid=scriptGuid;
         if(!paste.DoPaste()) return false;
         theApp.OnPasteCompleted();
         return true;

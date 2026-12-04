@@ -856,7 +856,19 @@ try {
    Click-SettingsTab $hwnd 3
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 12 } 'Tools page opens'
    Click-Setting $hwnd 7
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 5 } 'Advanced page returns to more settings'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Native scripts page opens'
+   Send-Key $hwnd 0x75
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'All settings categories menu opens'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -eq [IntPtr]::Zero } 'Category menu cancels'
+   Click-SettingsTab $hwnd 1
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 14 } 'Network details opens'
+   Click-SettingsTab $hwnd 2
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 15 } 'Shortcut behavior opens'
+   Click-SettingsTab $hwnd 3
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 16 } 'Panel behavior opens'
+   Click-Setting $hwnd 7
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 9 } 'Details return to advanced settings'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window after advanced navigation'}
  }
  # The full-screen topmost color fixture is only for the material tests.

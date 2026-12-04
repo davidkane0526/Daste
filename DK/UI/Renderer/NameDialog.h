@@ -14,12 +14,13 @@ struct NameDialog {
  PanelTheme theme;
  bool dark=false,high=false;
  HFONT font=nullptr; HBRUSH bg=nullptr,edit=nullptr;
- bool allowEmpty=false,password=false;
+ bool allowEmpty=false,password=false,multiline=false,preserveWhitespace=false;
  unsigned maxLength=128;
  static COLORREF rgb(UINT32 c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
  ~NameDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);if(edit)DeleteObject(edit);}
  static std::wstring trimmed(HWND hwnd){
    auto input=GetDlgItem(hwnd,inputId);auto count=GetWindowTextLengthW(input);std::wstring text(static_cast<size_t>(count)+1,L'\0');auto n=GetWindowTextW(input,text.data(),count+1);text.resize(static_cast<size_t>(n));
+   auto self=reinterpret_cast<NameDialog*>(GetWindowLongPtrW(hwnd,DWLP_USER));if(self&&(self->preserveWhitespace||self->password))return text;
    auto first=text.find_first_not_of(L" \t\r\n"),last=text.find_last_not_of(L" \t\r\n");
    return first==std::wstring::npos?std::wstring{}:text.substr(first,last-first+1);
  }
@@ -33,7 +34,7 @@ struct NameDialog {
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.bg));
      if(!self->high){BOOL on=self->dark;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));DWORD corner=2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));}
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
-     RECT outer{0,0,px(368),px(170)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+     RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
      RECT before{};GetWindowRect(hwnd,&before);auto ww=outer.right-outer.left,hh=outer.bottom-outer.top;
      SetWindowPos(hwnd,nullptr,(before.left+before.right-ww)/2,(before.top+before.bottom-hh)/2,ww,hh,SWP_NOZORDER|SWP_NOACTIVATE);
      RECT rc{};GetClientRect(hwnd,&rc);
@@ -43,8 +44,8 @@ struct NameDialog {
      };
      int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonWidth=px(100),buttonY=height-px(48);
      auto label=child(L"STATIC",self->label,SS_LEFT,0,labelId,margin,px(16),width-2*margin,px(25));
-     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0),0,inputId,margin+px(2),px(44),width-2*margin-px(4),px(25));
-     auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,px(78),width-2*margin,px(36));
+     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,margin+px(2),px(44),width-2*margin-px(4),self->multiline?height-px(144):px(25));
+     auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,self->multiline?height-px(92):px(78),width-2*margin,px(36));
      auto ok=child(L"BUTTON",self->ok,WS_TABSTOP|BS_OWNERDRAW,0,IDOK,width-margin-2*buttonWidth-px(8),buttonY,buttonWidth,px(30));
      auto cancel=child(L"BUTTON",self->cancel,WS_TABSTOP|BS_OWNERDRAW,0,IDCANCEL,width-margin-buttonWidth,buttonY,buttonWidth,px(30));
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
@@ -61,7 +62,7 @@ struct NameDialog {
    case WM_PAINT:{
      PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);auto dpi=GetDpiForWindow(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
      auto pen=CreatePen(PS_SOLID,1,rgb(self->theme.muted));auto previous=SelectObject(dc,pen);
-     MoveToEx(dc,MulDiv(20,dpi,96),MulDiv(72,dpi,96),nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),MulDiv(72,dpi,96));
+     int lineY=self->multiline?rc.bottom-MulDiv(96,dpi,96):MulDiv(72,dpi,96);MoveToEx(dc,MulDiv(20,dpi,96),lineY,nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),lineY);
      SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return TRUE;}
    case WM_DRAWITEM:{
      auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(!draw||(draw->CtlID!=IDOK&&draw->CtlID!=IDCANCEL))break;

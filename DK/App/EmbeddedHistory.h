@@ -103,8 +103,8 @@ bool animationPreference=true,materialPreference=true,settingsOpen=false;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage };
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools"};
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage, scriptsPage, networkDetailsPage, hotkeyDetailsPage, behaviorPage };
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools",L"Scripts",L"Network details",L"Shortcut behavior",L"Panel behavior"};
 int settingsSelection=0,settingsPage=appearancePage;
 dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
@@ -480,7 +480,7 @@ void finishFocusPaste(HWND hwnd){
  // Do not steal focus from a newly chosen application.
  status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }
-void action(HWND hwnd, int command, bool plain=false) {
+void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=CString()) {
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
  if(selection.size()>1){
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -505,7 +505,8 @@ void action(HWND hwnd, int command, bool plain=false) {
  } else if(command==1) {
    status=dk::ditto::copy(id,plain)?tr(L"Ditto reported clipboard load"):tr(L"Copy failed");
  } else {
-   if(!dk::ditto::copy(id,plain))status=tr(L"Cannot load clip");
+   if(!dk::ditto::copy(id,plain,scriptGuid))status=tr(L"Cannot load clip");
+   else if(!CGetSetOptions::GetSendPasteAfterSelection()){status=tr(L"Copied without sending paste");}
    else if(!pasteTarget.validTarget()){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
@@ -791,7 +792,11 @@ const wchar_t* settingName(int i){
  {L"Capture all formats",L"Honor clipboard ignore formats",L"Keep clipboard connected",L"Update description on edit",L"Update order on copy",L"Copy and save delay (ms)",L"Add file drop on drag",L"Back to more settings"},
  {L"Enable network friends",L"Receive network clips",L"Network friends list",L"Network port",L"Network bind address",L"Network password",L"Log network errors",L"Back to more settings"},
  {L"Included applications",L"Excluded applications",L"Regex exclusion rules",L"Ignore bitmap from apps",L"Reset application filters",L"Default copy keys",L"Default paste keys",L"Back to more settings"},
- {L"Text editor path",L"Image editor path",L"RTF editor path",L"Compare application",L"Copy sound file",L"UTF-8 comparison files",L"File debug logging",L"Back to more settings"}};
+ {L"Text editor path",L"Image editor path",L"RTF editor path",L"Compare application",L"Copy sound file",L"UTF-8 comparison files",L"File debug logging",L"Scripts and more"},
+ {L"Copy scripts",L"Paste scripts",L"Add copy script",L"Add paste script",L"Active copy scripts",L"Active paste scripts",L"Script changes",L"Back to advanced settings"},
+ {L"Trusted incoming devices",L"Additional network passwords",L"Request files by IP",L"Notify on manual receipt",L"Append sender information",L"Received clips",L"Sent clips",L"Back to advanced settings"},
+ {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
+ {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -1121,8 +1126,20 @@ void chooseAccent(HWND hwnd){
 }
 void animateSettings(HWND hwnd);
 void goSettingsPage(HWND hwnd,int pageIndex){
+ if(pageIndex<0||pageIndex>=static_cast<int>(std::size(settingsTabs)))return;
  settingsPage=pageIndex;settingsSelection=0;settingHover=settingTabHover=-1;
  refreshAccess(hwnd);animateSettings(hwnd);
+}
+void selectSettingsCategory(HWND hwnd){
+ if(busy||updateView)return;
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i){
+  if(i&&i%4==0)AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  AppendMenuW(menu,MF_STRING|(i==settingsPage?MF_CHECKED:0),6500+i,tr(settingsTabs[i]));
+ }
+ auto r=geometry(hwnd).tabs[4];auto dpi=uiDpi(hwnd);POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.top),dpi,96)};ClientToScreen(hwnd,&pt);
+ busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id>=6500&&id<6500+std::size(settingsTabs))goSettingsPage(hwnd,id-6500);
 }
 long editCoreNumber(HWND hwnd,const wchar_t* label,long current,long maximum){
  dk::NameDialog d{tr(label),tr(label),tr(L"Enter a nonnegative integer."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast};
@@ -1272,7 +1289,9 @@ void editRegexRule(HWND hwnd){
   if(editOptionText(hwnd,L"Matching process names",L"Separate executable names with semicolons.",CGetSetOptions::GetRegexFilterByProcessName(slot),value))CGetSetOptions::SetRegexFilterByProcessName(value,slot);
  }else if(id==6402){CGetSetOptions::SetRegexFilter(_T(""),slot);CGetSetOptions::SetRegexFilterByProcessName(_T(""),slot);}
 }
+bool lastToggle(int i,bool& on);
 bool extraToggle(int i,bool& on){
+ if(settingsPage>=scriptsPage)return lastToggle(i,on);
  if(settingsPage==enginePage){switch(i){
   case 0:on=CGetSetOptions::GetSupportAllTypes();return true;
   case 1:on=CGetSetOptions::GetEnforceClipboardIgnoreFormats();return true;
@@ -1286,17 +1305,116 @@ bool extraToggle(int i,bool& on){
  return false;
 }
 std::wstring optionText(const CString& s){return s.IsEmpty()?std::wstring(tr(L"Empty")):std::wstring(s.GetString(),s.GetLength());}
+std::wstring lastValue(int i);
 std::wstring extraValue(int i){
+ if(settingsPage>=scriptsPage)return lastValue(i);
  bool on=false;if(extraToggle(i,on))return tr(on?L"On":L"Off");
- if(i==7)return tr(L"Open more settings");
+ if(i==7)return tr(settingsPage==toolsPage?L"Open scripts and details":L"Open more settings");
  if(settingsPage==enginePage&&i==5)return std::to_wstring(CGetSetOptions::GetCopyAndSveDelay());
  if(settingsPage==networkPage){switch(i){case 2:{int n=0;for(int j=0;j<MAX_SEND_CLIENTS;++j)if(!CGetSetOptions::m_SendClients[j].csIP.IsEmpty())++n;return std::to_wstring(n)+L" / "+std::to_wstring(MAX_SEND_CLIENTS);}case 3:return std::to_wstring(CGetSetOptions::GetPort());case 4:return optionText(CGetSetOptions::GetNetworkBindIPAddress());case 5:return tr(L"Change password");}}
  if(settingsPage==filtersPage){switch(i){case 0:return optionText(CGetSetOptions::GetCopyAppInclude());case 1:return optionText(CGetSetOptions::GetCopyAppExclude());case 2:{int n=0;for(int j=0;j<15;++j)if(!CGetSetOptions::GetRegexFilter(j).IsEmpty())++n;return std::to_wstring(n)+L" / 15";}case 3:return optionText(CGetSetOptions::GetIgnoreAnnoyingCFDIB());case 4:return tr(L"Reset");case 5:return optionText(CGetSetOptions::GetDefaultCopyString());case 6:return optionText(CGetSetOptions::GetDefaultPasteString());}}
  if(settingsPage==toolsPage){switch(i){case 0:return optionText(CGetSetOptions::GetTextEditorPath());case 1:return optionText(CGetSetOptions::GetImageEditorPath());case 2:return optionText(CGetSetOptions::GetRTFEditorPath());case 3:return optionText(CGetSetOptions::GetDiffApp());case 4:return optionText(CGetSetOptions::GetPlaySoundOnCopy());}}
  return {};
 }
+CChaiScriptXml readScriptSettings(bool paste){
+ CChaiScriptXml xml;xml.Load(paste?CGetSetOptions::GetPasteScriptsXml():CGetSetOptions::GetCopyScriptsXml());return xml;
+}
+void persistScriptSettings(HWND hwnd,bool paste,CChaiScriptXml& xml){
+ // Do not replace a script vector that may be read by the capture thread.
+ // Persist only; apply during normal engine startup.
+ if(!CGetSetOptions::SetProfileString(paste?_T("PasteScriptsXml"):_T("CopyScriptsXml"),xml.Save())){
+  prompt(hwnd,tr(L"Could not save script settings."),L"Daste",MB_OK|MB_ICONWARNING);return;
+ }
+ prompt(hwnd,tr(L"Script settings saved. Restart Daste to apply changes."),L"Daste",MB_OK|MB_ICONINFORMATION);
+}
+bool editScriptText(HWND hwnd,const wchar_t* title,const wchar_t* hint,CString& target,bool multi=false){
+ dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(target.GetString(),target.GetLength()),palette,darkAppearance,highContrast};
+ d.allowEmpty=true;d.maxLength=multi?32767:2048;d.multiline=multi;d.preserveWhitespace=multi;
+ busy=true;bool ok=d.run(hwnd);busy=false;if(ok)target=CString(d.value.c_str());return ok;
+}
+void editScriptList(HWND hwnd,bool paste,bool add){
+ auto xml=readScriptSettings(paste);
+ int slot=-1;
+ if(add){
+  if(xml.m_list.size()>=99){prompt(hwnd,tr(L"Script limit reached."),L"Daste",MB_OK);return;}
+  CDittoChaiScriptXmlItem item;item.m_active=FALSE;item.m_name=tr(L"New script");
+  GUID guid{};wchar_t guidText[40]{};
+  if(FAILED(CoCreateGuid(&guid))||!StringFromGUID2(guid,guidText,40))return;
+  item.m_guid=guidText;
+  if(!editScriptText(hwnd,L"Script name",L"Name this script.",item.m_name)||item.m_name.IsEmpty())return;
+  if(!editScriptText(hwnd,L"Script source",L"ChaiScript source. New scripts are saved disabled.",item.m_script,true))return;
+  xml.m_list.push_back(item);persistScriptSettings(hwnd,paste,xml);return;
+ }
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(size_t i=0;i<xml.m_list.size()&&i<99;++i){
+  const auto& item=xml.m_list[i];std::wstring label(item.m_name.GetString());if(label.empty())label=tr(L"New script");
+  for(auto& c:label)if(c==L'&'||c==L'\t'||c==L'\r'||c==L'\n')c=L' ';
+  AppendMenuW(menu,MF_STRING|(item.m_active?MF_CHECKED:0),6600+i,label.c_str());
+ }
+ AppendMenuW(menu,MF_STRING,6699,tr(L"Add script"));
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id==6699){editScriptList(hwnd,paste,true);return;}
+ if(id<6600||id>=6600+xml.m_list.size())return;
+ slot=id-6600;auto& item=xml.m_list[slot];
+ menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING,6700,tr(L"Script name"));AppendMenuW(menu,MF_STRING,6701,tr(L"Script description"));AppendMenuW(menu,MF_STRING,6702,tr(L"Script source"));
+ AppendMenuW(menu,MF_STRING|(item.m_active?MF_CHECKED:0),6703,tr(L"Enable script"));AppendMenuW(menu,MF_STRING,6704,tr(L"Delete script"));
+ busy=true;id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(id==6700){if(!editScriptText(hwnd,L"Script name",L"Name this script.",item.m_name)||item.m_name.IsEmpty())return;}
+ else if(id==6701){if(!editScriptText(hwnd,L"Script description",L"Empty is allowed.",item.m_description))return;}
+ else if(id==6702){if(!editScriptText(hwnd,L"Script source",L"ChaiScript source. Review before enabling.",item.m_script,true))return;item.m_active=FALSE;}
+ else if(id==6703){if(!item.m_active&&!confirmOption(hwnd,L"Enable this script? Only enable code you trust; it can change clipboard data."))return;item.m_active=!item.m_active;}
+ else if(id==6704){if(!confirmOption(hwnd,L"Delete this script?"))return;xml.m_list.erase(xml.m_list.begin()+slot);}
+ else return;
+ persistScriptSettings(hwnd,paste,xml);
+}
+bool lastToggle(int i,bool& on){
+ if(settingsPage==networkDetailsPage){switch(i){case 2:on=CGetSetOptions::GetRequestFilesUsingIP()!=0;return true;case 3:on=CGetSetOptions::GetShowMsgWhenReceivingManualSentClip();return true;case 4:on=CGetSetOptions::GetAppendRemoveComputerNameAndIPToDescription();return true;}}
+ if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=CGetSetOptions::GetMoveClipsOnGlobal10();return true;case 1:on=CGetSetOptions::GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=CGetSetOptions::GetSendPasteAfterSelection();return true;}}
+ if(settingsPage==behaviorPage){switch(i){case 0:on=CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=CGetSetOptions::GetSendPasteAfterSelection();return true;case 2:on=CGetSetOptions::GetPromptWhenDeletingClips();return true;case 3:on=CGetSetOptions::GetUpdateTimeOnPaste();return true;case 4:on=theApp.GetConnectCV();return true;case 5:on=CGetSetOptions::GetShowIconInSysTray();return true;case 6:on=CGetSetOptions::GetShowStartupMessage();return true;}}
+ return false;
+}
+std::wstring lastValue(int i){
+ bool on=false;if(lastToggle(i,on))return tr(on?L"On":L"Off");
+ if(i==7)return tr(L"Open advanced settings");
+ if(settingsPage==scriptsPage){if(i==0||i==1||i==4||i==5){auto xml=readScriptSettings(i==1||i==5);auto n=xml.m_list.size();if(i>=4)n=std::count_if(xml.m_list.begin(),xml.m_list.end(),[](const CDittoChaiScriptXmlItem& item){return item.m_active!=FALSE;});return std::to_wstring(n);}if(i==6)return tr(L"Restart to apply");return tr(L"Add");}
+ if(settingsPage==networkDetailsPage){if(i==0)return optionText(CGetSetOptions::GetListToPutOnClipboard());if(i==1)return tr(L"Change passwords");if(i==5)return std::to_wstring(theApp.m_lClipsRecieved);if(i==6)return std::to_wstring(theApp.m_lClipsSent);}
+ if(settingsPage==hotkeyDetailsPage){switch(i){case 2:return std::to_wstring(CGetSetOptions::GetFirstTenHotKeysStart());case 3:return optionText(CGetSetOptions::GetDefaultCutString());case 4:return std::to_wstring(CGetSetOptions::GetDoubleKeyStrokeTimeout());case 5:return std::to_wstring(CGetSetOptions::SendKeysDelay());}}
+ return {};
+}
+void lastSetting(HWND hwnd,int choice){
+ if(choice==7){goSettingsPage(hwnd,enginePage);return;}
+ CString value;
+ if(settingsPage==scriptsPage){if(choice<4)editScriptList(hwnd,choice%2!=0,choice>=2);return;}
+ if(settingsPage==networkDetailsPage){switch(choice){
+  case 0:if(editOptionText(hwnd,L"Trusted incoming devices",L"Hosts allowed to place received clips on the clipboard.",CGetSetOptions::GetListToPutOnClipboard(),value)&&confirmOption(hwnd,L"Change devices allowed to replace the local clipboard?"))CGetSetOptions::SetListToPutOnClipboard(value);break;
+  case 1:if(editOptionText(hwnd,L"Additional network passwords",L"Comma-separated passwords; empty clears all.",CString(),value,true)&&confirmOption(hwnd,L"Replace additional network passwords?")){CGetSetOptions::SetExtraNetworkPassword(value);CGetSetOptions::GetExtraNetworkPassword(true);}break;
+  case 2:CGetSetOptions::SetRequestFilesUsingIP(!CGetSetOptions::GetRequestFilesUsingIP());break;
+  case 3:CGetSetOptions::SetShowMsgWhenReceivingManualSentClip(!CGetSetOptions::GetShowMsgWhenReceivingManualSentClip());break;
+  case 4:CGetSetOptions::SetAppendRemoveComputerNameAndIPToDescription(!CGetSetOptions::GetAppendRemoveComputerNameAndIPToDescription());break;
+ }return;}
+ if(settingsPage==hotkeyDetailsPage){switch(choice){
+  case 0:CGetSetOptions::SetMoveClipsOnGlobal10(!CGetSetOptions::GetMoveClipsOnGlobal10());break;
+  case 1:CGetSetOptions::SetUseUISelectedGroupForLastTenCopies(!CGetSetOptions::GetUseUISelectedGroupForLastTenCopies());break;
+  case 2:{auto v=editCoreNumber(hwnd,L"First history position",CGetSetOptions::GetFirstTenHotKeysStart(),1000000);if(v>=1)CGetSetOptions::SetFirstTenHotKeysStart(static_cast<int>(v));break;}
+  case 3:if(editOptionText(hwnd,L"Default cut keys",L"Use the existing SendKeys syntax.",CGetSetOptions::GetDefaultCutString(),value))CGetSetOptions::SetDefaultCutString(value);break;
+  case 4:{auto v=editCoreNumber(hwnd,L"Double shortcut timeout (ms)",CGetSetOptions::GetDoubleKeyStrokeTimeout(),600000);if(v>=0)CGetSetOptions::SetDoubleKeyStrokeTimeout(static_cast<int>(v));break;}
+  case 5:{auto v=editCoreNumber(hwnd,L"Window activation delay (ms)",CGetSetOptions::SendKeysDelay(),600000);if(v>=0)CGetSetOptions::SetSendKeysDelay(v);break;}
+  case 6:CGetSetOptions::SetSendPasteAfterSelection(!CGetSetOptions::GetSendPasteAfterSelection());break;
+ }return;}
+ if(settingsPage==behaviorPage){switch(choice){
+  case 0:CGetSetOptions::SetHideDittoOnHotKeyIfAlreadyShown(!CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown());break;
+  case 1:CGetSetOptions::SetSendPasteAfterSelection(!CGetSetOptions::GetSendPasteAfterSelection());break;
+  case 2:CGetSetOptions::SetPromptWhenDeletingClips(!CGetSetOptions::GetPromptWhenDeletingClips());break;
+  case 3:CGetSetOptions::SetUpdateTimeOnPaste(!CGetSetOptions::GetUpdateTimeOnPaste());break;
+  case 4:toggleCapture(hwnd);break;
+  case 5:if(confirmOption(hwnd,L"Change tray icon visibility? Restart Daste to apply."))CGetSetOptions::SetShowIconInSysTray(!CGetSetOptions::GetShowIconInSysTray());break;
+  case 6:CGetSetOptions::SetShowStartupMessage(!CGetSetOptions::GetShowStartupMessage());break;
+ }}
+}
 void extraSetting(HWND hwnd,int choice){
- if(choice==7){goSettingsPage(hwnd,capturePage);return;}
+ if(settingsPage>=scriptsPage){lastSetting(hwnd,choice);return;}
+ if(choice==7){goSettingsPage(hwnd,settingsPage==toolsPage?scriptsPage:capturePage);return;}
  CString value;
  if(settingsPage==enginePage){
   switch(choice){
@@ -1539,7 +1657,7 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      tab(1,boardLabel,boardsOpen||(!settingsOpen&&board!=0));
      tab(2,g.compact&&w<500?tr(L"Stars"):tr(L"Favorites"),!boardsOpen&&!settingsOpen&&favorites);
      tab(3,g.compact&&w<500?std::wstring(tr(kinds[filter])):std::wstring(tr(L"Filter: "))+tr(kinds[filter]),!boardsOpen&&!settingsOpen&&filter!=0);
-     tab(4,tr(L"Settings"),settingsOpen);
+     tab(4,tr(settingsOpen&&!updateView?L"Categories":L"Settings"),settingsOpen);
      
 }
 void drawUpdate(float w,float h){
@@ -1599,7 +1717,7 @@ void drawSettings(float w,float h){
    else renderer.medium(text,D2D1::RectF(left,row.top+5,right,row.top+25),color);
  };
  for(int i=0;i<settingCount();++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left+5,r.top+3,r.right-5,r.bottom-3);
-   const bool readOnly=(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5);
+   const bool readOnly=(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5)||(settingsPage==scriptsPage&&i>=4&&i<=6)||(settingsPage==networkDetailsPage&&(i==5||i==6));
    const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
@@ -1785,6 +1903,15 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),8,tr(L"Edit (F2)..."));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
  AppendMenuW(menu,MF_STRING|MF_GRAYED,10,tr(L"Send to device (sync not connected)"));
+ std::vector<CString> scriptGuids;
+ if(!multiple){
+  for(const auto& script:CGetSetOptions::m_pasteScripts.m_list){
+   if(!script.m_active||script.m_guid.IsEmpty()||scriptGuids.size()>=99)continue;
+   auto label=std::wstring(tr(L"Paste with script"))+L": "+std::wstring(script.m_name.GetString());
+   for(auto& c:label)if(c==L'&'||c==L'\t'||c==L'\r'||c==L'\n')c=L' ';
+   AppendMenuW(menu,MF_STRING,6800+scriptGuids.size(),label.c_str());scriptGuids.push_back(script.m_guid);
+  }
+ }
  AppendMenuW(menu,MF_STRING,6,multiple?tr(L"Toggle favorites for selection"):(page.rows[layout.selected].favorite?tr(L"Remove favorite (allow auto-delete)"):tr(L"Favorite (protect from auto-delete)")));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),15,tr(page.rows[layout.selected].stickyOrder==-2147483647.?L"Pin card":L"Unpin card"));
  AppendMenuW(menu,MF_STRING,7,tr(L"Move to pinboard..."));AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
@@ -1800,6 +1927,7 @@ void cardMenu(HWND hwnd,POINT pt){
  }
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
+ if(selected>=6800&&selected-6800<scriptGuids.size()){action(hwnd,0,false,scriptGuids[selected-6800]);return;}
  switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 15:if(!multiple&&sameDatabase()){busy=true;bool ok=dk::ditto::setPinned(id,board,page.rows[layout.selected].stickyOrder==-2147483647.);busy=false;if(ok){cursors.assign(1,0);requestPage(hwnd);}else{status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
@@ -1829,6 +1957,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    if(updateView){for(int i=0;i<6;++i)add(-401-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeUpdate.running()||(i==2&&nativeAvailable<=dk::programVersion))?STATE_SYSTEM_UNAVAILABLE:0),updateActionRect(w,clientHeight(hwnd),i),updateActionName(i));result.focused=updateSelection+1;return result;}
    for(int i=0;i<4;++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingBank()+i]));
    for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
+   add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"All settings categories"));
    result.focused=settingsSelection+5;
  }else if(!previewing){
    const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
@@ -1855,7 +1984,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp!=accessSerial||busy||transition.closing()||drag.armed())return 0;
    LONG id=static_cast<LONG>(lp);
    if(boardsOpen){if(id<=-201&&id>=-205)boardCommand(hwnd,-201-id);else if(id==-206||id==-207){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));moveBoardSelection(hwnd,(id==-206?-1:1)*static_cast<int>(grid.capacity()));}else if(id<=-1000&&id>=-1100){auto i=static_cast<std::size_t>(-1000-id);if(i<=page.boards.size()){boardSelection=i;openSelectedBoard(hwnd);}}return 0;}
-   if(settingsOpen){if(nativeUpdate.running())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>=-304){settingsPage=settingBank()-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
+   if(settingsOpen){if(nativeUpdate.running())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>=-304){settingsPage=settingBank()-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(previewing){if(id==-110)closePreview(hwnd);return 0;}
    if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;case -6:showHiddenPins(hwnd);break;}return 0;}
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
@@ -2016,6 +2145,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(settingsOpen&&updateView){switch(wp){case VK_ESCAPE:updateAction(hwnd,0);break;case VK_TAB:case VK_RIGHT:case VK_DOWN:updateSelection=(updateSelection+1)%6;break;case VK_LEFT:case VK_UP:updateSelection=(updateSelection+5)%6;break;case VK_RETURN:case VK_SPACE:updateAction(hwnd,updateSelection);break;}InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(settingsOpen){switch(wp){
     case VK_ESCAPE:closeSettings(hwnd);return 0;
+    case VK_F6:selectSettingsCategory(hwnd);return 0;
     case VK_TAB:settingsPage=settingBank()+(settingsPage+((GetKeyState(VK_SHIFT)&0x8000)?3:1))%4;settingsSelection=0;animateSettings(hwnd);break;
     case VK_UP:{int col=settingsSelection%2,row=settingsSelection/2;int candidate=(settingsGeometry(clientWidth(hwnd)).rows-1)*2+col;if(row>0)settingsSelection-=2;else settingsSelection=candidate<settingCount()?candidate:settingCount()-1;break;}
     case VK_DOWN:if(settingsSelection+2<settingCount())settingsSelection+=2;else settingsSelection%=2;break;
@@ -2147,7 +2277,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(transition.active())settleTransition(hwnd);cancelDrag(hwnd);resizeStart={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&resizeStart);GetWindowRect(hwnd,&resizeRect);
      resizingHeight=true;SetCapture(hwnd);if(GetCapture()!=hwnd)resizingHeight=false;return 0;
    }
-   if((boardsOpen||settingsOpen)&&msg==WM_LBUTTONDOWN){int tab=geometry(hwnd).tabAt(x,y);if(tab>=0){if(boardsOpen)closeBoards(hwnd);if(settingsOpen)closeSettings(hwnd);switch(tab){case 0:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case 1:selectBoard(hwnd);break;case 2:favorites=true;board=0;cursors.assign(1,0);requestPage(hwnd);break;case 3:selectFilter(hwnd);break;case 4:selectSettings(hwnd);break;}return 0;}}
+   if((boardsOpen||settingsOpen)&&msg==WM_LBUTTONDOWN){int tab=geometry(hwnd).tabAt(x,y);if(tab>=0){if(settingsOpen&&!updateView&&tab==4){selectSettingsCategory(hwnd);return 0;}if(boardsOpen)closeBoards(hwnd);if(settingsOpen)closeSettings(hwnd);switch(tab){case 0:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case 1:selectBoard(hwnd);break;case 2:favorites=true;board=0;cursors.assign(1,0);requestPage(hwnd);break;case 3:selectFilter(hwnd);break;case 4:selectSettings(hwnd);break;}return 0;}}
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));if(msg==WM_LBUTTONDOWN){for(int i=0;i<5;++i)if(grid.toolbar(i).contains(x,y)){boardCommand(hwnd,i);return 0;}if(grid.prev().contains(x,y)){moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));return 0;}if(grid.next().contains(x,y)){moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));return 0;}}auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot)if(grid.tile(slot).contains(x,y)){boardSelection=first+slot;if(msg==WM_LBUTTONDBLCLK)openSelectedBoard(hwnd);else{refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}break;}return 0;}
    if(settingsOpen&&updateView){if(msg==WM_LBUTTONDOWN)for(int i=0;i<6;++i)if(updateActionRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){updateSelection=i;updateAction(hwnd,i);break;}return 0;}
    if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<4;++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=settingBank()+i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
@@ -2328,7 +2458,7 @@ bool show(HWND owner,bool toggle=true) {
  if(panel&&IsWindow(panel)){
    if(busy)return true;
    if(IsWindowVisible(panel)){
-     if(toggle)requestClose(panel);
+     if(toggle&&CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown())requestClose(panel);
      else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();}
      return true;
    }
