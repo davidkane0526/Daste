@@ -59,7 +59,7 @@ jobs:
           name: native-test-logs
           path: build/native-tests/Testing/Temporary/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 1
 
   ditto-build:
     strategy:
@@ -134,13 +134,14 @@ jobs:
           name: native-ui-evidence
           path: build/ui-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - uses: actions/upload-artifact@v4
+        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha41]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha41))
         with:
           name: ${{ matrix.variant }}-release-x64-build-output
           path: build/artifact/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   publish-alpha41:
     # Only a deliberately marked release commit or explicit manual request may publish.
