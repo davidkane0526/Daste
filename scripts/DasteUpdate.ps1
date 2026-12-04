@@ -54,18 +54,30 @@ function Expand-Managed([string]$Zip,[string]$Stage){
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$dest,$false)
         }
     }finally{$archive.Dispose()}
-    if(-not $seen.Contains('Daste.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt')){throw 'Not a complete Daste update package'}
+    if(-not $seen.Contains('Daste.exe') -or -not $seen.Contains('DasteUpdate.ps1') -or -not $seen.Contains('Daste-native-version.txt') -or -not $seen.Contains('exe-sha256.txt')){throw 'Not a complete Daste update package'}
     foreach($name in $seen){$name}
+}
+function Get-ExeManifestHash([string]$Manifest){
+    $found=@([regex]::Matches($Manifest,'(?im)^\s*Hash\s*:\s*([a-f0-9]{64})\s*$'))
+    if($found.Count -ne 1){throw 'Missing or ambiguous executable hash'}
+    return $found[0].Groups[1].Value.ToLowerInvariant()
+}
+function Assert-InstalledExe([string]$Root,[string]$ExpectedHash,[int]$Version){
+    $file=Join-Path $Root 'Daste.exe'
+    if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $ExpectedHash){throw 'Installed executable hash mismatch'}
+    if([IO.File]::ReadAllText((Join-Path $Root 'Daste-native-version.txt')).Trim() -ne "DASTE-NATIVE $Version"){throw 'Installed version marker mismatch'}
 }
 function Apply-Managed([string]$Root,[string]$Stage,[string]$Backup,[string[]]$Names,[int]$FailAfter=-1){
     $changes=New-Object 'System.Collections.Generic.List[object]'
     try{
-        # Version marker last. Existing custom UI configuration is retained.
-        foreach($name in @($Names | Sort-Object @{Expression={if($_ -eq 'Daste-native-version.txt'){1}else{0}}},@{Expression={$_}})){
+        # Replace dependencies first, the executable next, and version marker last.
+        foreach($name in @($Names | Sort-Object @{Expression={if($_ -eq 'Daste-native-version.txt'){2}elseif($_ -eq 'Daste.exe'){1}else{0}}},@{Expression={$_}})){
             $dest=Safe-Path $Root $name
             if($name -eq 'ui/Daste.ui.json' -and (Test-Path -LiteralPath $dest)){continue}
             $source=Safe-Path $Stage $name
             $old=Safe-Path $Backup $name
+            # Retain recoverable bytes without a launchable old Daste.exe in the backup.
+            if($name -match '(?i)\.exe$'){$old+='.rollback'}
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
             $had=[IO.File]::Exists($dest)
             if($had){
@@ -112,7 +124,15 @@ if($SelfTest){
         if(-not $failed -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Rollback failed'}
         [IO.File]::WriteAllText((Join-Path $stage 'Daste.exe'),'new')
         $changed=@(Apply-Managed $root $stage $backup @('Daste.exe'))
+        if(-not (Test-Path -LiteralPath (Join-Path $backup 'Daste.exe.rollback') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $backup 'Daste.exe'))){throw 'Old executable is still launchable by its original name'}
         if($changed.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'new' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.db')) -ne 'database' -or [IO.File]::ReadAllText((Join-Path $root 'Ditto.Settings')) -ne 'settings' -or [IO.File]::ReadAllText((Join-Path $root 'Daste.Settings')) -ne 'daste settings' -or [IO.File]::ReadAllText((Join-Path $root 'Daste.db')) -ne 'daste database'){throw 'Update preservation test failed'}
+        $expectedExe=(Get-FileHash -LiteralPath (Join-Path $root 'Daste.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifest="Algorithm : SHA256`r`nHash : $expectedExe`r`nPath : ignored"
+        if((Get-ExeManifestHash $manifest) -ne $expectedExe){throw 'Executable hash parser failed'}
+        [IO.File]::WriteAllText((Join-Path $root 'Daste-native-version.txt'),'DASTE-NATIVE 42')
+        Assert-InstalledExe $root $expectedExe 42
+        $rejected=$false;try{Assert-InstalledExe $root ('0'*64) 42}catch{$rejected=$true}
+        if(-not $rejected){throw 'Wrong executable accepted'}
         Undo-Managed $changed
         if([IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'old'){throw 'Manual rollback failed'}
     }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}
@@ -127,6 +147,16 @@ using System.Runtime.InteropServices;
 public static class DasteUpdateWindow {
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+ private delegate bool EnumProc(IntPtr hwnd,IntPtr arg);
+ [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd,string name);
+ public static bool Ready(uint pid,int version){
+  bool found=false;EnumWindows(delegate(IntPtr hwnd,IntPtr arg){
+    uint owner;GetWindowThreadProcessId(hwnd,out owner);
+    if(owner==pid&&GetProp(hwnd,"Daste.ProgramVersion").ToInt64()==version){found=true;return false;}
+    return true;
+  },IntPtr.Zero);return found;
+ }
 }
 '@
 # Use English in the source file for Windows PowerShell 5.1 compatibility.
@@ -208,6 +238,8 @@ try{
     if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Release checksum mismatch'}
     $names=@(Expand-Managed $zip $stage)
     if([IO.File]::ReadAllText((Join-Path $stage 'Daste-native-version.txt')).Trim() -ne "DASTE-NATIVE $Target"){throw 'Release version marker mismatch'}
+    $exeHash=Get-ExeManifestHash ([IO.File]::ReadAllText((Join-Path $stage 'exe-sha256.txt')))
+    Assert-InstalledExe $stage $exeHash $Target
     foreach($n in $names){[void](Safe-Path $root $n)}
     if(-not $Embedded){$bar.Style='Continuous';$bar.Value=100}
     Show-State 'Verified. Ready to install.'
@@ -225,12 +257,31 @@ try{
     $restart=$true
     Show-State 'Installing program files...'
     $changes=@(Apply-Managed $root $stage $backup $names)
-    # Relaunch with the inherited debug flag, same portable path and profile.
-    $env:DASTE_NATIVE_PANEL='1';$env:DASTE_OPEN_ON_START='1'
-    try{Start-Process -FilePath $exe -WorkingDirectory $root -ErrorAction Stop}
-    catch{Undo-Managed $changes;$changes=@();throw}
+    try{
+        Assert-InstalledExe $root $exeHash $Target
+        # Relaunch only the verified executable at the original installation path.
+        $env:DASTE_NATIVE_PANEL='1';$env:DASTE_OPEN_ON_START='1';$env:DASTE_DEBUG_SESSION=''
+        $newProcess=Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -ErrorAction Stop
+    }catch{Undo-Managed $changes;$changes=@();throw}
+    # Never roll back while a new process is alive. A failed readiness check is
+    # reported, not silently treated as a successful update.
     $restart=$false
-    Report 6;Show-State 'Update installed.'
+    $deadline=[DateTime]::UtcNow.AddSeconds(45)
+    $ready=$false
+    do{
+        $newProcess.Refresh()
+        if($newProcess.HasExited){break}
+        if([DasteUpdateWindow]::Ready([uint32]$newProcess.Id,$Target)){$ready=$true;break}
+        Start-Sleep -Milliseconds 200
+    }while([DateTime]::UtcNow -lt $deadline)
+    if(-not $ready){
+        throw "New executable installed at $exe but Alpha $Target startup was not confirmed. Previous files retained at $backup."
+    }
+    Assert-InstalledExe $root $exeHash $Target
+    $success='{0:o} Alpha {1} -> {2}; PID {3}; EXE {4}; SHA256 {5}' -f [DateTimeOffset]::Now,$Current,$Target,$newProcess.Id,$exe,$exeHash
+    [IO.File]::WriteAllText((Join-Path $root 'DasteUpdate.last-success.txt'),$success)
+    Remove-Item -LiteralPath (Join-Path $root 'DasteUpdate.last-error.txt') -Force -ErrorAction SilentlyContinue
+    Report 6;Show-State 'Update installed and verified.'
     # Keep the previous program files for manual recovery; remove only staging.
     Remove-Item -LiteralPath $zip,$sum -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

@@ -25,6 +25,7 @@ class NativeUpdateSession {
 public:
  ~NativeUpdateSession(){release();}
  bool running()const{return process_!=nullptr;}
+ bool installing()const{return running()&&phase_==4;}
  int phase()const{return phase_;}int percent()const{return percent_;}int version()const{return version_;}
  unsigned long long received()const{return received_;}unsigned long long total()const{return total_;}
  void detach(){release();}
