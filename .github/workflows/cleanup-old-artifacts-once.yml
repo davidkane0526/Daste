@@ -1,0 +1,66 @@
+name: One-time old artifact cleanup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cleanup-old-artifacts-once.yml']
+permissions:
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete artifacts of Windows build runs 1 through 132
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: python
+        run: |
+          import os, json, urllib.request, urllib.error, time
+          from concurrent.futures import ThreadPoolExecutor
+          repo = os.environ["GH_REPOSITORY"]
+          assert repo == "davidkane0526/Daste"
+          base = "https://api.github.com/repos/" + repo
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+          def request(path, method="GET"):
+              for attempt in range(4):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers, method=method), timeout=60) as response:
+                          body = response.read()
+                          return json.loads(body) if body else None
+                  except urllib.error.HTTPError as error:
+                      if method == "DELETE" and error.code == 404:
+                          return None
+                      if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                          raise
+                      time.sleep(2 ** attempt)
+          def pages(path, key):
+              result = []
+              for page in range(1, 1001):
+                  batch = request(path + ("&" if "?" in path else "?") + "per_page=100&page=" + str(page))[key]
+                  result.extend(batch)
+                  if len(batch) < 100:
+                      return result
+              raise RuntimeError("Pagination limit exceeded")
+          runs = pages("/actions/workflows/windows-build-on-demand.yml/runs", "workflow_runs")
+          target_ids = {r["id"] for r in runs if 1 <= r["run_number"] <= 132 and r["status"] == "completed"}
+          artifacts = pages("/actions/artifacts", "artifacts")
+          targets = [a for a in artifacts if a.get("workflow_run", {}).get("id") in target_ids]
+          total = sum(a["size_in_bytes"] for a in targets)
+          print("Selected", len(targets), "artifacts;", total, "bytes")
+          def remove(a):
+              request("/actions/artifacts/" + str(a["id"]), "DELETE")
+              print("Deleted", a["id"], a["name"], a["size_in_bytes"], flush=True)
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(remove, targets))
+          remaining = pages("/actions/artifacts", "artifacts")
+          leftovers = [a for a in remaining if a.get("workflow_run", {}).get("id") in target_ids]
+          if leftovers:
+              raise RuntimeError("Target artifacts remain: " + str([a["id"] for a in leftovers]))
+          summary = "Deleted " + str(len(targets)) + " old artifacts (" + str(total) + " bytes). Verified zero target artifacts remain. Runs 133 and newer, releases and run records were preserved."
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(summary + "\n")
