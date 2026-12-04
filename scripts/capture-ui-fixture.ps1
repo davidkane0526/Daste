@@ -859,8 +859,18 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Native scripts page opens'
    Send-Key $hwnd 0x75
    Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'All settings categories menu opens'
-   Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -eq [IntPtr]::Zero } 'Category menu cancels'
+   $categoryMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+   Send-Key $categoryMenu 0x1B
+   Await-State { -not [DasteCapture]::IsWindow($categoryMenu) -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Category menu cancels without changing the page'
+   Click-Setting $hwnd 2
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Add copy script opens native name editor'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if(-not [DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'CI disabled script')){throw 'Cannot name script'}
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native multiline script source editor opens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Script creation cancelled without executing or saving'
    Click-SettingsTab $hwnd 1
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 14 } 'Network details opens'
    Click-SettingsTab $hwnd 2
