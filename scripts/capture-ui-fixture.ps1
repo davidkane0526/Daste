@@ -59,7 +59,7 @@ public static class DasteCapture {
  [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr objectHandle);
  [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out uint key,out byte alpha,out uint flags);
  public static bool SearchIsolated(IntPtr panel,IntPtr edit){var host=GetProp(panel,"Daste.SearchHost");return host!=IntPtr.Zero&&GetWindow(host,4)==panel&&GetDlgItem(host,100)==edit;}
- public static bool SearchKeyed(IntPtr hwnd){uint key,flags;byte alpha;return GetLayeredWindowAttributes(hwnd,out key,out alpha,out flags)&&(flags&1)!=0&&alpha==255;}
+ public static bool SearchKeyed(IntPtr hwnd,uint expected){uint key,flags;byte alpha;bool ok=GetLayeredWindowAttributes(hwnd,out key,out alpha,out flags);Console.WriteLine("Search layered attributes: read={0}, flags=0x{1:X}, alpha={2}, key=0x{3:X6}, expected=0x{4:X6}",ok,flags,alpha,key,expected);return ok&&(flags&3)==3&&alpha==255&&key==expected;}
  public static bool SearchAvailable(IntPtr panel,IntPtr edit){return IsWindow(edit)&&Visible(panel)&&GetProp(panel,"Daste.SearchWidth").ToInt64()>0&&!OutsidePanel(edit,panel);}
  public static bool SearchSurfaceEmpty(IntPtr hwnd){IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;try{return GetWindowRgn(hwnd,r)==1;}finally{DeleteObject(r);}}
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -540,7 +540,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    Await-State { [DasteCapture]::Visible($search) -and -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
-   if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed([DasteCapture]::GetProp($hwnd,'Daste.SearchHost'))){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
+   if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed([DasteCapture]::GetProp($hwnd,'Daste.SearchHost'),[uint32]([DasteCapture]::GetProp($hwnd,'Daste.SearchKey').ToInt64()-1))){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
    try{Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Expanded blank search background matches the panel pixels'}catch{Write-Host ('Search background samples: before={0}; expanded={1}' -f ($beforeSearch -join ','),(@(Search-Samples $search) -join ','));throw}
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-expanded-clean.png')}
    $expandedRect=New-Object DasteCapture+RECT
