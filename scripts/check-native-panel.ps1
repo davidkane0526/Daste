@@ -1,9 +1,14 @@
 # Windows hosted runner smoke check: a disposable portable profile, no clipboard writes.
-param([Parameter(Mandatory=$true)][string]$BuildOutput,[switch]$VerifyAcrylic)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[switch]$VerifyAcrylic,[ValidateSet("Auto","Private","Shared")][string]$RuntimeKind="Auto")
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
+if($RuntimeKind -eq 'Shared'){
+ $private=Join-Path $dir 'AcrylicRuntime'
+ if(Test-Path -LiteralPath $private){Remove-Item -LiteralPath $private -Recurse -Force}
+}
+if($RuntimeKind -eq 'Private' -and -not (Test-Path (Join-Path $dir 'AcrylicRuntime/DasteAcrylicBridge.dll'))){throw 'Private SDK test payload is missing'}
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
 # Exercise the actual Alpha 25 portable migration while keeping the original bytes.
 Set-Content -LiteralPath (Join-Path $dir 'Daste-native-version.txt') -Value 'DASTE-NATIVE 34' -Encoding ascii
@@ -70,7 +75,11 @@ try {
    $stage=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicStage').ToInt64()
    $runtimePath=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicRuntimePath').ToInt64()
    Write-Host ("Acrylic controller backend={0}, HRESULT=0x{1:X8}, tint readback={2}, luminosity readback={3}, stage={4}, runtime path={5}" -f $backend,$errorCode,$tint,$lum,$stage,$runtimePath)
-   if($backend -ne 1 -or $tint -lt 1 -or $lum -lt 1){throw 'Real Acrylic controller unavailable; do not treat fallback as verified'}
+   $factoryStatus=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicFactoryStatus').ToInt64()
+   $supportStatus=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicSupportStatus').ToInt64()
+   Write-Host ("WinRT factory HRESULT=0x{0:X8}, capability HRESULT=0x{1:X8}" -f $factoryStatus,$supportStatus)
+   if(($RuntimeKind -eq 'Private' -and $runtimePath -ne 2) -or ($RuntimeKind -eq 'Shared' -and $runtimePath -ne 1)){throw 'Wrong SDK deployment path'}
+   if($backend -ne 1 -or $tint -ne 13 -or $lum -ne 66){throw 'Real Acrylic controller unavailable or actual SDK values differ from 12/65; do not treat fallback as verified'}
    Write-Host 'PASS: actual native Acrylic controller and SDK opacity readback'
  }
  if($proc.ProcessName -ne 'Daste'){throw 'Expected independent Daste.exe process'}

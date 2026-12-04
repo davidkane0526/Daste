@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
+#include <roapi.h>
 #include <windows.ui.composition.interop.h>
 #ifndef DASTE_SELF_CONTAINED
 #include <MddBootstrap.h>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <memory>
 #pragma comment(lib,"windowsapp.lib")
+#pragma comment(lib,"runtimeobject.lib")
 #pragma comment(lib,"CoreMessaging.lib")
 #pragma comment(lib,"dwmapi.lib")
 #ifndef DASTE_SELF_CONTAINED
@@ -39,13 +41,10 @@ HRESULT runtimeStatus(){
  // The SDK reg-free initializer loads the private framework before activation.
  return S_OK;
 #else
- // Cache success only, allowing recovery on a later activation.
- static bool initialized=false;
- if(initialized)return S_OK;
- PACKAGE_VERSION minimum{};
- const HRESULT hr=MddBootstrapInitialize2(0x00010008,L"",minimum,MddBootstrapInitializeOptions_None);
- if(SUCCEEDED(hr))initialized=true;
- return hr;
+ // The host establishes the framework package graph before loading this DLL.
+ // Keep initialization out of the bridge so its imported SDK dependencies can
+ // be resolved by the loader before any exported function is called.
+ return S_OK;
 #endif
 }
 void ensureQueue(){
@@ -80,7 +79,21 @@ struct Scene{
  }
  bool start(UINT32 rgb,int tint,int lum){
   stage(hwnd,4);
-  if(!back::DesktopAcrylicController::IsSupported()){report(hwnd,HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));return false;}
+  // Distinguish WinRT class activation from the controller's capability method.
+  const winrt::hstring name{winrt::name_of<back::DesktopAcrylicController>()};
+  winrt::com_ptr<IActivationFactory> factory;
+  const HRESULT factoryHr=RoGetActivationFactory(reinterpret_cast<HSTRING>(winrt::get_abi(name)),__uuidof(IActivationFactory),factory.put_void());
+  SetPropW(hwnd,L"Daste.AcrylicFactoryStatus",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(factoryHr))));
+  stage(hwnd,11);
+  try{
+   if(!back::DesktopAcrylicController::IsSupported()){report(hwnd,HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));return false;}
+  }catch(const winrt::hresult_error& error){
+   // Some hosts cannot answer the optional capability probe. Record it and
+   // attempt the real documented controller creation/SetTarget instead.
+   // No success is reported unless the actual controller and parameters work.
+   SetPropW(hwnd,L"Daste.AcrylicSupportStatus",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(error.code()))));
+   OutputDebugStringW(error.message().c_str());
+  }
   BOOL yes=TRUE;winrt::check_hresult(DwmSetWindowAttribute(hwnd,17,&yes,sizeof(yes)));
   stage(hwnd,5);compositor=comp::Compositor();
   // Reserve bottom target for backdrop; retain existing top D2D target.
@@ -101,7 +114,7 @@ extern "C" __declspec(dllexport) void* WINAPI DasteAcrylicCreate(HWND hwnd,UINT3
  try{stage(hwnd,2);const HRESULT hr=runtimeStatus();if(FAILED(hr)){report(hwnd,hr);return nullptr;}
   stage(hwnd,3);ensureQueue();auto scene=std::make_unique<Scene>(hwnd);
   if(!scene->start(rgb,tint,lum))return nullptr;return scene.release();}
- catch(const winrt::hresult_error& error){report(hwnd,error.code());return nullptr;}
+ catch(const winrt::hresult_error& error){OutputDebugStringW(error.message().c_str());report(hwnd,error.code());return nullptr;}
  catch(...){report(hwnd,E_UNEXPECTED);return nullptr;}
 }
 extern "C" __declspec(dllexport) BOOL WINAPI DasteAcrylicUpdate(void* p,UINT32 rgb,int tint,int lum) noexcept{

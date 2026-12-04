@@ -1,12 +1,15 @@
 #pragma once
 #include <windows.h>
+#include <appmodel.h>
+#include <roapi.h>
+#pragma comment(lib,"runtimeobject.lib")
 #include <string>
 namespace dk {
 class NativeAcrylicBridge {
  using Create=void*(WINAPI*)(HWND,UINT32,int,int);
  using Update=BOOL(WINAPI*)(void*,UINT32,int,int);
  using Destroy=void(WINAPI*)(void*);
- struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;HANDLE context=INVALID_HANDLE_VALUE;bool privateRuntime=false;DWORD error=0;};
+ struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;HANDLE context=INVALID_HANDLE_VALUE;bool privateRuntime=false;DWORD error=0;HRESULT bootstrapError=S_OK;};
  // The SDK embeds its generated WinRT class manifest in the bridge DLL.
  // Calling an export from the legacy executable does not automatically activate
  // that DLL's context. Keep its context active across every bridge operation.
@@ -24,6 +27,29 @@ class NativeAcrylicBridge {
  };
  static void fail(HWND hwnd,DWORD error){
   SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(HRESULT_FROM_WIN32(error?error:ERROR_MOD_NOT_FOUND)))));
+ }
+ // MFC initializes COM for OLE, but WinRT needs an initialized apartment as
+ // well. Hold a balanced STA WinRT initialization for the UI thread's lifetime.
+ struct Apartment {
+  HRESULT hr=RoInitialize(RO_INIT_SINGLETHREADED);
+  ~Apartment(){if(SUCCEEDED(hr))RoUninitialize();}
+ };
+ static HRESULT ensureApartment(){static thread_local Apartment apartment;return apartment.hr;}
+ static HRESULT ensureSharedFramework(const std::wstring& directory){
+  static bool initialized=false;
+  if(initialized)return S_OK;
+  const auto bootstrap=directory+L"Microsoft.WindowsAppRuntime.Bootstrap.dll";
+  HMODULE module=LoadLibraryExW(bootstrap.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+  if(!module)return HRESULT_FROM_WIN32(GetLastError());
+  using Initialize=HRESULT(WINAPI*)(UINT32,PCWSTR,PACKAGE_VERSION,UINT32);
+  auto initialize=reinterpret_cast<Initialize>(GetProcAddress(module,"MddBootstrapInitialize2"));
+  if(!initialize){FreeLibrary(module);return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
+  PACKAGE_VERSION minimum{};
+  const HRESULT hr=initialize(0x00010008,L"",minimum,0);
+  if(FAILED(hr)){FreeLibrary(module);return hr;}
+  // The SDK framework dependency must remain in the package graph for the
+  // lifetime of the process and all WinRT objects.
+  initialized=true;return S_OK;
  }
  static const Api& api(){
   static Api result{};
@@ -65,6 +91,8 @@ class NativeAcrylicBridge {
     // Do not mix private and shared SDK DLLs in the same process.
    }
    if(!a.privateRuntime&&!a.module){
+    a.bootstrapError=ensureSharedFramework(full);
+    if(FAILED(a.bootstrapError))return a;
     full+=L"DasteAcrylicBridge.dll";
     a.module=LoadLibraryExW(full.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
    }
@@ -85,9 +113,21 @@ public:
  bool active()const{return scene_!=nullptr;}
  void reset(){if(scene_){const auto& a=api();Activation activation(a);a.destroy(scene_);scene_=nullptr;}}
  bool start(HWND hwnd,UINT32 rgb,int tint,int lum){
-  reset();const auto& a=api();
+  reset();
+  const HRESULT apartment=ensureApartment();
+  if(FAILED(apartment)){
+   SetPropW(hwnd,L"Daste.AcrylicStage",reinterpret_cast<HANDLE>(INT_PTR(12)));
+   SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(apartment))));
+   return false;
+  }
+  const auto& a=api();
   SetPropW(hwnd,L"Daste.AcrylicRuntimePath",reinterpret_cast<HANDLE>(INT_PTR(a.privateRuntime?2:1)));
   SetPropW(hwnd,L"Daste.AcrylicStage",reinterpret_cast<HANDLE>(INT_PTR(1)));
+  if(FAILED(a.bootstrapError)){
+   SetPropW(hwnd,L"Daste.AcrylicStage",reinterpret_cast<HANDLE>(INT_PTR(2)));
+   SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(a.bootstrapError))));
+   return false;
+  }
   if(!a.create){fail(hwnd,a.error);return false;}
   Activation activation(a);
   if(!activation.ok){fail(hwnd,activation.error);return false;}
