@@ -57,6 +57,9 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
  [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
  [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr objectHandle);
+ [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out uint key,out byte alpha,out uint flags);
+ public static bool SearchKeyed(IntPtr hwnd){uint key,flags;byte alpha;return GetLayeredWindowAttributes(hwnd,out key,out alpha,out flags)&&(flags&1)!=0&&alpha==255;}
+ public static bool SearchAvailable(IntPtr panel,IntPtr edit){return IsWindow(edit)&&Visible(panel)&&GetProp(panel,"Daste.SearchWidth").ToInt64()>0&&!OutsidePanel(edit,panel);}
  public static bool SearchSurfaceEmpty(IntPtr hwnd){IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;try{return GetWindowRgn(hwnd,r)==1;}finally{DeleteObject(r);}}
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
@@ -259,8 +262,8 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
- if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search must be clipped but retain its actual input coordinates'}
- Write-Host 'PASS: collapsed search retains its on-panel HWND coordinates'
+ if([DasteCapture]::Visible($search) -or -not [DasteCapture]::SearchSurfaceEmpty($search) -or [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search must be hidden and clipped but retain its actual input coordinates'}
+ Write-Host 'PASS: collapsed search has no visible native surface and retains on-panel HWND coordinates'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
  Send-Key $hwnd 0x20
@@ -271,7 +274,7 @@ function Verify-Panel([IntPtr]$hwnd){
  } 'Space displays original stored Unicode text'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-preview.png')}
  Send-Key $hwnd 0x1B
- Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'Escape returns to history'
+ Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'Escape returns to history'
  if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear search'}
  Rows $hwnd 48 'Cleared search restores first page'
  $r=New-Object DasteCapture+RECT
@@ -288,14 +291,14 @@ function Verify-Panel([IntPtr]$hwnd){
  Click-Dip $hwnd $favX $toolbarY
  Rows $hwnd 48 'Favorites toggle restores history'
  Click-Dip $hwnd $settingsX $toolbarY
- Await-State { -not [DasteCapture]::Visible($search) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Settings hides native search with no child paint region'
+ Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Settings hides native search with no child paint region'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-settings.png')}
  Send-Key $hwnd 0x1B
- Await-State { [DasteCapture]::Visible($search) } 'Settings Escape returns to history'
+ Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Settings Escape returns to history'
  if($VerifyBoards){
    if($w -lt 930){$boardsX=16+$step+($step-4)/2;$historyX=16+($step-4)/2}else{$boardsX=271;$historyX=163}
    Click-Dip $hwnd $boardsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Native Pinboards browser opened'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Native Pinboards browser opened'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinboards.png')}
    $columns=if($w -ge 1150){5}elseif($w -ge 850){4}elseif($w -ge 610){3}else{2}
    $tileStep=($w-32)/$columns
@@ -304,9 +307,9 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd (16+$tileStep+($tileStep-10)/2) ($boardTop+($boardRow-10)/2)
    Send-Key $hwnd 0x0D
    Rows $hwnd 1 'Research pinboard contains exactly its assigned record'
-   Await-State { [DasteCapture]::Visible($search) } 'Opening a pinboard restores search'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Opening a pinboard restores search'
    Click-Dip $hwnd $boardsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards reopened'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Pinboards reopened'
    $col=2%$columns;$row=[math]::Floor(2/$columns)
    Click-Dip $hwnd (16+$col*$tileStep+($tileStep-10)/2) ($boardTop+$row*$boardRow+($boardRow-10)/2)
    Send-Key $hwnd 0x0D
@@ -317,7 +320,7 @@ function Verify-Panel([IntPtr]$hwnd){
  if($VerifySettings){
    $profile=Join-Path $dir 'Daste.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Settings reopened for preference changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tileStep=($w-2*$settingEdge)/2
    Click-SettingsTab $hwnd 3
@@ -406,7 +409,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 96 } 'Keyboard restores original width'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) } 'Settings exit restores native search'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Settings exit restores native search'
    if(-not [DasteCapture]::SetText($search,'Synthetic file preview')){throw 'Could not search file fixture'}
    Rows $hwnd 1 'File fixture found in actual history'
    Send-Key $hwnd 0x20
@@ -416,14 +419,14 @@ function Verify-Panel([IntPtr]$hwnd){
        [DasteCapture]::GetText($edit) -like '*C:\DasteFixture\example.txt*C:\DasteFixture\report.pdf*'
    } 'CF_HDROP preview displays both stored paths'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) } 'File preview returns to history'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'File preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear file query'}
    Rows $hwnd 48 'File preview leaves full history available'
  }
  if($VerifyLayout){
    $profile=Join-Path $dir 'Daste.Settings'
    Click-Dip $hwnd $settingsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Settings reopened for layout changes'
    $settingEdge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$settingEdge)/4
    Click-SettingsTab $hwnd 1
@@ -441,20 +444,20 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 268 } 'Wide cards persisted'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 268 } 'Wide cards rendered in actual history'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 268 } 'Wide cards rendered in actual history'
    $expected=[math]::Max(1,[math]::Floor(($w-32+12)/280))
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches wide geometry'
    Click-Dip $hwnd $settingsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
    Click-SettingsTab $hwnd 1
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 184 } 'Compact cards rendered in actual history'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 184 } 'Compact cards rendered in actual history'
    $expected=[math]::Max(1,[math]::Floor(($w-32+12)/196))
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.VisibleCards').ToInt64() -eq $expected } 'Rendered card capacity matches compact geometry'
    Click-Dip $hwnd $settingsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Layout reset settings reopened'
    Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 7
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Custom opacity dialog opens'
@@ -483,7 +486,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 96 } 'Restore fixture width 96'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
    Rows $hwnd 48 'Layout changes retain current history'
    # Message-driven top-edge drag; same path as real pointer events, no host cursor movement.
    $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
@@ -502,13 +505,16 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  if($VerifyVisual){
    # Test the compact search trigger, its expansion and actual D2D clear-query hit region.
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Search is compact when idle'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 -and -not [DasteCapture]::Visible($search) } 'Collapsed search draws only the Daste entry, not the native child'
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-collapsed-clean.png')}
    $collapsedRect=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetWindowRect($search,[ref]$collapsedRect)
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
-   Await-State { -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
+   Await-State { [DasteCapture]::Visible($search) -and -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
+   if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed($search)){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-expanded-clean.png')}
    $expandedRect=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetWindowRect($search,[ref]$expandedRect)
    if($expandedRect.Left -ne $collapsedRect.Left -or $expandedRect.Top -ne $collapsedRect.Top){throw 'Search HWND moved when acquiring focus'}
@@ -570,7 +576,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 } 'Collapsed search has no focus ring'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 -and -not [DasteCapture]::Visible($search) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Collapsed search has no focus ring or native surface'
    Await-State { [DasteCapture]::GetText($search) -eq 'Daste fixture nonexistent query 82639' } 'Collapsed search preserves its query'
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
@@ -599,7 +605,7 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  if($VerifyVisual -and $VerifyBoards){
    Click-Dip $hwnd $boardsX $toolbarY
-   Await-State { -not [DasteCapture]::Visible($search) } 'Pinboards opens before naming dialog'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Pinboards opens before naming dialog'
    $boardToolbarStep=[math]::Min(110,($w-32)/5)
    Click-Dip $hwnd (16+1.5*$boardToolbarStep-3) $(if($w -lt 930){118}else{79})
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native naming dialog opened'
@@ -613,7 +619,7 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Cannot cancel naming dialog'}
    Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Native naming dialog cancelled'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) } 'Naming cancellation returns to history'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Naming cancellation returns to history'
    Rows $hwnd 48 'Cancelled naming dialog retains original history'
  }
  if($VerifyVisual -and $CaptureVariants){
@@ -627,7 +633,7 @@ function Verify-Panel([IntPtr]$hwnd){
      $text -like '*Research notes*First & second*Next line*- List item*' -and $text -notlike '*<h2>*'
    } 'HTML-only preview shows readable text without markup'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::Visible($search) } 'HTML preview returns to history'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'HTML preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after HTML'}
    Rows $hwnd 48 'HTML preview preserves full history'
    if(-not [DasteCapture]::SetText($search,'Synthetic RTF document preview')){throw 'Could not search RTF fixture'}
@@ -641,7 +647,7 @@ function Verify-Panel([IntPtr]$hwnd){
    } 'Offscreen RichEdit extracts RTF text instead of Unicode fallback'
    Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::Visible($search) } 'RTF preview returns to history'
+   Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'RTF preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after RTF'}
    Rows $hwnd 48 'RTF preview preserves full history'
  }
@@ -875,7 +881,7 @@ try {
    $w=$size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
    $search=[DasteCapture]::GetDlgItem($hwnd,100)
    if($w -lt 930){$step=($w-32)/5;Click-Dip $hwnd (16+4*$step+($step-4)/2) 69}else{Click-Dip $hwnd 595 30}
-   Await-State { -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
+   Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
    $edge=[math]::Max(16,($w-1800)/2)
    $tabStep=($w-2*$edge)/4
    Click-SettingsTab $hwnd 2
