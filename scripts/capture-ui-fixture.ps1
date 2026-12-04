@@ -58,6 +58,7 @@ public static class DasteCapture {
  [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
  [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr objectHandle);
  [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out uint key,out byte alpha,out uint flags);
+ public static bool SearchIsolated(IntPtr panel,IntPtr edit){var host=GetProp(panel,"Daste.SearchHost");return host!=IntPtr.Zero&&GetWindow(host,4)==panel&&GetDlgItem(host,100)==edit;}
  public static bool SearchKeyed(IntPtr hwnd){uint key,flags;byte alpha;return GetLayeredWindowAttributes(hwnd,out key,out alpha,out flags)&&(flags&1)!=0&&alpha==255;}
  public static bool SearchAvailable(IntPtr panel,IntPtr edit){return IsWindow(edit)&&Visible(panel)&&GetProp(panel,"Daste.SearchWidth").ToInt64()>0&&!OutsidePanel(edit,panel);}
  public static bool SearchSurfaceEmpty(IntPtr hwnd){IntPtr r=CreateRectRgn(0,0,0,0);if(r==IntPtr.Zero)return false;try{return GetWindowRgn(hwnd,r)==1;}finally{DeleteObject(r);}}
@@ -260,7 +261,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x24
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Wheel fixture returns to first card and settled viewport'
  }
- $search=[DasteCapture]::GetDlgItem($hwnd,100)
+ $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
  if([DasteCapture]::Visible($search) -or -not [DasteCapture]::SearchSurfaceEmpty($search) -or [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search must be hidden and clipped but retain its actual input coordinates'}
  Write-Host 'PASS: collapsed search has no visible native surface and retains on-panel HWND coordinates'
@@ -507,13 +508,38 @@ function Verify-Panel([IntPtr]$hwnd){
    # Test the compact search trigger, its expansion and actual D2D clear-query hit region.
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 -and -not [DasteCapture]::Visible($search) } 'Collapsed search draws only the Daste entry, not the native child'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-collapsed-clean.png')}
+   if(-not [DasteCapture]::SearchIsolated($hwnd,$search)){throw 'Search host is not an isolated owned surface'}
+   function Search-Samples([IntPtr]$edit){
+     $rect=New-Object DasteCapture+RECT
+     if(-not [DasteCapture]::GetWindowRect($edit,[ref]$rect)){throw 'Cannot locate search for pixel comparison'}
+     $width=$rect.Right-$rect.Left
+     foreach($fraction in @(.15,.35,.55,.75)){
+       $x=$rect.Left+[int]($width*$fraction)
+       foreach($y in @($rect.Top+2,$rect.Bottom-3)){
+         $color=[DasteCapture]::ScreenPixel($x,$y)
+         if($color -eq [uint32]::MaxValue){throw 'Search pixel capture failed'}
+         $color
+       }
+     }
+   }
+   function Search-PixelsMatch($before,$after,[int]$tolerance=12){
+     if($before.Count -ne $after.Count){return $false}
+     for($j=0;$j -lt $before.Count;$j++){
+       foreach($shift in @(0,8,16)){
+         if([math]::Abs([int](($before[$j] -shr $shift)-band 255)-[int](($after[$j] -shr $shift)-band 255)) -gt $tolerance){return $false}
+       }
+     }
+     return $true
+   }
    $collapsedRect=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetWindowRect($search,[ref]$collapsedRect)
+   $beforeSearch=@(Search-Samples $search)
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    Await-State { [DasteCapture]::Visible($search) -and -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
-   if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed($search)){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
+   if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed([DasteCapture]::GetProp($hwnd,'Daste.SearchHost'))){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
+   Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Expanded blank search background matches the panel pixels'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-expanded-clean.png')}
    $expandedRect=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetWindowRect($search,[ref]$expandedRect)
@@ -576,7 +602,8 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 -and -not [DasteCapture]::Visible($search) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Collapsed search has no focus ring or native surface'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 -and -not [DasteCapture]::Visible($search) -and -not [DasteCapture]::Visible([DasteCapture]::GetProp($hwnd,'Daste.SearchHost')) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Collapsed search has no focus ring or native surface'
+   Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Collapsed search leaves no residual rectangular pixels'
    Await-State { [DasteCapture]::GetText($search) -eq 'Daste fixture nonexistent query 82639' } 'Collapsed search preserves its query'
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
@@ -786,7 +813,7 @@ try {
  Save-Window $hwnd $Output
  if($CaptureVariants){
    $parent=Split-Path -Parent $Output
-   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Cannot create empty screenshot'}
    Rows $hwnd 0 'Empty-state screenshot rendered'
    Save-Window $hwnd (Join-Path $parent 'native-empty.png')
@@ -845,7 +872,7 @@ try {
    $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=0'
    Set-Content $profile $content -Encoding Unicode -NoNewline
    $hwnd=Start-Panel
-   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
    $token='Daste-live-fixture-'+[Guid]::NewGuid().ToString('N')
    if(-not [DasteCapture]::SetText($search,$token)){throw 'Cannot search live fixture'}
    Rows $hwnd 0 'Synthetic live record is absent before copy'
@@ -879,7 +906,7 @@ try {
    $size=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
    $w=$size.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
-   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
    if($w -lt 930){$step=($w-32)/5;Click-Dip $hwnd (16+4*$step+($step-4)/2) 69}else{Click-Dip $hwnd 595 30}
    Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Chinese native settings opens'
    $edge=[math]::Max(16,($w-1800)/2)
@@ -1061,7 +1088,7 @@ try {
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-action-icons.png')}
    Click-Dip $hwnd ($right-17) ($top+16)
    Rows $hwnd 48 'Pin quick button removes the independent pin'
-   $search=[DasteCapture]::GetDlgItem($hwnd,100)
+   $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
    if(-not [DasteCapture]::SetText($search,'Design notes')){throw 'Cannot find previously pinned clip'}
    Rows $hwnd 1 'Previously pinned clip remains in ordinary history'
    Start-Sleep -Milliseconds 650
@@ -1088,7 +1115,7 @@ try {
      $hwnd=Start-Panel
      Rows $hwnd 49 'Pinned fixture panel opened from external text input'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Original external focus was not captured'}
-     $search=[DasteCapture]::GetDlgItem($hwnd,100)
+     $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
      if(-not [DasteCapture]::SetText($search,'Hello from Daste')){throw 'Cannot search paste fixture'}
      Rows $hwnd 1 'Unique real paste record'
      $dpi=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
@@ -1113,7 +1140,7 @@ try {
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 0 } 'Hotkey activates panel without forcing search focus'
      Rows $hwnd 49 'Global-hotkey history loaded'
      if([DasteCapture]::GetProp($hwnd,'Daste.BoundRoot') -ne $external.Handle -or [DasteCapture]::GetProp($hwnd,'Daste.BoundFocus') -ne $input.Handle){throw 'Hotkey did not retain original target'}
-     $search=[DasteCapture]::GetDlgItem($hwnd,100)
+     $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
      if(-not [DasteCapture]::SetText($search,'Hello from Daste')){throw 'Cannot search second paste fixture'}
      Rows $hwnd 1 'Second unique paste record'
      # Simulate an editor changing its selection after Daste takes focus.

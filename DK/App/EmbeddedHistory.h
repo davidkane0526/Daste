@@ -166,10 +166,11 @@ std::wstring timeLabel(std::int64_t seconds){
 std::uint64_t activeGeneration=0;
 std::string path;
 std::wstring status=L"Loading...";
-HWND searchBox=nullptr;
+HWND searchBox=nullptr,searchHost=nullptr;
 HBRUSH searchBrush=nullptr;COLORREF searchBrushColor=CLR_INVALID;
 bool searchRich=false,searchImeActive=false,searchImeUpdating=false;
 bool searchColorKey=false;COLORREF searchKeyColor=CLR_INVALID;
+HWND searchOwner(){return searchHost?GetWindow(searchHost,GW_OWNER):nullptr;}
 constexpr UINT_PTR searchCommitTimer=515;
 constexpr DWORD searchImeEventMask=0x10000000u|0x20000000u; // ENM_STARTCOMPOSITION | ENM_ENDCOMPOSITION
 constexpr UINT searchImeStart=0x0713,searchImeEnd=0x0714;
@@ -258,6 +259,7 @@ void parkPanel(HWND hwnd){
 }
 void requestClose(HWND hwnd){
  if(busy||transition.closing())return;
+ if(searchHost&&IsWindowVisible(searchHost)){if(GetFocus()==searchBox)SetFocus(hwnd);ShowWindow(searchHost,SW_HIDE);}
  drag.cancel();dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();
  if(!animationsAllowed()){parkPanel(hwnd);return;}
  if(transition.active())settleTransition(hwnd);
@@ -415,7 +417,29 @@ void rebuildEditFont(HWND hwnd,UINT dpi){
 }
 COLORREF winColor(std::uint32_t c);
 std::uint32_t searchSurfaceColor(){return highContrast||backgroundColor<0?palette.bg:static_cast<std::uint32_t>(backgroundColor);}
-// Keep the text host at its final client coordinates even while collapsed.
+// A top-level owned layered surface isolates native GDI pixels from the
+// panel's DComp/DWM redirection surface. Its EDIT is an ordinary child.
+LRESULT CALLBACK searchHostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+ auto owner=GetWindow(hwnd,GW_OWNER);
+ switch(msg){
+ case WM_COMMAND:case WM_NOTIFY:case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:
+   if(owner)return SendMessageW(owner,msg,wp,lp);
+   break;
+ case WM_ERASEBKGND:{RECT r{};GetClientRect(hwnd,&r);auto brush=CreateSolidBrush(searchKeyColor==CLR_INVALID?RGB(0,0,0):searchKeyColor);if(brush){FillRect(reinterpret_cast<HDC>(wp),&r,brush);DeleteObject(brush);}return 1;}
+ case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);auto brush=CreateSolidBrush(searchKeyColor==CLR_INVALID?RGB(0,0,0):searchKeyColor);if(brush){FillRect(ps.hdc,&ps.rcPaint,brush);DeleteObject(brush);}EndPaint(hwnd,&ps);return 0;}
+ case WM_CLOSE:ShowWindow(hwnd,SW_HIDE);return 0;
+ }
+ return DefWindowProcW(hwnd,msg,wp,lp);
+}
+bool createSearchHost(HWND owner){
+ WNDCLASSW wc{};wc.lpfnWndProc=searchHostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"DasteSearchSurface";wc.hCursor=LoadCursorW(nullptr,IDC_IBEAM);
+ if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
+ searchHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,1,1,owner,nullptr,wc.hInstance,nullptr);
+ if(!searchHost)return false;
+ SetPropW(owner,L"Daste.SearchHost",searchHost);
+ return true;
+}
+// Keep the text host at its final screen coordinates even while collapsed.
 bool suppressSearchSurface(HWND edit){auto region=CreateRectRgn(0,0,0,0);if(!region)return false;if(!SetWindowRgn(edit,region,FALSE)){DeleteObject(region);return false;}return true;}
 void positionSearchIme(HWND edit){
  if(!edit||GetFocus()!=edit||searchImeUpdating)return;
@@ -439,7 +463,7 @@ void positionSearchIme(HWND edit){
  ImmReleaseContext(edit,imc);searchImeUpdating=false;
 }
 void placeSearch(HWND hwnd,bool expanding=false) {
- if(!searchBox||settingsOpen||boardsOpen||previewing)return;
+ if(!searchBox||!searchHost||settingsOpen||boardsOpen||previewing)return;
  auto r=geometry(hwnd).search;auto dpi=uiDpi(hwnd);if(!dpi)dpi=96;
  const bool expanded=expanding||GetFocus()==searchBox;
  const int l=static_cast<int>(r.left+29),rr=static_cast<int>(r.right-28);
@@ -447,15 +471,18 @@ void placeSearch(HWND hwnd,bool expanding=false) {
  if(dc){auto old=searchFont?SelectObject(dc,searchFont):nullptr;GetTextMetricsW(dc,&tm);if(old)SelectObject(dc,old);ReleaseDC(searchBox,dc);}
  const int height=(std::max)(MulDiv(22,dpi,96),static_cast<int>(tm.tmHeight)+6);
  const int y=MulDiv(static_cast<int>((r.top+r.bottom)/2),dpi,96)-height/2;
- if(!expanded){ShowWindow(searchBox,SW_HIDE);suppressSearchSurface(searchBox);}
- SetWindowPos(searchBox,HWND_TOP,MulDiv(l,dpi,96),y,(std::max)(1,MulDiv(rr-l,dpi,96)),height,SWP_NOACTIVATE);
- if(expanded){SetWindowRgn(searchBox,nullptr,TRUE);ShowWindow(searchBox,SW_SHOWNA);InvalidateRect(searchBox,nullptr,TRUE);}
+ const int width=(std::max)(1,MulDiv(rr-l,dpi,96));
+ POINT origin{MulDiv(l,dpi,96),y};ClientToScreen(hwnd,&origin);
+ if(!expanded){ShowWindow(searchHost,SW_HIDE);ShowWindow(searchBox,SW_HIDE);suppressSearchSurface(searchBox);}
+ SetWindowPos(searchHost,HWND_TOPMOST,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+ SetWindowPos(searchBox,HWND_TOP,0,0,width,height,SWP_NOACTIVATE);
+ if(expanded){SetWindowRgn(searchBox,nullptr,TRUE);ShowWindow(searchBox,SW_SHOWNA);ShowWindow(searchHost,SW_SHOWNA);RedrawWindow(searchHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
  positionSearchIme(searchBox);
 }
 void activateSearch(HWND hwnd){
  if(!searchBox||settingsOpen||boardsOpen||previewing)return;
  // TSF must see the real HWND bounds BEFORE the focus change.
- if(GetFocus()!=searchBox){placeSearch(hwnd,true);SetFocus(searchBox);}
+ if(GetFocus()!=searchBox){placeSearch(hwnd,true);SetActiveWindow(searchHost);SetFocus(searchBox);}
  positionSearchIme(searchBox);
  InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -464,27 +491,28 @@ void setSearchVisible(HWND hwnd,bool visible){
  if(visible){placeSearch(hwnd);if(historyDirty)SetTimer(hwnd,historyRefreshTimer,90,nullptr);}
  else{
    searchDragging=false;searchOffset=0.f;if(GetCapture()==hwnd)ReleaseCapture();if(GetFocus()==searchBox)SetFocus(hwnd);
-   suppressSearchSurface(searchBox);ShowWindow(searchBox,SW_HIDE);RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");
+   suppressSearchSurface(searchBox);ShowWindow(searchBox,SW_HIDE);if(searchHost)ShowWindow(searchHost,SW_HIDE);RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");
  }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void applySearchColors(){
  if(!searchBox)return;
- const auto bg=winColor(searchSurfaceColor());
  const auto fg=winColor(darkAppearance&&!highContrast?0xffffff:palette.foreground);
- // Use a native layered child with only its background color keyed out.
- // Do not suppress EDIT painting, recreate text layouts, or move the IME host.
- // High contrast deliberately uses a uniform opaque background.
- auto ex=GetWindowLongPtrW(searchBox,GWL_EXSTYLE);
- searchColorKey=false;searchKeyColor=bg;
- if(!highContrast){
-   if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(searchBox,GWL_EXSTYLE,ex|WS_EX_LAYERED);
-   searchColorKey=SetLayeredWindowAttributes(searchBox,bg,255,LWA_COLORKEY|LWA_ALPHA)!=FALSE;
+ const auto solid=winColor(searchSurfaceColor());
+ // Key the isolated top-level surface, never the child or glass panel.
+ // Pick a nearby but distinct key to avoid accidentally removing text.
+ auto bg=RGB(GetRValue(solid)^1,GetGValue(solid)^1,GetBValue(solid)^1);
+ searchColorKey=false;
+ if(searchHost&&!highContrast){
+   auto ex=GetWindowLongPtrW(searchHost,GWL_EXSTYLE);
+   if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(searchHost,GWL_EXSTYLE,ex|WS_EX_LAYERED);
+   searchColorKey=SetLayeredWindowAttributes(searchHost,bg,255,LWA_COLORKEY)!=FALSE;
  }
  if(!searchColorKey){
-   ex=GetWindowLongPtrW(searchBox,GWL_EXSTYLE);
-   if(ex&WS_EX_LAYERED)SetWindowLongPtrW(searchBox,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));
+   bg=solid;
+   if(searchHost){auto ex=GetWindowLongPtrW(searchHost,GWL_EXSTYLE);if(ex&WS_EX_LAYERED)SetWindowLongPtrW(searchHost,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));}
  }
+ searchKeyColor=bg;
  if(searchRich){
    SendMessageW(searchBox,EM_SETBKGNDCOLOR,FALSE,bg);
    // Clear inherited per-character backgrounds, not the transient IME selection.
@@ -494,7 +522,7 @@ void applySearchColors(){
  }
  // The hint is drawn once by Daste, not a selected/native gray cue banner.
  SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
- if(panel)SetPropW(panel,L"Daste.SearchTransparency",reinterpret_cast<HANDLE>(INT_PTR(searchColorKey?1:2)));
+ if(auto owner=searchOwner())SetPropW(owner,L"Daste.SearchTransparency",reinterpret_cast<HANDLE>(INT_PTR(searchColorKey?1:2)));
  InvalidateRect(searchBox,nullptr,TRUE);
 }
 void queueSearchCommit(HWND hwnd){
@@ -617,14 +645,14 @@ bool composing(HWND hwnd){
 COLORREF winColor(std::uint32_t c);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
  if(msg==WM_KEYDOWN&&!(id==searchId&&searchImeActive)&&!composing(hwnd)){
-   auto parent=GetParent(hwnd);
+   auto parent=id==searchId?searchOwner():GetParent(hwnd);
    if(wp==VK_ESCAPE||wp==VK_F12||(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
    if(wp==VK_TAB||(id==searchId&&wp==VK_DOWN)){SetFocus(parent);return 0;}
    if(id==searchId&&wp==VK_RETURN){SetFocus(parent);SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
  }
  if(id==searchId){
    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,editKeys,id);return DefSubclassProc(hwnd,msg,wp,lp);}
-   auto parent=GetParent(hwnd);
+   auto parent=searchOwner();
    // TranslateMessage has already queued WM_CHAR for a normal Backspace.
    // Give that character the sole deletion path; do not also pass the
    // plain key-down through the EDIT's command processing. Leave IME
@@ -636,7 +664,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    if(msg==WM_IME_STARTCOMPOSITION){searchImeActive=true;positionSearchIme(hwnd);}
    if(msg==WM_IME_COMPOSITION)positionSearchIme(hwnd);
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
-   if(msg==WM_KILLFOCUS){searchImeActive=false;searchDragging=false;searchOffset=0.f;searchExpanded=false;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);ShowWindow(hwnd,SW_HIDE);queueSearchCommit(parent);}
+   if(msg==WM_KILLFOCUS){searchImeActive=false;searchDragging=false;searchOffset=0.f;searchExpanded=false;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);ShowWindow(hwnd,SW_HIDE);if(searchHost)ShowWindow(searchHost,SW_HIDE);queueSearchCommit(parent);}
    if(msg==WM_IME_ENDCOMPOSITION){searchImeActive=false;queueSearchCommit(parent);}
    if(msg==WM_SETTEXT)queueSearchCommit(parent);
    if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_INPUTLANGCHANGE||
@@ -2095,7 +2123,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
  }
  case WM_SHOWWINDOW:
-   if(!wp)stopForegroundWatch(hwnd);
+   if(!wp){if(searchHost)ShowWindow(searchHost,SW_HIDE);stopForegroundWatch(hwnd);}
    break;
  case WM_ACTIVATE:
    if(LOWORD(wp)==WA_INACTIVE&&IsWindowVisible(hwnd))SetTimer(hwnd,focusDismissTimer,80,nullptr);
@@ -2109,14 +2137,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    try {
      static HMODULE searchModule=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
      searchRich=false;searchImeActive=false;searchImeUpdating=false;
+     if(!createSearchHost(hwnd))return -1;
      if(searchModule){
        searchBox=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,
-         0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
+         0,0,1,1,searchHost,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
        searchRich=searchBox!=nullptr;
      }
      if(!searchBox)searchBox=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,
-        0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
+        0,0,1,1,searchHost,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
      if(!searchBox)return -1;
+     SetPropW(hwnd,L"Daste.SearchEdit",searchBox);
      if(searchRich){
        SendMessageW(searchBox,EM_SETTEXTMODE,TM_PLAINTEXT|TM_MULTILEVELUNDO|TM_MULTICODEPAGE,0);
        SendMessageW(searchBox,EM_SETEDITSTYLE,SES_USECTF|SES_EXTENDBACKCOLOR,SES_USECTF|SES_EXTENDBACKCOLOR);
@@ -2151,7 +2181,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    return 0;
  case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT:
    if(reinterpret_cast<HWND>(lp)==searchBox){
-     auto dc=reinterpret_cast<HDC>(wp);auto bg=winColor(searchSurfaceColor());
+     auto dc=reinterpret_cast<HDC>(wp);auto bg=searchKeyColor==CLR_INVALID?winColor(searchSurfaceColor()):searchKeyColor;
      if(!searchBrush||searchBrushColor!=bg){if(searchBrush)DeleteObject(searchBrush);searchBrush=CreateSolidBrush(bg);searchBrushColor=bg;}
      SetBkMode(dc,OPAQUE);SetBkColor(dc,bg);SetTextColor(dc,winColor(darkAppearance&&!highContrast?0xffffff:palette.foreground));
      return reinterpret_cast<LRESULT>(searchBrush?searchBrush:GetSysColorBrush(COLOR_WINDOW));
@@ -2224,6 +2254,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(erase.right>0&&erase.bottom>0)PatBlt(reinterpret_cast<HDC>(wp),0,0,erase.right,erase.bottom,BLACKNESS);
    }
    return 1;
+ case WM_MOVE:
+   if(searchHost&&searchBox&&!transition.closing())placeSearch(hwnd);break;
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
@@ -2446,7 +2478,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(searchRect.contains(x,y)){
      if(!searchExpanded){activateSearch(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      if(x>searchRect.right-27&&GetWindowTextLengthW(searchBox)>0){SetWindowTextW(searchBox,L"");activateSearch(hwnd);return 0;}
-     activateSearch(hwnd);return 0;
+     activateSearch(hwnd);
+     // Color-key pixels intentionally hit-test through to the panel.
+     // Route a click in the actual text rectangle to the native editor.
+     POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);ScreenToClient(searchBox,&pt);RECT editRect{};GetClientRect(searchBox,&editRect);
+     if(PtInRect(&editRect,pt)){auto pos=MAKELPARAM(pt.x,pt.y);SendMessageW(searchBox,WM_LBUTTONDOWN,MK_LBUTTON,pos);SendMessageW(searchBox,WM_LBUTTONUP,0,pos);}
+     return 0;
    }
     if(msg==WM_LBUTTONDOWN&&searchBox&&GetFocus()==searchBox)SetFocus(hwnd);
    switch(geometry(hwnd).tabAt(x,y)){
@@ -2606,7 +2643,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: KillTimer(hwnd,searchCommitTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: if(searchHost){ShowWindow(searchHost,SW_HIDE);DestroyWindow(searchHost);searchHost=nullptr;searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");KillTimer(hwnd,searchCommitTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=false;detail={};if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
