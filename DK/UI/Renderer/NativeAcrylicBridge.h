@@ -8,7 +8,9 @@ class NativeAcrylicBridge {
  using Destroy=void(WINAPI*)(void*);
  struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;};
  static const Api& api(){
-  static const Api result=[]{
+  static Api result{};
+  if(result.module)return result;
+  result=[]{
    Api a;wchar_t path[32768]{};DWORD n=GetModuleFileNameW(nullptr,path,32768);
    if(!n||n>=32768)return a;
    std::wstring full(path,n);auto slash=full.find_last_of(L"\\/");
@@ -41,7 +43,7 @@ public:
  ~NativeAcrylicBridge(){reset();}
  bool active()const{return scene_!=nullptr;}
  void reset(){if(scene_){api().destroy(scene_);scene_=nullptr;}}
- bool start(HWND hwnd,UINT32 rgb,int tint,int lum){reset();const auto& a=api();if(a.create)scene_=a.create(hwnd,rgb,tint,lum);return active();}
+ bool start(HWND hwnd,UINT32 rgb,int tint,int lum){reset();const auto& a=api();if(a.create)scene_=a.create(hwnd,rgb,tint,lum);else SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)))));return active();}
  bool update(UINT32 rgb,int tint,int lum){return active()&&api().update(scene_,rgb,tint,lum);}
 };
 }

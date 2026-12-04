@@ -1,5 +1,5 @@
 # Windows hosted runner smoke check: a disposable portable profile, no clipboard writes.
-param([Parameter(Mandatory=$true)][string]$BuildOutput)
+param([Parameter(Mandatory=$true)][string]$BuildOutput,[switch]$VerifyAcrylic)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
@@ -9,6 +9,7 @@ New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
 Set-Content -LiteralPath (Join-Path $dir 'Daste-native-version.txt') -Value 'DASTE-NATIVE 34' -Encoding ascii
 $legacy=Join-Path $dir 'Ditto.Settings'
 @('[Ditto]','DasteAppearance=1','DastePrimaryHotkey=0','MainhWnd=12345678','CheckForUpdates=0','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','DasteUiAutoUpdate=0','[MigrationFixture]','Keep=42') | Set-Content -LiteralPath $legacy -Encoding Unicode
+if($VerifyAcrylic){ $raw=Get-Content -LiteralPath $legacy -Raw; $raw=$raw.Replace('[MigrationFixture]', "DasteAcrylic=1"+[Environment]::NewLine+"DasteMaterialMode=3"+[Environment]::NewLine+"DasteSystemAcrylicTint=12"+[Environment]::NewLine+"DasteSystemAcrylicLuminosity=65"+[Environment]::NewLine+'[MigrationFixture]'); Set-Content -LiteralPath $legacy -Value $raw -Encoding Unicode }
 $legacyHash=(Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash
 Add-Type @'
 using System;
@@ -61,6 +62,15 @@ try {
    Start-Sleep -Milliseconds 250
  }
  if(-not $ok){Write-Host ([DasteWindowCheck]::Describe([uint32]$proc.Id));throw 'Daste native panel did not become visible. No GUI acceptance claimed.'}
+ if($VerifyAcrylic){
+   $backend=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicBackend').ToInt64()
+   $errorCode=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicError').ToInt64()
+   $tint=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicTintApplied').ToInt64()
+   $lum=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicLuminosityApplied').ToInt64()
+   Write-Host ("Acrylic controller backend={0}, HRESULT=0x{1:X8}, tint readback={2}, luminosity readback={3}" -f $backend,$errorCode,$tint,$lum)
+   if($backend -ne 1 -or $tint -lt 1 -or $lum -lt 1){throw 'Real Acrylic controller unavailable; do not treat fallback as verified'}
+   Write-Host 'PASS: actual native Acrylic controller and SDK opacity readback'
+ }
  if($proc.ProcessName -ne 'Daste'){throw 'Expected independent Daste.exe process'}
  $newProfile=Join-Path $dir 'Daste.Settings'
  if(-not (Test-Path -LiteralPath $newProfile -PathType Leaf)){throw 'Daste profile migration failed'}

@@ -1,0 +1,2 @@
+# Alpha 52 — repair real Acrylic initialization
+Configure DesktopAcrylicController with its required SystemBackdropConfiguration, preserve a distinct upper foreground composition target, retry failed runtime/bootstrap loading when reopening the parameters, expose HRESULT and SDK tint/luminosity readback. Portable and installed smoke tests now require backend 1 and actual opacity readback instead of accepting fallback. Existing package sizes, other material modes and user data remain unchanged. Hosted runner limitations and physical visual fidelity still require verification.

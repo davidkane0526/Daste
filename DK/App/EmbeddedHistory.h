@@ -1237,6 +1237,10 @@ void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
 }
 void chooseAcrylicParameters(HWND hwnd){
  if(!materialPreference||materialMode!=3)return;
+ // Retry the real controller before opening parameter controls.
+ if(!renderer.nativeAcrylicActive()&&dk::AcrylicLayer::allowed()){
+   renderer.resetMaterial();refreshVisibleMaterial(hwnd);
+ }
  const int oldTint=systemAcrylicTint,oldLum=systemAcrylicLuminosity,oldOverlay=acrylicTint;
  dk::AcrylicTuningDialog dialog{};
  dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;
