@@ -66,13 +66,17 @@ class NativeAcrylicBridge {
    if(GetFileAttributesW(privateDll.c_str())!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(privateRuntime.c_str())!=INVALID_FILE_ATTRIBUTES){
     SetEnvironmentVariableW(L"MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY",privateDir.c_str());
     a.privateRuntime=true;
-    // WinRT activation loads the class server and its transitive dependencies
-    // after LoadLibraryEx returns. The per-call DLL_LOAD_DIR flag does not
-    // cover those later loads. Register this trusted absolute SDK directory
-    // for the process lifetime before any SDK initializer runs.
+    // WindowsAppSDK #4403: SetDefaultDllDirectories conflicts with the
+    // runtime's reg-free WinRT loader, which uses LOAD_WITH_ALTERED_SEARCH_PATH
+    // with a relative filename. This produces ERROR_INVALID_PARAMETER (87).
+    // Keep that process policy untouched. SetDllDirectory with an absolute
+    // application-owned path removes the current directory from the standard
+    // search order and lets the SDK's delayed class-server loads find its files.
+    // Retain the explicit secure flags for our own bridge load; AddDllDirectory
+    // supplies this path to those flagged loads without changing defaults.
     static DLL_DIRECTORY_COOKIE sdkDirectory=nullptr;
     if(!sdkDirectory){
-     if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)){a.error=GetLastError();return a;}
+     if(!SetDllDirectoryW(privateDir.c_str())){a.error=GetLastError();return a;}
      sdkDirectory=AddDllDirectory(privateDir.c_str());
      if(!sdkDirectory){a.error=GetLastError();return a;}
     }
