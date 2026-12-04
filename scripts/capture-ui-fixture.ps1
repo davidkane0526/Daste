@@ -610,8 +610,16 @@ function Verify-Panel([IntPtr]$hwnd){
    # a deliberately outstanding composition-start message.
    if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot reset live search'}
    Rows $hwnd 48 'Clearing focused search restores full history'
-   if(-not [DasteCapture]::SearchCompositionNotice($hwnd,$search,$true)){throw 'Cannot start composition fixture'}
    if(-not [DasteCapture]::TypeText($search,'Meeting notes')){throw 'Cannot type focused search'}
+   Assert-SearchText 'Meeting notes' 'Focused typing changes actual editor text'
+   Rows $hwnd 1 'Live search updates while editor is focused'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot reset composition fixture'}
+   Rows $hwnd 48 'Focused clearing restores history before composition'
+   if(-not [DasteCapture]::SearchCompositionNotice($hwnd,$search,$true)){throw 'Cannot start composition fixture'}
+   # A fabricated IME start can consume raw WM_CHAR without a real IME
+   # context. Set the actual editor text to isolate the search-state gate.
+   if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Cannot set composition fixture text'}
+   Assert-SearchText 'Meeting notes' 'Composition fixture exposes actual editor text'
    Rows $hwnd 1 'Live search updates during outstanding composition state'
    Await-State { [DasteCapture]::HasKeyboardFocus($search) -and [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Live results retain editor focus'
    if(-not [DasteCapture]::SearchCompositionNotice($hwnd,$search,$false)){throw 'Cannot end composition fixture'}
