@@ -97,6 +97,7 @@ public static class DasteCapture {
    var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
    return thread!=0&&GetGUIThreadInfo(thread,ref info)&&info.Focus==hwnd&&GetForegroundWindow()==info.Active;
  }
+ public static bool UsesTsf(IntPtr hwnd){IntPtr result;return WindowClass(hwnd)=="RICHEDIT50W" && SendValueMessage(hwnd,0x0400+205,IntPtr.Zero,IntPtr.Zero,2,3000,out result)!=IntPtr.Zero && (result.ToInt64() & 0x00020000)!=0;}
  public static int Selection(IntPtr hwnd){
    IntPtr result;
    if(SendValueMessage(hwnd,0xB0,IntPtr.Zero,IntPtr.Zero,2,3000,out result)==IntPtr.Zero)return -1;
@@ -258,8 +259,8 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
- if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or -not [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search unexpectedly owns visible pixels'}
- Write-Host 'PASS: collapsed search EDIT is parked outside the panel'
+ if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search must be clipped but retain its actual input coordinates'}
+ Write-Host 'PASS: collapsed search retains its on-panel HWND coordinates'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
  Send-Key $hwnd 0x20
@@ -502,10 +503,17 @@ function Verify-Panel([IntPtr]$hwnd){
  if($VerifyVisual){
    # Test the compact search trigger, its expansion and actual D2D clear-query hit region.
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Search is compact when idle'
+   $collapsedRect=New-Object DasteCapture+RECT
+   [void][DasteCapture]::GetWindowRect($search,[ref]$collapsedRect)
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    Await-State { -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
+   $expandedRect=New-Object DasteCapture+RECT
+   [void][DasteCapture]::GetWindowRect($search,[ref]$expandedRect)
+   if($expandedRect.Left -ne $collapsedRect.Left -or $expandedRect.Top -ne $collapsedRect.Top){throw 'Search HWND moved when acquiring focus'}
+   if(-not [DasteCapture]::UsesTsf($search)){throw 'Expected native RichEdit with TSF enabled'}
+   Write-Host 'PASS: RichEdit TSF active and input host retains position before and after focus'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot clear search before typing'}
    if(-not [DasteCapture]::IsWindowUnicode($search)){throw 'Search control is not Unicode'}
    function Assert-SearchText([string]$expected,[string]$label){
