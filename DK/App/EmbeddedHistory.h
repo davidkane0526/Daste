@@ -1128,12 +1128,12 @@ void chooseAccent(HWND hwnd){
 void animateSettings(HWND hwnd);
 void goSettingsPage(HWND hwnd,int pageIndex){
  if(pageIndex<0||pageIndex>=static_cast<int>(std::size(settingsTabs)))return;
- settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");settingsPage=pageIndex;settingsSelection=0;settingHover=settingTabHover=-1;
+ settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");RemovePropW(hwnd,L"Daste.SettingsIndexPainted");settingsPage=pageIndex;settingsSelection=0;settingHover=settingTabHover=-1;
  refreshAccess(hwnd);animateSettings(hwnd);
 }
 // A compact in-panel index avoids long-popup height and DPI limitations.
 dk::PanelRect categoryRect(float w,float h,int i){
- const float left=16.f,top=77.f,gap=8.f;
+ const float left=16.f,top=w<930.f?104.f:77.f,gap=8.f;
  const float width=(std::max)(1.f,(w-2*left-3*gap)/4.f);
  const float height=(std::max)(1.f,(h-top-20.f-3*gap)/4.f);
  const float x=left+(i%4)*(width+gap),y=top+(i/4)*(height+gap);
@@ -1142,7 +1142,8 @@ dk::PanelRect categoryRect(float w,float h,int i){
 void selectSettingsCategory(HWND hwnd){
  if(busy||updateView)return;
  settingsIndexOpen=!settingsIndexOpen;settingsIndexSelection=settingsPage;settingHover=settingTabHover=-1;
- if(!settingsIndexOpen)RemovePropW(hwnd,L"Daste.SettingsIndex");
+ if(!settingsIndexOpen){RemovePropW(hwnd,L"Daste.SettingsIndex");RemovePropW(hwnd,L"Daste.SettingsIndexPainted");}
+ else SetPropW(hwnd,L"Daste.SettingsIndex",reinterpret_cast<HANDLE>(INT_PTR(1)));
  refreshAccess(hwnd);animateSettings(hwnd);SetFocus(hwnd);
 }
 long editCoreNumber(HWND hwnd,const wchar_t* label,long current,long maximum){
@@ -1714,10 +1715,10 @@ void drawSettings(float w,float h){
      if(selected||active)renderer.insetOutline(rect,10,palette.selection,selected?1.5f:1.f);
      renderer.centered(tr(settingsTabs[i]),rect,active?palette.selection:palette.ink);
    }
-   if(panel)SetPropW(panel,L"Daste.SettingsIndex",reinterpret_cast<HANDLE>(INT_PTR(1)));
+   if(panel)SetPropW(panel,L"Daste.SettingsIndexPainted",reinterpret_cast<HANDLE>(INT_PTR(1)));
    return;
  }
- if(panel)RemovePropW(panel,L"Daste.SettingsIndex");
+ if(panel){RemovePropW(panel,L"Daste.SettingsIndex");RemovePropW(panel,L"Daste.SettingsIndexPainted");}
  auto sg=settingsGeometry(w);
  const int icons[]={4,1,0,4};
  auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
@@ -2183,7 +2184,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    if(settingsOpen){switch(wp){
     case VK_ESCAPE:closeSettings(hwnd);return 0;
-    case VK_F6:selectSettingsCategory(hwnd);return 0;
+    case VK_F6:SetPropW(hwnd,L"Daste.SettingsF6Dispatched",reinterpret_cast<HANDLE>(INT_PTR(1)));selectSettingsCategory(hwnd);return 0;
     case VK_TAB:settingsPage=settingBank()+(settingsPage+((GetKeyState(VK_SHIFT)&0x8000)?3:1))%4;settingsSelection=0;animateSettings(hwnd);break;
     case VK_UP:{int col=settingsSelection%2,row=settingsSelection/2;int candidate=(settingsGeometry(clientWidth(hwnd)).rows-1)*2+col;if(row>0)settingsSelection-=2;else settingsSelection=candidate<settingCount()?candidate:settingCount()-1;break;}
     case VK_DOWN:if(settingsSelection+2<settingCount())settingsSelection+=2;else settingsSelection%=2;break;

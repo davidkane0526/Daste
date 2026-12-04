@@ -857,8 +857,15 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 12 } 'Tools page opens'
    Click-Setting $hwnd 7
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Native scripts page opens'
+   # Exercise mouse entry before keyboard entry so a routing regression
+   # is distinguishable from a rendering failure.
+   if($w -lt 930){$step=($w-32)/5;Click-Dip $hwnd (16+4*$step+($step-4)/2) 69}else{Click-Dip $hwnd 595 30}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndexPainted').ToInt64() -eq 1 } 'Mouse opens and paints all settings categories'
+   if($w -lt 930){$step=($w-32)/5;Click-Dip $hwnd (16+4*$step+($step-4)/2) 69}else{Click-Dip $hwnd 595 30}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 0 } 'Mouse closes category index'
    Send-Key $hwnd 0x75
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'All settings categories index opens'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsF6Dispatched').ToInt64() -eq 1 } 'F6 reaches Daste rather than legacy accelerator'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndexPainted').ToInt64() -eq 1 } 'All settings categories index opens'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Category index cancels without changing page'
    Send-Key $hwnd 0x75
@@ -872,8 +879,9 @@ try {
    [void][DasteCapture]::GetClientRect($hwnd,[ref]$sz)
    $dpi=[DasteCapture]::GetDpiForWindow($hwnd)
    $cw=($sz.Right*96.0/$dpi-32-24)/4
-   $ch=($sz.Bottom*96.0/$dpi-77-20-24)/4
-   Click-Dip $hwnd (16+$cw/2) (77+3*($ch+8)+$ch/2)
+   $categoryTop=if($sz.Right*96.0/$dpi -lt 930){104}else{77}
+   $ch=($sz.Bottom*96.0/$dpi-$categoryTop-20-24)/4
+   Click-Dip $hwnd (16+$cw/2) ($categoryTop+3*($ch+8)+$ch/2)
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Mouse selects scripts directly from index'
    Click-Setting $hwnd 2
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Add copy script opens native name editor'

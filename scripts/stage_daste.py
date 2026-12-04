@@ -36,6 +36,15 @@ def stage(checkout):
     # Native activation is independent of Ditto's legacy CHotKey object.
     # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
     edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    # MFC's legacy IDR_MAINFRAME accelerator consumes F6 (ID_NEXT_PANE)
+    # before dispatching to the Daste panel. Native HWND keyboard input is
+    # handled by its own window procedure, not the old frame accelerators.
+    edit('src/MainFrm.cpp','BOOL CMainFrame::PreTranslateMessage(MSG *pMsg)\n{','''BOOL CMainFrame::PreTranslateMessage(MSG *pMsg)
+{
+    if(dk_native::panel && pMsg->hwnd==dk_native::panel &&
+       pMsg->message>=WM_KEYFIRST && pMsg->message<=WM_KEYLAST)
+        return FALSE; // Dispatch normally to the native Daste window.
+''')
     # Route normal tray and command-line settings to the native center.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstOption()\n{','void CMainFrame::OnFirstOption()\n{\n    if(dk_native::showSettings(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     # Load the Daste language before MainFrm creates its tray menu.
