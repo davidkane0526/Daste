@@ -40,6 +40,16 @@ class NativeAcrylicBridge {
    if(GetFileAttributesW(privateDll.c_str())!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(privateRuntime.c_str())!=INVALID_FILE_ATTRIBUTES){
     SetEnvironmentVariableW(L"MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY",privateDir.c_str());
     a.privateRuntime=true;
+    // WinRT activation loads the class server and its transitive dependencies
+    // after LoadLibraryEx returns. The per-call DLL_LOAD_DIR flag does not
+    // cover those later loads. Register this trusted absolute SDK directory
+    // for the process lifetime before any SDK initializer runs.
+    static DLL_DIRECTORY_COOKIE sdkDirectory=nullptr;
+    if(!sdkDirectory){
+     if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)){a.error=GetLastError();return a;}
+     sdkDirectory=AddDllDirectory(privateDir.c_str());
+     if(!sdkDirectory){a.error=GetLastError();return a;}
+    }
     ACTCTXW ctx{};ctx.cbSize=sizeof(ctx);ctx.dwFlags=ACTCTX_FLAG_RESOURCE_NAME_VALID|ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID;
     ctx.lpSource=privateDll.c_str();ctx.lpAssemblyDirectory=privateDir.c_str();
     ctx.lpResourceName=MAKEINTRESOURCEW(2);
