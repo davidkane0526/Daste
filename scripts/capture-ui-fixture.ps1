@@ -86,6 +86,29 @@ public static class DasteCapture {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string file);
  public static bool Move(IntPtr hwnd,int x,int y){return PostMessage(hwnd,0x200,IntPtr.Zero,(IntPtr)((y<<16)|(x&65535)));}
  [DllImport("user32.dll")] private static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code,uint mapType);
+ [StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo {
+   public uint Size,Flags;public IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;public RECT CaretRect;
+ }
+ [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",ExactSpelling=true)] private static extern IntPtr SendValueMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
+ public static bool HasKeyboardFocus(IntPtr hwnd){
+   uint pid;uint thread=GetWindowThreadProcessId(hwnd,out pid);
+   var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
+   return thread!=0&&GetGUIThreadInfo(thread,ref info)&&info.Focus==hwnd&&GetForegroundWindow()==info.Active;
+ }
+ public static int Selection(IntPtr hwnd){
+   IntPtr result;
+   if(SendValueMessage(hwnd,0xB0,IntPtr.Zero,IntPtr.Zero,2,3000,out result)==IntPtr.Zero)return -1;
+   return unchecked((int)result.ToInt64());
+ }
+ public static bool PhysicalKey(IntPtr hwnd,byte key){
+   if(!HasKeyboardFocus(hwnd))return false;
+   byte scan=(byte)MapVirtualKeyW(key,0);
+   uint flags=(key>=0x21&&key<=0x28)||key==0x2D||key==0x2E?1u:0u;
+   keybd_event(key,scan,flags,UIntPtr.Zero);keybd_event(key,scan,flags|2u,UIntPtr.Zero);
+   return true;
+ }
  [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint vk);
  [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd,int id);
  public static void OpenHotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
@@ -504,9 +527,30 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $search 0x24
    if(-not [DasteCapture]::TypeText($search,'Z')){throw 'Cannot insert at beginning'}
    Assert-SearchText ('Z'+$typed) 'Native caret inserts at beginning without jumping to end'
+   # Inspect the actual native selection before deleting. First validate a
+   # single Unicode character message, then a real keyboard down/up pair.
    Send-Key $search 0x27
-   Send-Key $search 0x08
-   Assert-SearchText ('Zbc123'+$suffix) 'Native caret movement and Backspace preserve the rest of the query'
+   Await-State { [DasteCapture]::Selection($search) -eq 0x00020002 } 'Right arrow moves caret exactly one position'
+   if(-not [DasteCapture]::TypeText($search,[string][char]8)){throw 'Cannot post Backspace character'}
+   Assert-SearchText ('Zbc123'+$suffix) 'Single Backspace character deletes exactly one character'
+   if(-not [DasteCapture]::SetText($search,'Z'+$typed)){throw 'Cannot reset real-key fixture'}
+   # The test uses real foreground keyboard input rather than a fabricated
+   # WM_KEYDOWN with an empty scan code and repeat count.
+   if(-not [DasteCapture]::HasKeyboardFocus($search)){
+     if(-not [DasteCapture]::ActivateForeground($hwnd)){throw 'Cannot activate Daste for real keyboard test'}
+     Click-Dip $hwnd ($w-55) 30
+   }
+   Await-State { [DasteCapture]::HasKeyboardFocus($search) } 'Search has actual foreground keyboard focus'
+   if(-not [DasteCapture]::PhysicalKey($search,0x24)){throw 'Cannot send physical Home key'}
+   Await-State { [DasteCapture]::Selection($search) -eq 0 } 'Physical Home positions caret at beginning'
+   for($i=1;$i -le 2;$i++){
+     if(-not [DasteCapture]::PhysicalKey($search,0x27)){throw 'Cannot send physical Right key'}
+     $expectedSelection=$i*65537
+     Await-State { [DasteCapture]::Selection($search) -eq $expectedSelection } "Physical Right moves caret to $i"
+   }
+   if(-not [DasteCapture]::PhysicalKey($search,0x08)){throw 'Cannot send physical Backspace key'}
+   Assert-SearchText ('Zbc123'+$suffix) 'Physical Backspace deletes exactly one character'
+   Await-State { [DasteCapture]::Selection($search) -eq 0x00010001 } 'Physical Backspace leaves caret at expected position'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-typing.png')}
 
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}

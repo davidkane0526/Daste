@@ -562,6 +562,13 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
  if(id==searchId){
    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,editKeys,id);return DefSubclassProc(hwnd,msg,wp,lp);}
    auto parent=GetParent(hwnd);
+   // TranslateMessage has already queued WM_CHAR for a normal Backspace.
+   // Give that character the sole deletion path; do not also pass the
+   // plain key-down through the EDIT's command processing. Leave IME
+   // composition and modified shortcuts to the native control.
+   if(msg==WM_KEYDOWN&&wp==VK_BACK&&!composing(hwnd)&&
+      !(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&
+      !(GetKeyState(VK_SHIFT)&0x8000))return 0;
    if(msg==WM_SETFOCUS){searchExpanded=true;searchFraction=searchFrom=1.f;searchReveal.reset();placeSearch(parent);}
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
    if(msg==WM_KILLFOCUS){searchDragging=false;searchOffset=0.f;searchExpanded=false;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);SetWindowPos(hwnd,nullptr,-4096,-4096,1,1,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW);}
