@@ -1,0 +1,5 @@
+# Alpha 50 — lean runtime distribution
+
+The Release build directory previously leaked assembler listings, object files, precompiled headers, debug symbols, static/import libraries and linker maps into the distributed files. Alpha 49's portable ZIP contained 677 files (539,908,825 expanded bytes) and its installed update ZIP contained 396 files (433,369,523 expanded bytes).
+
+Alpha 50 excludes compiler-only files from root and Addins staging before native startup and UI interaction tests. It preserves the complete private Windows App SDK runtime in the portable package, the shared runtime installer in the offline setup, all language resources, add-in DLLs, updater, licenses and UI settings. No rendering or clipboard behavior is changed. CI prints before/after expanded byte and file counts, rejects packages that are not smaller than Alpha 49, and runs existing native startup, UI and updater package checks before publication. Existing installations may retain files from earlier releases; clean extraction is the comparison baseline.
