@@ -513,17 +513,19 @@ function Verify-Panel([IntPtr]$hwnd){
      $rect=New-Object DasteCapture+RECT
      if(-not [DasteCapture]::GetWindowRect($edit,[ref]$rect)){throw 'Cannot locate search for pixel comparison'}
      $width=$rect.Right-$rect.Left
+     $sampleTop=[int]($rect.Top+2)
+     $sampleBottom=[int]($rect.Bottom-3)
      foreach($fraction in @(.15,.35,.55,.75)){
-       $x=$rect.Left+[int]($width*$fraction)
-       foreach($y in @($rect.Top+2,$rect.Bottom-3)){
+       $x=[int]($rect.Left+[int]($width*$fraction))
+       foreach($y in @($sampleTop,$sampleBottom)){
          $color=[DasteCapture]::ScreenPixel($x,$y)
          if($color -eq [uint32]::MaxValue){throw 'Search pixel capture failed'}
          $color
        }
      }
    }
-   function Search-PixelsMatch($before,$after,[int]$tolerance=12){
-     if($before.Count -ne $after.Count){return $false}
+   function Search-PixelsMatch([uint32[]]$before,[uint32[]]$after,[int]$tolerance=12){
+     if($before.Count -ne 8 -or $after.Count -ne 8){throw "Expected eight screen samples, got $($before.Count) and $($after.Count)"}
      for($j=0;$j -lt $before.Count;$j++){
        foreach($shift in @(0,8,16)){
          if([math]::Abs([int](($before[$j] -shr $shift)-band 255)-[int](($after[$j] -shr $shift)-band 255)) -gt $tolerance){return $false}
@@ -539,7 +541,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    Await-State { [DasteCapture]::Visible($search) -and -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
    if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -eq 1){if(-not [DasteCapture]::SearchKeyed([DasteCapture]::GetProp($hwnd,'Daste.SearchHost'))){throw 'Search transparency mode reported without a native color key'}}else{if([DasteCapture]::GetProp($hwnd,'Daste.SearchTransparency').ToInt64() -ne 2){throw 'No valid search surface mode'}}
-   Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Expanded blank search background matches the panel pixels'
+   try{Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Expanded blank search background matches the panel pixels'}catch{Write-Host ('Search background samples: before={0}; expanded={1}' -f ($beforeSearch -join ','),(@(Search-Samples $search) -join ','));throw}
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-expanded-clean.png')}
    $expandedRect=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetWindowRect($search,[ref]$expandedRect)
@@ -603,7 +605,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd ([int]($w/2)) 55
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 } 'Outside click removes search focus and collapses the field'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 0 -and -not [DasteCapture]::Visible($search) -and -not [DasteCapture]::Visible([DasteCapture]::GetProp($hwnd,'Daste.SearchHost')) -and [DasteCapture]::SearchSurfaceEmpty($search) } 'Collapsed search has no focus ring or native surface'
-   Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Collapsed search leaves no residual rectangular pixels'
+   try{Await-State { Search-PixelsMatch $beforeSearch @(Search-Samples $search) } 'Collapsed search leaves no residual rectangular pixels'}catch{Write-Host ('Search background samples: before={0}; collapsed={1}' -f ($beforeSearch -join ','),(@(Search-Samples $search) -join ','));throw}
    Await-State { [DasteCapture]::GetText($search) -eq 'Daste fixture nonexistent query 82639' } 'Collapsed search preserves its query'
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Collapsed search reopens and regains focus'
