@@ -6,7 +6,25 @@ class NativeAcrylicBridge {
  using Create=void*(WINAPI*)(HWND,UINT32,int,int);
  using Update=BOOL(WINAPI*)(void*,UINT32,int,int);
  using Destroy=void(WINAPI*)(void*);
- struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;};
+ struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;HANDLE context=INVALID_HANDLE_VALUE;bool privateRuntime=false;DWORD error=0;};
+ // The SDK embeds its generated WinRT class manifest in the bridge DLL.
+ // Calling an export from the legacy executable does not automatically activate
+ // that DLL's context. Keep its context active across every bridge operation.
+ struct Activation {
+  ULONG_PTR cookie=0;bool active=false;bool ok=true;DWORD error=0;
+  explicit Activation(const Api& a){
+   if(!a.privateRuntime)return;
+   if(a.context==INVALID_HANDLE_VALUE){ok=false;error=a.error;return;}
+   active=ActivateActCtx(a.context,&cookie)!=FALSE;ok=active;
+   if(!active)error=GetLastError();
+  }
+  ~Activation(){if(active)DeactivateActCtx(0,cookie);}
+  Activation(const Activation&)=delete;
+  Activation& operator=(const Activation&)=delete;
+ };
+ static void fail(HWND hwnd,DWORD error){
+  SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(HRESULT_FROM_WIN32(error?error:ERROR_MOD_NOT_FOUND)))));
+ }
  static const Api& api(){
   static Api result{};
   if(result.module)return result;
@@ -21,17 +39,30 @@ class NativeAcrylicBridge {
    const auto privateRuntime=privateDir+L"\\Microsoft.WindowsAppRuntime.dll";
    if(GetFileAttributesW(privateDll.c_str())!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(privateRuntime.c_str())!=INVALID_FILE_ATTRIBUTES){
     SetEnvironmentVariableW(L"MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY",privateDir.c_str());
+    a.privateRuntime=true;
+    ACTCTXW ctx{};ctx.cbSize=sizeof(ctx);ctx.dwFlags=ACTCTX_FLAG_RESOURCE_NAME_VALID|ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID;
+    ctx.lpSource=privateDll.c_str();ctx.lpAssemblyDirectory=privateDir.c_str();
+    ctx.lpResourceName=MAKEINTRESOURCEW(2);
+    a.context=CreateActCtxW(&ctx);
+    if(a.context==INVALID_HANDLE_VALUE){
+     ctx.lpResourceName=MAKEINTRESOURCEW(1);a.context=CreateActCtxW(&ctx);
+    }
+    if(a.context==INVALID_HANDLE_VALUE){a.error=GetLastError();return a;}
+    Activation activation(a);
+    if(!activation.ok){a.error=activation.error;ReleaseActCtx(a.context);a.context=INVALID_HANDLE_VALUE;return a;}
     a.module=LoadLibraryExW(privateDll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if(!a.module){a.error=GetLastError();}
+    // Do not mix private and shared SDK DLLs in the same process.
    }
-   if(!a.module){
+   if(!a.privateRuntime&&!a.module){
     full+=L"DasteAcrylicBridge.dll";
     a.module=LoadLibraryExW(full.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
    }
-   if(!a.module)return a;
+   if(!a.module){if(!a.error)a.error=GetLastError();if(a.context!=INVALID_HANDLE_VALUE){ReleaseActCtx(a.context);a.context=INVALID_HANDLE_VALUE;}return a;}
    a.create=reinterpret_cast<Create>(GetProcAddress(a.module,"DasteAcrylicCreate"));
    a.update=reinterpret_cast<Update>(GetProcAddress(a.module,"DasteAcrylicUpdate"));
    a.destroy=reinterpret_cast<Destroy>(GetProcAddress(a.module,"DasteAcrylicDestroy"));
-   if(!a.create||!a.update||!a.destroy){FreeLibrary(a.module);return Api{};}
+   if(!a.create||!a.update||!a.destroy){FreeLibrary(a.module);if(a.context!=INVALID_HANDLE_VALUE)ReleaseActCtx(a.context);a=Api{};a.error=ERROR_PROC_NOT_FOUND;return a;}
    return a;
   }();return result;
  }
@@ -42,8 +73,16 @@ public:
  NativeAcrylicBridge& operator=(const NativeAcrylicBridge&)=delete;
  ~NativeAcrylicBridge(){reset();}
  bool active()const{return scene_!=nullptr;}
- void reset(){if(scene_){api().destroy(scene_);scene_=nullptr;}}
- bool start(HWND hwnd,UINT32 rgb,int tint,int lum){reset();const auto& a=api();if(a.create)scene_=a.create(hwnd,rgb,tint,lum);else SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)))));return active();}
- bool update(UINT32 rgb,int tint,int lum){return active()&&api().update(scene_,rgb,tint,lum);}
+ void reset(){if(scene_){const auto& a=api();Activation activation(a);a.destroy(scene_);scene_=nullptr;}}
+ bool start(HWND hwnd,UINT32 rgb,int tint,int lum){
+  reset();const auto& a=api();
+  SetPropW(hwnd,L"Daste.AcrylicRuntimePath",reinterpret_cast<HANDLE>(INT_PTR(a.privateRuntime?2:1)));
+  SetPropW(hwnd,L"Daste.AcrylicStage",reinterpret_cast<HANDLE>(INT_PTR(1)));
+  if(!a.create){fail(hwnd,a.error);return false;}
+  Activation activation(a);
+  if(!activation.ok){fail(hwnd,activation.error);return false;}
+  scene_=a.create(hwnd,rgb,tint,lum);return active();
+ }
+ bool update(UINT32 rgb,int tint,int lum){if(!active())return false;const auto& a=api();Activation activation(a);return activation.ok&&a.update(scene_,rgb,tint,lum);}
 };
 }

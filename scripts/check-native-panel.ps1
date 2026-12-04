@@ -67,7 +67,9 @@ try {
    $errorCode=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicError').ToInt64()
    $tint=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicTintApplied').ToInt64()
    $lum=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicLuminosityApplied').ToInt64()
-   Write-Host ("Acrylic controller backend={0}, HRESULT=0x{1:X8}, tint readback={2}, luminosity readback={3}" -f $backend,$errorCode,$tint,$lum)
+   $stage=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicStage').ToInt64()
+   $runtimePath=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicRuntimePath').ToInt64()
+   Write-Host ("Acrylic controller backend={0}, HRESULT=0x{1:X8}, tint readback={2}, luminosity readback={3}, stage={4}, runtime path={5}" -f $backend,$errorCode,$tint,$lum,$stage,$runtimePath)
    if($backend -ne 1 -or $tint -lt 1 -or $lum -lt 1){throw 'Real Acrylic controller unavailable; do not treat fallback as verified'}
    Write-Host 'PASS: actual native Acrylic controller and SDK opacity readback'
  }

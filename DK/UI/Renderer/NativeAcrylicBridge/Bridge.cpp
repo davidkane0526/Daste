@@ -26,6 +26,7 @@ namespace comp=winrt::Windows::UI::Composition;
 namespace sys=winrt::Windows::System;
 namespace back=winrt::Microsoft::UI::Composition::SystemBackdrops;
 namespace abi=ABI::Windows::UI::Composition::Desktop;
+void stage(HWND hwnd,int value) noexcept{SetPropW(hwnd,L"Daste.AcrylicStage",reinterpret_cast<HANDLE>(INT_PTR(value)));}
 void report(HWND hwnd,HRESULT hr) noexcept{
  if(!hwnd)return;
  SetPropW(hwnd,L"Daste.AcrylicError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(hr))));
@@ -78,26 +79,27 @@ struct Scene{
   SetPropW(hwnd,L"Daste.AcrylicLuminosityApplied",reinterpret_cast<HANDLE>(INT_PTR(1+int(controller.LuminosityOpacity()*100.f+0.5f))));
  }
  bool start(UINT32 rgb,int tint,int lum){
+  stage(hwnd,4);
   if(!back::DesktopAcrylicController::IsSupported()){report(hwnd,HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));return false;}
   BOOL yes=TRUE;winrt::check_hresult(DwmSetWindowAttribute(hwnd,17,&yes,sizeof(yes)));
-  compositor=comp::Compositor();
+  stage(hwnd,5);compositor=comp::Compositor();
   // Reserve bottom target for backdrop; retain existing top D2D target.
   winrt::check_hresult(compositor.as<abi::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
    hwnd,FALSE,reinterpret_cast<abi::IDesktopWindowTarget**>(winrt::put_abi(target))));
   target.Root(compositor.CreateContainerVisual());
-  controller=back::DesktopAcrylicController();
-  configuration=back::SystemBackdropConfiguration();
+  stage(hwnd,6);controller=back::DesktopAcrylicController();
+  stage(hwnd,7);configuration=back::SystemBackdropConfiguration();
   // Transient clipboard panel may be shown without taking input focus.
   configuration.IsInputActive(true);
   controller.SetSystemBackdropConfiguration(configuration);
-  if(!controller.SetTarget(winrt::Microsoft::UI::WindowId{reinterpret_cast<UINT64>(hwnd)},target)){report(hwnd,E_FAIL);return false;}
-  parameters(rgb,tint,lum);report(hwnd,S_OK);return true;
+  stage(hwnd,8);if(!controller.SetTarget(winrt::Microsoft::UI::WindowId{reinterpret_cast<UINT64>(hwnd)},target)){report(hwnd,E_FAIL);return false;}
+  stage(hwnd,9);parameters(rgb,tint,lum);stage(hwnd,10);report(hwnd,S_OK);return true;
  }
 };
 }
 extern "C" __declspec(dllexport) void* WINAPI DasteAcrylicCreate(HWND hwnd,UINT32 rgb,int tint,int lum) noexcept{
- try{const HRESULT hr=runtimeStatus();if(FAILED(hr)){report(hwnd,hr);return nullptr;}
-  ensureQueue();auto scene=std::make_unique<Scene>(hwnd);
+ try{stage(hwnd,2);const HRESULT hr=runtimeStatus();if(FAILED(hr)){report(hwnd,hr);return nullptr;}
+  stage(hwnd,3);ensureQueue();auto scene=std::make_unique<Scene>(hwnd);
   if(!scene->start(rgb,tint,lum))return nullptr;return scene.release();}
  catch(const winrt::hresult_error& error){report(hwnd,error.code());return nullptr;}
  catch(...){report(hwnd,E_UNEXPECTED);return nullptr;}
