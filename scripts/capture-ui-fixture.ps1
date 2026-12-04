@@ -49,7 +49,9 @@ public static class DasteCapture {
    return true;
  }
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
- [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll",EntryPoint="PostMessageW",ExactSpelling=true)] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll")] public static extern bool IsWindowUnicode(IntPtr hwnd);
+ public static bool TypeText(IntPtr hwnd,string text){if(!IsWindowUnicode(hwnd))return false;foreach(char c in text)if(!PostMessage(hwnd,0x102,(IntPtr)(int)c,(IntPtr)1))return false;return true;}
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
  [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
@@ -482,12 +484,29 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
    Await-State { -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot clear search before typing'}
-   $typed='abc123'+[char]0x4E2D+[char]0x6587
-   foreach($ch in $typed.ToCharArray()){if(-not [DasteCapture]::PostMessage($search,0x102,[IntPtr][int]$ch,[IntPtr]1)){throw 'Cannot post typed character'}}
-   Await-State { [DasteCapture]::GetText($search) -ceq $typed } 'Rapid mixed Unicode characters remain in input order'
+   if(-not [DasteCapture]::IsWindowUnicode($search)){throw 'Search control is not Unicode'}
+   function Assert-SearchText([string]$expected,[string]$label){
+     try{Await-State { [DasteCapture]::GetText($search) -ceq $expected } $label}
+     catch{
+       $actual=[DasteCapture]::GetText($search)
+       $actualCodes=if($null -ne $actual){($actual.ToCharArray() | ForEach-Object { 'U+{0:X4}' -f [int]$_ }) -join ' '}else{'<null>'}
+       $expectedCodes=($expected.ToCharArray() | ForEach-Object { 'U+{0:X4}' -f [int]$_ }) -join ' '
+       Write-Host "Search input diagnostic: expected [$expectedCodes], actual [$actualCodes]"
+       throw
+     }
+   }
+   if(-not [DasteCapture]::TypeText($search,'abc123')){throw 'Cannot post ASCII characters'}
+   Assert-SearchText 'abc123' 'Rapid ASCII typing preserves character order'
+   $suffix=[string][char]0x4E2D+[char]0x6587
+   if(-not [DasteCapture]::TypeText($search,$suffix)){throw 'Cannot post Unicode characters'}
+   $typed='abc123'+$suffix
+   Assert-SearchText $typed 'Rapid mixed Unicode characters remain in input order'
    Send-Key $search 0x24
-   if(-not [DasteCapture]::PostMessage($search,0x102,[IntPtr]90,[IntPtr]1)){throw 'Cannot insert at beginning'}
-   Await-State { [DasteCapture]::GetText($search) -ceq ('Z'+$typed) } 'Native caret inserts at beginning without jumping to end'
+   if(-not [DasteCapture]::TypeText($search,'Z')){throw 'Cannot insert at beginning'}
+   Assert-SearchText ('Z'+$typed) 'Native caret inserts at beginning without jumping to end'
+   Send-Key $search 0x27
+   Send-Key $search 0x08
+   Assert-SearchText ('Zbc123'+$suffix) 'Native caret movement and Backspace preserve the rest of the query'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-typing.png')}
 
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
