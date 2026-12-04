@@ -1725,6 +1725,7 @@ void drawUpdate(float w,float h){
    const wchar_t* states[]={L"",L"Checking package checksum",L"Downloading update",L"Verifying update",L"Restarting Daste",L"Update failed. See DasteUpdate.last-error.txt in the program folder if available.",L"Update installed"};
    detail=tr(states[phase]);
    if(phase==2&&nativeUpdate.total())detail+=L"  "+std::to_wstring(nativeUpdate.percent())+L"%";
+   if(phase==5&&!nativeUpdate.error().empty())detail=nativeUpdate.error();
  }else if(remoteStatus==dk::UiRemoteStatus::checking)detail=tr(L"Checking updates");
  renderer.label(detail,D2D1::RectF(left+14,g.cardTop+26,right-14,g.cardBottom-4),palette.cardMuted);
  if(nativeUpdate.running()){
@@ -2199,7 +2200,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      return 0;
    }
    if(wp==navigationTimer){navigationTravel.value(GetTickCount64());if(!navigationTravel.active())KillTimer(hwnd,navigationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-   if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);if(nativeUpdate.phase()==5&&IsWindowVisible(hwnd)&&updateView&&!nativeUpdate.error().empty()){busy=true;prompt(hwnd,nativeUpdate.error().c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==protectedImportTimer){completeProtectedImport(hwnd);return 0;}
    if(wp==focusDismissTimer){checkFocusDismiss(hwnd);return 0;}
    if(wp==historyRefreshTimer){KillTimer(hwnd,historyRefreshTimer);refreshCommittedHistory(hwnd);return 0;}

@@ -1,7 +1,21 @@
 # Daste native release updater. Local, user-initiated, never elevated.
-param([int]$Current,[int]$Target,[int]$ParentId,[long]$HostHandle,[int]$Chinese=0,[switch]$SelfTest,[switch]$Embedded)
+param([int]$Current,[int]$Target,[int]$ParentId,[long]$HostHandle,[int]$Chinese=0,[switch]$SelfTest,[switch]$Embedded,[switch]$VerifyPackage,[string]$PackagePath,[string]$ChecksumPath)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+# Capture initialization errors as well as failures inside the main transaction.
+$phase=0
+function Write-Failure([string]$Message){
+    $diagnostic='{0:o} Alpha {1} -> {2}; phase {3}; {4}' -f [DateTimeOffset]::Now,$Current,$Target,$script:phase,$Message
+    try{[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'DasteUpdate.last-error.txt'),$diagnostic)}catch{}
+    if($Embedded){
+        try{[Console]::WriteLine('E '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($diagnostic)));[Console]::Out.Flush()}catch{}
+    }
+}
+trap {
+    if(-not $SelfTest -and -not $VerifyPackage){Write-Failure $_.Exception.GetBaseException().Message}
+    Write-Error $_ -ErrorAction Continue
+    exit 1
+}
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Is-Managed([string]$Name){
@@ -104,6 +118,37 @@ function Undo-Managed($Changes){
     }
     if($errors.Count){throw ('Rollback incomplete: '+($errors -join '; '))}
 }
+if($VerifyPackage){
+    if($Target -le 0 -or -not $PackagePath -or -not $ChecksumPath){throw 'VerifyPackage requires Target, PackagePath and ChecksumPath'}
+    $zip=(Resolve-Path -LiteralPath $PackagePath).Path
+    $expected=Get-ExpectedHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $ChecksumPath).Path)) ([IO.Path]::GetFileName($zip))
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Real release ZIP checksum mismatch'}
+    $tmp=Join-Path ([IO.Path]::GetTempPath()) ('DastePackageCheck-'+[Guid]::NewGuid().ToString('N'))
+    try{
+        foreach($sub in @('root','stage','backup')){[void][IO.Directory]::CreateDirectory((Join-Path $tmp $sub))}
+        $root=Join-Path $tmp 'root';$stage=Join-Path $tmp 'stage';$backup=Join-Path $tmp 'backup'
+        $names=@(Expand-Managed $zip $stage)
+        $exeHash=Get-ExeManifestHash ([IO.File]::ReadAllText((Join-Path $stage 'exe-sha256.txt')))
+        Assert-InstalledExe $stage $exeHash $Target
+        if($zip -like '*-win-x64.zip'){
+            foreach($required in @('AcrylicRuntime/DasteAcrylicBridge.dll','AcrylicRuntime/Microsoft.WindowsAppRuntime.dll')){
+                if($required -notin $names){throw "Portable release missing managed runtime: $required"}
+            }
+        }
+        foreach($file in @('Daste.exe','Daste.Settings','Daste.db','Ditto.db','portable')){
+            [IO.File]::WriteAllText((Join-Path $root $file),"fixture:$file")
+        }
+        $changed=@(Apply-Managed $root $stage $backup $names)
+        Assert-InstalledExe $root $exeHash $Target
+        foreach($file in @('Daste.Settings','Daste.db','Ditto.db','portable')){
+            if([IO.File]::ReadAllText((Join-Path $root $file)) -ne "fixture:$file"){throw "Real package changed user data: $file"}
+        }
+        Undo-Managed $changed
+        if([IO.File]::ReadAllText((Join-Path $root 'Daste.exe')) -ne 'fixture:Daste.exe'){throw 'Real package rollback failed'}
+        Write-Host "PASS: real release archive verification, replacement and rollback: $zip"
+    }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}
+    exit 0
+}
 if($SelfTest){
     foreach($bad in @('../Daste.exe','C:/Daste.exe','/Daste.exe','Ditto.db','Daste.db','Ditto.Settings','Daste.Settings','ui/Daste.previous.json','foo/../Daste.exe','CON.exe','Language/NUL.xml','ui//README.md')){if(Is-Managed $bad){throw "Accepted unsafe path $bad"}}
     if(-not (Is-Managed 'Daste.exe') -or -not (Is-Managed 'Language/Chinese Simplified.xml') -or -not (Is-Managed 'AcrylicRuntime/Microsoft.WindowsAppRuntime.dll') -or -not (Is-Managed 'AcrylicRuntime/en-US/resources.pri')){throw 'Valid payload rejected'}
@@ -179,12 +224,14 @@ function Report([int]$Phase,[long]$Done=0,[long]$Total=0){
     $script:phase=$Phase
     if($Embedded){try{[Console]::WriteLine("P $Phase $Done $Total");[Console]::Out.Flush()}catch{}}
 }
-function Download-Asset([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
+# Windows PowerShell 5.1 can inherit obsolete TLS defaults from .NET.
+[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+function Download-AssetOnce([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
     $uri=[Uri]$Url
     for($r=0;$r -lt 6;$r++){
         if($uri.Scheme -ne 'https' -or $uri.Host -notin @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')){throw 'Unexpected download host'}
         $req=[Net.HttpWebRequest]::Create($uri)
-        $req.AllowAutoRedirect=$false;$req.Timeout=20000;$req.ReadWriteTimeout=20000;$req.UserAgent='DasteUpdater/1'
+        $req.AllowAutoRedirect=$false;$req.Timeout=60000;$req.ReadWriteTimeout=60000;$req.UserAgent='DasteUpdater/2'
         $resp=$req.GetResponse()
         try{
             if([int]$resp.StatusCode -in @(301,302,303,307,308)){$uri=[Uri]::new($uri,$resp.Headers['Location']);continue}
@@ -207,6 +254,21 @@ function Download-Asset([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
         }finally{$resp.Dispose()}
     }
     throw 'Too many redirects'
+}
+function Download-Asset([string]$Url,[string]$Dest,[long]$Limit,[int]$Phase){
+    for($attempt=1;$attempt -le 3;$attempt++){
+        try{
+            Report $Phase
+            Download-AssetOnce $Url $Dest $Limit $Phase
+            return
+        }catch{
+            $failure=$_.Exception.GetBaseException().Message
+            Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+            if($attempt -eq 3){throw "Download failed after 3 attempts: $failure"}
+            Show-State "Download interrupted; retrying ($attempt/3)..."
+            Start-Sleep -Seconds (2*$attempt)
+        }
+    }
 }
 $work=$null;$mutex=$null;$locked=$false;$restart=$false;$changes=@()
 try{
@@ -288,13 +350,10 @@ try{
     if(-not $Embedded){[Windows.Forms.MessageBox]::Show($form,"Alpha $Target installed. Previous files: $backup",'Daste update','OK','Information') | Out-Null}
 }catch{
     $message=$_.Exception.GetBaseException().Message
-    try{
-        $diagnostic='{0:o} Alpha {1} -> {2}; phase {3}; {4}' -f [DateTimeOffset]::Now,$Current,$Target,$phase,$message
-        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'DasteUpdate.last-error.txt'),$diagnostic)
-    }catch{}
+    Write-Failure $message
     if($restart -and $message -notlike 'Rollback incomplete:*' -and (Test-Path -LiteralPath $exe)){try{Start-Process -FilePath $exe -WorkingDirectory $root}catch{}}
     Report 5
-    if(-not $Embedded -or $restart){[Windows.Forms.MessageBox]::Show("Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null}
+    if(-not $Embedded -or $restart -or $phase -eq 4){[Windows.Forms.MessageBox]::Show("Update failed: $message"+$(if($work){"\r\nRecovery files: $work"}else{''}),'Daste update','OK','Error') | Out-Null}
     if($Embedded){exit 1}
 }finally{
     if($form){$form.Dispose()}

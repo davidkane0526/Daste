@@ -1,6 +1,8 @@
 #pragma once
 #include "UiRemoteContract.h"
 #include <windows.h>
+#include <wincrypt.h>
+#pragma comment(lib,"crypt32.lib")
 #include <string>
 #include <iterator>
 #include <sstream>
@@ -12,10 +14,18 @@ namespace dk {
 class NativeUpdateSession {
  HANDLE process_=nullptr,read_=nullptr;
  std::string pending_;
+ std::wstring error_;
  int phase_=0,percent_=0,version_=0;
  unsigned long long received_=0,total_=0;
  void release(){if(read_)CloseHandle(read_);if(process_)CloseHandle(process_);read_=process_=nullptr;pending_.clear();}
  void consume(const std::string& line){
+  if(line.rfind("E ",0)==0){
+   auto encoded=line.substr(2);DWORD size=0;
+   if(encoded.size()>8192||!CryptStringToBinaryA(encoded.c_str(),static_cast<DWORD>(encoded.size()),CRYPT_STRING_BASE64,nullptr,&size,nullptr,nullptr)||!size||size>4096)return;
+   std::string bytes(size,0);if(!CryptStringToBinaryA(encoded.c_str(),static_cast<DWORD>(encoded.size()),CRYPT_STRING_BASE64,reinterpret_cast<BYTE*>(bytes.data()),&size,nullptr,nullptr))return;
+   int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),size,nullptr,0);if(count<=0)return;
+   error_.resize(count);MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),size,error_.data(),count);return;
+  }
   std::istringstream in(line);char tag=0;int p=0;unsigned long long received=0,total=0;
   if(!(in>>tag>>p>>received>>total)||tag!='P'||p<1||p>6||received>536870912ull||total>536870912ull)return;
   std::string extra;if(in>>extra)return;
@@ -26,10 +36,12 @@ public:
  ~NativeUpdateSession(){release();}
  bool running()const{return process_!=nullptr;}
  bool installing()const{return running()&&phase_==4;}
+ const std::wstring& error()const{return error_;}
  int phase()const{return phase_;}int percent()const{return percent_;}int version()const{return version_;}
  unsigned long long received()const{return received_;}unsigned long long total()const{return total_;}
  void detach(){release();}
  bool start(int version,HWND host,bool chinese){
+  error_.clear();
   if(running()||version<=programVersion||version>9999||!host||!IsWindow(host))return false;
   DWORD pid=0;GetWindowThreadProcessId(host,&pid);if(pid!=GetCurrentProcessId())return false;
   wchar_t exe[32768]{},sys[32768]{};
@@ -54,7 +66,7 @@ public:
       HANDLE inherit[]={output,nul};
       if(UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherit,sizeof(inherit),nullptr,nullptr)){
         STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
-        si.StartupInfo.hStdInput=nul;si.StartupInfo.hStdOutput=output;si.StartupInfo.hStdError=nul;si.lpAttributeList=list;
+        si.StartupInfo.hStdInput=nul;si.StartupInfo.hStdOutput=output;si.StartupInfo.hStdError=output;si.lpAttributeList=list;
         ok=CreateProcessW(ps.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,root.c_str(),&si.StartupInfo,&pi)!=FALSE;
       }
       DeleteProcThreadAttributeList(list);
@@ -71,9 +83,9 @@ public:
    if(!ReadFile(read_,data,(std::min)(available,static_cast<DWORD>(sizeof(data))),&n,nullptr)||!n)break;
    pending_.append(data,n);std::size_t e=0;
    while((e=pending_.find('\n'))!=std::string::npos){consume(pending_.substr(0,e));pending_.erase(0,e+1);}
-   if(pending_.size()>256)pending_.clear();
+   if(pending_.size()>8192)pending_.clear();
   }
-  if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process_,&code);if(code||phase_!=6)phase_=5;release();}
+  if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){DWORD code=1;GetExitCodeProcess(process_,&code);if(code||phase_!=6){phase_=5;if(error_.empty())error_=L"Updater exited with code "+std::to_wstring(code)+L". See DasteUpdate.last-error.txt.";}release();}
  }
 };
 }
