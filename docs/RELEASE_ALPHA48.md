@@ -1,0 +1,3 @@
+# Alpha 48 — live search while focused
+
+Search queries are no longer gated by the IME composition flag. Native text changes and composition updates schedule the existing 45 ms debounce and asynchronous LatestQuery worker; result application does not change the editor focus or text. Enter outside composition submits the query immediately without forwarding the history paste command. During composition Enter remains with the native IME and schedules a query after native handling. Native search surface, visual pixel checks and TSF positioning from Alpha 47 remain. CI adds a focused matching search with an outstanding synthetic IME start message, and a real Enter key test to verify no paste or collapse. Synthetic IME messages are not a full third-party IME test.

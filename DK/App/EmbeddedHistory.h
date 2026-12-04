@@ -535,9 +535,20 @@ void applySearchColors(){
  }
  InvalidateRect(searchBox,nullptr,TRUE);
 }
+// Search is read-only: a native composition session must not block the
+// query worker. Never modify the editor text or focus when results arrive.
+void submitChangedSearch(HWND hwnd,bool force=false){
+ if(!hwnd||!searchBox||!worker||settingsOpen||boardsOpen||previewing||transition.closing())return;
+ try{
+   wchar_t text[1025]{};
+   GetWindowTextW(searchBox,text,static_cast<int>(std::size(text)));
+   if(force||utf8(text)!=query)submit(hwnd);
+ }catch(...){status=tr(L"Invalid search");InvalidateRect(hwnd,nullptr,FALSE);}
+}
 void queueSearchCommit(HWND hwnd){
+ if(!hwnd)return;
  KillTimer(hwnd,searchCommitTimer);
- SetTimer(hwnd,searchCommitTimer,45,nullptr);
+ if(!SetTimer(hwnd,searchCommitTimer,45,nullptr))submitChangedSearch(hwnd);
 }
 std::vector<std::int64_t> selectedIds(){
  std::vector<std::int64_t> ids;ids.reserve(selection.size());
@@ -658,11 +669,18 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    auto parent=id==searchId?searchOwner():GetParent(hwnd);
    if(wp==VK_ESCAPE||wp==VK_F12||(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
    if(wp==VK_TAB||(id==searchId&&wp==VK_DOWN)){SetFocus(parent);return 0;}
-   if(id==searchId&&wp==VK_RETURN){SetFocus(parent);SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
+   if(id==searchId&&wp==VK_RETURN){KillTimer(parent,searchCommitTimer);submitChangedSearch(parent,true);return 0;}
  }
  if(id==searchId){
    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,editKeys,id);return DefSubclassProc(hwnd,msg,wp,lp);}
    auto parent=searchOwner();
+   // Enter during composition belongs to the IME. Always schedule a query
+   // after the native handler; do not forward Enter to the history paste action.
+   if(msg==WM_KEYDOWN&&wp==VK_RETURN){
+     if(searchImeActive||composing(hwnd)){auto result=DefSubclassProc(hwnd,msg,wp,lp);queueSearchCommit(parent);return result;}
+     KillTimer(parent,searchCommitTimer);submitChangedSearch(parent,true);return 0;
+   }
+   if(msg==WM_CHAR&&(wp==L'\r'||wp==L'\n')){queueSearchCommit(parent);return 0;}
    // TranslateMessage has already queued WM_CHAR for a normal Backspace.
    // Give that character the sole deletion path; do not also pass the
    // plain key-down through the EDIT's command processing. Leave IME
@@ -676,7 +694,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
    if(msg==WM_KILLFOCUS){searchImeActive=false;searchDragging=false;searchOffset=0.f;searchExpanded=false;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);ShowWindow(hwnd,SW_HIDE);if(searchHost)ShowWindow(searchHost,SW_HIDE);queueSearchCommit(parent);}
    if(msg==WM_IME_ENDCOMPOSITION){searchImeActive=false;queueSearchCommit(parent);}
-   if(msg==WM_SETTEXT)queueSearchCommit(parent);
+   if(msg==WM_SETTEXT||msg==WM_CHAR||msg==WM_CUT||msg==WM_PASTE||msg==WM_CLEAR||msg==WM_UNDO||msg==WM_IME_COMPOSITION||msg==EM_REPLACESEL||(msg==WM_KEYUP&&(wp==VK_RETURN||wp==VK_BACK||wp==VK_DELETE)))queueSearchCommit(parent);
    if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_INPUTLANGCHANGE||
       msg==WM_KEYUP||msg==WM_LBUTTONUP||msg==WM_WINDOWPOSCHANGED||
       (msg==WM_IME_NOTIFY&&(wp==IMN_OPENCANDIDATE||wp==IMN_CHANGECANDIDATE)))positionSearchIme(hwnd);
@@ -2202,7 +2220,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    break;
  case WM_NOTIFY:{
    auto* note=reinterpret_cast<NMHDR*>(lp);
-   if(note&&note->hwndFrom==searchBox){if(note->code==searchImeStart){searchImeActive=true;KillTimer(hwnd,searchCommitTimer);return 0;}if(note->code==searchImeEnd){struct EndComposition { NMHDR header; DWORD code; };if(reinterpret_cast<const EndComposition*>(note)->code==0x0001){searchImeActive=false;queueSearchCommit(hwnd);}return 0;}}
+   if(note&&note->hwndFrom==searchBox){if(note->code==searchImeStart){searchImeActive=true;return 0;}if(note->code==searchImeEnd){struct EndComposition { NMHDR header; DWORD code; };const auto code=reinterpret_cast<const EndComposition*>(note)->code;if(code&0x0001)searchImeActive=false;queueSearchCommit(hwnd);return 0;}}
    break;
  }
  case dk::historyCommittedMessage:
@@ -2272,8 +2290,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_TIMER:
    if(wp==searchCommitTimer){
      KillTimer(hwnd,searchCommitTimer);
-     if(searchImeActive||(searchBox&&composing(searchBox))){SetTimer(hwnd,searchCommitTimer,80,nullptr);return 0;}
-     if(searchBox&&!settingsOpen&&!boardsOpen&&!previewing){try{auto text=searchText();if(utf8(text)!=query)submit(hwnd);}catch(...){status=tr(L"Invalid search");InvalidateRect(hwnd,nullptr,FALSE);}}
+     // The editor can expose committed or intermediate text while TSF
+     // retains a composition session. Searching it is safe and responsive.
+     submitChangedSearch(hwnd);
      return 0;
    }
    if(wp==navigationTimer){navigationTravel.value(GetTickCount64());if(!navigationTravel.active())KillTimer(hwnd,navigationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}

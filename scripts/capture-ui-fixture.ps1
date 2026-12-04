@@ -51,6 +51,12 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
  [DllImport("user32.dll",EntryPoint="PostMessageW",ExactSpelling=true)] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll")] public static extern bool IsWindowUnicode(IntPtr hwnd);
+ [StructLayout(LayoutKind.Sequential)] private struct SearchNotify {public IntPtr hwndFrom;public UIntPtr idFrom;public uint code;public uint detail;}
+ public static bool SearchCompositionNotice(IntPtr panel,IntPtr edit,bool start){
+   // WM_NOTIFY cannot be marshalled across processes by SendMessage.
+   // Use native IME messages on the actual editor instead.
+   return PostMessage(edit,start?0x10Du:0x10Eu,IntPtr.Zero,IntPtr.Zero);
+ }
  public static bool TypeText(IntPtr hwnd,string text){if(!IsWindowUnicode(hwnd))return false;foreach(char c in text)if(!PostMessage(hwnd,0x102,(IntPtr)(int)c,(IntPtr)1))return false;return true;}
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
@@ -600,6 +606,18 @@ function Verify-Panel([IntPtr]$hwnd){
    Assert-SearchText ('Zc123'+[char]0x4E2D) 'Physical Backspace removes one Chinese character'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-typing.png')}
 
+   # Test live results while the native editor still owns focus, including
+   # a deliberately outstanding composition-start message.
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot reset live search'}
+   Rows $hwnd 48 'Clearing focused search restores full history'
+   if(-not [DasteCapture]::SearchCompositionNotice($hwnd,$search,$true)){throw 'Cannot start composition fixture'}
+   if(-not [DasteCapture]::TypeText($search,'Meeting notes')){throw 'Cannot type focused search'}
+   Rows $hwnd 1 'Live search updates during outstanding composition state'
+   Await-State { [DasteCapture]::HasKeyboardFocus($search) -and [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Live results retain editor focus'
+   if(-not [DasteCapture]::SearchCompositionNotice($hwnd,$search,$false)){throw 'Cannot end composition fixture'}
+   if(-not [DasteCapture]::PhysicalKey($search,0x0D)){throw 'Cannot send search Enter'}
+   Rows $hwnd 1 'Enter submits focused query without pasting'
+   Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::HasKeyboardFocus($search) -and [DasteCapture]::GetText($search) -ceq 'Meeting notes' } 'Search Enter keeps editor open and text unchanged'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55

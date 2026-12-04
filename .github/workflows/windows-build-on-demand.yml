@@ -1,10 +1,10 @@
 name: Windows build validation
-# Alpha 47 validates custom glass, clipboard interactions and the integrated Windows build.
+# Alpha 48 validates custom glass, clipboard interactions and the integrated Windows build.
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha47:
-        description: 'Publish v0.1.0-alpha.47 after successful build and tests (never overwrite)'
+      publish_alpha48:
+        description: 'Publish v0.1.0-alpha.48 after successful build and tests (never overwrite)'
         type: boolean
         default: false
   push:
@@ -137,23 +137,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
-        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha47]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha47))
+        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha48]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha48))
         with:
           name: ${{ matrix.variant }}-release-x64-build-output
           path: build/artifact/
           if-no-files-found: error
           retention-days: 1
 
-  publish-alpha47:
+  publish-alpha48:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha47]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha47))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha48]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha48))
     needs: [native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha47-publication
+      group: daste-alpha48-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -175,24 +175,24 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ((Get-Content (Join-Path $payload 'exe-sha256.txt') -Raw) -notmatch [regex]::Escape($hash)) { throw 'Artifact executable hash mismatch' }
           if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
-          Copy-Item 'docs/RELEASE_ALPHA47.md' (Join-Path $payload 'READ-FIRST.md')
+          Copy-Item 'docs/RELEASE_ALPHA48.md' (Join-Path $payload 'READ-FIRST.md')
           Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
           $programVersion = [regex]::Match((Get-Content 'DK/UI/Layout/UiRemoteContract.h' -Raw), 'constexpr int programVersion=(\d+);').Groups[1].Value
-          if ($programVersion -ne '47') { throw 'Program version does not match the release tag' }
+          if ($programVersion -ne '48') { throw 'Program version does not match the release tag' }
           Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value "DASTE-NATIVE $programVersion" -Encoding ascii
           New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
           New-Item -ItemType Directory -Force build/release | Out-Null
           $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.47-win-x64.zip'
+          $zip = Join-Path $out 'Daste-v0.1.0-alpha.48-win-x64.zip'
           # Archive the integrated build output rather than the separate upstream artifact.
           & 7z a -tzip $zip "./build/release-payload/*"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
           & 7z t $zip
           if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          .\scripts\package-daste.ps1 -Payload $payload -Output $out -Version 47
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.47-source.zip" HEAD
+          .\scripts\package-daste.ps1 -Payload $payload -Output $out -Version 48
+          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.48-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
           & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
@@ -205,8 +205,8 @@ jobs:
         run: |
           $out=(Resolve-Path 'build/release').Path
           foreach($kind in @('win-x64','installed-update-x64')){
-            $package=Join-Path $out "Daste-v0.1.0-alpha.47-$kind.zip"
-            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 47 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
+            $package=Join-Path $out "Daste-v0.1.0-alpha.48-$kind.zip"
+            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 48 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
             if($LASTEXITCODE -ne 0){throw "Real updater package check failed: $kind"}
           }
       - name: Publish immutable GitHub prerelease
@@ -225,14 +225,14 @@ jobs:
           if ($remoteSha -ne $env:GITHUB_SHA) {
             throw "Refusing to publish superseded commit: workflow=$env:GITHUB_SHA main=$remoteSha"
           }
-          $tag = 'v0.1.0-alpha.47'
+          $tag = 'v0.1.0-alpha.48'
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
           & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 6) { throw 'Expected portable ZIP, installed update ZIP, setup EXE, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.47 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA47.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Daste v0.1.0-alpha.48 (Windows x64 preview)' --notes-file 'docs/RELEASE_ALPHA48.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
