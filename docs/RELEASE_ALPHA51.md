@@ -1,0 +1,5 @@
+# Alpha 51 — smart setup and installation verification
+
+The default setup is now online and contains no bundled Windows App Runtime installer. An offline setup is also published. Both use a small native x64 bootstrap probe matching the application's Windows App SDK 1.8 contract, skip runtime deployment when already compatible, and verify availability again after deployment. Online downloads use Microsoft's version-pinned URL and the SHA-256 of the Authenticode-verified build-time installer. The application is not installed if the required runtime cannot be initialized; setup reports the error and logs the deployment exit code. No rendering or clipboard code changes.
+
+CI runs the actual online setup and offline reinstall, checks the installed files and compatible-runtime skip path, and starts the installed payload before publication. Portable builds retain their private Windows App SDK runtime. User settings and databases are preserved. The exact Alpha 50 user-reported installation error was not available during implementation.

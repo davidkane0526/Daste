@@ -31,5 +31,20 @@ if(-not (Test-Path $compiler)){
     if($LASTEXITCODE -ne 0){throw 'Inno Setup installation failed'}
 }
 if(-not (Test-Path $compiler)){throw 'Inno Setup compiler not found'}
-& $compiler "/DAppVersion=0.1.0-alpha.$Version" "/DPayload=$staging" "/DRuntimeInstaller=$installer" "/DOutput=$Output" (Join-Path $root 'installer/Daste.iss')
-if($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Output "Daste-$tag-setup-x64.exe"))){throw 'Setup compilation failed'}
+# Build a tiny x64 native runtime probe with the same bootstrap API used by Daste.
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+$msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+if (-not $msbuild) { throw 'MSBuild unavailable for runtime probe' }
+$probeDir = Join-Path $root 'build/runtime-probe'
+New-Item -ItemType Directory -Force $probeDir | Out-Null
+& $msbuild (Join-Path $root 'installer/RuntimeProbe.vcxproj') '/t:Build' '/p:Configuration=Release' '/p:Platform=x64' "/p:OutDir=$probeDir/" "/p:IntDir=$probeDir/obj/"
+$probe = Join-Path $probeDir 'DasteRuntimeProbe.exe'
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'Runtime probe build failed' }
+$runtimeHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+foreach ($kind in @('online','offline')) {
+    $defines = @("/DAppVersion=0.1.0-alpha.$Version","/DPayload=$staging","/DRuntimeInstaller=$installer","/DRuntimeHash=$runtimeHash","/DRuntimeProbe=$probe","/DOutput=$Output")
+    if ($kind -eq 'offline') { $defines += '/DOfflineSetup=1' }
+    & $compiler @defines (Join-Path $root 'installer/Daste.iss')
+    $name = if ($kind -eq 'offline') { "Daste-$tag-setup-offline-x64.exe" } else { "Daste-$tag-setup-x64.exe" }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Output $name))) { throw "$kind setup compilation failed" }
+}
