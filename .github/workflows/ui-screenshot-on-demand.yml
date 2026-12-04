@@ -36,4 +36,4 @@ jobs:
           name: alpha4-real-ui-screenshot
           path: build/ui-evidence/alpha4.png
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
