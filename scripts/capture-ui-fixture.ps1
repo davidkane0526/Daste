@@ -513,6 +513,13 @@ function Verify-Panel([IntPtr]$hwnd){
  if($VerifyVisual){
    # Test the compact search trigger, its expansion and actual D2D clear-query hit region.
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -le 92 -and -not [DasteCapture]::Visible($search) } 'Collapsed search draws only the Daste entry, not the native child'
+   $toolbarFont=[DasteCapture]::GetProp($hwnd,'Daste.ToolbarFontDip').ToInt64()
+   $searchFont=[DasteCapture]::GetProp($hwnd,'Daste.SearchFontPx').ToInt64()
+   $scalePercent=[DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64()
+   $effectiveDpi=[math]::Round([DasteCapture]::GetDpiForWindow($hwnd)*$scalePercent/100.0,[MidpointRounding]::AwayFromZero)
+   $expectedFont=[math]::Round($toolbarFont*$effectiveDpi/96.0,[MidpointRounding]::AwayFromZero)
+   if($toolbarFont -lt 11 -or $toolbarFont -gt 14 -or $searchFont -ne $expectedFont -or [DasteCapture]::GetProp($hwnd,'Daste.SearchFontWeight').ToInt64() -ne 600){throw "Toolbar/search font mismatch: toolbar=$toolbarFont DIP, search=$searchFont px, expected=$expectedFont px"}
+   Write-Host 'PASS: native search font matches DirectWrite toolbar size and semibold weight'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-collapsed-clean.png')}
    if(-not [DasteCapture]::SearchIsolated($hwnd,$search)){throw 'Search host is not an isolated owned surface'}
    function Search-Samples([IntPtr]$edit){

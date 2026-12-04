@@ -10,7 +10,7 @@ struct UiStyle {
  PanelTheme light=lightPanel,dark=darkPanel;
  int cardInset=16,cardGap=12,cardRadius=14,cardShadow=1,cardStroke=8,selectionStroke=18;
  int tabRadius=9,searchRadius=10,keyRadius=5,settingsRadius=10,settingsWidth=1800,settingsHeight=58,settingsGap=19;
- int bodyFont=14,labelFont=12,headingFont=17,mediumFont=13,editFont=15,codeFont=14;
+ int bodyFont=14,labelFont=12,headingFont=17,mediumFont=14,editFont=15,codeFont=14;
  int menuFont=13,menuRow=32,menuRadius=6,menuHighlightRadius=4;
  int scrollMs=135,revealMs=140,hoverMs=100,openMs=165,closeMs=90,travel=26,materialTint=-1;
 };

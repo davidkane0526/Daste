@@ -206,6 +206,7 @@ public:
       brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),fmt,rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
       fmt->SetTextAlignment(a);fmt->SetParagraphAlignment(p);
     }
+    float mediumFontSize()const{return medium_?medium_->GetFontSize():0.f;}
     float mediumWidth(std::wstring_view value){Microsoft::WRL::ComPtr<IDWriteTextLayout> l;DWRITE_TEXT_METRICS metrics{};if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),2048.f,64.f,l.GetAddressOf()))||FAILED(l->GetMetrics(&metrics)))return 0;return metrics.widthIncludingTrailingWhitespace;}
     void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=medium_->GetTextAlignment();auto p=medium_->GetParagraphAlignment();medium_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetTextAlignment(a);medium_->SetParagraphAlignment(p);}
     void cardHeaderText(std::wstring_view value,D2D1_RECT_F bounds,UINT32 rgb,bool bottom){

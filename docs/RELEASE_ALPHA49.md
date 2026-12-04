@@ -1,0 +1,3 @@
+# Alpha 49 — unified toolbar typography
+
+The collapsed search entry and all five toolbar tabs share the same drawing routine, 16 DIP icons, 8 DIP icon/text spacing, vertical centering and the DirectWrite medium font role. Default medium font is now 14 DIP, Microsoft YaHei Semibold. The expanded hint and native search editor also follow the medium font role; existing custom style overrides are respected. Preview/body/metadata typography is unchanged. CI checks the actual configured native HFONT pixel height against the DirectWrite format size at the effective DPI and verifies semibold weight, alongside the existing live search and pixel regression tests. Physical visual acceptance remains necessary.
