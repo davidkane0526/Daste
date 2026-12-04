@@ -37,4 +37,4 @@ jobs:
           name: alpha10-interaction-evidence
           path: build/ui-evidence/alpha10.png
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
