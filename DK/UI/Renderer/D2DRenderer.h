@@ -87,7 +87,7 @@ public:
         if(rc.right<=0 || rc.bottom<=0) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
         if(wantsAcrylic_&&!acrylicFailed_){
-          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_))target_=acrylic_.context();
+          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false))target_=acrylic_.context();
           else acrylicFailed_=true;
         }
         if(!target_){

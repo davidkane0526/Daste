@@ -153,7 +153,7 @@ public:
   if(mode==3&&accent_)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
   return accent_;
  }
- bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3){
+ bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
   hwnd_=hwnd;
   // Desktop Acrylic extends the DWM frame into the redirection surface.
@@ -179,7 +179,7 @@ public:
   if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return fail();
   context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
-     FAILED(composition_->CreateTargetForHwnd(hwnd,TRUE,compositionTarget_.GetAddressOf()))||
+     FAILED(composition_->CreateTargetForHwnd(hwnd,topmost?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
   if(mode==6)lens_.visible(true);

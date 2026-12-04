@@ -233,8 +233,8 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  $search=[DasteCapture]::GetDlgItem($hwnd,100)
  if($search -eq [IntPtr]::Zero){throw 'Native search edit not found'}
- if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or -not [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Native search EDIT owns visible pixels; transparent search regression'}
- Write-Host 'PASS: search EDIT has empty paint region; Direct2D owns visible search'
+ if(-not [DasteCapture]::SearchSurfaceEmpty($search) -or -not [DasteCapture]::OutsidePanel($search,$hwnd)){throw 'Collapsed search unexpectedly owns visible pixels'}
+ Write-Host 'PASS: collapsed search EDIT is parked outside the panel'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
  Send-Key $hwnd 0x20
@@ -480,6 +480,16 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd ($w-55) 30
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchWidth').ToInt64() -gt 125 } 'Click expands native search surface'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SearchFocused').ToInt64() -eq 1 } 'Expanded search has keyboard focus'
+   Await-State { -not [DasteCapture]::SearchSurfaceEmpty($search) -and -not [DasteCapture]::OutsidePanel($search,$hwnd) } 'Expanded search uses real native edit surface'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot clear search before typing'}
+   $typed='abc123'+[char]0x4E2D+[char]0x6587
+   foreach($ch in $typed.ToCharArray()){if(-not [DasteCapture]::PostMessage($search,0x102,[IntPtr][int]$ch,[IntPtr]1)){throw 'Cannot post typed character'}}
+   Await-State { [DasteCapture]::GetText($search) -ceq $typed } 'Rapid mixed Unicode characters remain in input order'
+   Send-Key $search 0x24
+   if(-not [DasteCapture]::PostMessage($search,0x102,[IntPtr]90,[IntPtr]1)){throw 'Cannot insert at beginning'}
+   Await-State { [DasteCapture]::GetText($search) -ceq ('Z'+$typed) } 'Native caret inserts at beginning without jumping to end'
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-typing.png')}
+
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55

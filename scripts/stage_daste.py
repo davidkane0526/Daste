@@ -41,7 +41,7 @@ def stage(checkout):
     # handled by its own window procedure, not the old frame accelerators.
     edit('src/MainFrm.cpp','BOOL CMainFrame::PreTranslateMessage(MSG *pMsg)\n{','''BOOL CMainFrame::PreTranslateMessage(MSG *pMsg)
 {
-    if(dk_native::panel && pMsg->hwnd==dk_native::panel &&
+    if(dk_native::panel && (pMsg->hwnd==dk_native::panel || ::IsChild(dk_native::panel,pMsg->hwnd)) &&
        pMsg->message>=WM_KEYFIRST && pMsg->message<=WM_KEYLAST)
         return FALSE; // Dispatch normally to the native Daste window.
 ''')
