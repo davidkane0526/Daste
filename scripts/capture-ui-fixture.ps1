@@ -535,15 +535,12 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $search 0x24
    if(-not [DasteCapture]::TypeText($search,'Z')){throw 'Cannot insert at beginning'}
    Assert-SearchText ('Z'+$typed) 'Native caret inserts at beginning without jumping to end'
-   # Inspect the actual native selection before deleting. First validate a
-   # single Unicode character message, then a real keyboard down/up pair.
+   # RichEdit handles Backspace as a key command rather than an isolated
+   # WM_CHAR(8). Validate actual deletion with a real keyboard down/up pair.
    Send-Key $search 0x27
    Await-State { [DasteCapture]::Selection($search) -eq 0x00020002 } 'Right arrow moves caret exactly one position'
-   if(-not [DasteCapture]::TypeText($search,[string][char]8)){throw 'Cannot post Backspace character'}
-   Assert-SearchText ('Zbc123'+$suffix) 'Single Backspace character deletes exactly one character'
-   if(-not [DasteCapture]::SetText($search,'Z'+$typed)){throw 'Cannot reset real-key fixture'}
-   # The test uses real foreground keyboard input rather than a fabricated
-   # WM_KEYDOWN with an empty scan code and repeat count.
+   # Keep the existing text and verify foreground input; do not reset it
+   # before testing the deletion operation.
    if(-not [DasteCapture]::HasKeyboardFocus($search)){
      if(-not [DasteCapture]::ActivateForeground($hwnd)){throw 'Cannot activate Daste for real keyboard test'}
      Click-Dip $hwnd ($w-55) 30
@@ -559,6 +556,14 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::PhysicalKey($search,0x08)){throw 'Cannot send physical Backspace key'}
    Assert-SearchText ('Zbc123'+$suffix) 'Physical Backspace deletes exactly one character'
    Await-State { [DasteCapture]::Selection($search) -eq 0x00010001 } 'Physical Backspace leaves caret at expected position'
+   if(-not [DasteCapture]::PhysicalKey($search,0x2E)){throw 'Cannot send physical Delete key'}
+   Assert-SearchText ('Zc123'+$suffix) 'Physical Delete removes only the following character'
+   Await-State { [DasteCapture]::Selection($search) -eq 0x00010001 } 'Physical Delete preserves caret position'
+   if(-not [DasteCapture]::PhysicalKey($search,0x23)){throw 'Cannot send physical End key'}
+   $expectedEnd=('Zc123'+$suffix).Length*65537
+   Await-State { [DasteCapture]::Selection($search) -eq $expectedEnd } 'Physical End moves to end of mixed Unicode text'
+   if(-not [DasteCapture]::PhysicalKey($search,0x08)){throw 'Cannot delete final Chinese character'}
+   Assert-SearchText ('Zc123'+[char]0x4E2D) 'Physical Backspace removes one Chinese character'
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-search-typing.png')}
 
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
