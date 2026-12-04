@@ -97,7 +97,7 @@ public static class DasteCapture {
    var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
    return thread!=0&&GetGUIThreadInfo(thread,ref info)&&info.Focus==hwnd&&GetForegroundWindow()==info.Active;
  }
- public static bool UsesTsf(IntPtr hwnd){IntPtr result;return WindowClass(hwnd)=="RICHEDIT50W" && SendValueMessage(hwnd,0x0400+205,IntPtr.Zero,IntPtr.Zero,2,3000,out result)!=IntPtr.Zero && (result.ToInt64() & 0x00020000)!=0;}
+ public static bool UsesTsf(IntPtr hwnd){IntPtr result;return WindowClass(hwnd)=="RICHEDIT50W" && SendValueMessage(hwnd,0x0400+205,IntPtr.Zero,IntPtr.Zero,2,3000,out result)!=IntPtr.Zero && (result.ToInt64() & 0x00010000)!=0;}
  public static int Selection(IntPtr hwnd){
    IntPtr result;
    if(SendValueMessage(hwnd,0xB0,IntPtr.Zero,IntPtr.Zero,2,3000,out result)==IntPtr.Zero)return -1;

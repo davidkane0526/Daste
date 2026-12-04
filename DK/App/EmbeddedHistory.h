@@ -170,6 +170,8 @@ HWND searchBox=nullptr;
 HBRUSH searchBrush=nullptr;COLORREF searchBrushColor=CLR_INVALID;
 bool searchRich=false,searchImeActive=false,searchImeUpdating=false;
 constexpr UINT_PTR searchCommitTimer=515;
+constexpr DWORD searchImeEventMask=0x10000000u|0x20000000u; // ENM_STARTCOMPOSITION | ENM_ENDCOMPOSITION
+constexpr UINT searchImeStart=0x0713,searchImeEnd=0x0714;
 HWND panel=nullptr;
 dk::ditto::PasteTarget pasteTarget;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
@@ -2082,7 +2084,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(searchRich){
        SendMessageW(searchBox,EM_SETTEXTMODE,TM_PLAINTEXT|TM_MULTILEVELUNDO|TM_MULTICODEPAGE,0);
        SendMessageW(searchBox,EM_SETEDITSTYLE,SES_USECTF,SES_USECTF);
-       SendMessageW(searchBox,EM_SETEVENTMASK,0,ENM_CHANGE|ENM_STARTCOMPOSITION|ENM_ENDCOMPOSITION);
+       SendMessageW(searchBox,EM_SETEVENTMASK,0,ENM_CHANGE|searchImeEventMask);
        SendMessageW(searchBox,EM_EXLIMITTEXT,0,1024);
      }
      if(!suppressSearchSurface(searchBox))return -1;
@@ -2124,7 +2126,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    break;
  case WM_NOTIFY:{
    auto* note=reinterpret_cast<NMHDR*>(lp);
-   if(note&&note->hwndFrom==searchBox){if(note->code==EN_STARTCOMPOSITION){searchImeActive=true;KillTimer(hwnd,searchCommitTimer);return 0;}if(note->code==EN_ENDCOMPOSITION){searchImeActive=false;queueSearchCommit(hwnd);return 0;}}
+   if(note&&note->hwndFrom==searchBox){if(note->code==searchImeStart){searchImeActive=true;KillTimer(hwnd,searchCommitTimer);return 0;}if(note->code==searchImeEnd){struct EndComposition { NMHDR header; DWORD code; };if(reinterpret_cast<const EndComposition*>(note)->code==0x0001){searchImeActive=false;queueSearchCommit(hwnd);}return 0;}}
    break;
  }
  case dk::historyCommittedMessage:
@@ -2192,8 +2194,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_TIMER:
    if(wp==searchCommitTimer){
      KillTimer(hwnd,searchCommitTimer);
-     if(searchImeActive||(searchBox&&(searchImeActive||composing(searchBox)))){SetTimer(hwnd,searchCommitTimer,80,nullptr);return 0;}
-     if(searchBox&&!settingsOpen&&!boardsOpen&&!previewing){auto text=searchText();if(utf8(text)!=query)submit(hwnd);}
+     if(searchImeActive||(searchBox&&composing(searchBox))){SetTimer(hwnd,searchCommitTimer,80,nullptr);return 0;}
+     if(searchBox&&!settingsOpen&&!boardsOpen&&!previewing){try{auto text=searchText();if(utf8(text)!=query)submit(hwnd);}catch(...){status=tr(L"Invalid search");InvalidateRect(hwnd,nullptr,FALSE);}}
      return 0;
    }
    if(wp==navigationTimer){navigationTravel.value(GetTickCount64());if(!navigationTravel.active())KillTimer(hwnd,navigationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
