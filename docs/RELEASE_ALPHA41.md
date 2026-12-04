@@ -1,6 +1,6 @@
 # Alpha 41 — scripts, settings index and additional controls
 
-- All sixteen categories are accessible from the active Settings toolbar button (Categories) or F6. Existing four-page groups remain for compact panel compatibility.
+- All sixteen categories are accessible through a responsive four-column index inside the Daste panel, from the active Settings toolbar button (Categories) or F6. It supports mouse, keyboard, Escape cancellation and accessible actions, without the old tall popup menu. Existing four-page groups remain for compact panel compatibility.
 - Scripts: add, name, describe, edit multiline source, enable/disable, remove, copy/paste script counts. Script edits persist through the original XML format and apply at restart to avoid replacing the capture thread's live script vector. Newly added or edited scripts are disabled until explicitly enabled. Active paste scripts appear in the Daste card menu and are passed to the existing paste engine, preserving focus and clipboard integrity checks.
 - Additional network settings: trusted devices that may place received clips on the clipboard, masked replacement of additional passwords, file retrieval addressing, manual receipt notice, sender information and sent/received counters.
 - Shortcut and panel behavior: position selection settings, default cut sequence, timing, tray icon and startup tooltip, paste-on-selection and repeat-hotkey behavior now connected to the Daste native path.
