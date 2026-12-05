@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <memory>
+#include <cstddef>
 #include "PersistentGlassParameters.h"
 
 namespace dk {
@@ -21,6 +22,9 @@ public:
     void reset() noexcept;
     void visible(bool value) noexcept;
     void sync() noexcept;
+    struct ControlShape {RECT bounds;float radius;COLORREF color;};
+    bool paintControl(HWND child,const ControlShape* shapes,std::size_t count) noexcept;
+    void removeControl(HWND child) noexcept;
     bool refracting() const noexcept { return scene_ != nullptr; }
 };
 }

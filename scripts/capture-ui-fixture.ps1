@@ -514,6 +514,11 @@ function Verify-Panel([IntPtr]$hwnd){
        Write-Host "Desktop corner fractional coverage samples: $($cornerSamples -join ', ')"
        if(($cornerSamples | Measure-Object -Maximum).Maximum -lt 2){throw 'Popup corner has no measurable antialiased transition on either contrasting backdrop'}
        Write-Host 'PASS: real popup corner has fractional edge coverage without leaked tip pixels'
+       $rangeSlider=[DasteCapture]::GetDlgItem($dialog,2303)
+       $applyButton=[DasteCapture]::GetDlgItem($dialog,1)
+       $cancelButton=[DasteCapture]::GetDlgItem($dialog,2)
+       $closeButton=[DasteCapture]::GetDlgItem($dialog,2389)
+       Await-State { [DasteCapture]::GetProp($rangeSlider,'Daste.SmoothControl').ToInt64() -eq 1 -and [DasteCapture]::GetProp($applyButton,'Daste.SmoothControl').ToInt64() -eq 1 -and [DasteCapture]::GetProp($cancelButton,'Daste.SmoothControl').ToInt64() -eq 1 -and [DasteCapture]::GetProp($closeButton,'Daste.SmoothControl').ToInt64() -eq 1 } 'Slider and all three buttons use composition shapes'
        if($samples[0] -eq [uint32]::MaxValue -or $samples[1] -eq [uint32]::MaxValue){throw 'Cannot sample idle text field'}
        $distance=0
        foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($samples[0] -shr $shift)-band 255)-[int](($samples[1] -shr $shift)-band 255))}

@@ -6,6 +6,8 @@
 #include <winrt/Windows.UI.h>
 #include <algorithm>
 #include <array>
+#include <map>
+#include <vector>
 #include <cmath>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -76,6 +78,48 @@ struct LiquidGlass::Scene {
         comp::CompositionBackdropBrush sample{nullptr};
     };
     std::array<Band,9> bands;
+    struct ControlDrawing {
+        comp::ShapeVisual visual{nullptr};
+        struct Piece {comp::CompositionRoundedRectangleGeometry geometry{nullptr};comp::CompositionColorBrush brush{nullptr};};
+        std::vector<Piece> pieces;
+    };
+    std::map<HWND,ControlDrawing> controls;
+    void removeControl(HWND child){
+        auto it=controls.find(child);if(it==controls.end())return;
+        if(it->second.visual)bands[0].mask.Children().Remove(it->second.visual);
+        controls.erase(it);
+    }
+    bool paintControl(HWND child,const LiquidGlass::ControlShape* shapes,std::size_t count){
+        if(!popup||!persistent||!bands[0].mask||!child||!shapes||!count)return false;
+        RECT wr{},cr{};POINT origin{};
+        if(!GetWindowRect(hwnd,&wr)||!GetClientRect(child,&cr)||!ClientToScreen(child,&origin))return false;
+        const float w=float(cr.right-cr.left),h=float(cr.bottom-cr.top);
+        if(w<=0||h<=0)return false;
+        auto& control=controls[child];
+        if(!control.visual){control.visual=compositor.CreateShapeVisual();bands[0].mask.Children().InsertAtTop(control.visual);}
+        control.visual.Offset({float(origin.x-wr.left),float(origin.y-wr.top),0});
+        control.visual.Size({w,h});
+        if(control.pieces.size()!=count){
+            control.visual.Shapes().Clear();control.pieces.clear();
+            for(std::size_t i=0;i<count;++i){
+                auto geometry=compositor.CreateRoundedRectangleGeometry();
+                auto brush=compositor.CreateColorBrush();
+                auto shape=compositor.CreateSpriteShape(geometry);
+                shape.FillBrush(brush);control.visual.Shapes().Append(shape);
+                control.pieces.push_back({geometry,brush});
+            }
+        }
+        for(std::size_t i=0;i<count;++i){
+            const auto& p=shapes[i];auto& v=control.pieces[i];
+            const float width=float((std::max)(0L,p.bounds.right-p.bounds.left)),height=float((std::max)(0L,p.bounds.bottom-p.bounds.top));
+            const float radius=(std::min)({p.radius,width*.5f,height*.5f});
+            v.geometry.Offset({float(p.bounds.left),float(p.bounds.top)});
+            v.geometry.Size({width,height});v.geometry.CornerRadius({radius,radius});
+            v.brush.Color({static_cast<BYTE>(width>0&&height>0?255:0),GetRValue(p.color),GetGValue(p.color),GetBValue(p.color)});
+        }
+        SetPropW(child,L"Daste.SmoothControl",reinterpret_cast<HANDLE>(INT_PTR(1)));
+        return true;
+    }
     explicit Scene(HWND window,float blur,UINT32 rgb,int tint,bool isPopup):hwnd(window),blurAmount(blur),tintRgb(rgb),tintPercent((std::max)(0,(std::min)(100,tint))),persistent(blur>0),popup(isPopup) {}
     void updateParameters(){
         if(!persistent||!blurBrush||!tintBrush||!lightBrush)return;
@@ -257,7 +301,7 @@ struct LiquidGlass::Scene {
         struct LayoutGuard {bool& flag;explicit LayoutGuard(bool& f):flag(f){flag=true;}~LayoutGuard(){flag=false;}} guard(layingOut);
         stage(8);
         if(persistent){
-            const float radius=(std::min)({popup?std::floor(14.f*scale+.5f):14.f*scale,w*.5f,h*.5f});
+            const float radius=(std::min)({popup?std::floor(16.f*scale+.5f):14.f*scale,w*.5f,h*.5f});
             if(popup)configurePopupChrome();
             auto& band=bands[0];band.mask.Size({w,h});band.visual.Size({w,h});
             band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({radius,radius});
@@ -338,4 +382,15 @@ void LiquidGlass::resize(UINT width,UINT height,float dpi) noexcept {
 }
 void LiquidGlass::visible(bool value) noexcept {if(scene_)scene_->setVisible(value);}
 void LiquidGlass::sync() noexcept {if(scene_)scene_->sync();}
+bool LiquidGlass::paintControl(HWND child,const ControlShape* shapes,std::size_t count) noexcept {
+    if(!scene_)return false;
+    try{return scene_->paintControl(child,shapes,count);}catch(...){
+        try{scene_->removeControl(child);}catch(...){}
+        RemovePropW(child,L"Daste.SmoothControl");return false;
+    }
+}
+void LiquidGlass::removeControl(HWND child) noexcept {
+    RemovePropW(child,L"Daste.SmoothControl");
+    if(scene_)try{scene_->removeControl(child);}catch(...){}
+}
 }

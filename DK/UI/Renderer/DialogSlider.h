@@ -25,19 +25,44 @@ struct SliderState {
   const bool enabled=IsWindowEnabled(hwnd)!=FALSE;
   auto track=s->high?GetSysColor(COLOR_GRAYTEXT):rgb(s->theme.line);
   auto accent=s->high?GetSysColor(COLOR_HIGHLIGHT):rgb(enabled?s->theme.selection:s->theme.muted);
-  if(right>left){
-   rounded(dc,{left,center-half,right,center+half},2*half,track);
-   if(x>left)rounded(dc,{left,center-half,x,center+half},2*half,accent);
-  }
   const int radius=px(hwnd,6)+int(px(hwnd,2)*s->emphasis+.5f);
   const auto thumbColor=s->high?GetSysColor(COLOR_WINDOWTEXT):rgb(enabled?s->theme.foreground:s->theme.muted);
-  if(s->tracking||GetFocus()==hwnd){const int ring=radius+px(hwnd,2);rounded(dc,{x-ring,center-ring,x+ring+1,center+ring+1},ring*2,accent);}
-  rounded(dc,{x-radius,center-radius,x+radius+1,center+radius+1},radius*2,thumbColor);
+  const bool focus=s->tracking||GetFocus()==hwnd;
+  const int ring=radius+px(hwnd,2);
+  const LiquidGlass::ControlShape shapes[]={
+   {{left,center-half,right,center+half},float(half),track},
+   {{left,center-half,x,center+half},float(half),accent},
+   {focus?RECT{x-ring,center-ring,x+ring+1,center+ring+1}:RECT{},float(ring)+.5f,accent},
+   {{x-radius,center-radius,x+radius+1,center+radius+1},float(radius)+.5f,thumbColor}
+  };
+  const bool composed=!s->high&&smoothShapes(hwnd,shapes,4);
+  if(composed){
+   // Keep native mouse hit targets but exclude the thumb edge from the
+   // underlying opaque GDI track. The GPU composites the complete shapes.
+   const int outer=focus?ring:radius;
+   const int trackSave=SaveDC(dc);
+   if(trackSave){
+    ExcludeClipRect(dc,x-outer,center-outer,x+outer+1,center+outer+1);
+    for(int i=0;i<2;++i){RECT core=shapes[i].bounds;InflateRect(&core,-1,-1);if(core.right>core.left&&core.bottom>core.top)rounded(dc,core,(std::max)(0,2*half-2),shapes[i].color);}
+    RestoreDC(dc,trackSave);
+   }
+   if(focus){
+    const int ringSave=SaveDC(dc);if(ringSave){ExcludeClipRect(dc,x-radius,center-radius,x+radius+1,center+radius+1);
+     RECT core=shapes[2].bounds;InflateRect(&core,-1,-1);rounded(dc,core,2*ring-1,accent);RestoreDC(dc,ringSave);}
+   }
+   RECT core=shapes[3].bounds;InflateRect(&core,-1,-1);rounded(dc,core,2*radius-1,thumbColor);
+  }else{
+   for(const auto& shape:shapes)if(shape.bounds.right>shape.bounds.left&&shape.bounds.bottom>shape.bounds.top){
+    if(glass||s->high)rounded(dc,shape.bounds,int(2*shape.radius),shape.color);
+    else roundedAA(dc,shape.bounds,int(2*shape.radius),shape.color);
+   }
+  }
   if(saved)RestoreDC(dc,saved);
  }
  static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
   auto* s=reinterpret_cast<SliderState*>(ref);
-  if(msg==WM_NCDESTROY){KillTimer(hwnd,animationTimer);RemoveWindowSubclass(hwnd,proc,id);delete s;return DefSubclassProc(hwnd,msg,wp,lp);}
+  if(msg==WM_SHOWWINDOW&&!wp)removeShapes(hwnd);
+  if(msg==WM_NCDESTROY){removeShapes(hwnd);KillTimer(hwnd,animationTimer);RemoveWindowSubclass(hwnd,proc,id);delete s;return DefSubclassProc(hwnd,msg,wp,lp);}
   if(msg==WM_ERASEBKGND)return 1;
   if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);paint(hwnd,dc,s);EndPaint(hwnd,&ps);return 0;}
   if(msg==WM_PRINTCLIENT){paint(hwnd,reinterpret_cast<HDC>(wp),s);return 0;}

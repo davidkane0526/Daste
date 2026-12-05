@@ -5,6 +5,8 @@
 #include <memory>
 #include <algorithm>
 #include <cmath>
+#include <gdiplus.h>
+#pragma comment(lib,"gdiplus.lib")
 #include "LiquidGlass.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
@@ -30,6 +32,19 @@ inline void rounded(HDC dc,RECT r,int radius,COLORREF color){
  SetDCBrushColor(dc,color);auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
  RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);SelectObject(dc,pen);SelectObject(dc,brush);
 }
+// Solid windows can antialias directly against their known background.
+inline void roundedAA(HDC dc,RECT r,int diameter,COLORREF color){
+ const float w=float(r.right-r.left),h=float(r.bottom-r.top);if(w<=0||h<=0)return;
+ const float d=(std::min)({float(diameter),w,h});
+ Gdiplus::Graphics g(dc);if(g.GetLastStatus()!=Gdiplus::Ok){rounded(dc,r,diameter,color);return;}
+ g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+ Gdiplus::SolidBrush brush(Gdiplus::Color(255,GetRValue(color),GetGValue(color),GetBValue(color)));
+ if(d<=0){g.FillRectangle(&brush,float(r.left),float(r.top),w,h);return;}
+ Gdiplus::GraphicsPath path;const float x=float(r.left),y=float(r.top);
+ path.AddArc(x,y,d,d,180.f,90.f);path.AddArc(x+w-d,y,d,d,270.f,90.f);
+ path.AddArc(x+w-d,y+h-d,d,d,0.f,90.f);path.AddArc(x,y+h-d,d,d,90.f,90.f);path.CloseFigure();
+ g.FillPath(&brush,&path);
+}
 inline constexpr UINT_PTR popupGlassId=0xD4581;
 struct KeyedGlass {
  HWND hwnd=nullptr;LiquidGlass scene;HBRUSH keyBrush=nullptr;COLORREF key=0;bool dark=false;
@@ -50,6 +65,20 @@ struct KeyedGlass {
 };
 inline KeyedGlass* keyed(HWND hwnd){return reinterpret_cast<KeyedGlass*>(GetPropW(hwnd,L"Daste.PopupKeyedGlass"));}
 inline bool hasMaterial(HWND hwnd)noexcept{return keyed(hwnd)!=nullptr;}
+inline bool smoothShapes(HWND child,const LiquidGlass::ControlShape* shapes,std::size_t count){
+ if(auto* s=keyed(GetParent(child)))return s->scene.paintControl(child,shapes,count);
+ return false;
+}
+inline void removeShapes(HWND child){if(auto* s=keyed(GetParent(child)))s->scene.removeControl(child);}
+inline void roundedControl(HWND child,HDC dc,RECT r,int diameter,COLORREF color,bool high){
+ const LiquidGlass::ControlShape shape{r,float(diameter)*.5f,color};
+ if(!high&&smoothShapes(child,&shape,1)){
+  // The visible AA contour is behind the native HWND. Its opaque inner
+  // hit target must not reach the translucent edge or blend with the key.
+  InflateRect(&r,-1,-1);if(r.right>r.left&&r.bottom>r.top)rounded(dc,r,(std::max)(0,diameter-2),color);
+ }else if(high||keyed(GetParent(child)))rounded(dc,r,diameter,color);
+ else roundedAA(dc,r,diameter,color);
+}
 inline bool materialAllowed(bool high){
  if(high)return false;
  BOOL composition=FALSE,reader=FALSE;HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
@@ -148,7 +177,7 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
  const COLORREF ink=high?GetSysColor(disabled?COLOR_GRAYTEXT:pressed?COLOR_HIGHLIGHTTEXT:COLOR_BTNTEXT):rgb(disabled?t.muted:primary?0x171717:t.foreground);
  SetDCBrushColor(dc,bg);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
  RECT body=r;InflateRect(&body,-1,-1);
- rounded(dc,body,corner,surface);
+ roundedControl(d->hwndItem,dc,body,corner,surface,high);
  wchar_t label[256]{};GetWindowTextW(d->hwndItem,label,256);
  if(font)SelectObject(dc,font);
  SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
@@ -162,7 +191,8 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
 // Keep the real BUTTON HWND and keyboard/accessibility behavior. Only
 // refresh its visual state when the pointer enters or leaves.
 inline LRESULT CALLBACK hoverButton(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
- if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,hoverButton,id);return DefSubclassProc(hwnd,msg,wp,lp);}
+ if(msg==WM_NCDESTROY){removeShapes(hwnd);RemoveWindowSubclass(hwnd,hoverButton,id);return DefSubclassProc(hwnd,msg,wp,lp);}
+ if(msg==WM_SHOWWINDOW&&!wp)removeShapes(hwnd);
  if(msg==WM_MOUSEMOVE&&!GetPropW(hwnd,L"Daste.ButtonHover")){
   TRACKMOUSEEVENT e{sizeof(e),TME_LEAVE,hwnd,0};TrackMouseEvent(&e);SetPropW(hwnd,L"Daste.ButtonHover",reinterpret_cast<HANDLE>(INT_PTR(1)));InvalidateRect(hwnd,nullptr,FALSE);
  }
@@ -186,10 +216,12 @@ struct HeaderState{
     const bool hot=GetPropW(d->hwndItem,L"Daste.ButtonHover")!=nullptr;
     // Small actual button surface retains a reliable hit target on keyed HWND.
     RECT body=r;const int inset=px(hwnd,2);InflateRect(&body,-inset,-inset);
-    rounded(dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar));
+    roundedControl(d->hwndItem,dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar),false);
     const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
-    auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground));
-    if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);MoveToEx(dc,x+s,y-s,nullptr);LineTo(dc,x-s-1,y+s+1);SelectObject(dc,old);DeleteObject(pen);}
+    {Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+     const auto color=rgb(self->theme.foreground);Gdiplus::Pen pen(Gdiplus::Color(255,GetRValue(color),GetGValue(color),GetBValue(color)),float((std::max)(1,px(hwnd,1))));
+     pen.SetStartCap(Gdiplus::LineCapRound);pen.SetEndCap(Gdiplus::LineCapRound);
+     g.DrawLine(&pen,float(x-s),float(y-s),float(x+s),float(y+s));g.DrawLine(&pen,float(x+s),float(y-s),float(x-s),float(y+s));}
     if(saved)RestoreDC(dc,saved);return TRUE;
    }
   }
