@@ -22,7 +22,7 @@ class AcrylicLayer {
  LiquidGlass lens_;
  NativeAcrylicBridge native_;
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
- HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;
+ HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;bool mainPanel_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
@@ -59,6 +59,8 @@ public:
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
  bool refracting()const{return lens_.refracting();}
+ bool panelContour()const{return mainPanel_&&lens_.refracting();}
+ float panelRadiusPx()const{return panelContour()?float(mainPanelCornerPx(hwnd_)):0.f;}
  bool nativeAcrylicActive()const{return native_.mode()==3;}
  bool nativeParameters(UINT32 rgb,int tint,int luminosity){
   const bool changed=!nativeWanted_||nativeRgb_!=rgb||nativeTint_!=tint||nativeLuminosity_!=luminosity;
@@ -69,7 +71,7 @@ public:
  void reset(){
   lens_.reset();
   native_.reset();
-  if(hwnd_)RemovePropW(hwnd_,L"Daste.AcrylicBackend");
+  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   surface_.Reset();context_.Reset();
@@ -83,7 +85,7 @@ public:
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
    redirect(hwnd_,false);
   }
-  hwnd_=nullptr;accent_=false;
+  hwnd_=nullptr;accent_=false;mainPanel_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool backdrop(bool dark,int mode){
@@ -112,9 +114,9 @@ public:
     // This is the same persistent scene in foreground and background.
     // No SDK backdrop controller or Accent policy participates.
     lens_.reset();
-    lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10);
+    lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10,false,mainPanel_);
     if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurValue"))return false;
-   }else lens_.attach(hwnd_);
+   }else lens_.attach(hwnd_,0.f,0,0,false,mainPanel_);
    if(!lens_.refracting())return false;
    InvalidateRect(hwnd_,nullptr,TRUE);
    return true;
@@ -136,9 +138,9 @@ public:
   if(mode==3&&accent_)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
   return accent_;
  }
- bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true){
+ bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
-  hwnd_=hwnd;
+  hwnd_=hwnd;mainPanel_=mainPanel;
   // Desktop Acrylic extends the DWM frame into the redirection surface.
   // Liquid Glass also needs that surface for its per-pixel alpha policy.
   redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
@@ -198,6 +200,25 @@ public:
    const auto* pixel=static_cast<const BYTE*>(mapped.pData)+UINT64(64)*mapped.RowPitch+UINT64(30)*4;
    packed=UINT32(pixel[0])|(UINT32(pixel[1])<<8)|(UINT32(pixel[2])<<16)|(UINT32(pixel[3])<<24);
    alpha=pixel[3];
+   if(panelContour()){
+    auto at=[&](UINT x,UINT y){return UINT(static_cast<const BYTE*>(mapped.pData)[UINT64(y)*mapped.RowPitch+UINT64(x)*4+3]);};
+    const UINT r=(std::min)({UINT(panelRadiusPx()),desc.Width/2,desc.Height/2});
+    UINT partial=0,tip=0;
+    if(r>=2){
+     for(UINT corner=0;corner<4;++corner){
+      auto sample=[&](UINT x,UINT y){return at(corner&1?desc.Width-1-x:x,corner&2?desc.Height-1-y:y);};
+      tip=(std::max)(tip,sample(0,0));
+      for(UINT y=0;y<r;++y)for(UINT x=0;x<r;++x){
+       const float dx=float(r)-float(x)-.5f,dy=float(r)-float(y)-.5f;
+       if(std::abs(std::sqrt(dx*dx+dy*dy)-float(r))>1.1f)continue;
+       const UINT a=sample(x,y);
+       if(a>0&&a<alpha)++partial;
+      }
+     }
+    }
+    SetPropW(hwnd_,L"Daste.PanelCornerAA",reinterpret_cast<HANDLE>(UINT_PTR(partial+1)));
+    SetPropW(hwnd_,L"Daste.PanelCornerTipAlpha",reinterpret_cast<HANDLE>(UINT_PTR(tip+1)));
+   }
    immediate->Unmap(staging.Get(),0);
   } while(false);
   context_->SetTarget(surface_.Get());

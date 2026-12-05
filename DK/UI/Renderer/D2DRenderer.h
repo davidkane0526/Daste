@@ -87,7 +87,7 @@ public:
         if(rc.right<=0 || rc.bottom<=0) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
         if(wantsAcrylic_&&!acrylicFailed_){
-          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false))target_=acrylic_.context();
+          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false,true))target_=acrylic_.context();
           else acrylicFailed_=true;
         }
         if(!target_){
@@ -110,13 +110,33 @@ public:
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
     void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(0,(std::min)(100,percent)))/100.f;}
+    float panelRadius()const{
+        if(!acrylic_.panelContour()||!target_)return 0.f;
+        float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);
+        return acrylic_.panelRadiusPx()*96.f/(dx>0.f?dx:96.f);
+    }
     void begin(UINT32 background=0x17191f) {
         target_->BeginDraw();
-        target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
+        target_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        const float r=panelRadius();
+        if(r>0.f){
+            // The existing opaque interior keeps its exact tint. Only the
+            // outer coverage changes; no full-window layer allocation.
+            target_->Clear(D2D1::ColorF(0,0.f));
+            const auto size=target_->GetSize();
+            brush_->SetColor(D2D1::ColorF(background,tint_));
+            target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0,0,size.width,size.height),r,r),brush_.Get());
+        }else target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
     }
     bool refracting()const{return acrylic_.refracting();}
     void materialRim(float w,float h,bool dark,float lightX){
       if(!acrylicActive()||materialMode_==7||w<24||h<24)return;
+      const float radius=panelRadius();
+      if(radius>0.f&&materialMode_==8){
+        // The live backdrop and tint have the same outer contour. A second
+        // bright inset outline would recreate the double rounded edge.
+        return;
+      }
       const auto bounds=D2D1::RoundedRect(D2D1::RectF(1,1,w-1,h-1),12,12);
       if(materialMode_==6){
         // Directional reflection, a bright crown and a faint inner shadow.
@@ -140,11 +160,12 @@ public:
             const float weight=1.f-float(i)/6.f;
             glassLight_->SetOpacity((dark?.68f:.84f)*weight*weight);
             target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(inset,inset,w-inset,h-inset),
-                14.f-inset,14.f-inset),glassLight_.Get(),i?1.25f:1.f);
+                (std::max)(0.f,(radius>0.f?radius:14.f)-inset),(std::max)(0.f,(radius>0.f?radius:14.f)-inset)),glassLight_.Get(),i?1.25f:1.f);
           }
         }
         brush_->SetColor(D2D1::ColorF(0x273353,dark?.12f:.09f));
-        target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(6,6,w-6,h-6),8,8),brush_.Get(),1.f);
+        const float innerRadius=radius>0.f?(std::max)(0.f,radius-6.f):8.f;
+        target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(6,6,w-6,h-6),innerRadius,innerRadius),brush_.Get(),1.f);
         return;
       }
       brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));

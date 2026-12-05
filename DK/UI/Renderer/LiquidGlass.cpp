@@ -58,7 +58,7 @@ struct LiquidGlass::Scene {
     static constexpr UINT_PTR trackingId=0xD4582;
     UINT_PTR generation=0;
     float blurAmount=0.f;UINT32 tintRgb=0;int tintPercent=0;
-    bool persistent=false,popup=false;
+    bool persistent=false,popup=false,mainPanel=false;
     inline static thread_local PersistentGlassParameters parameters{};
     inline static thread_local Scene* first=nullptr;
     Scene* next=nullptr;
@@ -120,7 +120,7 @@ struct LiquidGlass::Scene {
         SetPropW(child,L"Daste.SmoothControl",reinterpret_cast<HANDLE>(INT_PTR(1)));
         return true;
     }
-    explicit Scene(HWND window,float blur,UINT32 rgb,int tint,bool isPopup):hwnd(window),blurAmount(blur),tintRgb(rgb),tintPercent((std::max)(0,(std::min)(100,tint))),persistent(blur>0),popup(isPopup) {}
+    explicit Scene(HWND window,float blur,UINT32 rgb,int tint,bool isPopup,bool isMainPanel):hwnd(window),blurAmount(blur),tintRgb(rgb),tintPercent((std::max)(0,(std::min)(100,tint))),persistent(blur>0),popup(isPopup),mainPanel(isMainPanel) {}
     void updateParameters(){
         if(!persistent||!blurBrush||!tintBrush||!lightBrush)return;
         auto p=parameters;
@@ -274,7 +274,7 @@ struct LiquidGlass::Scene {
         if(!SetWindowSubclass(hwnd,trackWindow,trackingId,reinterpret_cast<DWORD_PTR>(this)))winrt::throw_hresult(E_FAIL);
         tracking=true;
     }
-    void configurePopupChrome(){
+    void configureGlassChrome(){
         if(popupChrome)return;
         // The foreground is already color-keyed; its empty corners are
         // transparent. Leave both HWNDs rectangular and let the compositor
@@ -286,7 +286,8 @@ struct LiquidGlass::Scene {
         DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
         DwmSetWindowAttribute(host,34,&border,sizeof(border));
         DWMNCRENDERINGPOLICY policy=DWMNCRP_DISABLED;
-        DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+        // Keep the main window's per-pixel DWM redirection policy intact.
+        if(popup)DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
         DwmSetWindowAttribute(host,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
         popupChrome=true;
     }
@@ -300,9 +301,11 @@ struct LiquidGlass::Scene {
         // Guard the entire layout, not only the move-driven sync path.
         struct LayoutGuard {bool& flag;explicit LayoutGuard(bool& f):flag(f){flag=true;}~LayoutGuard(){flag=false;}} guard(layingOut);
         stage(8);
+        if(popup||mainPanel)configureGlassChrome();
+        const float panelRadius=mainPanel?float(mainPanelCornerPx(hwnd)):14.f*scale;
+        if(mainPanel)SetPropW(hwnd,L"Daste.PanelContourRadius",reinterpret_cast<HANDLE>(INT_PTR(panelRadius)));
         if(persistent){
-            const float radius=(std::min)({popup?std::floor(16.f*scale+.5f):14.f*scale,w*.5f,h*.5f});
-            if(popup)configurePopupChrome();
+            const float radius=(std::min)({popup?std::floor(16.f*scale+.5f):panelRadius,w*.5f,h*.5f});
             auto& band=bands[0];band.mask.Size({w,h});band.visual.Size({w,h});
             band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({radius,radius});
             if(popup)SetPropW(hwnd,L"Daste.PopupSmoothRadius",reinterpret_cast<HANDLE>(INT_PTR(radius)));
@@ -310,8 +313,8 @@ struct LiquidGlass::Scene {
             if(lightVisual)lightVisual.Size({w,h});
             layoutWidth=w;layoutHeight=h;layoutScale=scale;return;
         }
-        const float bevel=(std::min)({12.f*scale,w*.22f,h*.22f});
-        const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
+        const float radius=(std::min)({panelRadius,w*.5f,h*.5f});
+        const float bevel=(std::min)({12.f*scale,w*.22f,h*.22f,(std::max)(0.f,radius-1.f)});
         for(size_t i=0;i<bands.size();++i){
             const float u=float(i)/float(bands.size()-1);
             const float inset=u*bevel;
@@ -336,8 +339,12 @@ struct LiquidGlass::Scene {
         tracking=false;unlink();setVisible(false);
         if(popupChrome&&IsWindow(hwnd)){
             RemovePropW(hwnd,L"Daste.PopupSmoothRadius");
-            DWMNCRENDERINGPOLICY policy=DWMNCRP_USEWINDOWSTYLE;
-            DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+            RemovePropW(hwnd,L"Daste.PanelContourRadius");
+            if(popup){
+                DWMNCRENDERINGPOLICY policy=DWMNCRP_USEWINDOWSTYLE;
+                DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+            }
+            if(mainPanel){DWORD corner=2,border=0xffffffffu;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));}
         }
         popupChrome=false;
         if(hwnd){for(auto key:{L"Daste.LiveBlurAmount",L"Daste.LiveBlurValue",L"Daste.LiveTintValue",L"Daste.LiveSaturationValue",L"Daste.LiveBrightnessValue",L"Daste.LiveOverlayValue",L"Daste.LiveParameterError",L"Daste.LiveGlassHost",L"Daste.LiveGlassGeneration"})RemovePropW(hwnd,key);}
@@ -357,10 +364,10 @@ void LiquidGlass::setPersistentParameters(PersistentGlassParameters p) noexcept 
     }
 }
 PersistentGlassParameters LiquidGlass::persistentParameters() noexcept{return Scene::parameters;}
-void LiquidGlass::attach(HWND hwnd,float blur,UINT32 rgb,int tint,bool popup) noexcept {
+void LiquidGlass::attach(HWND hwnd,float blur,UINT32 rgb,int tint,bool popup,bool mainPanel) noexcept {
     if(scene_)return;
     try{
-        auto scene=std::make_unique<Scene>(hwnd,blur,rgb,tint,popup);
+        auto scene=std::make_unique<Scene>(hwnd,blur,rgb,tint,popup,mainPanel);
         scene->build();
         RECT rc{};GetClientRect(hwnd,&rc);
         scene->layout(float((std::max)(1L,rc.right)),float((std::max)(1L,rc.bottom)),GetDpiForWindow(hwnd)/96.f);

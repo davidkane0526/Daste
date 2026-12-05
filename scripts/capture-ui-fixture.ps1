@@ -1357,6 +1357,14 @@ try {
      $generation=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration')
      $hostWindow=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost')
      if($generation -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($hostWindow)){throw 'Missing visible live compositor host'}
+     $radius=[DasteCapture]::GetProp($hwnd,'Daste.PanelContourRadius').ToInt64()
+     $expectedRadius=[int][math]::Floor(8*[DasteCapture]::GetDpiForWindow($hwnd)/96.0+.5)
+     if($radius -ne $expectedRadius){throw "Main panel contour must remain compact: actual $radius expected $expectedRadius"}
+     $aa=[DasteCapture]::GetProp($hwnd,'Daste.PanelCornerAA').ToInt64()-1
+     $tip=[DasteCapture]::GetProp($hwnd,'Daste.PanelCornerTipAlpha').ToInt64()-1
+     if($aa -lt 2 -or $tip -ne 0){throw "Main panel foreground corners not antialiased/transparent: partial $aa max tip alpha $tip"}
+     $report.panelContour="radius $radius px, $aa fractional alpha samples, zero tip alpha"
+     Write-Host "PASS: main panel actual swapchain corner coverage ($($report.panelContour))"
      # Move-only changes must synchronize immediately, without mouse input,
       # repaint requests, waits, or rebuilding either compositor.
       $initialPanelBounds=New-Object DasteCapture+RECT

@@ -1,0 +1,5 @@
+# Alpha 73 — compact, smooth main panel corners
+
+- Use an explicitly compact 8-DIP outer contour for the live main panel, based on the existing small foreground silhouette, rather than the larger 14-DIP underlying material radius or 16-DIP dialog contour. This does not enlarge the main panel corner. Both foreground D2D tint and live backdrop use the same physical-pixel radius, independent of UI scale.
+- Clear the foreground corners to zero alpha and render tint with a per-primitive antialiased rounded fill. Remove the redundant persistent-mode rim and DWM border/corner processing. Refractive mode retains its reflection with radii constrained to the compact outer geometry. Other materials and native menus retain their previous paths.
+- The Windows fixture checks the real main-panel swapchain for transparent corner tips and fractional alpha coverage and verifies the radius. Existing movement, focus, material, input and update checks remain. Physical-display visual acceptance is still needed.
