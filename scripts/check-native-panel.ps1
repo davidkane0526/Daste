@@ -120,6 +120,12 @@ try {
  $rowCount=[DasteWindowCheck]::GetProp($popup,'Daste.MenuRowCount').ToInt64()
  if($rowCount -ne 21){throw "Real tray menu must retain all 21 rows, got $rowCount"}
  Write-Host "PASS: all 14 tray commands and 7 separators retained"
+ if($VerifyAcrylic){
+   $menuPath=[DasteWindowCheck]::GetProp($popup,'Daste.MenuMaterial').ToInt64()
+   $menuBackdrop=[DasteWindowCheck]::GetProp($popup,'Daste.MenuBackdrop').ToInt64()
+   Write-Host "Tray composition path=$menuPath, popup mode=$menuBackdrop"
+   if($menuPath -ne 2 -or $menuBackdrop -ne 3){throw 'Material-enabled tray menu did not use its Acrylic composition path'}
+ }
  if(-not [DasteWindowCheck]::PostMessage($popup,256,[IntPtr]27,[IntPtr]0)){throw 'Tray menu Escape could not be posted'}
  $until=[DateTime]::UtcNow.AddSeconds(5)
  while([DasteWindowCheck]::FindModernMenu([uint32]$proc.Id) -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}

@@ -69,10 +69,12 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     const long mode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
     const bool dark=mode==2||(mode==0&&DarkAppWindows10Setting());
     const bool material=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;
+    const int mode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3));
+    const int opacity=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12));
     const auto& style=dk_native::uiStyle;
     try{
         dk::NativeMenu popup;
-        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark)){
+        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity)){
             ::SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(8)));
             return false;
         }

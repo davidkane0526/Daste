@@ -189,12 +189,12 @@ dk::NativeMenu* activeMenu=nullptr;
 UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
  if(activeMenu||highContrast)return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
  RemovePropW(hwnd,L"Daste.MenuPainted");
- try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
+ try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance,materialMode,acrylicTint)){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
  return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
  struct ModalGuard{ModalGuard(){++modalDepth;}~ModalGuard(){--modalDepth;}} guard;
- return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"),palette,darkAppearance,highContrast);
+ return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode));
 }
 std::string utf8(std::wstring_view s) {
  if(s.empty()) return {};
@@ -911,7 +911,7 @@ void setFavorite(HWND hwnd,bool forceOn=false){
  requestPage(hwnd);
 }
 bool nameBoard(HWND hwnd,bool rename,std::wstring& value){
- dk::NameDialog dialog{tr(rename?L"Rename pinboard":L"New pinboard"),tr(L"Pinboard name"),tr(L"Choose a name up to 128 characters."),tr(rename?L"Rename":L"Create"),tr(L"Cancel"),value,palette,darkAppearance,highContrast};
+ dk::NameDialog dialog{tr(rename?L"Rename pinboard":L"New pinboard"),tr(L"Pinboard name"),tr(L"Choose a name up to 128 characters."),tr(rename?L"Rename":L"Create"),tr(L"Cancel"),value,palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  if(!dialog.run(hwnd))return false;value=std::move(dialog.value);return true;
 }
 void createBoard(HWND hwnd){
@@ -1020,7 +1020,7 @@ void openCoreSettings(HWND hwnd){
 }
 bool editRetentionNumber(HWND hwnd,bool days){
  const long current=days?CGetSetOptions::GetExpiredEntries():CGetSetOptions::GetMaxEntries();
- dk::NameDialog dialog{tr(days?L"Retention days":L"Maximum records"),tr(days?L"Retention days":L"Maximum records"),tr(L"Enter a positive integer (1-1000000)."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast};
+ dk::NameDialog dialog{tr(days?L"Retention days":L"Maximum records"),tr(days?L"Retention days":L"Maximum records"),tr(L"Enter a positive integer (1-1000000)."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return false;
  long n=0;for(auto c:dialog.value){if(c<L'0'||c>L'9'||n>100000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}n=n*10+(c-L'0');}
  if(n<1||n>1000000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}
@@ -1033,7 +1033,7 @@ bool editRetentionNumber(HWND hwnd,bool days){
 void editCaptureFilter(HWND hwnd,bool exclude){
  auto current=exclude?CGetSetOptions::GetCopyAppExclude():CGetSetOptions::GetCopyAppInclude();
  std::wstring value(current.GetString(),current.GetLength());
- dk::NameDialog dialog{tr(exclude?L"Excluded applications":L"Included applications"),tr(exclude?L"Excluded applications":L"Included applications"),tr(L"Separate executable names with semicolons."),tr(L"Apply"),tr(L"Cancel"),value,palette,darkAppearance,highContrast};
+ dk::NameDialog dialog{tr(exclude?L"Excluded applications":L"Included applications"),tr(exclude?L"Excluded applications":L"Included applications"),tr(L"Separate executable names with semicolons."),tr(L"Apply"),tr(L"Cancel"),value,palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  dialog.allowEmpty=true;dialog.maxLength=2048;
  busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
  CString updated(dialog.value.c_str());if(exclude)CGetSetOptions::SetCopyAppExclude(updated);else CGetSetOptions::SetCopyAppInclude(updated);
@@ -1243,7 +1243,7 @@ void chooseAcrylicParameters(HWND hwnd){
  }
  const int oldTint=systemAcrylicTint,oldLum=systemAcrylicLuminosity,oldOverlay=acrylicTint;
  dk::AcrylicTuningDialog dialog{};
- dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;
+ dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=dk::popupMaterialMode(materialPreference,materialMode);
  dialog.theme=palette;dialog.tint=oldTint;dialog.luminosity=oldLum;dialog.overlay=oldOverlay;
  dialog.nativeActive=renderer.nativeAcrylicActive();dialog.preview=previewAcrylicParameters;
  busy=true;const bool ok=dialog.run();busy=false;
@@ -1275,7 +1275,7 @@ void chooseMaterial(HWND hwnd){
  CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),materialPreference?1:0);CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),materialMode);applyTheme(hwnd);
 }
 void chooseOpacity(HWND hwnd){
- dk::NameDialog dialog{tr(L"Background opacity"),tr(L"Opacity (0-100%)"),tr(L"Enter an integer from 0 to 100."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(acrylicTint),palette,darkAppearance,highContrast};
+ dk::NameDialog dialog{tr(L"Background opacity"),tr(L"Opacity (0-100%)"),tr(L"Enter an integer from 0 to 100."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(acrylicTint),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  busy=true;bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
  int value=0;if(dialog.value.empty()||dialog.value.size()>3){prompt(hwnd,tr(L"Enter an integer from 0 to 100."),L"Daste",MB_OK);return;}
  for(wchar_t c:dialog.value){if(c<L'0'||c>L'9'){prompt(hwnd,tr(L"Enter an integer from 0 to 100."),L"Daste",MB_OK);return;}value=value*10+(c-L'0');}
@@ -1313,7 +1313,7 @@ void selectSettingsCategory(HWND hwnd){
  refreshAccess(hwnd);animateSettings(hwnd);SetFocus(hwnd);
 }
 long editCoreNumber(HWND hwnd,const wchar_t* label,long current,long maximum){
- dk::NameDialog d{tr(label),tr(label),tr(L"Enter a nonnegative integer."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast};
+ dk::NameDialog d{tr(label),tr(label),tr(L"Enter a nonnegative integer."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  busy=true;bool ok=d.run(hwnd);busy=false;if(!ok)return -1;
  unsigned long long n=0;
  for(auto c:d.value){if(c<L'0'||c>L'9'||n>static_cast<unsigned long long>(maximum)){n=static_cast<unsigned long long>(maximum)+1;break;}n=n*10+(c-L'0');}
@@ -1338,7 +1338,7 @@ void editFormats(HWND hwnd){
   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,5699,tr(L"Add custom clipboard format"));
   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
   if(id==5699){
-   dk::NameDialog d{tr(L"Add custom clipboard format"),tr(L"Clipboard format name"),tr(L"Use the registered Windows clipboard format name."),tr(L"Apply"),tr(L"Cancel"),L"",palette,darkAppearance,highContrast};
+   dk::NameDialog d{tr(L"Add custom clipboard format"),tr(L"Clipboard format name"),tr(L"Use the registered Windows clipboard format name."),tr(L"Apply"),tr(L"Cancel"),L"",palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
    busy=true;auto ok=d.run(hwnd);busy=false;if(!ok)return;
    if(!RegisterClipboardFormatW(d.value.c_str()))return;
    if(std::find(formats.begin(),formats.end(),d.value)!=formats.end())return;
@@ -1363,7 +1363,7 @@ std::wstring hotkeyDisplay(CHotKey* key){
 }
 void editSecondaryKey(HWND hwnd,CHotKey* key){
  if(!key)return;
- dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.key=key->GetKey();
+ dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=key->GetKey();
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;
  DWORD proposed=editor.key,old=key->GetKey();if(old==proposed)return;
  for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=key&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
@@ -1397,11 +1397,11 @@ void selectShortcut(HWND hwnd,int group){
 }
 void editSeparator(HWND hwnd){
  auto s=CGetSetOptions::GetMultiPasteSeparator(false);
- dk::NameDialog d{tr(L"Multi-paste separator"),tr(L"Multi-paste separator"),tr(L"Use [LF] for a new line. Empty is allowed."),tr(L"Apply"),tr(L"Cancel"),std::wstring(s.GetString(),s.GetLength()),palette,darkAppearance,highContrast};
+ dk::NameDialog d{tr(L"Multi-paste separator"),tr(L"Multi-paste separator"),tr(L"Use [LF] for a new line. Empty is allowed."),tr(L"Apply"),tr(L"Cancel"),std::wstring(s.GetString(),s.GetLength()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  d.allowEmpty=true;busy=true;bool ok=d.run(hwnd);busy=false;if(ok)CGetSetOptions::SetMultiPasteSeparator(CString(d.value.c_str()));
 }
 bool editOptionText(HWND hwnd,const wchar_t* title,const wchar_t* hint,const CString& initial,CString& result,bool password=false){
- dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(initial.GetString(),initial.GetLength()),palette,darkAppearance,highContrast};
+ dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(initial.GetString(),initial.GetLength()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  d.allowEmpty=true;d.maxLength=2048;d.password=password;
  busy=true;bool ok=d.run(hwnd);busy=false;
  if(ok)result=CString(d.value.c_str());return ok;
@@ -1499,7 +1499,7 @@ void persistScriptSettings(HWND hwnd,bool paste,CChaiScriptXml& xml){
  prompt(hwnd,tr(L"Script settings saved. Restart Daste to apply changes."),L"Daste",MB_OK|MB_ICONINFORMATION);
 }
 bool editScriptText(HWND hwnd,const wchar_t* title,const wchar_t* hint,CString& target,bool multi=false){
- dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(target.GetString(),target.GetLength()),palette,darkAppearance,highContrast};
+ dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(target.GetString(),target.GetLength()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  d.allowEmpty=true;d.maxLength=multi?32767:2048;d.multiline=multi;d.preserveWhitespace=multi;
  busy=true;bool ok=d.run(hwnd);busy=false;if(ok)target=CString(d.value.c_str());return ok;
 }

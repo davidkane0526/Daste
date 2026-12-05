@@ -33,7 +33,7 @@ inline int systemPrompt(HWND owner,const wchar_t* message,const wchar_t* title,U
 struct Modal {
  static constexpr INT_PTR creationFailed=-2;
  const wchar_t *message,*title,*yes,*no,*ok,*cancel;
- UINT flags;PromptPolicy policy;PanelTheme theme;bool dark;
+ UINT flags;PromptPolicy policy;PanelTheme theme;bool dark;int materialMode=0;
  HFONT font=nullptr;HBRUSH bg=nullptr;
  ~Modal(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);}
  static INT_PTR CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -65,7 +65,7 @@ struct Modal {
    if(owner&&IsWindowVisible(owner)){RECT r{};if(GetWindowRect(owner,&r))anchor=r;}
    const int x=(std::max)(int(mi.rcWork.left),(std::min)(int((anchor.left+anchor.right-ww)/2),int(mi.rcWork.right)-ww));
    const int y=(std::max)(int(mi.rcWork.top),(std::min)(int((anchor.top+anchor.bottom-hh)/2),int(mi.rcWork.bottom)-hh));
-   SetWindowTextW(hwnd,s->title);dialogChrome::frame(hwnd,s->dark,false);
+   SetWindowTextW(hwnd,s->title);dialogChrome::frame(hwnd,s->dark,false,s->materialMode);
    SetWindowPos(hwnd,nullptr,x,y,ww,hh,SWP_NOZORDER|SWP_NOACTIVATE);
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int cx,int cy,int cw,int ch){
     auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,cx,cy,cw,ch,hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
@@ -88,9 +88,11 @@ struct Modal {
   }
   if(!s)return FALSE;
   switch(msg){
-  case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(s->bg);
+  case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:dialogChrome::refresh(hwnd,s->dark,false,s->materialMode);return FALSE;
+  case WM_ERASEBKGND:if(dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;break;
+  case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(dialogChrome::background(hwnd,s->bg));
   case WM_CTLCOLORSTATIC:{
-   auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,dialogChrome::rgb(s->theme.foreground));SetBkColor(dc,dialogChrome::rgb(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
+   auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,dialogChrome::rgb(s->theme.foreground));SetBkColor(dc,dialogChrome::rgb(s->theme.bg));return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(hwnd,reinterpret_cast<HWND>(lp),dc,s->bg));}
   case WM_DRAWITEM:{
    auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
    if(d&&s->policy.accepts(int(d->CtlID))&&dialogChrome::button(d,s->font,s->theme,int(d->CtlID)==s->policy.defaultId,false))return TRUE;break;}
@@ -113,12 +115,12 @@ struct Modal {
 }
 inline int nativePrompt(HWND owner,const wchar_t* message,const wchar_t* title,UINT flags,
  const wchar_t* yes,const wchar_t* no,const wchar_t* ok,const wchar_t* cancel,
- const PanelTheme& theme,bool dark,bool high){
+ const PanelTheme& theme,bool dark,bool high,int materialMode=0){
  const auto p=promptPolicy(flags);
  BOOL reader=FALSE;
  if(p.count&&!high&&!(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)&&
     (flags&~(MB_TYPEMASK|MB_ICONMASK|MB_DEFMASK))==0){
-  promptDetail::Modal modal{message,title,yes,no,ok,cancel,flags,p,theme,dark};
+  promptDetail::Modal modal{message,title,yes,no,ok,cancel,flags,p,theme,dark,materialMode};
   const auto result=modal.run(owner);
   if(p.accepts(static_cast<int>(result)))return static_cast<int>(result);
   if(result!=-1&&result!=promptDetail::Modal::creationFailed)return p.closeId;

@@ -129,6 +129,8 @@ public static class DasteCapture {
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+ [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,uint attribute,out uint value,uint size);
+ public static int PopupBackdrop(IntPtr hwnd){uint value;return DwmGetWindowAttribute(hwnd,38,out value,4)==0?(int)value:-1;}
  public static IntPtr FindPrompt(uint processId,IntPtr owner) {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
     if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetProp(hwnd,"Daste.PromptButtons")!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
@@ -282,6 +284,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Modern deletion confirmation opens'
    $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
    if([DasteCapture]::GetProp($confirmation,'Daste.PromptDefault').ToInt64() -ne 7 -or [DasteCapture]::GetProp($confirmation,'Daste.PromptButtons').ToInt64() -ne 2 -or [DasteCapture]::GetDlgItem($confirmation,6) -eq [IntPtr]::Zero -or [DasteCapture]::GetDlgItem($confirmation,7) -eq [IntPtr]::Zero){throw 'Deletion prompt did not preserve safe No default and both actions'}
+   if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Solid profile unexpectedly enabled confirmation material'}
    if($CaptureVariants){Save-Window $confirmation (Join-Path (Split-Path -Parent $Output) 'native-confirm-delete.png')}
    if(-not [DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Could not cancel deletion'}
    Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Cancel restores history panel'
@@ -389,6 +392,11 @@ function Verify-Panel([IntPtr]$hwnd){
      Click-Setting $hwnd 7
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+     if([Environment]::OSVersion.Version.Build -ge 22621){
+       if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 3 -or [DasteCapture]::PopupBackdrop($dialog) -ne 3){throw 'Glass-enabled input editor did not activate DWM transient Acrylic'}
+       if($CaptureVariants){Save-DesktopWindow $dialog (Join-Path (Split-Path -Parent $Output) 'native-input-material-desktop.png')}
+       Write-Host 'PASS: material-enabled native input editor uses actual DWM backdrop attribute'
+     }
      [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'100')
      [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
      Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedOpacity').ToInt64() -eq 101 } 'Opaque glass frame presented without reopening settings'
@@ -486,6 +494,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Setting $hwnd 7
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Custom opacity dialog opens'
    $opacityDialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if([DasteCapture]::GetProp($opacityDialog,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Solid profile unexpectedly enabled input material'}
    $opacityEdit=[DasteCapture]::GetDlgItem($opacityDialog,2301)
    if(-not [DasteCapture]::SetText($opacityEdit,'63')){throw 'Cannot enter custom opacity'}
    if(-not [DasteCapture]::PostMessage($opacityDialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply opacity'}
@@ -905,6 +914,18 @@ try {
      $evidence.capture='solid fallback window'
    }
    $evidence | ConvertTo-Json | Set-Content (Join-Path $parent 'material-path.json') -Encoding UTF8
+   if([Environment]::OSVersion.Version.Build -ge 22621 -and $material -eq 2){
+     Send-Key $hwnd 0x2E
+     Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Material-enabled confirmation opens'
+     $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+     $configured=[DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',3,$profile)
+     $expectedBackdrop=if($configured -eq 1){2}elseif($configured -eq 2){4}else{3}
+     if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop').ToInt64() -ne $expectedBackdrop -or [DasteCapture]::PopupBackdrop($confirmation) -ne $expectedBackdrop){throw 'Confirmation did not activate selected popup DWM backdrop'}
+     Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-desktop.png')
+     [void][DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)
+     Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Material confirmation safely cancels'
+     Rows $hwnd 48 'Material confirmation preserves history'
+   }
    # Exercise actual animated-preference navigation, through the Daste motion setting.
    Send-Key $hwnd 0x23
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 48 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'End reaches last card'

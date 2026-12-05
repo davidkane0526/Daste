@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include "PanelTheme.h"
+#include "PopupMaterialPolicy.h"
 #include "../Localization.h"
 #include "AcrylicLayer.h"
 namespace dk {
@@ -20,7 +21,7 @@ class NativeMenu {
  UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
  std::vector<RECT> rows_;
- AcrylicLayer acrylic_;bool wantsMaterial_=false,dark_=false;
+ AcrylicLayer acrylic_;bool wantsMaterial_=false,dark_=false;int materialMode_=3;unsigned overlayAlpha_=196;
  static COLORREF rgb(UINT32 v){return RGB((v>>16)&255,(v>>8)&255,v&255);}
  int px(int v)const{return MulDiv(v,dpi_,96);}
  Entry* entry(ULONG_PTR value){
@@ -61,7 +62,7 @@ class NativeMenu {
    paintPopup(hwnd,dc);GdiFlush();
    auto* pixels=static_cast<unsigned char*>(raw);const auto count=static_cast<size_t>(popupWidth_)*popupHeight_;
    // Only the menu surface tint is translucent; text and glyphs remain opaque.
-   for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?196u:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
+   for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?overlayAlpha_:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
    Microsoft::WRL::ComPtr<ID2D1Bitmap> image;
    auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi_),static_cast<float>(dpi_));
    auto hr=static_cast<ID2D1RenderTarget*>(target)->CreateBitmap(D2D1::SizeU(popupWidth_,popupHeight_),raw,popupWidth_*4,properties,image.GetAddressOf());
@@ -79,7 +80,7 @@ class NativeMenu {
    switch(msg){
    case WM_ERASEBKGND:return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
    case WM_PRINT:case WM_PRINTCLIENT:
@@ -129,7 +130,7 @@ class NativeMenu {
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
-   if(wantsMaterial_)acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_);
+   if(wantsMaterial_)acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;
@@ -138,8 +139,8 @@ public:
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false){
-   wantsMaterial_=material;dark_=dark;
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77){
+   materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity);
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
    theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))

@@ -14,6 +14,7 @@ struct NameDialog {
  std::wstring value;
  PanelTheme theme;
  bool dark=false,high=false;
+ int materialMode=0;
  HFONT font=nullptr; HBRUSH bg=nullptr,edit=nullptr;
  bool allowEmpty=false,password=false,multiline=false,preserveWhitespace=false;
  unsigned maxLength=128;
@@ -32,8 +33,8 @@ struct NameDialog {
      SetWindowTextW(hwnd,self->title);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
      auto px=[&](int v){return MulDiv(v,dpi,96);};
      self->font=dialogChrome::font(dpi);
-     self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.bg));
-     dialogChrome::frame(hwnd,self->dark,self->high);
+     self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.search));
+     dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
      RECT before{};GetWindowRect(hwnd,&before);auto ww=outer.right-outer.left,hh=outer.bottom-outer.top;
@@ -55,11 +56,13 @@ struct NameDialog {
    }
    if(!self)return FALSE;
    switch(msg){
-   case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(self->bg);
+   case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:dialogChrome::refresh(hwnd,self->dark,self->high,self->materialMode);return FALSE;
+   case WM_ERASEBKGND:if(dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;break;
+   case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(dialogChrome::background(hwnd,self->bg));
    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:{
      auto dc=reinterpret_cast<HDC>(wp);bool input=GetDlgCtrlID(reinterpret_cast<HWND>(lp))==inputId;
-     SetTextColor(dc,rgb(input?self->theme.foreground:self->theme.muted));SetBkColor(dc,rgb(self->theme.bg));
-     return reinterpret_cast<INT_PTR>(input?self->edit:self->bg);}
+     SetTextColor(dc,rgb(input?self->theme.foreground:self->theme.muted));SetBkColor(dc,rgb(input?self->theme.search:self->theme.bg));
+     return reinterpret_cast<INT_PTR>(input?self->edit:dialogChrome::labelBackground(hwnd,reinterpret_cast<HWND>(lp),dc,self->bg));}
    case WM_PAINT:{
      PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);auto dpi=GetDpiForWindow(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
      auto pen=CreatePen(PS_SOLID,1,rgb(self->theme.muted));auto previous=SelectObject(dc,pen);

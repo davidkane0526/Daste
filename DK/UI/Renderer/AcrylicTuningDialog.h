@@ -9,7 +9,7 @@
 namespace dk {
 struct AcrylicTuningDialog {
  HWND owner=nullptr;
- bool chinese=false,dark=false,high=false,nativeActive=false;
+ bool chinese=false,dark=false,high=false,nativeActive=false;int materialMode=0;
  PanelTheme theme{};
  int tint=12,luminosity=65,overlay=12;
  void(*preview)(HWND,int,int,int)=nullptr;
@@ -33,7 +33,7 @@ struct AcrylicTuningDialog {
    RECT before{};GetWindowRect(h,&before);int w=r.right-r.left,ht=r.bottom-r.top;
    SetWindowPos(h,nullptr,(before.left+before.right-w)/2,(before.top+before.bottom-ht)/2,w,ht,SWP_NOZORDER|SWP_NOACTIVATE);
    s->font=dialogChrome::font(dpi);
-   s->bg=CreateSolidBrush(color(s->theme.bg));dialogChrome::frame(h,s->dark,s->high);
+   s->bg=CreateSolidBrush(color(s->theme.bg));dialogChrome::frame(h,s->dark,s->high,s->materialMode);
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int ht){
     HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(ht),h,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;
@@ -56,8 +56,10 @@ struct AcrylicTuningDialog {
    SendMessageW(h,DM_SETDEFID,IDOK,0);s->sync(false);return TRUE;
   }
   if(!s)return FALSE;
-  if(m==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->bg);
-  if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
+  if(m==WM_DWMCOMPOSITIONCHANGED||m==WM_SETTINGCHANGE||m==WM_THEMECHANGED){dialogChrome::refresh(h,s->dark,s->high,s->materialMode);return FALSE;}
+  if(m==WM_ERASEBKGND&&dialogChrome::erase(h,reinterpret_cast<HDC>(wp)))return TRUE;
+  if(m==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(dialogChrome::background(h,s->bg));
+  if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(h,reinterpret_cast<HWND>(lp),dc,s->bg));}
   if(m==WM_HSCROLL){for(auto slider:s->sliders)if(reinterpret_cast<HWND>(lp)==slider){s->sync(true);return TRUE;}}
   if(m==WM_DRAWITEM){auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d&&(d->CtlID==140||d->CtlID==IDOK||d->CtlID==IDCANCEL)&&dialogChrome::button(d,s->font,s->theme,d->CtlID==IDOK,s->high))return TRUE;}
   if(m==WM_COMMAND){
