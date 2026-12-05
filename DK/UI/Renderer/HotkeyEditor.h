@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include "PanelTheme.h"
+#include "DialogChrome.h"
 namespace dk {
 struct HotkeyEditor{
  PanelTheme theme{};bool chinese=false,dark=false,high=false;DWORD key=0;
@@ -18,23 +19,24 @@ struct HotkeyEditor{
    UINT dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
    RECT outer{0,0,px(390),px(190)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
    RECT r{};GetWindowRect(hwnd,&r);int w=outer.right-outer.left,h=outer.bottom-outer.top;SetWindowPos(hwnd,nullptr,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
-   s->font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
-   s->bg=CreateSolidBrush(rgb(s->theme.bg));BOOL dark=s->dark;if(!s->high)DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+   s->font=dialogChrome::font(dpi);
+   s->bg=CreateSolidBrush(rgb(s->theme.bg));dialogChrome::frame(hwnd,s->dark,s->high);
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int h){
     auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(h),hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;};
    child(L"STATIC",s->tr(L"Press the desired shortcut.",L"\u6309\u4e0b\u6240\u9700\u7684\u5feb\u6377\u952e\u3002"),SS_LEFT,100,20,18,350,24);
    auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|WS_BORDER,2310,20,48,350,28);
    auto win=child(L"BUTTON",L"Windows (Win)",WS_TABSTOP|BS_AUTOCHECKBOX,2311,20,86,200,24);
-   child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP,2312,20,139,96,30);
-   child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_DEFPUSHBUTTON,IDOK,168,139,96,30);
-   child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP,IDCANCEL,274,139,96,30);
+   child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP|BS_OWNERDRAW,2312,20,139,96,30);
+   child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,168,139,96,30);
+   child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,274,139,96,30);
    if(!edit||!win){EndDialog(hwnd,IDCANCEL);return TRUE;}
    SendMessageW(edit,HKM_SETHOTKEY,MAKEWORD(LOBYTE(s->key),HIBYTE(s->key)&~HOTKEYF_EXT),0);
-   CheckDlgButton(hwnd,2311,(HIBYTE(s->key)&HOTKEYF_EXT)?BST_CHECKED:BST_UNCHECKED);SetFocus(edit);return FALSE;
+   CheckDlgButton(hwnd,2311,(HIBYTE(s->key)&HOTKEYF_EXT)?BST_CHECKED:BST_UNCHECKED);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);SetFocus(edit);return FALSE;
   }
   if(!s)return FALSE;
   if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->bg);
   if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,rgb(s->theme.foreground));SetBkColor(dc,rgb(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
+  if(msg==WM_DRAWITEM){auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d&&(d->CtlID==2312||d->CtlID==IDOK||d->CtlID==IDCANCEL)&&dialogChrome::button(d,s->font,s->theme,d->CtlID==IDOK,s->high))return TRUE;}
   if(msg==WM_COMMAND){switch(LOWORD(wp)){
    case 2312:s->key=0;EndDialog(hwnd,IDOK);return TRUE;
    case IDOK:{auto k=static_cast<DWORD>(SendDlgItemMessageW(hwnd,2310,HKM_GETHOTKEY,0,0));if(!LOBYTE(k))return TRUE;auto mods=(HIBYTE(k)&~HOTKEYF_EXT)|(IsDlgButtonChecked(hwnd,2311)==BST_CHECKED?HOTKEYF_EXT:0);s->key=MAKEWORD(LOBYTE(k),mods);EndDialog(hwnd,IDOK);return TRUE;}

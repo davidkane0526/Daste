@@ -160,12 +160,23 @@ public:
    }
    return true;
  }
+ // Tray owners do not have the panel's WM_DRAWITEM handlers. Use the
+ // original system menu if our custom window cannot be shown.
+ bool trackTray(HWND owner,int x,int y,UINT& result){
+   if(!openPopup(owner,x,y))return false;
+   result=runPopup(owner,false);return true;
+ }
  UINT track(HWND owner,UINT flags,int x,int y){
    if(!openPopup(owner,x,y))return TrackPopupMenu(menu_,flags,x,y,0,owner,nullptr);
+   return runPopup(owner,true);
+ }
+private:
+ UINT runPopup(HWND owner,bool restoreOwner){
    MSG msg{};while(!finished_){int code=GetMessageW(&msg,nullptr,0,0);if(code<=0){if(code==0)PostQuitMessage(static_cast<int>(msg.wParam));finish();break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
    bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
-   if(restore&&IsWindow(owner)){SetActiveWindow(owner);SetFocus(owner);}return chosen_;
+   if(restoreOwner&&restore&&IsWindow(owner)){SetActiveWindow(owner);SetFocus(owner);}return chosen_;
  }
+public:
  bool measure(HWND owner,MEASUREITEMSTRUCT* m){
    if(!m||m->CtlType!=ODT_MENU)return false;auto* item=entry(m->itemData);if(!item)return false;
    m->itemHeight=px(item->separator?9:rowHeight_);m->itemWidth=px(210);

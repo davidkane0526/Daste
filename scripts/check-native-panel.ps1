@@ -25,6 +25,19 @@ public static class DasteWindowCheck {
  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder cls,int max);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
+ [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+ public static IntPtr FindByProperty(uint processId,string property){
+   IntPtr result=IntPtr.Zero;
+   EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p==processId&&GetProp(hwnd,property)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);
+   return result;
+ }
+ public static IntPtr FindModernMenu(uint processId){
+   IntPtr result=IntPtr.Zero;
+   EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p!=processId||!IsWindowVisible(hwnd))return true;
+     var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,256);
+     if(cls.ToString()=="DasteModernMenu"){result=hwnd;return false;}return true;},IntPtr.Zero);
+   return result;
+ }
  public static IntPtr FindPanel(uint processId) {
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p!=processId)return true;
@@ -89,6 +102,23 @@ try {
  if($content -notmatch '(?m)^\[Daste\]\s*$' -or $content -notmatch '(?m)^DasteAppearance=1\s*$' -or $content -notmatch '(?m)^DastePrimaryHotkey=0\s*$' -or $content -notmatch '(?m)^Keep=42\s*$' -or $content -match '(?m)^\[Ditto\]\s*$' -or $content -match '(?m)^MainhWnd=12345678\s*$'){throw 'Migrated profile values or namespace incorrect'}
  if((Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -ne $legacyHash){throw 'Legacy settings were modified'}
  Write-Host 'PASS: Daste.exe and isolated migrated profile; original profile unchanged'
+ # Drive the actual CMainFrame shell callback (IDR_MENU=130, WM_USER+100)
+ # rather than a separate test-only mock menu. Exercise safe Escape dismissal.
+ $frame=[DasteWindowCheck]::FindByProperty([uint32]$proc.Id,'Daste.ProgramVersion')
+ if($frame -eq [IntPtr]::Zero){throw 'Daste tray owner not found'}
+ if(-not [DasteWindowCheck]::PostMessage($frame,1124,[IntPtr]130,[IntPtr]517)){throw 'Tray callback could not be posted'}
+ $until=[DateTime]::UtcNow.AddSeconds(10);$popup=[IntPtr]::Zero
+ do{
+   $popup=[DasteWindowCheck]::FindModernMenu([uint32]$proc.Id)
+   if($popup -ne [IntPtr]::Zero -and [DasteWindowCheck]::GetProp($popup,'Daste.MenuMaterial').ToInt64() -gt 0){break}
+   Start-Sleep -Milliseconds 100
+ }while([DateTime]::UtcNow -lt $until)
+ if($popup -eq [IntPtr]::Zero -or [DasteWindowCheck]::GetProp($popup,'Daste.MenuMaterial').ToInt64() -lt 1){throw 'Real tray modern menu did not paint'}
+ if(-not [DasteWindowCheck]::PostMessage($popup,256,[IntPtr]27,[IntPtr]0)){throw 'Tray menu Escape could not be posted'}
+ $until=[DateTime]::UtcNow.AddSeconds(5)
+ while([DasteWindowCheck]::FindModernMenu([uint32]$proc.Id) -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}
+ if([DasteWindowCheck]::FindModernMenu([uint32]$proc.Id) -ne [IntPtr]::Zero){throw 'Tray menu did not dismiss'}
+ Write-Host 'PASS: real shell tray callback opens painted Daste menu and Escape dismisses it'
 }finally{
  if($proc){$proc.Refresh();if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force}}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

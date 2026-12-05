@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cwctype>
 #include "PanelTheme.h"
+#include "DialogChrome.h"
 #pragma comment(lib,"dwmapi.lib")
 namespace dk {
 struct NameDialog {
@@ -30,9 +31,9 @@ struct NameDialog {
      self=reinterpret_cast<NameDialog*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(self));
      SetWindowTextW(hwnd,self->title);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
      auto px=[&](int v){return MulDiv(v,dpi,96);};
-     self->font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+     self->font=dialogChrome::font(dpi);
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.bg));
-     if(!self->high){BOOL on=self->dark;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));DWORD corner=2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));}
+     dialogChrome::frame(hwnd,self->dark,self->high);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
      RECT before{};GetWindowRect(hwnd,&before);auto ww=outer.right-outer.left,hh=outer.bottom-outer.top;
@@ -65,16 +66,9 @@ struct NameDialog {
      int lineY=self->multiline?rc.bottom-MulDiv(96,dpi,96):MulDiv(72,dpi,96);MoveToEx(dc,MulDiv(20,dpi,96),lineY,nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),lineY);
      SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return TRUE;}
    case WM_DRAWITEM:{
-     auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(!draw||(draw->CtlID!=IDOK&&draw->CtlID!=IDCANCEL))break;
-     auto dc=draw->hDC;auto r=draw->rcItem;FillRect(dc,&r,self->bg);
-     bool primary=draw->CtlID==IDOK,disabled=(draw->itemState&ODS_DISABLED)!=0,pressed=(draw->itemState&ODS_SELECTED)!=0;
-     auto color=disabled?self->theme.muted:primary?self->theme.selection:self->theme.foreground;
-     auto pen=CreatePen(PS_SOLID,1,rgb(color));auto oldPen=SelectObject(dc,pen);
-     auto brush=pressed?CreateSolidBrush(rgb(self->theme.toolbar)):nullptr;auto oldBrush=SelectObject(dc,brush?static_cast<HGDIOBJ>(brush):GetStockObject(NULL_BRUSH));
-     RoundRect(dc,r.left+1,r.top+1,r.right-1,r.bottom-1,12,12);
-     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);if(brush)DeleteObject(brush);DeleteObject(pen);
-     auto oldFont=SelectObject(dc,self->font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(color));DrawTextW(dc,primary?self->ok:self->cancel,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-     SelectObject(dc,oldFont);if(draw->itemState&ODS_FOCUS){InflateRect(&r,-4,-4);DrawFocusRect(dc,&r);}return TRUE;}
+     auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+     if(draw&&(draw->CtlID==IDOK||draw->CtlID==IDCANCEL)&&dialogChrome::button(draw,self->font,self->theme,draw->CtlID==IDOK,self->high))return TRUE;
+     break;}
    case WM_COMMAND:
      if(LOWORD(wp)==inputId&&HIWORD(wp)==EN_CHANGE){EnableWindow(GetDlgItem(hwnd,IDOK),self->allowEmpty||!trimmed(hwnd).empty());return TRUE;}
      if(LOWORD(wp)==IDOK){auto text=trimmed(hwnd);if(self->allowEmpty||!text.empty()){self->value=std::move(text);EndDialog(hwnd,IDOK);}return TRUE;}

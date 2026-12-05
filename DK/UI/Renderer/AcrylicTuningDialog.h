@@ -4,6 +4,7 @@
 #include <dwmapi.h>
 #include <string>
 #include "PanelTheme.h"
+#include "DialogChrome.h"
 #pragma comment(lib,"comctl32.lib")
 namespace dk {
 struct AcrylicTuningDialog {
@@ -31,8 +32,8 @@ struct AcrylicTuningDialog {
    RECT r{0,0,px(420),px(300)};AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE)),dpi);
    RECT before{};GetWindowRect(h,&before);int w=r.right-r.left,ht=r.bottom-r.top;
    SetWindowPos(h,nullptr,(before.left+before.right-w)/2,(before.top+before.bottom-ht)/2,w,ht,SWP_NOZORDER|SWP_NOACTIVATE);
-   s->font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
-   s->bg=CreateSolidBrush(color(s->theme.bg));BOOL on=s->dark;if(!s->high)DwmSetWindowAttribute(h,20,&on,sizeof(on));
+   s->font=dialogChrome::font(dpi);
+   s->bg=CreateSolidBrush(color(s->theme.bg));dialogChrome::frame(h,s->dark,s->high);
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int ht){
     HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(ht),h,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;
@@ -49,15 +50,16 @@ struct AcrylicTuningDialog {
     SendMessageW(s->sliders[i],TBM_SETRANGE,TRUE,MAKELPARAM(0,100));SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,initial[i]);
     SendMessageW(s->sliders[i],TBM_SETPAGESIZE,0,10);EnableWindow(s->sliders[i],s->nativeActive||i==2);
    }
-   child(L"BUTTON",s->label(L"Reset",L"\u6062\u590d\u9ed8\u8ba4"),WS_TABSTOP|BS_PUSHBUTTON,140,20,251,112,30);
-   child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_DEFPUSHBUTTON,IDOK,190,251,100,30);
-   child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_PUSHBUTTON,IDCANCEL,300,251,100,30);
-   s->sync(false);return TRUE;
+   child(L"BUTTON",s->label(L"Reset",L"\u6062\u590d\u9ed8\u8ba4"),WS_TABSTOP|BS_OWNERDRAW,140,20,251,112,30);
+   child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,190,251,100,30);
+   child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,300,251,100,30);
+   SendMessageW(h,DM_SETDEFID,IDOK,0);s->sync(false);return TRUE;
   }
   if(!s)return FALSE;
   if(m==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->bg);
   if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);}
   if(m==WM_HSCROLL){for(auto slider:s->sliders)if(reinterpret_cast<HWND>(lp)==slider){s->sync(true);return TRUE;}}
+  if(m==WM_DRAWITEM){auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d&&(d->CtlID==140||d->CtlID==IDOK||d->CtlID==IDCANCEL)&&dialogChrome::button(d,s->font,s->theme,d->CtlID==IDOK,s->high))return TRUE;}
   if(m==WM_COMMAND){
    switch(LOWORD(wp)){
     case 140:{int defaults[]={12,65,12};for(int i=0;i<3;++i)if(IsWindowEnabled(s->sliders[i]))SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,defaults[i]);s->sync(true);return TRUE;}

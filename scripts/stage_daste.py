@@ -45,6 +45,43 @@ def stage(checkout):
        pMsg->message>=WM_KEYFIRST && pMsg->message<=WM_KEYLAST)
         return FALSE; // Dispatch normally to the native Daste window.
 ''')
+    # Keep Ditto's real tray commands and dynamic enable/check/translated state.
+    # Only replace presentation; if custom rendering is unavailable, use the
+    # original stock menu with its original owner and command routing.
+    edit('src/NTray.cpp','LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)','''#ifdef _AFX
+extern bool DasteTrackTrayMenu(HWND owner, HMENU menu, int x, int y);
+#endif
+LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
+    edit('src/NTray.cpp','::TrackPopupMenu(pSubMenu->m_hMenu, TPM_LEFTBUTTON, ptCursor.x, ptCursor.y, 0, m_NotifyIconData.hWnd, NULL);','''if (!DasteTrackTrayMenu(m_NotifyIconData.hWnd, pSubMenu->m_hMenu, ptCursor.x, ptCursor.y))
+        ::TrackPopupMenu(pSubMenu->m_hMenu, TPM_LEFTBUTTON, ptCursor.x, ptCursor.y, 0, m_NotifyIconData.hWnd, NULL);''')
+    edit('src/MainFrm.cpp','LRESULT CMainFrame::OnTrayNotification(WPARAM wParam, LPARAM lParam)','''bool DasteTrackTrayMenu(HWND owner, HMENU menu, int x, int y)
+{
+    wchar_t native[4]{};
+    if(::GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",native,4)==1&&native[0]==L'0')return false;
+    HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+    if(::SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return false;
+    BOOL reader=FALSE;
+    if(::SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return false;
+    if(dk_native::activeMenu)return false;
+    // Ask MFC to refresh each command before copying its state into the menu.
+    ::SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(menu),0);
+    const long mode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
+    const bool dark=mode==2||(mode==0&&DarkAppWindows10Setting());
+    const bool material=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;
+    const auto& style=dk_native::uiStyle;
+    try{
+        dk::NativeMenu popup;
+        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark))return false;
+        UINT result=0;
+        dk_native::activeMenu=&popup;
+        const bool shown=popup.trackTray(owner,x,y,result);
+        dk_native::activeMenu=nullptr;
+        if(!shown)return false;
+        if(result&&::IsWindow(owner))::PostMessageW(owner,WM_COMMAND,result,0);
+        return true;
+    }catch(...){dk_native::activeMenu=nullptr;return false;}
+}
+LRESULT CMainFrame::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     # Route normal tray and command-line settings to the native center.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstOption()\n{','void CMainFrame::OnFirstOption()\n{\n    if(dk_native::showSettings(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     # Load the Daste language before MainFrm creates its tray menu.
