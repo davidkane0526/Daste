@@ -293,6 +293,7 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 {L"Use theme background color",L"\u4f7f\u7528\u4e3b\u9898\u80cc\u666f\u8272"},
 {L"Ctrl + ` (physical key priority)",L"Ctrl + `\uff08\u7269\u7406\u952e\u4f18\u5148\uff09"},
 {L"Physical key priority",L"\u7269\u7406\u952e\u4f18\u5148"},
+{L"Compatibility Acrylic (experimental)",L"\u517c\u5bb9\u6bdb\u73bb\u7483\uff08\u5b9e\u9a8c\uff09"},
 {L"Liquid Glass",L"\u6db2\u6001\u73bb\u7483"},
 {L"Glassmorphism",L"\u73bb\u7483\u62df\u6001"},
 {L"Alpha Transparency",L"\u7eaf\u900f\u660e"},

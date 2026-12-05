@@ -894,9 +894,6 @@ try {
    Stop-Panel
    $content=Get-Content $profile -Raw
    $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=1'
-   $content=$content -replace '(?m)^DasteAcrylicTint=\d+(?=\r?$)','DasteAcrylicTint=20'
-   if($content -match '(?m)^DasteMaterialMode=\d+'){ $content=$content -replace '(?m)^DasteMaterialMode=\d+(?=\r?$)','DasteMaterialMode=3' }
-   else {$content=$content -replace '(?m)^DasteAcrylic=1(?=\r?$)',"DasteAcrylic=1`r`nDasteMaterialMode=3"}
    $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=1'
    Set-Content $profile $content -Encoding Unicode -NoNewline
    $hwnd=Start-Panel
@@ -936,24 +933,24 @@ try {
      try{
        [void][DasteCapture]::ActivateForeground($confirmation)
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material confirmation is actually focused'
-       # Opening the owned prompt must leave the underlying, unfocused
-       # panel using the independent live composition, not a solid SDK fallback.
-       Await-State { [DasteCapture]::GetProp($hwnd,'Daste.FocusGlassFallback').ToInt64() -in @(1,2,3,4) -and [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurAmount').ToInt64() -gt 0 } 'Unfocused parent has a real live blur effect graph'
-       Assert-LiveGlassBackdrop $hwnd
+       $before=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
+       $panelBefore=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
        $focusFixture.Show();$focusFixture.Activate()
        [void][DasteCapture]::ActivateForeground($focusFixture.Handle)
        [System.Windows.Forms.Application]::DoEvents()
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $focusFixture.Handle } 'External window actually takes focus from material confirmation'
        Start-Sleep -Milliseconds 350
        if(-not [DasteCapture]::Visible($confirmation) -or -not [DasteCapture]::Visible($hwnd)){throw 'Owned modal and parent must remain visible during external activation'}
-       Await-State { [DasteCapture]::GetProp($confirmation,'Daste.FocusGlassFallback').ToInt64() -eq $expectedMode -and [DasteCapture]::GetProp($confirmation,'Daste.LiveBlurAmount').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurAmount').ToInt64() -gt 0 } 'Both inactive windows retain independent live blur graphs'
-       Assert-LiveGlassBackdrop $hwnd
-       Write-Host 'PASS: actual screen pixels retain known backdrop behind inactive parent after external focus transfer'
+       $after=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
+       $panelAfter=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
+       if([DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1 -or ($before -eq 1 -and $after -ne 1) -or ($panelBefore -eq 1 -and $panelAfter -ne 1)){throw 'Backdrop lost independent activation on real focus change'}
+       Write-Host "Backdrop SDK state: dialog $before -> $after, parent $panelBefore -> $panelAfter (1=active,2=system fallback)"
+       if($before -ne 1 -or $after -ne 1){Write-Warning 'OS policy prevents active SDK state; focus policy verified, actual blur not accepted'}
+       else{Write-Host 'PASS: actual active SDK backdrop state survives external focus change'}
        Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-inactive.png')
      }finally{$focusFixture.Dispose()}
      [void][DasteCapture]::ActivateForeground($confirmation)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Confirmation regains actual focus'
-     Await-State { [DasteCapture]::GetProp($confirmation,'Daste.NativeBackdropMode').ToInt64() -eq $expectedMode -and [DasteCapture]::GetProp($confirmation,'Daste.FocusGlassFallback').ToInt64() -eq 0 } 'Focused confirmation returns to original native material'
      [void][DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)
      Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Material confirmation safely cancels'
      Rows $hwnd 48 'Material confirmation preserves history'
@@ -1125,6 +1122,69 @@ try {
    Click-Setting $hwnd 7
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 9 } 'Details return to advanced settings'
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window after advanced navigation'}
+ }
+ if($CaptureVariants -and $VerifySettings){
+   # Experimental path: verify the actual API and report real screen response,
+   # separately from mandatory SDK and Liquid Glass regressions.
+   Stop-Panel
+   $profile=Join-Path $dir 'Daste.Settings'
+   $original=Get-Content $profile -Raw
+   $trial=$original -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=1'
+   $trial=$trial -replace '(?m)^DasteAcrylicTint=\d+(?=\r?$)','DasteAcrylicTint=20'
+   if($trial -match '(?m)^DasteMaterialMode=\d+'){$trial=$trial -replace '(?m)^DasteMaterialMode=\d+(?=\r?$)','DasteMaterialMode=8'}
+   else{$trial=$trial -replace '(?m)^DasteAcrylic=1(?=\r?$)',"DasteAcrylic=1`r`nDasteMaterialMode=8"}
+   $trial=$trial -replace '(?m)^DasteAppearance=\d+(?=\r?$)','DasteAppearance=1'
+   $report=[ordered]@{backend='not accepted';focusedPixel='not verified';inactivePixel='not verified';popup='not verified'}
+   try{
+     Set-Content $profile $trial -Encoding Unicode -NoNewline
+     $hwnd=Start-Panel
+     Rows $hwnd 48 'Compatibility material trial preserves history'
+     if([DasteCapture]::GetProp($hwnd,'Daste.AccentCompatibility').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 9){
+       $report.backend='Accent API accepted and composition presented'
+       [void][DasteCapture]::ActivateForeground($hwnd)
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Compatibility panel actually focused'
+       $rect=New-Object DasteCapture+RECT
+       [void][DasteCapture]::GetWindowRect($hwnd,[ref]$rect)
+       $sx=$rect.Left+30;$sy=$rect.Top+64
+       function Measure-AccentPixel {
+         $bitmap=$script:glassBackdropBitmap
+         $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))
+         $pixels=@()
+         foreach($color in $colors){
+           $g=[System.Drawing.Graphics]::FromImage($bitmap)
+           try{$g.Clear($color)}finally{$g.Dispose()}
+           $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
+           [System.Windows.Forms.Application]::DoEvents()
+           Start-Sleep -Milliseconds 350
+           $pixels+= [DasteCapture]::PanelPixel($hwnd)
+         }
+         if($pixels[0] -eq [uint32]::MaxValue -or $pixels[1] -eq [uint32]::MaxValue){return -1}
+         $distance=0
+         foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($pixels[0] -shr $shift)-band 255)-[int](($pixels[1] -shr $shift)-band 255))}
+         return $distance
+       }
+       $report.focusedPixel=Measure-AccentPixel
+       Save-DesktopWindow $hwnd (Join-Path $parent 'native-compatibility-acrylic-focused.png')
+       Send-Key $hwnd 0x2E
+       Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Compatibility confirmation opened'
+       $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+       [void][DasteCapture]::ActivateForeground($dialog)
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Parent loses focus to actual confirmation'
+       $report.popup=if([DasteCapture]::GetProp($dialog,'Daste.AccentCompatibility').ToInt64() -eq 1){'Accent API accepted'}else{'fallback'}
+       $report.inactivePixel=Measure-AccentPixel
+       Save-DesktopWindow $hwnd (Join-Path $parent 'native-compatibility-acrylic-inactive.png')
+       if([DasteCapture]::GetProp($hwnd,'Daste.AccentCompatibility').ToInt64() -ne 1){throw 'Accent policy unexpectedly discarded on focus transfer'}
+       if($report.focusedPixel -ge 18 -and $report.inactivePixel -ge 18){Write-Host 'PASS: actual desktop colors influence panel pixels in both activation states'}
+       else{Write-Warning 'EXPERIMENT NOT VISUALLY VERIFIED: Accent policy accepted but backdrop response insufficient on this Windows host'}
+       [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+       Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Compatibility confirmation cancels safely'
+       Rows $hwnd 48 'Compatibility trial preserves history after cancel'
+     }else{Write-Warning 'EXPERIMENT NOT VERIFIED: compatibility Accent policy unavailable; original material remains selectable'}
+   }finally{
+     $report | ConvertTo-Json | Set-Content (Join-Path $parent 'accent-compatibility-evidence.json') -Encoding UTF8
+     Write-Host ("Accent compatibility evidence: "+($report | ConvertTo-Json -Compress))
+     Stop-Panel;Set-Content $profile $original -Encoding Unicode -NoNewline
+   }
  }
  # The full-screen topmost color fixture is only for the material tests.
  # Remove it before exercising real foreground activation and paste targets.

@@ -11,9 +11,7 @@ class LiquidGlass {
 public:
     LiquidGlass();
     ~LiquidGlass();
-    // Positive blur selects a single live blurred backdrop instead of the
-    // nine-band refractive lens. The tint is composited by DWM, not captured.
-    void attach(HWND hwnd,float blur=0.f,UINT32 rgb=0,int tint=0) noexcept;
+    void attach(HWND hwnd) noexcept;
     void resize(UINT width, UINT height, float dpi) noexcept;
     void reset() noexcept;
     void visible(bool value) noexcept;

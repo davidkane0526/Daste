@@ -66,21 +66,12 @@ public:
     void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
-    // Real window activation does not control the fallback compositor.
-    // Keep the setting intact and switch only the renderer's effective mode.
-    bool focusInactive_=false;
-    int renderedMaterialMode_=0;
-    int effectiveMaterialMode()const noexcept{return focusInactive_&&materialMode_>=1&&materialMode_<=4?8:materialMode_;}
-    void focusMaterial(bool active)noexcept{
-        if(focusInactive_==!active)return;
-        focusInactive_=!active;acrylicFailed_=false;
-    }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;
         wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;
         // Each surface needs the window styles and DWM state configured for its material.
-        if(enabled&&sameMode&&acrylicActive()&&renderedMaterialMode_==mode&&effectiveMaterialMode()==mode&&acrylic_.backdrop(dark,mode))return;
+        if(enabled&&sameMode&&acrylicActive()&&acrylic_.backdrop(dark,mode))return;
         discard();
     }
     void resetMaterial(){discard();acrylicFailed_=false;}
@@ -91,15 +82,12 @@ public:
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
     void visible(bool value){acrylic_.visible(value);}
     bool ensure(HWND hwnd) {
-        const int effective=effectiveMaterialMode();
-        if(target_&&wantsAcrylic_&&renderedMaterialMode_!=effective)discard();
         if(target_) return true;
-        renderedMaterialMode_=effective;
         RECT rc{}; GetClientRect(hwnd,&rc);
         if(rc.right<=0 || rc.bottom<=0) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
         if(wantsAcrylic_&&!acrylicFailed_){
-          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,effective,false,materialMode_))target_=acrylic_.context();
+          if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false))target_=acrylic_.context();
           else acrylicFailed_=true;
         }
         if(!target_){
