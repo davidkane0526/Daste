@@ -26,6 +26,17 @@ public static class DasteWindowCheck {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder cls,int max);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+ [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")] private static extern IntPtr SendValue(IntPtr hwnd,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] private static extern IntPtr SendText(IntPtr hwnd,uint msg,IntPtr w,System.Text.StringBuilder l,uint flags,uint timeout,out IntPtr result);
+ public static int ListCount(IntPtr list){
+   IntPtr result;return SendValue(list,0x18B,IntPtr.Zero,IntPtr.Zero,2,3000,out result)!=IntPtr.Zero?result.ToInt32():-1;
+ }
+ public static string ListText(IntPtr list,int index){
+   IntPtr len,result;if(SendValue(list,0x18A,(IntPtr)index,IntPtr.Zero,2,3000,out len)==IntPtr.Zero||len.ToInt64()<0||len.ToInt64()>32767)return "";
+   var sb=new System.Text.StringBuilder(len.ToInt32()+1);
+   return SendText(list,0x189,(IntPtr)index,sb,2,3000,out result)!=IntPtr.Zero&&result.ToInt64()>=0?sb.ToString():"";
+ }
  [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
  [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
  [DllImport("gdi32.dll")] private static extern bool EqualRgn(IntPtr a,IntPtr b);
@@ -147,7 +158,13 @@ try {
  $until=[DateTime]::UtcNow.AddSeconds(10);$hotkeys=[IntPtr]::Zero
  while($hotkeys -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until){$hotkeys=[DasteWindowCheck]::FindByProperty([uint32]$proc.Id,'Daste.GlobalHotkeyDialog');Start-Sleep -Milliseconds 100}
  if($hotkeys -eq [IntPtr]::Zero){throw 'Tray global hotkeys still opens legacy UI'}
- if([DasteWindowCheck]::GetProp($hotkeys,'Daste.HotkeyRows').ToInt64() -lt 1){throw 'Native diagnostic has no registered hotkey rows'}
+ $rowCount=[DasteWindowCheck]::GetProp($hotkeys,'Daste.HotkeyRows').ToInt64()
+ $list=[DasteWindowCheck]::GetDlgItem($hotkeys,2391)
+ if($rowCount -lt 1 -or [DasteWindowCheck]::ListCount($list) -ne $rowCount){throw 'Native diagnostic does not display its primary hotkey row'}
+ $primary=[DasteWindowCheck]::ListText($list,0)
+ $disabledText=-join ([char[]]@(0x5df2,0x7981,0x7528))
+ if([DasteWindowCheck]::GetProp($hotkeys,'Daste.PrimaryHotkeyStatus').ToInt64() -ne 1 -or -not $primary.StartsWith('Daste  ') -or ($primary -notlike "*$disabledText*" -and $primary -notlike '*Disabled*')){throw "Disabled fixture primary hotkey is incorrectly reported: $primary"}
+ Write-Host 'PASS: disabled primary shortcut has a real visible diagnostic row, not a registration failure'
  if($VerifyAcrylic){
    $glass=[DasteWindowCheck]::GetProp($hotkeys,'Daste.LiveGlassHost')
    if($glass -eq [IntPtr]::Zero -or -not [DasteWindowCheck]::SameRegion($hotkeys,$glass)){throw 'Foreground and backdrop rounded regions differ'}

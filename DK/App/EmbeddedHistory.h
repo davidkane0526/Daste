@@ -2947,16 +2947,22 @@ bool showGlobalHotkeys(HWND owner){
  d.theme.selection=accentColors[accent];
  d.materialMode=dk::popupMaterialMode(CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),defaultMaterial)));
  if(!panel)loadPersistentGlassParameters();
+ // Always show Daste's primary activation, even when disabled or
+ // when the legacy hotkey list has not yet populated its primary object.
+ const DWORD primaryKey=dk::primaryHotkey.active()?dk::primaryHotkey.key():(theApp.m_pDittoHotKey?theApp.m_pDittoHotKey->GetKey():0);
+ const bool primaryRegistered=primaryKey&&(dk::primaryHotkey.active()?dk::primaryHotkey.registered():(theApp.m_pDittoHotKey&&theApp.m_pDittoHotKey->IsRegistered()));
+ const bool physical=primaryKey&&dk::primaryHotkey.active()&&dk::primaryHotkey.bound()&&!primaryRegistered;
+ const wchar_t* disabled=d.chinese?L"\u5df2\u7981\u7528":L"Disabled";
+ auto primaryChord=primaryKey?CHotKey::GetHotKeyDisplayStatic(LOWORD(primaryKey)):CString(disabled);
+ d.rows.push_back({L"Daste",primaryChord.GetString(),!primaryKey?disabled:physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):primaryRegistered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),primaryRegistered||physical,!primaryKey});
  for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){
-  auto* k=g_HotKeys.ElementAt(i);if(!k)continue;
-  const bool primary=dk::primaryHotkey.active()&&k==theApp.m_pDittoHotKey;
-  const DWORD key=primary?LOWORD(dk::primaryHotkey.key()):k->GetKey();if(!key)continue;
-  auto label=primary?CString(L"Daste"):k->m_Name;
+  auto* k=g_HotKeys.ElementAt(i);if(!k||k==theApp.m_pDittoHotKey)continue;
+  const DWORD key=k->GetKey();if(!key)continue;
+  auto label=k->m_Name;
   if(k->m_clipId>0){label=k->m_description;label.Insert(0,k->m_hkType==CHotKey::PASTE_OPEN_CLIP?(d.chinese?L"\u526a\u8d34\u6761\u76ee / ":L"Clip / "):(d.chinese?L"\u79fb\u52a8\u5230\u7ec4 / ":L"Move to group / "));}
-  const bool registered=primary?dk::primaryHotkey.registered():k->IsRegistered();
-  const bool physical=primary&&dk::primaryHotkey.bound()&&!registered;
+  const bool registered=k->IsRegistered();
   auto chord=CHotKey::GetHotKeyDisplayStatic(key);
-  d.rows.push_back({label.GetString(),chord.GetString(),physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):registered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),registered||physical});
+  d.rows.push_back({label.GetString(),chord.GetString(),registered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),registered,false});
  }
  busy=true;const bool shown=d.run(owner);busy=false;return shown;
 }

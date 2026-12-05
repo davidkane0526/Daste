@@ -4,7 +4,7 @@
 #include <string>
 namespace dk {
 struct GlobalHotkeyDialog {
- struct Row {std::wstring description,chord,status;bool good=false;};
+ struct Row {std::wstring description,chord,status;bool good=false,disabled=false;};
  std::vector<Row> rows;
  PanelTheme theme{};bool chinese=false,dark=false,high=false;int materialMode=0;
  HFONT font=nullptr;HBRUSH bg=nullptr;
@@ -39,6 +39,7 @@ struct GlobalHotkeyDialog {
    for(const auto& row:s->rows){const auto accessible=row.description+L"  "+row.chord+L"  "+row.status;SendMessageW(s->list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(accessible.c_str()));}
    dialogChrome::styleButtons(h);SendMessageW(h,DM_SETDEFID,IDCANCEL,0);
    SetPropW(h,L"Daste.HotkeyRows",reinterpret_cast<HANDLE>(INT_PTR(s->rows.size())));
+   if(!s->rows.empty())SetPropW(h,L"Daste.PrimaryHotkeyStatus",reinterpret_cast<HANDLE>(INT_PTR(s->rows[0].disabled?1:s->rows[0].good?2:3)));
    SetPropW(h,L"Daste.GlobalHotkeyDialog",reinterpret_cast<HANDLE>(INT_PTR(1)));
    SetFocus(close);return FALSE;
   }
@@ -62,7 +63,7 @@ struct GlobalHotkeyDialog {
      auto column=[&](const std::wstring& str,int left,int right,COLORREF color){RECT t{r.left+px(left),r.top,(std::min)(r.right-px(4),r.left+px(right)),r.bottom};SetTextColor(dc,color);DrawTextW(dc,str.c_str(),-1,&t,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);};
      auto ink=s->high?GetSysColor(selected?COLOR_HIGHLIGHTTEXT:COLOR_WINDOWTEXT):rgb(s->theme.foreground);
      column(row.description,4,244,ink);column(row.chord,250,392,ink);
-     column(row.status,394,495,s->high?ink:rgb(row.good?(s->dark?0x75d8b2:0x18784e):(s->dark?0xffa5a5:0xb83d3d)));
+     column(row.status,394,495,s->high?ink:rgb(row.disabled?s->theme.muted:row.good?(s->dark?0x75d8b2:0x18784e):(s->dark?0xffa5a5:0xb83d3d)));
      if(d->itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-px(2),-px(2));DrawFocusRect(dc,&focus);}
     }
     if(saved)RestoreDC(dc,saved);return TRUE;
