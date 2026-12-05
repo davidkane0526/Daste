@@ -66,15 +66,15 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     ::RemovePropW(owner,L"Daste.MenuFallbackReason");
     // Ask MFC to refresh each command before copying its state into the menu.
     ::SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(menu),0);
-    const long mode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
-    const bool dark=mode==2||(mode==0&&DarkAppWindows10Setting());
+    const long appearanceMode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
+    const bool dark=appearanceMode==2||(appearanceMode==0&&DarkAppWindows10Setting());
     const bool material=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;
-    const int mode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3));
+    const int backdropMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3));
     const int opacity=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12));
     const auto& style=dk_native::uiStyle;
     try{
         dk::NativeMenu popup;
-        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity)){
+        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,backdropMode,opacity)){
             ::SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(8)));
             return false;
         }
