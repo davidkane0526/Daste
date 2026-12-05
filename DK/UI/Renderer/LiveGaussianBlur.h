@@ -72,4 +72,48 @@ inline winrt::Windows::Graphics::Effects::IGraphicsEffect makeBlur(
  winrt::copy_from_abi(result,static_cast<fx::IGraphicsEffect*>(effect.Get()));
  return result;
 }
+
+// Saturation uses the same documented IGraphicsEffect interop contract.
+class Saturation final : public Microsoft::WRL::RuntimeClass<
+ Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>,
+ fx::IGraphicsEffect,fx::IGraphicsEffectSource,fx::IGraphicsEffectD2D1Interop>{
+ InspectableClass(L"Daste.LiveSaturation",BaseTrust);
+ winrt::hstring name_{L"Saturation"};
+ winrt::Windows::Graphics::Effects::IGraphicsEffectSource source_{nullptr};
+ float amount_=1.f;
+public:
+ void configure(winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,float amount){source_=source;amount_=amount;}
+ IFACEMETHODIMP get_Name(HSTRING* value)override{
+  if(!value)return E_POINTER;return WindowsDuplicateString(reinterpret_cast<HSTRING>(winrt::get_abi(name_)),value);
+ }
+ IFACEMETHODIMP put_Name(HSTRING value)override{
+  try{winrt::copy_from_abi(name_,value);return S_OK;}catch(...){return winrt::to_hresult();}
+ }
+ IFACEMETHODIMP GetEffectId(GUID* value)override{if(!value)return E_POINTER;*value=CLSID_D2D1Saturation;return S_OK;}
+ IFACEMETHODIMP GetNamedPropertyMapping(LPCWSTR name,UINT* index,fx::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping)override{
+  if(!name||!index||!mapping)return E_POINTER;
+  if(lstrcmpW(name,L"Saturation")!=0)return E_INVALIDARG;
+  *index=D2D1_SATURATION_PROP_SATURATION;*mapping=fx::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;return S_OK;
+ }
+ IFACEMETHODIMP GetPropertyCount(UINT* count)override{if(!count)return E_POINTER;*count=1;return S_OK;}
+ IFACEMETHODIMP GetProperty(UINT index,foundation::IPropertyValue** value)override{
+  if(!value)return E_POINTER;*value=nullptr;if(index!=D2D1_SATURATION_PROP_SATURATION)return E_INVALIDARG;
+  try{
+   auto p=winrt::Windows::Foundation::PropertyValue::CreateSingle(amount_).as<winrt::Windows::Foundation::IPropertyValue>();
+   *value=reinterpret_cast<foundation::IPropertyValue*>(winrt::detach_abi(p));return S_OK;
+  }catch(...){return winrt::to_hresult();}
+ }
+ IFACEMETHODIMP GetSourceCount(UINT* count)override{if(!count)return E_POINTER;*count=1;return S_OK;}
+ IFACEMETHODIMP GetSource(UINT index,fx::IGraphicsEffectSource** value)override{
+  if(!value)return E_POINTER;*value=nullptr;if(index||!source_)return E_INVALIDARG;
+  *value=reinterpret_cast<fx::IGraphicsEffectSource*>(winrt::get_abi(source_));(*value)->AddRef();return S_OK;
+ }
+};
+inline winrt::Windows::Graphics::Effects::IGraphicsEffect makeSaturation(
+ winrt::Windows::Graphics::Effects::IGraphicsEffectSource const& source,float amount){
+ auto effect=Microsoft::WRL::Make<Saturation>();if(!effect)throw std::bad_alloc();
+ effect->configure(source,amount);
+ winrt::Windows::Graphics::Effects::IGraphicsEffect result{nullptr};
+ winrt::copy_from_abi(result,static_cast<fx::IGraphicsEffect*>(effect.Get()));return result;
+}
 }

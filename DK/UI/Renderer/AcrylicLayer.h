@@ -113,7 +113,7 @@ public:
     // No SDK backdrop controller or Accent policy participates.
     lens_.reset();
     lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10);
-    if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurAmount"))return false;
+    if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurValue"))return false;
    }else lens_.attach(hwnd_);
    if(!lens_.refracting())return false;
    InvalidateRect(hwnd_,nullptr,TRUE);

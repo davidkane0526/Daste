@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <memory>
+#include "PersistentGlassParameters.h"
 
 namespace dk {
 // A click-through companion window immediately beneath the panel samples the
@@ -13,7 +14,9 @@ public:
     ~LiquidGlass();
     // Positive blur selects a single live blurred backdrop instead of the
     // nine-band refractive lens. The tint is composited by DWM, not captured.
-    void attach(HWND hwnd,float blur=0.f,UINT32 rgb=0,int tint=0) noexcept;
+    void attach(HWND hwnd,float blur=0.f,UINT32 rgb=0,int tint=0,bool popup=false) noexcept;
+    static void setPersistentParameters(PersistentGlassParameters parameters) noexcept;
+    static PersistentGlassParameters persistentParameters() noexcept;
     void resize(UINT width, UINT height, float dpi) noexcept;
     void reset() noexcept;
     void visible(bool value) noexcept;

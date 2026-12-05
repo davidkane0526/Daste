@@ -42,6 +42,10 @@ public static class DasteCapture {
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,p.X,p.Y);}finally{ReleaseDC(IntPtr.Zero,dc);}
  }
+ public static uint DialogMarginPixel(IntPtr hwnd){
+   var p=new Point {X=10,Y=35};if(!ClientToScreen(hwnd,ref p))return uint.MaxValue;
+   return ScreenPixel(p.X,p.Y);
+ }
  public static uint ScreenPixel(int x,int y){
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,x,y);}finally{ReleaseDC(IntPtr.Zero,dc);}
@@ -140,6 +144,14 @@ public static class DasteCapture {
  public static IntPtr FindPrompt(uint processId,IntPtr owner) {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
     if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetProp(hwnd,"Daste.PromptButtons")!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
+ }
+ public static bool SetTrackbar(IntPtr dialog,int id,int value){
+   var slider=GetDlgItem(dialog,id);IntPtr result;
+   return slider!=IntPtr.Zero&&IsWindowEnabled(slider)&&SendValueMessage(slider,0x405,(IntPtr)1,(IntPtr)value,2,3000,out result)!=IntPtr.Zero&&PostMessage(dialog,0x114,(IntPtr)5,slider);
+ }
+ public static IntPtr FindTuningDialog(uint processId,IntPtr owner){
+   IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
+    if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetDlgItem(hwnd,134)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
  }
  public static IntPtr FindNameDialog(uint processId,IntPtr owner) {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd)||GetWindow(hwnd,4)!=owner)return true;
@@ -400,7 +412,7 @@ function Verify-Panel([IntPtr]$hwnd){
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
      if([Environment]::OSVersion.Version.Build -ge 22621){
-       if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Glass-enabled input editor did not use safe opaque native controls'}
+       if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 8 -or [DasteCapture]::GetProp($dialog,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Glass-enabled input editor must use shared persistent glass'}
        Start-Sleep -Milliseconds 250
        Assert-ControlInk $dialog 2300 $false
        Assert-ControlInk $dialog 1 $true
@@ -961,7 +973,7 @@ try {
      Send-Key $hwnd 0x2E
      Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Material-enabled confirmation opens'
      $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
-     if([DasteCapture]::GetProp($confirmation,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Material-enabled confirmation did not use safe opaque native controls'}
+     if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop').ToInt64() -ne 8 -or [DasteCapture]::GetProp($confirmation,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Material-enabled confirmation must use shared persistent glass'}
      [void][DasteCapture]::ActivateForeground($confirmation)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material-enabled confirmation is actually focused'
      Assert-PromptInk $confirmation
@@ -1163,7 +1175,7 @@ try {
    else{$trial=$trial -replace '(?m)^DasteAcrylic=1(?=\r?$)',"DasteAcrylic=1`r`nDasteMaterialMode=8"}
    $trial=$trial -replace '(?m)^DasteAppearance=\d+(?=\r?$)','DasteAppearance=1'
    $report=[ordered]@{backend='not verified';focusedPixel=-1;inactivePixel=-1;refocusedPixel=-1;popup='not verified'}
-   function Measure-PersistentPixel([IntPtr]$window){
+   function Measure-PersistentPixel([IntPtr]$window,[bool]$modal=$false){
      $bitmap=$script:glassBackdropBitmap
      $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))
      $pixels=@()
@@ -1173,7 +1185,7 @@ try {
        $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
        [System.Windows.Forms.Application]::DoEvents()
        Start-Sleep -Milliseconds 400
-       $pixels+= [DasteCapture]::PanelPixel($window)
+       $pixels+= $(if($modal){[DasteCapture]::DialogMarginPixel($window)}else{[DasteCapture]::PanelPixel($window)})
      }
      if($pixels[0] -eq [uint32]::MaxValue -or $pixels[1] -eq [uint32]::MaxValue){return -1}
      $distance=0
@@ -1199,9 +1211,18 @@ try {
      $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
      [void][DasteCapture]::ActivateForeground($dialog)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Parent loses focus to actual confirmation'
-     if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost') -ne [IntPtr]::Zero){throw 'Native modal must not use a backdrop host that can cover controls'}
+     if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 8 -or [DasteCapture]::GetProp($dialog,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Modal must use keyed native foreground over the live glass host'}
+     $popupGeneration=[DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration')
      Assert-PromptInk $dialog
-     $report.popup='opaque native controls; actual body and action ink verified'
+     $report.popup='persistent glass and actual body/action ink verified'
+     # Position the real modal above the bottom panel over the known synthetic
+     # desktop. The margin sample must respond to changing backdrop colors,
+     # while actual control text must stay visible.
+     [void][DasteCapture]::SetWindowPos($dialog,[IntPtr](-1),100,100,0,0,0x11)
+     Start-Sleep -Milliseconds 300
+     $report.popupFocusedPixel=Measure-PersistentPixel $dialog $true
+     if($report.popupFocusedPixel -lt 18){throw 'Focused popup background is not real live glass'}
+     Assert-PromptInk $dialog
      $report.inactivePixel=Measure-PersistentPixel $hwnd
      if($report.inactivePixel -lt 18){throw "Unfocused live material does not expose real desktop colors: $($report.inactivePixel)"}
      if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost') -ne $hostWindow){throw 'Focus transfer recreated live compositor'}
@@ -1217,8 +1238,10 @@ try {
        [System.Windows.Forms.Application]::DoEvents()
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'External app owns foreground'
        if((Measure-PersistentPixel $hwnd) -lt 18){throw 'Parent loses desktop response when external app gets focus'}
+       $report.popupInactivePixel=Measure-PersistentPixel $dialog $true
+       if($report.popupInactivePixel -lt 18){throw 'Unfocused popup background is not real live glass'}
        Assert-PromptInk $dialog
-       if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1){throw 'Popup safety surface disappeared on external activation'}
+       if([DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration') -ne $popupGeneration -or -not [DasteCapture]::Visible([DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost'))){throw 'Popup glass disappeared or was rebuilt on external activation'}
        Save-DesktopWindow $dialog (Join-Path $parent 'native-persistent-popup-inactive.png')
      }finally{$external.Dispose()}
      [void][DasteCapture]::ActivateForeground($dialog)
@@ -1231,6 +1254,38 @@ try {
      if($report.refocusedPixel -lt 18 -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation){throw 'Refocus lost live material or rebuilt compositor'}
      Rows $hwnd 48 'Persistent material trial preserves history'
      Write-Host 'PASS: real background response in focused, inactive, externally inactive and refocused states without rebuilding compositor'
+     $size=New-Object DasteCapture+RECT
+     [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
+     $dpi=[DasteCapture]::GetDpiForWindow($hwnd);$w=$size.Right*96.0/$dpi
+     $settingsX=if($w -lt 930){16+4*($w-32)/5+(($w-32)/5-4)/2}else{595}
+     $toolbarY=if($w -lt 930){69}else{30}
+     Click-Dip $hwnd $settingsX $toolbarY
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 1 } 'Appearance settings open'
+     Click-Setting $hwnd 3
+     Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Material picker opens for live tuning'
+     $picker=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+     # Last three enabled rows are parameters, custom color, theme color.
+     Send-Key $picker 0x23
+     Send-Key $picker 0x26
+     Send-Key $picker 0x26
+     Send-Key $picker 0x0D
+     Await-State { [DasteCapture]::FindTuningDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Five live parameter sliders open'
+     $tuner=[DasteCapture]::FindTuningDialog([uint32]$script:proc.Id,$hwnd)
+     $tunerGeneration=[DasteCapture]::GetProp($tuner,'Daste.LiveGlassGeneration')
+     foreach($change in @(@(130,42,'Daste.LiveBlurValue',43),@(131,33,'Daste.LiveTintValue',34),@(132,25,'Daste.LiveOverlayValue',26),@(133,72,'Daste.LiveSaturationValue',73),@(134,120,'Daste.LiveBrightnessValue',121))){
+       if(-not [DasteCapture]::SetTrackbar($tuner,[int]$change[0],[int]$change[1])){throw "Live slider is not enabled: $($change[0])"}
+       Await-State { [DasteCapture]::GetProp($hwnd,[string]$change[2]).ToInt64() -eq [int]$change[3] -and [DasteCapture]::GetProp($tuner,[string]$change[2]).ToInt64() -eq [int]$change[3] } "Live effect updates both panel and parameter popup: $($change[2])"
+     }
+     if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($tuner,'Daste.LiveGlassGeneration') -ne $tunerGeneration){throw 'Sliders rebuilt a live scene'}
+     Assert-ControlInk $tuner 1 $true
+     Assert-ControlInk $tuner 2 $true
+     Save-DesktopWindow $tuner (Join-Path $parent 'native-persistent-parameters.png')
+     if(-not [DasteCapture]::PhysicalClickControl([DasteCapture]::GetDlgItem($tuner,1))){throw 'Live Apply button unavailable'}
+     Await-State { -not [DasteCapture]::IsWindow($tuner) -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteLiveBlur',99,$profile) -eq 42 -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteLiveSaturation',99,$profile) -eq 72 -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteLiveBrightness',99,$profile) -eq 120 } 'Live settings persisted'
+     Stop-Panel
+     $hwnd=Start-Panel
+     Rows $hwnd 48 'Live tuning restart preserves history'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurValue').ToInt64() -eq 43 -and [DasteCapture]::GetProp($hwnd,'Daste.LiveTintValue').ToInt64() -eq 34 -and [DasteCapture]::GetProp($hwnd,'Daste.LiveSaturationValue').ToInt64() -eq 73 -and [DasteCapture]::GetProp($hwnd,'Daste.LiveBrightnessValue').ToInt64() -eq 121 } 'Live tuning reloads after restart'
    }finally{
      $report | ConvertTo-Json | Set-Content (Join-Path $parent 'persistent-acrylic-evidence.json') -Encoding UTF8
      Write-Host ("Persistent Acrylic evidence: "+($report | ConvertTo-Json -Compress))

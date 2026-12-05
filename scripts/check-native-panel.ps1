@@ -125,8 +125,8 @@ try {
    $menuPath=[DasteWindowCheck]::GetProp($popup,'Daste.MenuMaterial').ToInt64()
    $menuBackdrop=[DasteWindowCheck]::GetProp($popup,'Daste.MenuBackdrop').ToInt64()
    Write-Host "Tray composition path=$menuPath, popup mode=$menuBackdrop"
-   if($menuPath -ne 2 -or $menuBackdrop -ne 3 -or [DasteWindowCheck]::GetProp($popup,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteWindowCheck]::GetProp($popup,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Material-enabled tray menu did not use its independent native Acrylic controller'}
-   Write-Host 'PASS: tray and panel use independent input-active native backdrop controllers'
+   if($menuPath -ne 2 -or $menuBackdrop -ne 8 -or [DasteWindowCheck]::GetProp($popup,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Material-enabled tray menu did not use shared persistent glass'}
+   Write-Host 'PASS: native main panel retains SDK controller and tray uses shared persistent glass'
  }
  if(-not [DasteWindowCheck]::PostMessage($popup,256,[IntPtr]27,[IntPtr]0)){throw 'Tray menu Escape could not be posted'}
  $until=[DateTime]::UtcNow.AddSeconds(5)

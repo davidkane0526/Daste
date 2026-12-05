@@ -50,6 +50,13 @@ struct LiquidGlass::Scene {
     bool shown=false;
     UINT_PTR generation=0;
     float blurAmount=0.f;UINT32 tintRgb=0;int tintPercent=0;
+    bool persistent=false,popup=false;
+    inline static thread_local PersistentGlassParameters parameters{};
+    inline static thread_local Scene* first=nullptr;
+    Scene* next=nullptr;
+    bool linked=false;
+    comp::SpriteVisual lightVisual{nullptr};
+    comp::CompositionColorBrush tintBrush{nullptr},lightBrush{nullptr};
     RECT lastRect{};
     comp::CompositionEffectBrush blurBrush{nullptr};
     comp::SpriteVisual tintVisual{nullptr};
@@ -64,7 +71,33 @@ struct LiquidGlass::Scene {
         comp::CompositionBackdropBrush sample{nullptr};
     };
     std::array<Band,9> bands;
-    explicit Scene(HWND window,float blur,UINT32 rgb,int tint):hwnd(window),blurAmount(blur),tintRgb(rgb),tintPercent((std::max)(0,(std::min)(100,tint))) {}
+    explicit Scene(HWND window,float blur,UINT32 rgb,int tint,bool isPopup):hwnd(window),blurAmount(blur),tintRgb(rgb),tintPercent((std::max)(0,(std::min)(100,tint))),persistent(blur>0),popup(isPopup) {}
+    void updateParameters(){
+        if(!persistent||!blurBrush||!tintBrush||!lightBrush)return;
+        auto p=parameters;
+        blurBrush.Properties().InsertScalar(L"Blur.BlurAmount",float(p.blur));
+        blurBrush.Properties().InsertScalar(L"Saturation.Saturation",float(p.saturation)/100.f);
+        const float light=float(p.brightness-100)/100.f;
+        const BYTE value=light>=0?255:0;
+        lightBrush.Color({255,value,value,value});lightVisual.Opacity(std::abs(light));
+        const UINT32 rgb=p.color<0?tintRgb:static_cast<UINT32>(p.color);
+        // Dialogs keep a modest tint floor for contrast. Menus apply their
+        // own overlay floor in the D2D path, main panel keeps exact overlay.
+        const int overlay=popup?(std::max)(30,p.overlay):0;
+        const int effective=100-(100-p.tint)*(100-overlay)/100;
+        tintBrush.Color({static_cast<BYTE>((effective*255+50)/100),static_cast<BYTE>(rgb>>16),
+                         static_cast<BYTE>(rgb>>8),static_cast<BYTE>(rgb)});
+        SetPropW(hwnd,L"Daste.LiveBlurAmount",reinterpret_cast<HANDLE>(INT_PTR(p.blur)));
+        SetPropW(hwnd,L"Daste.LiveBlurValue",reinterpret_cast<HANDLE>(INT_PTR(p.blur+1)));
+        SetPropW(hwnd,L"Daste.LiveTintValue",reinterpret_cast<HANDLE>(INT_PTR(p.tint+1)));
+        SetPropW(hwnd,L"Daste.LiveSaturationValue",reinterpret_cast<HANDLE>(INT_PTR(p.saturation+1)));
+        SetPropW(hwnd,L"Daste.LiveBrightnessValue",reinterpret_cast<HANDLE>(INT_PTR(p.brightness+1)));
+        SetPropW(hwnd,L"Daste.LiveOverlayValue",reinterpret_cast<HANDLE>(INT_PTR(p.overlay+1)));
+        RemovePropW(hwnd,L"Daste.LiveParameterError");
+    }
+    void link(){if(persistent&&!linked){next=first;first=this;linked=true;}}
+    void unlink(){if(!linked)return;for(Scene** p=&first;*p;p=&(*p)->next){if(*p==this){*p=next;break;}}linked=false;}
+
     void stage(int value){if(hwnd)SetPropW(hwnd,L"Daste.LensStage",reinterpret_cast<HANDLE>(INT_PTR(value)));}
     void sync() noexcept {
         if(!visible||!host||!IsWindow(hwnd)||!IsWindow(host))return;
@@ -121,7 +154,7 @@ struct LiquidGlass::Scene {
         stage(4);
         root=compositor.CreateContainerVisual();
         stage(5);
-        const size_t count=blurAmount>0?1:bands.size();
+        const size_t count=persistent?1:bands.size();
         for(size_t i=0;i<count;++i){
             auto& band=bands[i];
             const int diagnosticBase=60+static_cast<int>(i)*8;
@@ -130,9 +163,11 @@ struct LiquidGlass::Scene {
             stage(diagnosticBase+1);
             band.visual=compositor.CreateSpriteVisual();
             stage(diagnosticBase+2);
-            if(blurAmount>0){
-                auto effect=liveGlassDetail::makeBlur(comp::CompositionEffectSourceParameter(L"Backdrop"),blurAmount);
-                blurBrush=compositor.CreateEffectFactory(effect).CreateBrush();
+            if(persistent){
+                auto effect=liveGlassDetail::makeBlur(comp::CompositionEffectSourceParameter(L"Backdrop"),float(parameters.blur));
+                auto saturated=liveGlassDetail::makeSaturation(effect.as<winrt::Windows::Graphics::Effects::IGraphicsEffectSource>(),float(parameters.saturation)/100.f);
+                const auto animated=winrt::single_threaded_vector<winrt::hstring>({L"Blur.BlurAmount",L"Saturation.Saturation"});
+                blurBrush=compositor.CreateEffectFactory(saturated,animated).CreateBrush();
                 blurBrush.SetSourceParameter(L"Backdrop",band.sample);
                 band.visual.Brush(blurBrush);
             }else band.visual.Brush(band.sample);
@@ -146,12 +181,11 @@ struct LiquidGlass::Scene {
             band.mask.Clip(band.clip);
             stage(diagnosticBase+7);
             band.mask.Children().InsertAtTop(band.visual);
-            if(blurAmount>0&&tintPercent){
-                tintVisual=compositor.CreateSpriteVisual();
-                const winrt::Windows::UI::Color c{static_cast<BYTE>((tintPercent*255+50)/100),
-                    static_cast<BYTE>(tintRgb>>16),static_cast<BYTE>(tintRgb>>8),static_cast<BYTE>(tintRgb)};
-                tintVisual.Brush(compositor.CreateColorBrush(c));
-                band.mask.Children().InsertAtTop(tintVisual);
+            if(persistent){
+                lightVisual=compositor.CreateSpriteVisual();lightBrush=compositor.CreateColorBrush();
+                lightVisual.Brush(lightBrush);band.mask.Children().InsertAtTop(lightVisual);
+                tintVisual=compositor.CreateSpriteVisual();tintBrush=compositor.CreateColorBrush();
+                tintVisual.Brush(tintBrush);band.mask.Children().InsertAtTop(tintVisual);
             }
             root.Children().InsertAtTop(band.mask);
         }
@@ -160,12 +194,12 @@ struct LiquidGlass::Scene {
         static UINT_PTR nextGeneration=0;generation=++nextGeneration;
         SetPropW(hwnd,L"Daste.LiveGlassGeneration",reinterpret_cast<HANDLE>(generation));
         SetPropW(hwnd,L"Daste.LiveGlassHost",host);
-        if(blurAmount>0)SetPropW(hwnd,L"Daste.LiveBlurAmount",reinterpret_cast<HANDLE>(INT_PTR(int(blurAmount+.5f))));
+        if(persistent){updateParameters();link();}
         sync();
     }
     void layout(float w,float h,float scale){
         stage(8);
-        if(blurAmount>0){
+        if(persistent){
             // The host covers the full outer HWND, including a native dialog
             // frame. Use its real physical dimensions, not just client size.
             RECT wr{};if(GetWindowRect(hwnd,&wr)){w=float((std::max)(1L,wr.right-wr.left));h=float((std::max)(1L,wr.bottom-wr.top));}
@@ -173,6 +207,7 @@ struct LiquidGlass::Scene {
             auto& band=bands[0];band.mask.Size({w,h});band.visual.Size({w,h});
             band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({radius,radius});
             if(tintVisual)tintVisual.Size({w,h});
+            if(lightVisual)lightVisual.Size({w,h});
             sync();return;
         }
         const float bevel=(std::min)({12.f*scale,w*.22f,h*.22f});
@@ -197,8 +232,8 @@ struct LiquidGlass::Scene {
         sync();
     }
     ~Scene(){
-        setVisible(false);
-        if(hwnd){RemovePropW(hwnd,L"Daste.LiveBlurAmount");RemovePropW(hwnd,L"Daste.LiveGlassHost");RemovePropW(hwnd,L"Daste.LiveGlassGeneration");}
+        unlink();setVisible(false);
+        if(hwnd){for(auto key:{L"Daste.LiveBlurAmount",L"Daste.LiveBlurValue",L"Daste.LiveTintValue",L"Daste.LiveSaturationValue",L"Daste.LiveBrightnessValue",L"Daste.LiveOverlayValue",L"Daste.LiveParameterError",L"Daste.LiveGlassHost",L"Daste.LiveGlassGeneration"})RemovePropW(hwnd,key);}
         try{if(target){target.Root(nullptr);target.Close();}}catch(...){}
         if(host&&IsWindow(host))DestroyWindow(host);
         host=nullptr;
@@ -207,10 +242,18 @@ struct LiquidGlass::Scene {
 LiquidGlass::LiquidGlass()=default;
 LiquidGlass::~LiquidGlass()=default;
 void LiquidGlass::reset() noexcept {scene_.reset();}
-void LiquidGlass::attach(HWND hwnd,float blur,UINT32 rgb,int tint) noexcept {
+void LiquidGlass::setPersistentParameters(PersistentGlassParameters p) noexcept {
+    p.normalize();if(p==Scene::parameters)return;Scene::parameters=p;
+    for(auto* scene=Scene::first;scene;scene=scene->next){
+        try{scene->updateParameters();}
+        catch(...){SetPropW(scene->hwnd,L"Daste.LiveParameterError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(winrt::to_hresult()))));}
+    }
+}
+PersistentGlassParameters LiquidGlass::persistentParameters() noexcept{return Scene::parameters;}
+void LiquidGlass::attach(HWND hwnd,float blur,UINT32 rgb,int tint,bool popup) noexcept {
     if(scene_)return;
     try{
-        auto scene=std::make_unique<Scene>(hwnd,blur,rgb,tint);
+        auto scene=std::make_unique<Scene>(hwnd,blur,rgb,tint,popup);
         scene->build();
         RECT rc{};GetClientRect(hwnd,&rc);
         scene->layout(float((std::max)(1L,rc.right)),float((std::max)(1L,rc.bottom)),GetDpiForWindow(hwnd)/96.f);

@@ -71,6 +71,7 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     const bool material=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;
     const int backdropMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3));
     const int opacity=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12));
+    if(!dk_native::panel)dk_native::loadPersistentGlassParameters();
     const auto& style=dk_native::uiStyle;
     try{
         dk::NativeMenu popup;

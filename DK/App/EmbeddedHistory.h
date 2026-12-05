@@ -804,6 +804,23 @@ HRESULT presentPanel(HWND hwnd){
  scheduleMaterialRetry(hwnd);
  return hr;
 }
+void loadPersistentGlassParameters(){
+ dk::PersistentGlassParameters p;
+ p.blur=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteLiveBlur"),26));
+ p.tint=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteLiveTint"),12));
+ p.saturation=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteLiveSaturation"),100));
+ p.brightness=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteLiveBrightness"),100));
+ p.overlay=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12));
+ p.color=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1));
+ dk::LiquidGlass::setPersistentParameters(p);
+}
+void savePersistentGlassParameters(dk::PersistentGlassParameters p){
+ CGetSetOptions::SetProfileLong(_T("DasteLiveBlur"),p.blur);
+ CGetSetOptions::SetProfileLong(_T("DasteLiveTint"),p.tint);
+ CGetSetOptions::SetProfileLong(_T("DasteLiveSaturation"),p.saturation);
+ CGetSetOptions::SetProfileLong(_T("DasteLiveBrightness"),p.brightness);
+ CGetSetOptions::SetProfileLong(_T("DasteAcrylicTint"),p.overlay);
+}
 void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;
@@ -817,6 +834,8 @@ void applyTheme(HWND hwnd){
  SetPropW(hwnd,L"Daste.ThemeDark",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(darkAppearance?1:0)));
  SetPropW(hwnd,L"Daste.ThemeRevision",reinterpret_cast<HANDLE>(themeRevision+1));
  BOOL dwmDark=darkAppearance?TRUE:FALSE;DwmSetWindowAttribute(hwnd,20,&dwmDark,sizeof(dwmDark));
+ auto live=dk::LiquidGlass::persistentParameters();live.overlay=acrylicTint;live.color=backgroundColor;
+ dk::LiquidGlass::setPersistentParameters(live);
  renderer.tint(acrylicTint);
  renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),systemAcrylicTint,systemAcrylicLuminosity);
  renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
@@ -1250,12 +1269,26 @@ void saveAcrylicParameters(){
 }
 void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
  systemAcrylicTint=tint;systemAcrylicLuminosity=luminosity;acrylicTint=overlay;
+ auto live=dk::LiquidGlass::persistentParameters();live.overlay=overlay;dk::LiquidGlass::setPersistentParameters(live);
  renderer.tint(acrylicTint);
  renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),tint,luminosity);
  InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
+void previewPersistentGlass(HWND hwnd,dk::PersistentGlassParameters p){
+ p.normalize();dk::LiquidGlass::setPersistentParameters(p);acrylicTint=p.overlay;
+ renderer.tint(acrylicTint);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
 void chooseAcrylicParameters(HWND hwnd){
- if(!materialPreference||materialMode!=3)return;
+ if(!materialPreference||(materialMode!=3&&materialMode!=8))return;
+ if(materialMode==8){
+  const auto old=dk::LiquidGlass::persistentParameters();
+  dk::AcrylicTuningDialog dialog{};
+  dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=8;
+  dialog.theme=palette;dialog.live=true;dialog.liveParameters=old;dialog.previewLive=previewPersistentGlass;
+  busy=true;const bool ok=dialog.run();busy=false;
+  if(ok)savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());else previewPersistentGlass(hwnd,old);
+  return;
+ }
  // Retry the real controller before opening parameter controls.
  if(!renderer.nativeAcrylicActive()&&dk::AcrylicLayer::allowed()){
    renderer.resetMaterial();refreshVisibleMaterial(hwnd);
@@ -1272,7 +1305,7 @@ void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=8;++i){auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";if(i==5)label+=L" ("+std::wstring(tr(L"Unavailable"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0)|(i==5?MF_GRAYED:0),4200+i,label.c_str());}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
- AppendMenuW(menu,MF_STRING|(materialPreference&&materialMode==3?0:MF_GRAYED),4212,tr(L"Acrylic parameters..."));
+ AppendMenuW(menu,MF_STRING|(materialPreference&&(materialMode==3||materialMode==8)?0:MF_GRAYED),4212,materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570...":L"Persistent glass parameters..."):tr(L"Acrylic parameters..."));
  AppendMenuW(menu,MF_STRING,4210,tr(L"Background color..."));
  AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
@@ -1722,7 +1755,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)importProtectedClips(hwnd);
    else if(choice==7)goSettingsPage(hwnd,capturePage);
-   else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=defaultMaterial;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;saveAcrylicParameters();CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=defaultMaterial;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
@@ -2249,7 +2282,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
-     backgroundColor=CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1);
+     backgroundColor=CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1);loadPersistentGlassParameters();
      systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicTint"),12))));
      systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicLuminosity"),65))));
      layout.stackPins=CGetSetOptions::GetProfileLong(_T("DastePinnedStack"),1)!=0;
