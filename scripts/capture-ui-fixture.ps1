@@ -272,6 +272,16 @@ function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
  if($width -ge 930 -and $usable -ge 820){Click-Dip $hwnd ($edge+80) (96+$index*46)}
  else{$step=$usable/4;$top=if($width -lt 930){142}else{105};Click-Dip $hwnd ($edge+$index*$step+($step-6)/2) ($top-31)}
 }
+function Apply-Range([IntPtr]$hwnd,[int]$value){
+ Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Range editor opens'
+ $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+ $edit=[DasteCapture]::GetDlgItem($dialog,2301)
+ $slider=[DasteCapture]::GetDlgItem($dialog,2303)
+ if($slider -eq [IntPtr]::Zero -or [DasteCapture]::GetProp($slider,'Daste.CustomSlider').ToInt64() -ne 1){throw 'Missing shared range slider'}
+ if(-not [DasteCapture]::SetText($edit,[string]$value)){throw 'Cannot set range input'}
+ if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply range'}
+ Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Range applied and dialog closed'
+}
 function Write-UiSnapshot([string]$file,[string]$content){
  $temp=$file+'.tmp'
  [IO.File]::WriteAllText($temp,$content,[Text.UTF8Encoding]::new($false))
@@ -495,17 +505,17 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteLanguage',99,$profile) -eq 1 } 'Chinese preference actually persisted'
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCacheMiB',99,$profile) -eq 8 } 'Thumbnail cache budget persisted'
-   Click-Setting $hwnd 4
+   Click-Setting $hwnd 4;Apply-Range $hwnd 100
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 100 } 'Full work-area width preference persisted'
-   Send-Key $hwnd 0x0D
+   Send-Key $hwnd 0x0D;Apply-Range $hwnd 72
    Await-State {
      $sz=New-Object DasteCapture+RECT
      [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Right -lt ($r.Right*0.85) -and
       [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 72
    } 'Width preference changes actual window geometry'
-   Send-Key $hwnd 0x0D
+   Send-Key $hwnd 0x0D;Apply-Range $hwnd 84
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 84 } 'Keyboard changes width to 84 percent'
-   Send-Key $hwnd 0x0D
+   Send-Key $hwnd 0x0D;Apply-Range $hwnd 96
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 96 } 'Keyboard restores original width'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Settings exit restores native search'
@@ -540,7 +550,7 @@ function Verify-Panel([IntPtr]$hwnd){
    } '440 DIP height changes real window geometry'
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelHeight',99,$profile) -eq 500 } '500 DIP height persisted'
-   Click-Setting $hwnd 1
+   Click-Setting $hwnd 1;Apply-Range $hwnd 268
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 268 } 'Wide cards persisted'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 268 } 'Wide cards rendered in actual history'
@@ -549,7 +559,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Click-Dip $hwnd $settingsX $toolbarY
    Await-State { -not [DasteCapture]::SearchAvailable($hwnd,$search) -and -not [DasteCapture]::Visible($search) } 'Layout settings reopened'
    Click-SettingsTab $hwnd 1
-   Click-Setting $hwnd 1
+   Click-Setting $hwnd 1;Apply-Range $hwnd 184
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DasteCardWidth',99,$profile) -eq 184 } 'Compact cards persisted'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 184 } 'Compact cards rendered in actual history'
@@ -574,16 +584,16 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelHeight',99,$profile) -eq 386 } 'Restore explicit fixture height'
    # The independent scale setting changes actual paint DPI, then returns to baseline.
-   Click-Setting $hwnd 3
+   Click-Setting $hwnd 3;Apply-Range $hwnd 110
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 110 } 'Application scale changes to 110 percent'
-   foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale cycles and persists'}
+   foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Apply-Range $hwnd $scaleValue;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale cycles and persists'}
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
    Click-SettingsTab $hwnd 0
-   Click-Setting $hwnd 4
+   Click-Setting $hwnd 4;Apply-Range $hwnd 72
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width cycles to 72'
-   Send-Key $hwnd 0x0D
+   Send-Key $hwnd 0x0D;Apply-Range $hwnd 84
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 84 } 'Width cycles to 84'
-   Send-Key $hwnd 0x0D
+   Send-Key $hwnd 0x0D;Apply-Range $hwnd 96
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 96 } 'Restore fixture width 96'
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'

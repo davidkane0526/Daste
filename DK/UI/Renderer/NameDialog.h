@@ -6,6 +6,7 @@
 #include <cwctype>
 #include "PanelTheme.h"
 #include "DialogInlineEdit.h"
+#include "DialogSlider.h"
 #pragma comment(lib,"dwmapi.lib")
 namespace dk {
 struct NameDialog {
@@ -18,6 +19,23 @@ struct NameDialog {
  HFONT font=nullptr; HBRUSH bg=nullptr,edit=nullptr;
  bool allowEmpty=false,password=false,multiline=false,preserveWhitespace=false;
  unsigned maxLength=128;
+ // Optional range editor shares the same dialog, label, input and action IDs.
+ bool numeric=false,syncing=false;int minimum=0,maximum=100,number=0;
+ const wchar_t* unit=L"%";HWND slider=nullptr;
+ void (*preview)(HWND,int)=nullptr;HWND previewOwner=nullptr;
+ static constexpr int sliderId=2303,unitId=2304;
+ int readNumber(HWND h)const{
+  wchar_t text[16]{};GetWindowTextW(GetDlgItem(h,inputId),text,16);
+  if(!text[0])return number;
+  int n=0;for(const wchar_t* p=text;*p;++p){if(*p<L'0'||*p>L'9')return number;n=(std::min)(100000,n*10+int(*p-L'0'));}
+  return (std::max)(minimum,(std::min)(maximum,n));
+ }
+ void setNumber(HWND h,int n,bool normalize,bool notify){
+  number=(std::max)(minimum,(std::min)(maximum,n));syncing=true;
+  if(slider)SendMessageW(slider,TBM_SETPOS,TRUE,number);
+  if(normalize){const auto text=std::to_wstring(number);wchar_t old[16]{};GetWindowTextW(GetDlgItem(h,inputId),old,16);if(text!=old)SetWindowTextW(GetDlgItem(h,inputId),text.c_str());}
+  syncing=false;if(notify&&preview)preview(previewOwner,number);
+ }
  static COLORREF rgb(UINT32 c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
  ~NameDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);if(edit)DeleteObject(edit);}
  static std::wstring trimmed(HWND hwnd){
@@ -46,8 +64,16 @@ struct NameDialog {
        if(c&&self->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(self->font),FALSE);return c;
      };
      int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonWidth=px(100),buttonY=height-px(48);
-     auto label=child(L"STATIC",self->label,SS_LEFT,0,labelId,margin,header+px(16),width-2*margin,px(25));
-     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,margin+px(2),header+px(44),width-2*margin-px(4),self->multiline?height-header-px(144):px(25));
+     auto label=child(L"STATIC",self->label,SS_LEFT|SS_CENTERIMAGE,0,labelId,margin,header+px(16),width-2*margin-(self->numeric?px(94):0),px(25));
+     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->numeric?ES_NUMBER|ES_RIGHT:0)|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,self->numeric?width-margin-px(94):margin+px(2),header+px(self->numeric?16:44),self->numeric?px(58):width-2*margin-px(4),self->multiline?height-header-px(144):px(25));
+     if(self->numeric){
+      child(L"STATIC",self->unit,SS_LEFT|SS_CENTERIMAGE,0,unitId,width-margin-px(30),header+px(16),px(30),px(25));
+      self->slider=child(TRACKBAR_CLASSW,L"",WS_TABSTOP|TBS_HORZ|TBS_NOTICKS,0,sliderId,margin,header+px(46),width-2*margin,px(26));
+      if(!self->slider||!dialogChrome::styleSlider(self->slider,self->theme,self->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+      SendMessageW(self->slider,TBM_SETRANGE,TRUE,MAKELPARAM(self->minimum,self->maximum));
+      SendMessageW(self->slider,TBM_SETPAGESIZE,0,(std::max)(1,(self->maximum-self->minimum)/10));
+      self->setNumber(hwnd,self->number,true,false);
+     }
      auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,self->multiline?height-px(92):header+px(78),width-2*margin,px(36));
      auto ok=child(L"BUTTON",self->ok,WS_TABSTOP|BS_OWNERDRAW,0,IDOK,width-margin-2*buttonWidth-px(8),buttonY,buttonWidth,px(30));
      auto cancel=child(L"BUTTON",self->cancel,WS_TABSTOP|BS_OWNERDRAW,0,IDCANCEL,width-margin-buttonWidth,buttonY,buttonWidth,px(30));
@@ -56,8 +82,8 @@ struct NameDialog {
      dialogChrome::styleButtons(hwnd);
      // Native text entry stays immediately available, with no auto-selected
      // value, no client edge, and the shared subtle focus-only surface.
-     if(!dialogChrome::styleInlineEdit(input,self->theme,self->high,dialogChrome::InlineKind::text,self->ok&&self->ok[0]>=0x2e80)){EndDialog(hwnd,IDCANCEL);return TRUE;}
-     SendMessageW(input,EM_SETLIMITTEXT,self->maxLength,0);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
+     if(!dialogChrome::styleInlineEdit(input,self->theme,self->high,self->numeric?dialogChrome::InlineKind::number:dialogChrome::InlineKind::text,self->ok&&self->ok[0]>=0x2e80)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+     SendMessageW(input,EM_SETLIMITTEXT,self->numeric?6:self->maxLength,0);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
      EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);
      const auto end=GetWindowTextLengthW(input);SendMessageW(input,EM_SETSEL,end,end);return FALSE;
    }
@@ -76,7 +102,13 @@ struct NameDialog {
      auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
      if(draw&&(draw->CtlID==IDOK||draw->CtlID==IDCANCEL)&&dialogChrome::button(draw,self->font,self->theme,draw->CtlID==IDOK,self->high))return TRUE;
      break;}
+   case WM_HSCROLL:
+     if(self->numeric&&reinterpret_cast<HWND>(lp)==self->slider){self->setNumber(hwnd,int(SendMessageW(self->slider,TBM_GETPOS,0,0)),true,true);return TRUE;}break;
    case WM_COMMAND:
+     if(self->numeric&&LOWORD(wp)==inputId&&(HIWORD(wp)==EN_CHANGE||HIWORD(wp)==EN_KILLFOCUS)){
+       if(!self->syncing)self->setNumber(hwnd,self->readNumber(hwnd),HIWORD(wp)==EN_KILLFOCUS,true);return TRUE;
+     }
+     if(self->numeric&&LOWORD(wp)==IDOK){self->setNumber(hwnd,self->readNumber(hwnd),true,true);self->value=std::to_wstring(self->number);EndDialog(hwnd,IDOK);return TRUE;}
      if(LOWORD(wp)==inputId&&HIWORD(wp)==EN_CHANGE){EnableWindow(GetDlgItem(hwnd,IDOK),self->allowEmpty||!trimmed(hwnd).empty());return TRUE;}
      if(LOWORD(wp)==IDOK){auto text=trimmed(hwnd);if(self->allowEmpty||!text.empty()){self->value=std::move(text);EndDialog(hwnd,IDOK);}return TRUE;}
      if(LOWORD(wp)==IDCANCEL){EndDialog(hwnd,IDCANCEL);return TRUE;}break;
@@ -85,6 +117,7 @@ struct NameDialog {
    return FALSE;
  }
  bool run(HWND owner){
+   previewOwner=owner;if(numeric){INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_BAR_CLASSES};if(!InitCommonControlsEx(&cc))return false;}
    // DLGTEMPLATE is a WORD-packed header followed by empty menu, class and title.
    struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
    t.header.style=WS_POPUP|WS_SYSMENU|DS_CENTER|(high?WS_CAPTION|DS_MODALFRAME:0);

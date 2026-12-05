@@ -200,6 +200,17 @@ public:
     // Rounded top corners only; the lower edge is a straight seam.
     void topRounded(D2D1_RECT_F rect,float radius,UINT32 rgb){if(rect.right<=rect.left||rect.bottom<=rect.top)return;radius=(std::min)(radius,(std::min)((rect.right-rect.left)/2,(rect.bottom-rect.top)/2));rounded(rect,radius,rgb);fill(D2D1::RectF(rect.left,rect.top+radius,rect.right,rect.bottom),rgb);}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
+    // Two translucent strokes produce a tiny, GPU-cheap halo. No blur
+    // surface or bitmap allocation, and no change to the selected outline.
+    void hoverGlow(D2D1_RECT_F rect,float radius,UINT32 rgb,float strength,bool dark){
+        if(strength<=0.f)return;
+        for(int i=2;i>=1;--i){
+            const float spread=float(i);
+            const auto outer=D2D1::RectF(rect.left-spread,rect.top-spread,rect.right+spread,rect.bottom+spread);
+            brush_->SetColor(D2D1::ColorF(rgb,strength*(i==2?(dark?.035f:.025f):(dark?.075f:.055f))));
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(outer,radius+spread,radius+spread),brush_.Get(),1.f);
+        }
+    }
     void insetOutline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){
       float half=stroke*.5f;rect.left+=half;rect.top+=half;rect.right-=half;rect.bottom-=half;
       if(rect.right>rect.left&&rect.bottom>rect.top)outline(rect,(std::max)(0.f,radius-half),rgb,stroke);

@@ -20,7 +20,8 @@ inline void removeInputEdges(HWND hwnd){
 inline HBRUSH inputBackground(HWND parent,HWND control,HDC dc,const PanelTheme& theme,HBRUSH solid,HBRUSH focusBrush,bool high){
  if(high){SetTextColor(dc,GetSysColor(IsWindowEnabled(control)?COLOR_WINDOWTEXT:COLOR_GRAYTEXT));SetBkColor(dc,GetSysColor(COLOR_WINDOW));return GetSysColorBrush(COLOR_WINDOW);}
  SetTextColor(dc,rgb(IsWindowEnabled(control)?theme.foreground:theme.muted));
- if(inputEditing(control)){SetBkColor(dc,editTone(theme));return focusBrush?focusBrush:solid;}
+ // Keep the native caret/selection, but never introduce a focus plate.
+ (void)focusBrush;
  if(auto* glass=keyed(parent)){SetBkColor(dc,glass->key);return glass->keyBrush;}
  SetBkColor(dc,rgb(theme.bg));return solid;
 }
@@ -42,7 +43,7 @@ struct InlineEdit {
   RECT r{};GetClientRect(hwnd,&r);const int saved=SaveDC(dc);
   auto* glass=keyed(GetParent(hwnd));const bool focus=inputEditing(hwnd);
   const bool hotkey=s->kind==InlineKind::shortcut;
-  const auto bg=focus?editTone(s->theme):glass?glass->key:rgb(s->theme.bg);
+  const auto bg=glass?glass->key:rgb(s->theme.bg);
   SetDCBrushColor(dc,bg);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
   auto font=reinterpret_cast<HFONT>(SendMessageW(hwnd,WM_GETFONT,0,0));if(font)SelectObject(dc,font);
   std::wstring value;
@@ -97,6 +98,24 @@ inline bool styleInlineEdit(HWND hwnd,const PanelTheme& theme,bool high,InlineKi
  auto state=std::make_unique<InlineEdit>();state->theme=theme;state->kind=kind;state->chinese=chinese;
  if(!SetWindowSubclass(hwnd,InlineEdit::proc,0xD4588,reinterpret_cast<DWORD_PTR>(state.get())))return false;
  state.release();removeInputEdges(hwnd);
+ // Native single-line EDIT lays its glyphs out at the client top. Center
+ // the actual native line box in its original row, so active and idle text
+ // share the same baseline without fake caret/IME or custom text editing.
+ if(kind!=InlineKind::shortcut&&!(GetWindowLongPtrW(hwnd,GWL_STYLE)&ES_MULTILINE)){
+  RECT row{};if(GetWindowRect(hwnd,&row)){
+   MapWindowPoints(HWND_DESKTOP,GetParent(hwnd),reinterpret_cast<POINT*>(&row),2);
+   HDC dc=GetDC(hwnd);
+   if(dc){
+    auto font=reinterpret_cast<HFONT>(SendMessageW(hwnd,WM_GETFONT,0,0));
+    auto previous=font?SelectObject(dc,font):nullptr;TEXTMETRICW tm{};
+    if(GetTextMetricsW(dc,&tm)){
+     const int height=int(row.bottom-row.top),line=(std::min)(height,int(tm.tmHeight)+px(hwnd,2));
+     if(line>0&&line<height)SetWindowPos(hwnd,nullptr,row.left,row.top+(height-line)/2,row.right-row.left,line,SWP_NOZORDER|SWP_NOACTIVATE);
+    }
+    if(previous)SelectObject(dc,previous);ReleaseDC(hwnd,dc);
+   }
+  }
+ }
  SetPropW(hwnd,L"Daste.InlineEdit",reinterpret_cast<HANDLE>(INT_PTR(1)));
  if(kind==InlineKind::number)SetPropW(hwnd,L"Daste.InlineNumber",reinterpret_cast<HANDLE>(INT_PTR(1)));
  if(kind!=InlineKind::shortcut)SendMessageW(hwnd,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(hwnd,kind==InlineKind::number?2:4),px(hwnd,kind==InlineKind::number?2:4)));
