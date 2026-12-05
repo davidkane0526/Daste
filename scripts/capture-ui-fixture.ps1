@@ -23,6 +23,12 @@ public static class DasteCapture {
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
  public static bool OutsidePanel(IntPtr child,IntPtr parent){RECT a,b;return GetWindowRect(child,out a)&&GetWindowRect(parent,out b)&&(a.Right<=b.Left||a.Left>=b.Right||a.Bottom<=b.Top||a.Top>=b.Bottom);}
+ public static bool PhysicalClickControl(IntPtr hwnd){
+   RECT r;if(!IsWindowVisible(hwnd)||!IsWindowEnabled(hwnd)||!GetWindowRect(hwnd,out r))return false;
+   var p=new Point{X=(r.Left+r.Right)/2,Y=(r.Top+r.Bottom)/2};
+   if(WindowFromPoint(p)!=hwnd||!SetCursorPos(p.X,p.Y))return false;
+   mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);return true;
+ }
  public static bool DoubleClick(IntPtr hwnd,int x,int y){var lp=(IntPtr)((y<<16)|(x&65535));return PostMessage(hwnd,0x203,(IntPtr)1,lp)&&PostMessage(hwnd,0x202,IntPtr.Zero,lp);}
  [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
  [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
@@ -285,6 +291,7 @@ function Verify-Panel([IntPtr]$hwnd){
    $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
    if([DasteCapture]::GetProp($confirmation,'Daste.PromptDefault').ToInt64() -ne 7 -or [DasteCapture]::GetProp($confirmation,'Daste.PromptButtons').ToInt64() -ne 2 -or [DasteCapture]::GetDlgItem($confirmation,6) -eq [IntPtr]::Zero -or [DasteCapture]::GetDlgItem($confirmation,7) -eq [IntPtr]::Zero){throw 'Deletion prompt did not preserve safe No default and both actions'}
    if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Solid profile unexpectedly enabled confirmation material'}
+   Assert-PromptInk $confirmation
    if($CaptureVariants){Save-Window $confirmation (Join-Path (Split-Path -Parent $Output) 'native-confirm-delete.png')}
    if(-not [DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Could not cancel deletion'}
    Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Cancel restores history panel'
@@ -393,9 +400,13 @@ function Verify-Panel([IntPtr]$hwnd){
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
      if([Environment]::OSVersion.Version.Build -ge 22621){
-       if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 3 -or [DasteCapture]::GetProp($dialog,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteCapture]::GetProp($dialog,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Glass-enabled input editor did not activate native Acrylic with independent input-active policy'}
+       if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Glass-enabled input editor did not use safe opaque native controls'}
+       Start-Sleep -Milliseconds 250
+       Assert-ControlInk $dialog 2300 $false
+       Assert-ControlInk $dialog 1 $true
+       Assert-ControlInk $dialog 2 $true
        if($CaptureVariants){Save-DesktopWindow $dialog (Join-Path (Split-Path -Parent $Output) 'native-input-material-desktop.png')}
-       Write-Host 'PASS: material-enabled native input editor uses independently active SDK Acrylic'
+       Write-Host 'PASS: real input editor labels and actions remain readable over glass-enabled owner'
      }
      [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'100')
      [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
@@ -769,6 +780,38 @@ function Save-Window([IntPtr]$hwnd,[string]$destination,[int]$minimumWidth=300){
    Write-Host "Captured actual Daste window: $($bitmap.Width)x$($bitmap.Height); synthetic data only; visual review still required."
  }finally{$graphics.Dispose();$bitmap.Dispose()}
 }
+# Read actual desktop pixels, not PrintWindow, WM_DRAWITEM counts or HWND
+# existence. Exclude the rounded button edge so the central glyph is tested.
+function Assert-ControlInk([IntPtr]$dialog,[int]$id,[bool]$button){
+ $child=[DasteCapture]::GetDlgItem($dialog,$id)
+ if($child -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($child) -or [string]::IsNullOrWhiteSpace([DasteCapture]::GetText($child))){throw "Missing visible text control $id"}
+ $r=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetWindowRect($child,[ref]$r)){throw "Cannot locate control $id"}
+ $width=$r.Right-$r.Left;$height=$r.Bottom-$r.Top
+ $mx=if($button){[int]($width*.15)}else{0}
+ $my=if($button){[int]($height*.22)}else{0}
+ $width-=$mx*2;$height-=$my*2
+ if($width -lt 8 -or $height -lt 8){throw "Control $id is clipped"}
+ $bitmap=[System.Drawing.Bitmap]::new($width,$height)
+ $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+ try{
+   $graphics.CopyFromScreen(($r.Left+$mx),($r.Top+$my),0,0,$bitmap.Size)
+   $hist=[int[]]::new(256)
+   for($y=0;$y -lt $height;$y++){for($x=0;$x -lt $width;$x++){
+     $c=$bitmap.GetPixel($x,$y);$l=[int](.2126*$c.R+.7152*$c.G+.0722*$c.B);$hist[$l]++
+   }}
+   $dominant=0;for($i=1;$i -lt 256;$i++){if($hist[$i] -gt $hist[$dominant]){$dominant=$i}}
+   $ink=0;for($i=0;$i -lt 256;$i++){if([math]::Abs($i-$dominant) -ge 45){$ink+=$hist[$i]}}
+   if($ink -lt 6){throw "Actual desktop control $id has no readable foreground ink (contrast pixels=$ink)"}
+   Write-Host "PASS: actual screen text ink on control $id ($ink contrasting pixels)"
+ }finally{$graphics.Dispose();$bitmap.Dispose()}
+}
+function Assert-PromptInk([IntPtr]$dialog){
+ Start-Sleep -Milliseconds 250
+ Assert-ControlInk $dialog 2390 $false
+ Assert-ControlInk $dialog 6 $true
+ Assert-ControlInk $dialog 7 $true
+}
 function Start-GlassBackdropFixture {
  Add-Type -AssemblyName System.Windows.Forms
  $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -918,41 +961,27 @@ try {
      Send-Key $hwnd 0x2E
      Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Material-enabled confirmation opens'
      $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
-     $configured=[DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',3,$profile)
-     $expectedBackdrop=if($configured -eq 1){2}elseif($configured -eq 2){4}else{3}
-     $expectedMode=if($configured -eq 1){1}elseif($configured -eq 2){2}else{3}
-     if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop').ToInt64() -ne $expectedBackdrop -or [DasteCapture]::GetProp($confirmation,'Daste.NativeBackdropMode').ToInt64() -ne $expectedMode -or [DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Confirmation did not activate selected independently active native backdrop'}
+     if([DasteCapture]::GetProp($confirmation,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Material-enabled confirmation did not use safe opaque native controls'}
+     [void][DasteCapture]::ActivateForeground($confirmation)
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material-enabled confirmation is actually focused'
+     Assert-PromptInk $confirmation
      Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-desktop.png')
-     # Real OS activation change, not synthetic WM_ACTIVATE or forced focus.
-     # A modal dialog keeps the panel visible, exercising both windows at once.
-     Add-Type -AssemblyName System.Windows.Forms
      $focusFixture=New-Object System.Windows.Forms.Form
-     $focusFixture.Text='Daste inactive material fixture'
-     $focusFixture.Width=240;$focusFixture.Height=100
-     $focusFixture.StartPosition='Manual';$focusFixture.Left=0;$focusFixture.Top=0
+     $focusFixture.Text='Daste inactive prompt readability fixture'
+     $focusFixture.StartPosition='Manual';$focusFixture.Left=0;$focusFixture.Top=0;$focusFixture.Width=160;$focusFixture.Height=80
      try{
-       [void][DasteCapture]::ActivateForeground($confirmation)
-       Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material confirmation is actually focused'
-       $before=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
-       $panelBefore=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
        $focusFixture.Show();$focusFixture.Activate()
        [void][DasteCapture]::ActivateForeground($focusFixture.Handle)
        [System.Windows.Forms.Application]::DoEvents()
-       Await-State { [DasteCapture]::GetForegroundWindow() -eq $focusFixture.Handle } 'External window actually takes focus from material confirmation'
-       Start-Sleep -Milliseconds 350
-       if(-not [DasteCapture]::Visible($confirmation) -or -not [DasteCapture]::Visible($hwnd)){throw 'Owned modal and parent must remain visible during external activation'}
-       $after=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
-       $panelAfter=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
-       if([DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1 -or ($before -eq 1 -and $after -ne 1) -or ($panelBefore -eq 1 -and $panelAfter -ne 1)){throw 'Backdrop lost independent activation on real focus change'}
-       Write-Host "Backdrop SDK state: dialog $before -> $after, parent $panelBefore -> $panelAfter (1=active,2=system fallback)"
-       if($before -ne 1 -or $after -ne 1){Write-Warning 'OS policy prevents active SDK state; focus policy verified, actual blur not accepted'}
-       else{Write-Host 'PASS: actual active SDK backdrop state survives external focus change'}
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $focusFixture.Handle } 'External window actually takes focus from confirmation'
+       if(-not [DasteCapture]::Visible($confirmation) -or -not [DasteCapture]::Visible($hwnd)){throw 'Modal and parent must remain visible during external activation'}
+       Assert-PromptInk $confirmation
        Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-inactive.png')
      }finally{$focusFixture.Dispose()}
      [void][DasteCapture]::ActivateForeground($confirmation)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Confirmation regains actual focus'
-     [void][DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)
-     Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Material confirmation safely cancels'
+     if(-not [DasteCapture]::PhysicalClickControl([DasteCapture]::GetDlgItem($confirmation,7))){throw 'Actual visible No button cannot be clicked'}
+     Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Physical No button safely cancels shared confirmation'
      Rows $hwnd 48 'Material confirmation preserves history'
    }
    # Exercise actual animated-preference navigation, through the Daste motion setting.
@@ -1170,9 +1199,9 @@ try {
      $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
      [void][DasteCapture]::ActivateForeground($dialog)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Parent loses focus to actual confirmation'
-     Await-State { [DasteCapture]::GetProp($dialog,'Daste.LiveBlurAmount').ToInt64() -eq 26 -and [DasteCapture]::Visible([DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost')) } 'Popup has independent visible Gaussian host'
-     $popupGeneration=[DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration')
-     $report.popup='Gaussian graph and visible host'
+     if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1 -or [DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost') -ne [IntPtr]::Zero){throw 'Native modal must not use a backdrop host that can cover controls'}
+     Assert-PromptInk $dialog
+     $report.popup='opaque native controls; actual body and action ink verified'
      $report.inactivePixel=Measure-PersistentPixel $hwnd
      if($report.inactivePixel -lt 18){throw "Unfocused live material does not expose real desktop colors: $($report.inactivePixel)"}
      if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost') -ne $hostWindow){throw 'Focus transfer recreated live compositor'}
@@ -1188,12 +1217,14 @@ try {
        [System.Windows.Forms.Application]::DoEvents()
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'External app owns foreground'
        if((Measure-PersistentPixel $hwnd) -lt 18){throw 'Parent loses desktop response when external app gets focus'}
-       if([DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration') -ne $popupGeneration -or -not [DasteCapture]::Visible([DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost'))){throw 'Popup live host disappeared or was rebuilt on external activation'}
+       Assert-PromptInk $dialog
+       if([DasteCapture]::GetProp($dialog,'Daste.PopupSolidSafety').ToInt64() -ne 1){throw 'Popup safety surface disappeared on external activation'}
        Save-DesktopWindow $dialog (Join-Path $parent 'native-persistent-popup-inactive.png')
      }finally{$external.Dispose()}
      [void][DasteCapture]::ActivateForeground($dialog)
-     [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
-     Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Confirmation cancels safely'
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Persistent confirmation regains focus'
+     if(-not [DasteCapture]::PhysicalClickControl([DasteCapture]::GetDlgItem($dialog,7))){throw 'Actual persistent-material No button is not clickable'}
+     Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Physical No cancels safely over live glass'
      [void][DasteCapture]::ActivateForeground($hwnd)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Panel regains actual focus'
      $report.refocusedPixel=Measure-PersistentPixel $hwnd

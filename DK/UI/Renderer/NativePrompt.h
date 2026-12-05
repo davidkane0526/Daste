@@ -84,6 +84,7 @@ struct Modal {
    SetFocus(GetDlgItem(hwnd,s->policy.defaultId));
    SetPropW(hwnd,L"Daste.PromptDefault",reinterpret_cast<HANDLE>(INT_PTR(s->policy.defaultId)));
    SetPropW(hwnd,L"Daste.PromptButtons",reinterpret_cast<HANDLE>(INT_PTR(s->policy.count)));
+   RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
    return FALSE;
   }
   if(!s)return FALSE;
@@ -107,7 +108,7 @@ struct Modal {
  }
  INT_PTR run(HWND owner){
   struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
-  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|DS_MODALFRAME|DS_CENTER;
   t.header.dwExtendedStyle=WS_EX_DLGMODALFRAME;t.header.cx=290;t.header.cy=120;
   return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,owner,proc,reinterpret_cast<LPARAM>(this));
  }
