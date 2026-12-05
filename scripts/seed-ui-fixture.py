@@ -84,6 +84,18 @@ def pin_existing(folder):
         if changed!=1:raise ValueError("Expected one fixture pin")
     print(count)
 
+def pin_second(folder):
+    root=Path(os.environ["RUNNER_TEMP"]).resolve()
+    folder=Path(folder).resolve()
+    if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():raise ValueError("Disposable fixture only")
+    files=list(folder.glob("Ditto*.db"))
+    if len(files)!=1 or files[0].is_symlink():raise ValueError("Expected one disposable DB")
+    with sqlite3.connect(files[0].as_uri()+"?mode=rw",uri=True) as db:
+        if db.execute("SELECT count(*) FROM Main WHERE stickyClipOrder<>-2147483647 AND bIsGroup=0").fetchone()[0]!=1:raise ValueError("Expected original single fixture pin")
+        changed=db.execute("UPDATE Main SET stickyClipOrder=200 WHERE bIsGroup=0 AND lParentID=-1 AND mText LIKE 'Hello from Daste%'").rowcount
+        if changed!=1:raise ValueError("Expected second root fixture pin")
+
 if __name__=="__main__":
-    if len(sys.argv)>2 and sys.argv[2]=="--pin-existing":pin_existing(sys.argv[1])
+    if len(sys.argv)>2 and sys.argv[2]=="--pin-second":pin_second(sys.argv[1])
+    elif len(sys.argv)>2 and sys.argv[2]=="--pin-existing":pin_existing(sys.argv[1])
     else:seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")

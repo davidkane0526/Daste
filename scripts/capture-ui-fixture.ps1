@@ -1225,6 +1225,45 @@ try {
      Write-Host 'PASS: running Daste opens from real global hotkey and pastes into original caret'
    }finally{[void][DasteCapture]::UnregisterHotKey($external.Handle,73);$script:pumpEditor=$false;$external.Dispose()}
  }
+ if($VerifyPinned){
+   Stop-Panel
+   $profile=Join-Path $dir 'Daste.Settings'
+   $content=Get-Content $profile -Raw
+   $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=1'
+   Set-Content $profile $content -Encoding Unicode -NoNewline
+   & python "$PSScriptRoot/seed-ui-fixture.py" $dir --pin-second
+   if($LASTEXITCODE -ne 0){throw 'Cannot seed second real pin'}
+   $hwnd=Start-Panel
+   Rows $hwnd 50 'Two real fixed pins coexist with 48 ordinary records'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedVisible').ToInt64() -eq 3 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 } 'Two visible pins settle in compact stack'
+   [void][DasteCapture]::PostMessage($hwnd,0x2A3,[IntPtr]::Zero,[IntPtr]::Zero)
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedFront').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 } 'Default first pin opens'
+   $width=[DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64()
+   $span=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64()
+   $secondWidth=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondWidth').ToInt64()-1
+   $secondX=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondX').ToInt64()-1
+   if($span -ge 2*$width -or $secondWidth -ge $width -or $secondWidth -le 0){throw 'Two-pin stack is not compact'}
+   $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
+   $size=New-Object DasteCapture+RECT
+   [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
+   $top=if($size.Right/$scale -lt 930){104}else{66}
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-stack-rest.png')}
+   $hoverX=$secondX+$secondWidth/2
+   if(-not [DasteCapture]::Move($hwnd,[int]($hoverX*$scale),[int](($top+90)*$scale))){throw 'Cannot hover compact second pin'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedFront').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondWidth').ToInt64() -eq ($width+1) } 'Second pin unfolds to full width'
+   if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne $span){throw 'Pin animation changed ordinary viewport boundary'}
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-stack-hover.png')}
+   [void][DasteCapture]::PostMessage($hwnd,0x2A3,[IntPtr]::Zero,[IntPtr]::Zero)
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedFront').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 } 'Unselected pin returns to compact state on leave'
+   [void][DasteCapture]::Move($hwnd,[int]($hoverX*$scale),[int](($top+90)*$scale))
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedFront').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 } 'Second pin unfolds again'
+   Click-Dip $hwnd $hoverX ($top+90)
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 2 } 'Expanded pin click selects the actual second record'
+   Send-Key $hwnd 0x23
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 50 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Ordinary scroll remains independent with two pins'
+   if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne $span){throw 'Ordinary scrolling changed fixed stack width'}
+   Write-Host 'PASS: real two-pin compact stack, hover, leave, click and independent scrolling'
+ }
 }finally{
  Stop-Panel
  if($script:glassBackdrop){$script:glassBackdrop.Close();$script:glassBackdrop.Dispose();$script:glassBackdrop=$null}

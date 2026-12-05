@@ -1,23 +1,31 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include "PinnedStack.h"
 namespace dk {
 struct CardLayout {
     static constexpr float width=220, gap=12, step=width+gap, inset=16;
     std::size_t count=0, first=0, selected=0, pinned=0;
     float cardWidth=width,cardGap=gap,outerInset=inset;
     float stride() const noexcept{return cardWidth+cardGap;}
-    std::size_t visible(float viewport) const noexcept {
+    std::size_t fullSlots(float viewport) const noexcept {
         if (viewport <= 2*outerInset) return 0;
         return (std::max<std::size_t>)(1, static_cast<std::size_t>((viewport-2*outerInset+cardGap)/stride()));
     }
     std::size_t fixedVisible(float viewport)const noexcept {
-        auto slots=visible(viewport);if(count>pinned&&slots)--slots;
-        return (std::min)((std::min)(pinned,count),slots);
+        auto slots=fullSlots(viewport);if(count>pinned&&slots)--slots;
+        return (std::min)(maxVisiblePins,(std::min)((std::min)(pinned,count),slots));
     }
-    float ordinaryLeft(float viewport)const noexcept{return outerInset+fixedVisible(viewport)*stride();}
-    std::size_t ordinaryVisible(float viewport)const noexcept{return visible(viewport)-fixedVisible(viewport);}
-    float fixedX(std::size_t i)const noexcept{return outerInset+float(i)*stride();}
+    float ordinaryLeft(float viewport)const noexcept{
+        const auto n=fixedVisible(viewport);return outerInset+(n?pinSpan(n,cardWidth)+cardGap:0.f);
+    }
+    std::size_t ordinaryVisible(float viewport)const noexcept{
+        const float available=viewport-outerInset-ordinaryLeft(viewport);
+        if(available<=0)return 0;
+        return (std::max<std::size_t>)(1,static_cast<std::size_t>((available+cardGap)/stride()));
+    }
+    std::size_t visible(float viewport)const noexcept{return fixedVisible(viewport)+ordinaryVisible(viewport);}
+    float fixedX(std::size_t i)const noexcept{return i?outerInset+cardWidth+pinGap+float(i-1)*(pinPeek(cardWidth)+pinGap):outerInset;}
     std::size_t newest()const noexcept{return count>pinned?pinned:0;}
     std::size_t home(float viewport)const noexcept{return fixedVisible(viewport)?0:(std::min)(pinned,count?count-1:0);}
     std::size_t slotIndex(std::size_t slot,float viewport)const noexcept{auto n=fixedVisible(viewport);return slot<n?slot:first+slot-n;}
