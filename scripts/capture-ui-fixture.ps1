@@ -168,6 +168,9 @@ public static class DasteCapture {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
     if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetProp(hwnd,"Daste.PromptButtons")!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
  }
+ public static int TrackbarPosition(IntPtr slider){
+   IntPtr result;return SendValueMessage(slider,0x400,IntPtr.Zero,IntPtr.Zero,2,3000,out result)!=IntPtr.Zero?result.ToInt32():-1;
+ }
  public static bool SetTrackbar(IntPtr dialog,int id,int value){
    var slider=GetDlgItem(dialog,id);IntPtr result;
    return slider!=IntPtr.Zero&&IsWindowEnabled(slider)&&SendValueMessage(slider,0x405,(IntPtr)1,(IntPtr)value,2,3000,out result)!=IntPtr.Zero&&PostMessage(dialog,0x114,(IntPtr)5,slider);
@@ -278,7 +281,13 @@ function Apply-Range([IntPtr]$hwnd,[int]$value){
  $edit=[DasteCapture]::GetDlgItem($dialog,2301)
  $slider=[DasteCapture]::GetDlgItem($dialog,2303)
  if($slider -eq [IntPtr]::Zero -or [DasteCapture]::GetProp($slider,'Daste.CustomSlider').ToInt64() -ne 1){throw 'Missing shared range slider'}
+ $previous=[DasteCapture]::GetText($edit)
+ if(-not [DasteCapture]::SetTrackbar($dialog,2303,$value)){throw 'Cannot move shared slider'}
+ Await-State { [DasteCapture]::GetText($edit) -eq [string]$value } 'Slider updates editable number'
+ if(-not [DasteCapture]::SetText($edit,$previous)){throw 'Cannot restore range input'}
+ Await-State { [DasteCapture]::TrackbarPosition($slider) -eq [int]$previous } 'Numeric input updates slider'
  if(-not [DasteCapture]::SetText($edit,[string]$value)){throw 'Cannot set range input'}
+ Await-State { [DasteCapture]::TrackbarPosition($slider) -eq $value } 'Precise number and slider agree before Apply'
  if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot apply range'}
  Await-State { -not [DasteCapture]::IsWindow($dialog) } 'Range applied and dialog closed'
 }
@@ -461,7 +470,7 @@ function Verify-Panel([IntPtr]$hwnd){
          try{$g.Clear($color)}finally{$g.Dispose()}
          $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
          [System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 400
-         $samples+= [DasteCapture]::InlineTextBlankPixel($dialog,2301)
+         $samples+= [DasteCapture]::InlineNumberBlankPixel($dialog,2301)
        }
        if($samples[0] -eq [uint32]::MaxValue -or $samples[1] -eq [uint32]::MaxValue){throw 'Cannot sample idle text field'}
        $distance=0
@@ -586,13 +595,13 @@ function Verify-Panel([IntPtr]$hwnd){
    # The independent scale setting changes actual paint DPI, then returns to baseline.
    Click-Setting $hwnd 3;Apply-Range $hwnd 110
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 110 } 'Application scale changes to 110 percent'
-   foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Apply-Range $hwnd $scaleValue;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale cycles and persists'}
+   foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Apply-Range $hwnd $scaleValue;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale range edits and persists'}
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
    Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 4;Apply-Range $hwnd 72
-   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width cycles to 72'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 72 } 'Reset full width changes to 72'
    Send-Key $hwnd 0x0D;Apply-Range $hwnd 84
-   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 84 } 'Width cycles to 84'
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 84 } 'Width range changes to 84'
    Send-Key $hwnd 0x0D;Apply-Range $hwnd 96
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelWidth',99,$profile) -eq 96 } 'Restore fixture width 96'
    Send-Key $hwnd 0x1B
