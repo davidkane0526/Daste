@@ -51,7 +51,7 @@ struct LiquidGlass::Scene {
     HWND host=nullptr;
     bool visible=false;
     bool shown=false;
-    bool tracking=false,syncing=false,popupRegion=false;
+    bool tracking=false,syncing=false,popupRegion=false,layingOut=false;
     float layoutWidth=0.f,layoutHeight=0.f,layoutScale=0.f;
     static constexpr UINT_PTR trackingId=0xD4582;
     UINT_PTR generation=0;
@@ -119,7 +119,7 @@ struct LiquidGlass::Scene {
         return DefSubclassProc(window,msg,wp,lp);
     }
     void sync() noexcept {
-        if(syncing||!visible||!host||!IsWindow(hwnd)||!IsWindow(host))return;
+        if(syncing||layingOut||!visible||!host||!IsWindow(hwnd)||!IsWindow(host))return;
         if(!IsWindowVisible(hwnd)||IsIconic(hwnd)){if(shown){ShowWindow(host,SW_HIDE);shown=false;}return;}
         struct Guard {bool& flag;explicit Guard(bool& f):flag(f){flag=true;}~Guard(){flag=false;}} guard(syncing);
         RECT wr{},rc{};
@@ -256,7 +256,10 @@ struct LiquidGlass::Scene {
             // The host covers the full outer HWND, including a native dialog frame.
             RECT wr{};if(GetWindowRect(hwnd,&wr)){w=float((std::max)(1L,wr.right-wr.left));h=float((std::max)(1L,wr.bottom-wr.top));}
         }
-        if(w==layoutWidth&&h==layoutHeight&&scale==layoutScale)return;
+        if(layingOut||(w==layoutWidth&&h==layoutHeight&&scale==layoutScale))return;
+        // SetWindowRgn can synchronously dispatch size/position messages.
+        // Guard the entire layout, not only the move-driven sync path.
+        struct LayoutGuard {bool& flag;explicit LayoutGuard(bool& f):flag(f){flag=true;}~LayoutGuard(){flag=false;}} guard(layingOut);
         stage(8);
         if(persistent){
             const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
