@@ -274,7 +274,7 @@ void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,
 void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
- searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);ShowWindow(hwnd,SW_HIDE);
+ searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);ShowWindow(hwnd,SW_HIDE);renderer.focusMaterial(true);
 }
 void requestClose(HWND hwnd){
  if(busy||transition.closing())return;
@@ -303,6 +303,7 @@ bool activatePanelWindow(HWND hwnd){
   ShowWindow(hwnd,SW_SHOW);
   SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW|SWP_NOACTIVATE);
   renderer.visible(true);
+  renderer.focusMaterial(true);
   BringWindowToTop(hwnd);AllowSetForegroundWindow(GetCurrentProcessId());
   SetForegroundWindow(hwnd);SetActiveWindow(hwnd);SetFocus(hwnd);
   if(attached)AttachThreadInput(own,other,FALSE);
@@ -333,6 +334,9 @@ void watchVisiblePanel(){
 void checkFocusDismiss(HWND hwnd){
  KillTimer(hwnd,focusDismissTimer);
  if(!IsWindowVisible(hwnd)||pastePending||transition.closing())return;
+ const auto fg=GetForegroundWindow();
+ renderer.focusMaterial(fg==hwnd||(searchHost&&fg==searchHost));
+ InvalidateRect(hwnd,nullptr,FALSE);
  if(foregroundBelongsToPanel(hwnd))return;
  if(busy||activeMenu||modalDepth||!IsWindowEnabled(hwnd)||GetCapture()==hwnd){
    SetTimer(hwnd,focusDismissTimer,100,nullptr);return;
@@ -2213,10 +2217,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!wp){if(searchHost)ShowWindow(searchHost,SW_HIDE);stopForegroundWatch(hwnd);}
    break;
  case WM_ACTIVATE:
+   renderer.focusMaterial(LOWORD(wp)!=WA_INACTIVE||reinterpret_cast<HWND>(lp)==searchHost);
+   if(IsWindowVisible(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
    if(LOWORD(wp)==WA_INACTIVE&&IsWindowVisible(hwnd))SetTimer(hwnd,focusDismissTimer,80,nullptr);
    break;
  case WM_ACTIVATEAPP:
-   if(!wp&&IsWindowVisible(hwnd))SetTimer(hwnd,focusDismissTimer,80,nullptr);
+   if(!wp&&IsWindowVisible(hwnd)){renderer.focusMaterial(false);InvalidateRect(hwnd,nullptr,FALSE);SetTimer(hwnd,focusDismissTimer,80,nullptr);}
    break;
  case WM_CREATE:
    if(!renderer.initialize()) return -1;

@@ -894,6 +894,9 @@ try {
    Stop-Panel
    $content=Get-Content $profile -Raw
    $content=$content -replace '(?m)^DasteAcrylic=\d+(?=\r?$)','DasteAcrylic=1'
+   $content=$content -replace '(?m)^DasteAcrylicTint=\d+(?=\r?$)','DasteAcrylicTint=20'
+   if($content -match '(?m)^DasteMaterialMode=\d+'){ $content=$content -replace '(?m)^DasteMaterialMode=\d+(?=\r?$)','DasteMaterialMode=3' }
+   else {$content=$content -replace '(?m)^DasteAcrylic=1(?=\r?$)',"DasteAcrylic=1`r`nDasteMaterialMode=3"}
    $content=$content -replace '(?m)^DasteAnimations=\d+(?=\r?$)','DasteAnimations=1'
    Set-Content $profile $content -Encoding Unicode -NoNewline
    $hwnd=Start-Panel
@@ -933,24 +936,24 @@ try {
      try{
        [void][DasteCapture]::ActivateForeground($confirmation)
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material confirmation is actually focused'
-       $before=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
-       $panelBefore=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
+       # Opening the owned prompt must leave the underlying, unfocused
+       # panel using the independent live composition, not a solid SDK fallback.
+       Await-State { [DasteCapture]::GetProp($hwnd,'Daste.FocusGlassFallback').ToInt64() -in @(1,2,3,4) -and [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurAmount').ToInt64() -gt 0 } 'Unfocused parent has a real live blur effect graph'
+       Assert-LiveGlassBackdrop $hwnd
        $focusFixture.Show();$focusFixture.Activate()
        [void][DasteCapture]::ActivateForeground($focusFixture.Handle)
        [System.Windows.Forms.Application]::DoEvents()
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $focusFixture.Handle } 'External window actually takes focus from material confirmation'
        Start-Sleep -Milliseconds 350
        if(-not [DasteCapture]::Visible($confirmation) -or -not [DasteCapture]::Visible($hwnd)){throw 'Owned modal and parent must remain visible during external activation'}
-       $after=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
-       $panelAfter=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
-       if([DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1 -or ($before -eq 1 -and $after -ne 1) -or ($panelBefore -eq 1 -and $panelAfter -ne 1)){throw 'Backdrop lost independent activation on real focus change'}
-       Write-Host "Backdrop SDK state: dialog $before -> $after, parent $panelBefore -> $panelAfter (1=active,2=system fallback)"
-       if($before -ne 1 -or $after -ne 1){Write-Warning 'OS policy prevents active SDK state; focus policy verified, actual blur not accepted'}
-       else{Write-Host 'PASS: actual active SDK backdrop state survives external focus change'}
+       Await-State { [DasteCapture]::GetProp($confirmation,'Daste.FocusGlassFallback').ToInt64() -eq $expectedMode -and [DasteCapture]::GetProp($confirmation,'Daste.LiveBlurAmount').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurAmount').ToInt64() -gt 0 } 'Both inactive windows retain independent live blur graphs'
+       Assert-LiveGlassBackdrop $hwnd
+       Write-Host 'PASS: actual screen pixels retain known backdrop behind inactive parent after external focus transfer'
        Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-inactive.png')
      }finally{$focusFixture.Dispose()}
      [void][DasteCapture]::ActivateForeground($confirmation)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Confirmation regains actual focus'
+     Await-State { [DasteCapture]::GetProp($confirmation,'Daste.NativeBackdropMode').ToInt64() -eq $expectedMode -and [DasteCapture]::GetProp($confirmation,'Daste.FocusGlassFallback').ToInt64() -eq 0 } 'Focused confirmation returns to original native material'
      [void][DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)
      Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Material confirmation safely cancels'
      Rows $hwnd 48 'Material confirmation preserves history'
