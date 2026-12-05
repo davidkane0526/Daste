@@ -309,7 +309,7 @@ function Verify-Panel([IntPtr]$hwnd){
    if([DasteCapture]::GetProp($confirmation,'Daste.PromptDefault').ToInt64() -ne 7 -or [DasteCapture]::GetProp($confirmation,'Daste.PromptButtons').ToInt64() -ne 2 -or [DasteCapture]::GetDlgItem($confirmation,6) -eq [IntPtr]::Zero -or [DasteCapture]::GetDlgItem($confirmation,7) -eq [IntPtr]::Zero){throw 'Deletion prompt did not preserve safe No default and both actions'}
    if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop') -ne [IntPtr]::Zero){throw 'Solid profile unexpectedly enabled confirmation material'}
    Assert-PromptInk $confirmation
-   if($CaptureVariants){Save-Window $confirmation (Join-Path (Split-Path -Parent $Output) 'native-confirm-delete.png')}
+   if($CaptureVariants){Save-ModalScreen $confirmation (Join-Path (Split-Path -Parent $Output) 'native-confirm-delete.png')}
    if(-not [DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Could not cancel deletion'}
    Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Cancel restores history panel'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not refresh after cancelled deletion'}
@@ -768,6 +768,31 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 48 'RTF preview preserves full history'
  }
  Write-Host 'Interaction checks complete; this is message-driven native HWND testing, not physical input or paste acceptance.'
+}
+# Custom native modal controls can paint correctly on the actual desktop
+# while PrintWindow omits their composited foreground. Capture the exact
+# visible modal rectangle; retain the nonblank color threshold and the
+# separate actual-screen body/button ink assertions at the call site.
+function Save-ModalScreen([IntPtr]$hwnd,[string]$destination){
+ $rect=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::Visible($hwnd) -or [DasteCapture]::GetForegroundWindow() -ne $hwnd -or -not [DasteCapture]::GetWindowRect($hwnd,[ref]$rect)){throw 'Cannot capture actual foreground modal'}
+ $width=$rect.Right-$rect.Left;$height=$rect.Bottom-$rect.Top
+ if($width -lt 300 -or $height -lt 100){throw 'Unexpected modal capture size'}
+ $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
+ if($rect.Left -lt $screen.Left -or $rect.Top -lt $screen.Top -or $rect.Right -gt $screen.Right -or $rect.Bottom -gt $screen.Bottom){throw 'Modal capture extends outside desktop'}
+ $bitmap=[System.Drawing.Bitmap]::new($width,$height)
+ $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+ try{
+   $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+   $colors=[System.Collections.Generic.HashSet[int]]::new()
+   # Sample densely because a minimalist confirmation contains sparse text
+   # and no native caption gradient. The required color count is unchanged.
+   for($y=0;$y -lt $height -and $colors.Count -lt 16;$y++){for($x=0;$x -lt $width -and $colors.Count -lt 16;$x++){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
+   if($colors.Count -lt 16){throw "Blank or insufficiently varied actual modal capture ($destination); not publishing a fake screenshot"}
+   New-Item -ItemType Directory -Force (Split-Path -Parent $destination) | Out-Null
+   $bitmap.Save([IO.Path]::GetFullPath($destination),[System.Drawing.Imaging.ImageFormat]::Png)
+   Write-Host "Captured actual foreground modal from composed desktop: ${width}x${height}"
+ }finally{$graphics.Dispose();$bitmap.Dispose()}
 }
 function Save-Window([IntPtr]$hwnd,[string]$destination,[int]$minimumWidth=300){
  $rect=New-Object DasteCapture+RECT
