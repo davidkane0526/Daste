@@ -6,6 +6,7 @@
 #include "PanelTheme.h"
 #include "DialogChrome.h"
 #include "DialogSlider.h"
+#include "DialogInlineNumber.h"
 #pragma comment(lib,"comctl32.lib")
 namespace dk {
 struct AcrylicTuningDialog {
@@ -22,11 +23,11 @@ struct AcrylicTuningDialog {
  const wchar_t* label(const wchar_t* en,const wchar_t* zh)const{return chinese?zh:en;}
  static COLORREF color(UINT32 c){return RGB(c>>16,(c>>8)&255,c&255);}
  ~AcrylicTuningDialog(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);if(valueBrush)DeleteObject(valueBrush);}
- void sync(bool apply){
+ void sync(bool apply,HWND preserveEdit=nullptr){
   int* nativeData[]={&tint,&luminosity,&overlay};
   int* liveData[]={&liveParameters.blur,&liveParameters.tint,&liveParameters.overlay,&liveParameters.saturation,&liveParameters.brightness};
   syncing=true;
-  for(int i=0;i<(live?5:3);++i){auto* value=live?liveData[i]:nativeData[i];*value=static_cast<int>(SendMessageW(sliders[i],TBM_GETPOS,0,0));auto s=std::to_wstring(*value);wchar_t old[16]{};GetWindowTextW(values[i],old,16);if(s!=old)SetWindowTextW(values[i],s.c_str());}
+  for(int i=0;i<(live?5:3);++i){auto* value=live?liveData[i]:nativeData[i];*value=static_cast<int>(SendMessageW(sliders[i],TBM_GETPOS,0,0));auto s=std::to_wstring(*value);wchar_t old[16]{};GetWindowTextW(values[i],old,16);if(values[i]!=preserveEdit&&s!=old)SetWindowTextW(values[i],s.c_str());}
   syncing=false;
   if(apply){if(live&&previewLive)previewLive(owner,liveParameters);else if(preview)preview(owner,tint,luminosity,overlay);}
  }
@@ -54,13 +55,14 @@ struct AcrylicTuningDialog {
    int liveInitial[]={s->liveParameters.blur,s->liveParameters.tint,s->liveParameters.overlay,s->liveParameters.saturation,s->liveParameters.brightness};
    for(int i=0;i<(s->live?5:3);++i){
     int y=27+52*i;child(L"STATIC",s->live?liveNames[i]:names[i],SS_LEFT,110+i,20,y,278,22);
-    s->values[i]=child(L"EDIT",L"",WS_TABSTOP|ES_NUMBER|ES_RIGHT|ES_AUTOHSCROLL,120+i,319,y,43,22);
-    child(L"STATIC",s->live&&i==0?L"px":L"%",SS_LEFT,150+i,366,y+2,22,20);
+    s->values[i]=child(L"EDIT",L"",WS_TABSTOP|ES_NUMBER|ES_RIGHT|ES_AUTOHSCROLL,120+i,308,y,55,22);
+    child(L"STATIC",s->live&&i==0?L"px":L"%",SS_LEFT|SS_CENTERIMAGE,150+i,368,y,20,22);
     s->sliders[i]=child(TRACKBAR_CLASSW,L"",WS_TABSTOP|TBS_HORZ|TBS_NOTICKS,130+i,20,y+23,368,24);
     if(!s->sliders[i]||!s->values[i]){EndDialog(h,IDCANCEL);return TRUE;}
     SendMessageW(s->sliders[i],TBM_SETRANGE,TRUE,MAKELPARAM(0,s->live&&i>=3?200:100));SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,s->live?liveInitial[i]:initial[i]);
     SendMessageW(s->sliders[i],TBM_SETPAGESIZE,0,10);EnableWindow(s->sliders[i],s->live||s->nativeActive||i==2);
     EnableWindow(s->values[i],IsWindowEnabled(s->sliders[i]));SendMessageW(s->values[i],EM_SETLIMITTEXT,3,0);
+    if(!dialogChrome::styleInlineNumber(s->values[i],s->theme,s->high)){EndDialog(h,IDCANCEL);return TRUE;}
     if(!dialogChrome::styleSlider(s->sliders[i],s->theme,s->high)){EndDialog(h,IDCANCEL);return TRUE;}
    }
    const int footer=s->live?307:203;
@@ -68,25 +70,36 @@ struct AcrylicTuningDialog {
    child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,207,footer,86,30);
    child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,302,footer,86,30);
    if(!dialogChrome::header(h,s->theme,s->high)){EndDialog(h,IDCANCEL);return TRUE;}
-   dialogChrome::styleButtons(h);SendMessageW(h,DM_SETDEFID,IDOK,0);s->sync(false);return TRUE;
+   dialogChrome::styleButtons(h);SendMessageW(h,DM_SETDEFID,IDOK,0);s->sync(false);
+   // Avoid Windows' initial edit-control auto-selection on every open.
+   SetFocus(GetDlgItem(h,IDOK));return FALSE;
   }
   if(!s)return FALSE;
   if(m==WM_DWMCOMPOSITIONCHANGED||m==WM_SETTINGCHANGE||m==WM_THEMECHANGED){dialogChrome::refresh(h,s->dark,s->high,s->materialMode);return FALSE;}
   if(m==WM_ERASEBKGND&&dialogChrome::erase(h,reinterpret_cast<HDC>(wp)))return TRUE;
   if(m==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(dialogChrome::background(h,s->bg));
-  if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(h,reinterpret_cast<HWND>(lp),dc,s->bg));}
-  if(m==WM_CTLCOLOREDIT){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,color(s->theme.foreground));SetBkColor(dc,color(s->theme.card));return reinterpret_cast<INT_PTR>(s->valueBrush?s->valueBrush:s->bg);}
+  if(m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);auto control=reinterpret_cast<HWND>(lp);const int id=GetDlgCtrlID(control);SetTextColor(dc,color(id>=150&&id<155?s->theme.muted:s->theme.foreground));SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(h,control,dc,s->bg));}
+  if(m==WM_CTLCOLOREDIT){
+   auto dc=reinterpret_cast<HDC>(wp);auto control=reinterpret_cast<HWND>(lp);SetTextColor(dc,color(s->theme.foreground));
+   if(!s->high&&!dialogChrome::InlineNumber::editing(control)){
+    if(auto* glass=dialogChrome::keyed(h)){SetBkColor(dc,glass->key);return reinterpret_cast<INT_PTR>(glass->keyBrush);}
+    SetBkColor(dc,color(s->theme.bg));return reinterpret_cast<INT_PTR>(s->bg);
+   }
+   SetBkColor(dc,color(s->theme.card));return reinterpret_cast<INT_PTR>(s->valueBrush?s->valueBrush:s->bg);
+  }
   if(m==WM_HSCROLL){for(auto slider:s->sliders)if(reinterpret_cast<HWND>(lp)==slider){s->sync(true);return TRUE;}}
   if(m==WM_DRAWITEM){auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d&&(d->CtlID==140||d->CtlID==IDOK||d->CtlID==IDCANCEL)&&dialogChrome::button(d,s->font,s->theme,d->CtlID==IDOK,s->high))return TRUE;}
   if(m==WM_COMMAND){
    const int id=LOWORD(wp);
    if(id>=120&&id<120+(s->live?5:3)&&!s->syncing&&(HIWORD(wp)==EN_CHANGE||HIWORD(wp)==EN_KILLFOCUS)){
     const int i=id-120;wchar_t text[8]{};GetWindowTextW(s->values[i],text,8);
-    if(!text[0]&&HIWORD(wp)==EN_CHANGE)return TRUE;
-    int value=0;for(const wchar_t* p=text;*p;++p){if(*p<L'0'||*p>L'9')return TRUE;value=value*10+(*p-L'0');}
+    if(!text[0]){if(HIWORD(wp)==EN_KILLFOCUS)s->sync(false);return TRUE;}
+    int value=0;for(const wchar_t* p=text;*p;++p){if(*p<L'0'||*p>L'9'){if(HIWORD(wp)==EN_KILLFOCUS)s->sync(false);return TRUE;}value=value*10+(*p-L'0');}
     const int limit=s->live&&i>=3?200:100;
     SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,(std::min)(value,limit));
-    s->sync(true);return TRUE;
+    // Do not rewrite the active field on each keypress; clamp the preview
+    // immediately but normalize the displayed text only on commit/blur.
+    s->sync(true,HIWORD(wp)==EN_CHANGE&&dialogChrome::InlineNumber::editing(s->values[i])?s->values[i]:nullptr);return TRUE;
    }
    switch(id){
     case 140:{int defaults[]={12,65,12},liveDefaults[]={26,12,12,100,100};for(int i=0;i<(s->live?5:3);++i)if(IsWindowEnabled(s->sliders[i]))SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,s->live?liveDefaults[i]:defaults[i]);s->sync(true);return TRUE;}
