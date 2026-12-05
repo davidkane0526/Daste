@@ -42,6 +42,11 @@ public static class DasteCapture {
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,p.X,p.Y);}finally{ReleaseDC(IntPtr.Zero,dc);}
  }
+ public static uint ControlBlankPixel(IntPtr dialog,int id,bool slider){
+   var child=GetDlgItem(dialog,id);RECT r;
+   if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
+   return ScreenPixel(slider?(r.Left+r.Right)/2:r.Right-8,slider?r.Top+2:(r.Top+r.Bottom)/2);
+ }
  public static uint DialogMarginPixel(IntPtr hwnd){
    var p=new Point {X=10,Y=35};if(!ClientToScreen(hwnd,ref p))return uint.MaxValue;
    return ScreenPixel(p.X,p.Y);
@@ -1272,11 +1277,36 @@ try {
      Await-State { [DasteCapture]::FindTuningDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Five live parameter sliders open'
      $tuner=[DasteCapture]::FindTuningDialog([uint32]$script:proc.Id,$hwnd)
      $tunerGeneration=[DasteCapture]::GetProp($tuner,'Daste.LiveGlassGeneration')
+     if([DasteCapture]::GetProp($tuner,'Daste.DialogCustomHeader').ToInt64() -ne 1){throw 'Missing integrated dialog header'}
+     foreach($id in 130..134){if([DasteCapture]::GetProp([DasteCapture]::GetDlgItem($tuner,$id),'Daste.CustomSlider').ToInt64() -ne 1){throw "Slider $id uses legacy appearance"}}
+     [void][DasteCapture]::SetWindowPos($tuner,[IntPtr](-1),100,100,0,0,0x11)
+     Start-Sleep -Milliseconds 300
+     # The screenshot regression was solid label/track plates. Measure the
+     # actual screen blank pixels inside these controls under two backgrounds.
+     $samples=@()
+     foreach($color in @([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))){
+       $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
+       try{$g.Clear($color)}finally{$g.Dispose()}
+       $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
+       [System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 400
+       $samples+= ,@([DasteCapture]::ControlBlankPixel($tuner,110,$false),[DasteCapture]::ControlBlankPixel($tuner,130,$true))
+     }
+     for($i=0;$i -lt 2;$i++){
+       $distance=0
+       foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($samples[0][$i] -shr $shift)-band 255)-[int](($samples[1][$i] -shr $shift)-band 255))}
+       if($distance -lt 12){throw "Control $i still paints an opaque rectangular background"}
+     }
+     Write-Host 'PASS: actual blank label and slider pixels follow the live desktop without opaque plates'
      foreach($change in @(@(130,42,'Daste.LiveBlurValue',43),@(131,33,'Daste.LiveTintValue',34),@(132,25,'Daste.LiveOverlayValue',26),@(133,72,'Daste.LiveSaturationValue',73),@(134,120,'Daste.LiveBrightnessValue',121))){
        if(-not [DasteCapture]::SetTrackbar($tuner,[int]$change[0],[int]$change[1])){throw "Live slider is not enabled: $($change[0])"}
        Await-State { [DasteCapture]::GetProp($hwnd,[string]$change[2]).ToInt64() -eq [int]$change[3] -and [DasteCapture]::GetProp($tuner,[string]$change[2]).ToInt64() -eq [int]$change[3] } "Live effect updates both panel and parameter popup: $($change[2])"
      }
      if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($tuner,'Daste.LiveGlassGeneration') -ne $tunerGeneration){throw 'Sliders rebuilt a live scene'}
+     $numeric=[DasteCapture]::GetDlgItem($tuner,120)
+     if(-not [DasteCapture]::SetText($numeric,'43')){throw 'Live numeric input unavailable'}
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurValue').ToInt64() -eq 44 -and [DasteCapture]::GetProp($tuner,'Daste.LiveBlurValue').ToInt64() -eq 44 } 'Direct numeric entry updates live material'
+     if(-not [DasteCapture]::SetText($numeric,'42')){throw 'Cannot restore fixture blur value'}
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurValue').ToInt64() -eq 43 } 'Direct numeric entry restores fixture blur value'
      Assert-ControlInk $tuner 1 $true
      Assert-ControlInk $tuner 2 $true
      Save-DesktopWindow $tuner (Join-Path $parent 'native-persistent-parameters.png')

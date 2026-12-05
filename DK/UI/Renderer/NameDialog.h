@@ -36,7 +36,8 @@ struct NameDialog {
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.search));
      dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
-     RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+     const int header=px(dialogChrome::headerHeight(self->high));
+     RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)+header};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
      RECT before{};GetWindowRect(hwnd,&before);auto ww=outer.right-outer.left,hh=outer.bottom-outer.top;
      SetWindowPos(hwnd,nullptr,(before.left+before.right-ww)/2,(before.top+before.bottom-hh)/2,ww,hh,SWP_NOZORDER|SWP_NOACTIVATE);
      RECT rc{};GetClientRect(hwnd,&rc);
@@ -45,12 +46,14 @@ struct NameDialog {
        if(c&&self->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(self->font),FALSE);return c;
      };
      int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonWidth=px(100),buttonY=height-px(48);
-     auto label=child(L"STATIC",self->label,SS_LEFT,0,labelId,margin,px(16),width-2*margin,px(25));
-     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,margin+px(2),px(44),width-2*margin-px(4),self->multiline?height-px(144):px(25));
-     auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,self->multiline?height-px(92):px(78),width-2*margin,px(36));
+     auto label=child(L"STATIC",self->label,SS_LEFT,0,labelId,margin,header+px(16),width-2*margin,px(25));
+     auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,margin+px(2),header+px(44),width-2*margin-px(4),self->multiline?height-header-px(144):px(25));
+     auto hint=child(L"STATIC",self->hint,SS_LEFT,0,hintId,margin,self->multiline?height-px(92):header+px(78),width-2*margin,px(36));
      auto ok=child(L"BUTTON",self->ok,WS_TABSTOP|BS_OWNERDRAW,0,IDOK,width-margin-2*buttonWidth-px(8),buttonY,buttonWidth,px(30));
      auto cancel=child(L"BUTTON",self->cancel,WS_TABSTOP|BS_OWNERDRAW,0,IDCANCEL,width-margin-buttonWidth,buttonY,buttonWidth,px(30));
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
+     if(!dialogChrome::header(hwnd,self->theme,self->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+     dialogChrome::styleButtons(hwnd);
      SendMessageW(input,EM_SETLIMITTEXT,self->maxLength,0);SendMessageW(input,EM_SETSEL,0,-1);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
      EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);return FALSE;
    }
@@ -66,7 +69,7 @@ struct NameDialog {
    case WM_PAINT:{
      PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);auto dpi=GetDpiForWindow(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
      auto pen=CreatePen(PS_SOLID,1,rgb(self->theme.muted));auto previous=SelectObject(dc,pen);
-     int lineY=self->multiline?rc.bottom-MulDiv(96,dpi,96):MulDiv(72,dpi,96);MoveToEx(dc,MulDiv(20,dpi,96),lineY,nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),lineY);
+     int lineY=self->multiline?rc.bottom-MulDiv(96,dpi,96):MulDiv(72+dialogChrome::headerHeight(self->high),dpi,96);MoveToEx(dc,MulDiv(20,dpi,96),lineY,nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),lineY);
      SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return TRUE;}
    case WM_DRAWITEM:{
      auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
@@ -83,8 +86,8 @@ struct NameDialog {
  bool run(HWND owner){
    // DLGTEMPLATE is a WORD-packed header followed by empty menu, class and title.
    struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
-   t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
-   t.header.dwExtendedStyle=WS_EX_DLGMODALFRAME;t.header.cdit=0;t.header.cx=278;t.header.cy=122;
+   t.header.style=WS_POPUP|WS_SYSMENU|DS_CENTER|(high?WS_CAPTION|DS_MODALFRAME:0);
+   t.header.dwExtendedStyle=high?WS_EX_DLGMODALFRAME:0;t.header.cdit=0;t.header.cx=278;t.header.cy=122;
    return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,owner,proc,reinterpret_cast<LPARAM>(this))==IDOK;
  }
 };

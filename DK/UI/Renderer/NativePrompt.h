@@ -56,7 +56,8 @@ struct Modal {
    if(previous)SelectObject(dc,previous);ReleaseDC(hwnd,dc);
    // Long or unbreakable messages stay in the system Task Dialog; never clip.
    const int textHeight=(std::max)(px(48),int(bounds.bottom)+px(4));
-   const int height=margin+textHeight+px(66);
+   const int header=px(dialogChrome::headerHeight(false));
+   const int height=header+margin+textHeight+px(66);
    RECT outer{0,0,width,height};
    if(!AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi)||
       bounds.right>textWidth||outer.bottom-outer.top>mi.rcWork.bottom-mi.rcWork.top-px(32)||outer.right-outer.left>mi.rcWork.right-mi.rcWork.left){EndDialog(hwnd,creationFailed);return TRUE;}
@@ -72,7 +73,7 @@ struct Modal {
     if(c)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),FALSE);
     return c;
    };
-   if(!child(L"STATIC",s->message,SS_LEFT|SS_NOPREFIX,2390,margin,margin,textWidth,textHeight)){EndDialog(hwnd,creationFailed);return TRUE;}
+   if(!child(L"STATIC",s->message,SS_LEFT|SS_NOPREFIX,2390,margin,margin+header,textWidth,textHeight)){EndDialog(hwnd,creationFailed);return TRUE;}
    const int gap=px(8),bw=(std::min)(px(116),(textWidth-gap*int(s->policy.count-1))/int(s->policy.count));
    int bx=width-margin-int(s->policy.count)*bw-int(s->policy.count-1)*gap;
    for(unsigned i=0;i<s->policy.count;++i){
@@ -80,6 +81,8 @@ struct Modal {
     if(!child(L"BUTTON",label(id,s->yes,s->no,s->ok,s->cancel),WS_TABSTOP|BS_OWNERDRAW,id,bx,height-px(46),bw,px(30))){EndDialog(hwnd,creationFailed);return TRUE;}
     bx+=bw+gap;
    }
+   if(!dialogChrome::header(hwnd,s->theme,false)){EndDialog(hwnd,creationFailed);return TRUE;}
+   dialogChrome::styleButtons(hwnd);
    SendMessageW(hwnd,DM_SETDEFID,s->policy.defaultId,0);
    SetFocus(GetDlgItem(hwnd,s->policy.defaultId));
    SetPropW(hwnd,L"Daste.PromptDefault",reinterpret_cast<HANDLE>(INT_PTR(s->policy.defaultId)));
@@ -108,8 +111,8 @@ struct Modal {
  }
  INT_PTR run(HWND owner){
   struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
-  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|DS_MODALFRAME|DS_CENTER;
-  t.header.dwExtendedStyle=WS_EX_DLGMODALFRAME;t.header.cx=290;t.header.cy=120;
+  t.header.style=WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN|DS_CENTER;
+  t.header.dwExtendedStyle=0;t.header.cx=290;t.header.cy=120;
   return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,owner,proc,reinterpret_cast<LPARAM>(this));
  }
 };

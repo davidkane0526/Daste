@@ -3,6 +3,8 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <memory>
+#include <algorithm>
+#include <cmath>
 #include "LiquidGlass.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
@@ -14,8 +16,19 @@ namespace dk {
 // controls retain IME, accessibility and keyboard semantics.
 namespace dialogChrome {
 inline COLORREF rgb(UINT32 c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
-inline HFONT font(UINT dpi){
- return CreateFontW(-MulDiv(14,dpi?dpi:96,96),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+inline HFONT font(UINT dpi,int size=13,int weight=FW_NORMAL){
+ // Grayscale text avoids colored ClearType fringes on the keyed foreground.
+ return CreateFontW(-MulDiv(size,dpi?dpi:96,96),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+}
+inline COLORREF mix(COLORREF a,COLORREF b,float t){
+ const auto v=[&](int x,int y){return BYTE(x+(y-x)*t+.5f);};
+ return RGB(v(GetRValue(a),GetRValue(b)),v(GetGValue(a),GetGValue(b)),v(GetBValue(a),GetBValue(b)));
+}
+inline int px(HWND hwnd,int value){const auto dpi=GetDpiForWindow(hwnd);return MulDiv(value,dpi?dpi:96,96);}
+inline int headerHeight(bool high){return high?0:40;}
+inline void rounded(HDC dc,RECT r,int radius,COLORREF color){
+ SetDCBrushColor(dc,color);auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
+ RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);SelectObject(dc,pen);SelectObject(dc,brush);
 }
 inline constexpr UINT_PTR popupGlassId=0xD4581;
 struct KeyedGlass {
@@ -99,10 +112,15 @@ inline HBRUSH background(HWND hwnd,HBRUSH solid){auto* s=keyed(hwnd);return s?s-
 inline bool erase(HWND hwnd,HDC dc){
  auto* s=keyed(hwnd);RECT r{};return s&&GetClientRect(hwnd,&r)&&FillRect(dc,&r,s->keyBrush)!=0;
 }
-inline HBRUSH labelBackground(HWND,HWND,HDC dc,HBRUSH solid){
- // Native labels, edit fields, sliders and buttons remain opaque to keep
- // text readable even over bright, moving or highly saturated backgrounds.
- SetBkMode(dc,TRANSPARENT);return solid;
+inline HBRUSH labelBackground(HWND hwnd,HWND child,HDC dc,HBRUSH solid){
+ SetBkMode(dc,TRANSPARENT);
+ wchar_t cls[32]{};GetClassNameW(child,cls,32);
+ // Key out the background of ordinary static labels, never the edit or
+ // hotkey controls. Their text remains on the normal GDI foreground.
+ if(lstrcmpiW(cls,L"Static")==0){
+  if(auto* s=keyed(hwnd)){SetBkColor(dc,s->key);return s->keyBrush;}
+ }
+ return solid;
 }
 inline void refresh(HWND hwnd,bool dark,bool high,int mode){
  frame(hwnd,dark,high,mode);
@@ -114,19 +132,93 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
  HDC dc=d->hDC;RECT r=d->rcItem;
  const int saved=SaveDC(dc);if(!saved)return false;
  const auto dpi=GetDpiForWindow(d->hwndItem);const int corner=MulDiv(12,dpi?dpi:96,96);
- const COLORREF bg=high?GetSysColor(COLOR_BTNFACE):rgb(t.bg);
- const COLORREF surface=high?GetSysColor(pressed?COLOR_HIGHLIGHT:COLOR_BTNFACE):rgb(disabled?t.toolbar:primary?(pressed?t.active:t.selection):(pressed?t.active:t.card));
- const COLORREF border=high?GetSysColor(COLOR_WINDOWTEXT):rgb(disabled?t.line:primary?t.selection:t.line);
- const COLORREF ink=high?GetSysColor(disabled?COLOR_GRAYTEXT:pressed?COLOR_HIGHLIGHTTEXT:COLOR_BTNTEXT):rgb(disabled?t.muted:primary&&!pressed?0x171717:t.foreground);
+ const auto* glass=keyed(GetParent(d->hwndItem));
+ const COLORREF bg=high?GetSysColor(COLOR_BTNFACE):glass?glass->key:rgb(t.bg);
+ POINT cursor{};GetCursorPos(&cursor);ScreenToClient(d->hwndItem,&cursor);
+ const bool hover=!disabled&&PtInRect(&r,cursor);
+ const COLORREF surface=high?GetSysColor(pressed?COLOR_HIGHLIGHT:COLOR_BTNFACE):
+   primary?mix(rgb(t.selection),RGB(255,255,255),pressed?0.f:hover?.12f:0.f):
+   rgb(disabled?t.toolbar:pressed||hover?t.active:t.card);
+ const COLORREF ink=high?GetSysColor(disabled?COLOR_GRAYTEXT:pressed?COLOR_HIGHLIGHTTEXT:COLOR_BTNTEXT):rgb(disabled?t.muted:primary?0x171717:t.foreground);
  SetDCBrushColor(dc,bg);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
- SetDCBrushColor(dc,surface);SetDCPenColor(dc,border);
- SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(DC_PEN));
- RoundRect(dc,r.left+1,r.top+1,r.right-1,r.bottom-1,corner,corner);
+ RECT body=r;InflateRect(&body,-1,-1);
+ rounded(dc,body,corner,surface);
  wchar_t label[256]{};GetWindowTextW(d->hwndItem,label,256);
  if(font)SelectObject(dc,font);
  SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
- if((d->itemState&ODS_FOCUS)&&!(d->itemState&ODS_NOFOCUSRECT)){InflateRect(&r,-4,-4);DrawFocusRect(dc,&r);}
+ if((d->itemState&ODS_FOCUS)&&!(d->itemState&ODS_NOFOCUSRECT)){
+  InflateRect(&r,-3,-3);auto pen=CreatePen(PS_SOLID,1,high?GetSysColor(COLOR_WINDOWTEXT):rgb(primary?0x59401b:t.selection));
+  if(pen){auto p=SelectObject(dc,pen);auto b=SelectObject(dc,GetStockObject(NULL_BRUSH));RoundRect(dc,r.left,r.top,r.right,r.bottom,corner,corner);SelectObject(dc,b);SelectObject(dc,p);DeleteObject(pen);}
+ }
  RestoreDC(dc,saved);return true;
+}
+
+// Keep the real BUTTON HWND and keyboard/accessibility behavior. Only
+// refresh its visual state when the pointer enters or leaves.
+inline LRESULT CALLBACK hoverButton(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+ if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,hoverButton,id);return DefSubclassProc(hwnd,msg,wp,lp);}
+ if(msg==WM_MOUSEMOVE&&!GetPropW(hwnd,L"Daste.ButtonHover")){
+  TRACKMOUSEEVENT e{sizeof(e),TME_LEAVE,hwnd,0};TrackMouseEvent(&e);SetPropW(hwnd,L"Daste.ButtonHover",reinterpret_cast<HANDLE>(INT_PTR(1)));InvalidateRect(hwnd,nullptr,FALSE);
+ }
+ if(msg==WM_MOUSELEAVE){RemovePropW(hwnd,L"Daste.ButtonHover");InvalidateRect(hwnd,nullptr,FALSE);}
+ return DefSubclassProc(hwnd,msg,wp,lp);
+}
+inline constexpr int closeId=2389,titleId=2388;
+struct HeaderState{
+ PanelTheme theme;HFONT titleFont=nullptr;
+ ~HeaderState(){if(titleFont)DeleteObject(titleFont);}
+ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+  auto* self=reinterpret_cast<HeaderState*>(ref);
+  if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,proc,id);RemovePropW(hwnd,L"Daste.DialogCustomHeader");delete self;return DefSubclassProc(hwnd,msg,wp,lp);}
+  if(msg==WM_COMMAND&&LOWORD(wp)==closeId){PostMessageW(hwnd,WM_CLOSE,0,0);return 0;}
+  if(msg==WM_DRAWITEM){
+   auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+   if(d&&d->CtlID==closeId){
+    auto dc=d->hDC;auto r=d->rcItem;int saved=SaveDC(dc);
+    auto* glass=keyed(hwnd);auto bg=glass?glass->key:rgb(self->theme.bg);
+    SetDCBrushColor(dc,bg);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    const bool hot=GetPropW(d->hwndItem,L"Daste.ButtonHover")!=nullptr;
+    // Small actual button surface retains a reliable hit target on keyed HWND.
+    RECT body=r;InflateRect(&body,-2,-2);
+    rounded(dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar));
+    const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
+    auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground));
+    if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);MoveToEx(dc,x+s,y-s,nullptr);LineTo(dc,x-s-1,y+s+1);SelectObject(dc,old);DeleteObject(pen);}
+    if(saved)RestoreDC(dc,saved);return TRUE;
+   }
+  }
+  if(msg==WM_NCHITTEST){
+   const auto result=DefSubclassProc(hwnd,msg,wp,lp);
+   POINT p{short(LOWORD(lp)),short(HIWORD(lp))};ScreenToClient(hwnd,&p);
+   RECT r{};GetClientRect(hwnd,&r);
+   if(result==HTCLIENT&&p.y>=0&&p.y<px(hwnd,38)&&p.x>=0&&p.x<r.right-px(hwnd,46))return HTCAPTION;
+   return result;
+  }
+  return DefSubclassProc(hwnd,msg,wp,lp);
+ }
+};
+inline bool header(HWND hwnd,const PanelTheme& t,bool high){
+ // Keep the native caption and controls in accessibility fallback mode.
+ if(high)return true;
+ auto state=std::make_unique<HeaderState>();state->theme=t;
+ state->titleFont=font(GetDpiForWindow(hwnd),14,FW_SEMIBOLD);
+ if(!state->titleFont)return false;
+ RECT r{};GetClientRect(hwnd,&r);wchar_t title[256]{};GetWindowTextW(hwnd,title,256);
+ auto label=CreateWindowExW(0,L"STATIC",title,WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX|SS_CENTERIMAGE,px(hwnd,20),px(hwnd,8),(std::max)(1,int(r.right)-px(hwnd,68)),px(hwnd,24),hwnd,reinterpret_cast<HMENU>(INT_PTR(titleId)),GetModuleHandleW(nullptr),nullptr);
+ auto close=CreateWindowExW(0,L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,r.right-px(hwnd,40),px(hwnd,5),px(hwnd,30),px(hwnd,30),hwnd,reinterpret_cast<HMENU>(INT_PTR(closeId)),GetModuleHandleW(nullptr),nullptr);
+ if(!label||!close){if(label)DestroyWindow(label);if(close)DestroyWindow(close);return false;}
+ SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(state->titleFont),FALSE);
+ SetWindowSubclass(close,hoverButton,0xD4584,0);
+ if(!SetWindowSubclass(hwnd,HeaderState::proc,0xD4585,reinterpret_cast<DWORD_PTR>(state.get()))){DestroyWindow(label);DestroyWindow(close);return false;}
+ SetPropW(hwnd,L"Daste.DialogCustomHeader",reinterpret_cast<HANDLE>(INT_PTR(1)));
+ state.release();return true;
+}
+inline void styleButtons(HWND hwnd){
+ for(HWND c=GetWindow(hwnd,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT)){
+  wchar_t cls[32]{};GetClassNameW(c,cls,32);
+  if(lstrcmpiW(cls,L"Button")==0&&(GetWindowLongPtrW(c,GWL_STYLE)&BS_TYPEMASK)==BS_OWNERDRAW)
+    SetWindowSubclass(c,hoverButton,0xD4584,0);
+ }
 }
 }
 }

@@ -17,12 +17,13 @@ struct HotkeyEditor{
    s=reinterpret_cast<HotkeyEditor*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
    SetWindowTextW(hwnd,s->tr(L"Edit shortcut",L"\u7f16\u8f91\u5feb\u6377\u952e"));
    UINT dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
-   RECT outer{0,0,px(390),px(190)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+   const int header=dialogChrome::headerHeight(s->high);
+   RECT outer{0,0,px(390),px(190+header)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
    RECT r{};GetWindowRect(hwnd,&r);int w=outer.right-outer.left,h=outer.bottom-outer.top;SetWindowPos(hwnd,nullptr,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
    s->font=dialogChrome::font(dpi);
    s->bg=CreateSolidBrush(rgb(s->theme.bg));dialogChrome::frame(hwnd,s->dark,s->high,s->materialMode);
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int h){
-    auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(h),hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;};
+    auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y+header),px(w),px(h),hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;};
    child(L"STATIC",s->tr(L"Press the desired shortcut.",L"\u6309\u4e0b\u6240\u9700\u7684\u5feb\u6377\u952e\u3002"),SS_LEFT,100,20,18,350,24);
    auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|WS_BORDER,2310,20,48,350,28);
    auto win=child(L"BUTTON",L"Windows (Win)",WS_TABSTOP|BS_AUTOCHECKBOX,2311,20,86,200,24);
@@ -30,6 +31,8 @@ struct HotkeyEditor{
    child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,168,139,96,30);
    child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,274,139,96,30);
    if(!edit||!win){EndDialog(hwnd,IDCANCEL);return TRUE;}
+   if(!dialogChrome::header(hwnd,s->theme,s->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+   dialogChrome::styleButtons(hwnd);
    SendMessageW(edit,HKM_SETHOTKEY,MAKEWORD(LOBYTE(s->key),HIBYTE(s->key)&~HOTKEYF_EXT),0);
    CheckDlgButton(hwnd,2311,(HIBYTE(s->key)&HOTKEYF_EXT)?BST_CHECKED:BST_UNCHECKED);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);SetFocus(edit);return FALSE;
   }
@@ -48,7 +51,7 @@ struct HotkeyEditor{
  bool run(HWND hwnd){
   INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_HOTKEY_CLASS};if(!InitCommonControlsEx(&cc))return false;
   struct alignas(4) Template{DLGTEMPLATE header;WORD menu=0,cls=0,title=0;} t{};
-  t.header.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;t.header.cdit=0;t.header.cx=290;t.header.cy=140;
+  t.header.style=WS_POPUP|WS_SYSMENU|DS_CENTER|(high?WS_CAPTION|DS_MODALFRAME:0);t.header.cdit=0;t.header.cx=290;t.header.cy=140;
   return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.header,hwnd,proc,reinterpret_cast<LPARAM>(this))==IDOK;
  }
 };
