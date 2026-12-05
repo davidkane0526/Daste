@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <commctrl.h>
+#include <dwmapi.h>
+#pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"comctl32.lib")
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
@@ -49,7 +51,7 @@ struct LiquidGlass::Scene {
     HWND host=nullptr;
     bool visible=false;
     bool shown=false;
-    bool tracking=false,syncing=false;
+    bool tracking=false,syncing=false,popupRegion=false;
     float layoutWidth=0.f,layoutHeight=0.f,layoutScale=0.f;
     static constexpr UINT_PTR trackingId=0xD4582;
     UINT_PTR generation=0;
@@ -228,6 +230,27 @@ struct LiquidGlass::Scene {
         if(!SetWindowSubclass(hwnd,trackWindow,trackingId,reinterpret_cast<DWORD_PTR>(this)))winrt::throw_hresult(E_FAIL);
         tracking=true;
     }
+    void matchPopupRegion(int w,int h,float radius){
+        // The two HWNDs use exactly the same region. No independent DWM
+        // corner or compositor mask may leave an exposed rim behind.
+        const int diameter=(std::max)(2,int(radius*2.f+.5f));
+        HRGN front=CreateRoundRectRgn(0,0,w,h,diameter,diameter);
+        HRGN back=CreateRoundRectRgn(0,0,w,h,diameter,diameter);
+        if(!front||!back){if(front)DeleteObject(front);if(back)DeleteObject(back);winrt::throw_hresult(E_OUTOFMEMORY);}
+        if(!SetWindowRgn(host,back,FALSE)){DeleteObject(back);DeleteObject(front);winrt::throw_hresult(E_FAIL);}
+        if(!SetWindowRgn(hwnd,front,TRUE)){DeleteObject(front);SetWindowRgn(host,nullptr,FALSE);winrt::throw_hresult(E_FAIL);}
+        popupRegion=true;
+        SetPropW(hwnd,L"Daste.PopupSharedRadius",reinterpret_cast<HANDLE>(INT_PTR(diameter)));
+        DWORD noCorner=1,border=0xfffffffeu;
+        DwmSetWindowAttribute(hwnd,33,&noCorner,sizeof(noCorner));
+        DwmSetWindowAttribute(host,33,&noCorner,sizeof(noCorner));
+        DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
+        DwmSetWindowAttribute(host,34,&border,sizeof(border));
+        // Only the foreground owns window chrome. Disable the companion's
+        // non-client rendering to avoid a second frame or shadow.
+        DWMNCRENDERINGPOLICY policy=DWMNCRP_DISABLED;
+        DwmSetWindowAttribute(host,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+    }
     void layout(float w,float h,float scale){
         if(persistent){
             // The host covers the full outer HWND, including a native dialog frame.
@@ -237,8 +260,10 @@ struct LiquidGlass::Scene {
         stage(8);
         if(persistent){
             const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
+            if(popup)matchPopupRegion(int(w),int(h),radius);
+            const float clipRadius=popup?0.f:radius;
             auto& band=bands[0];band.mask.Size({w,h});band.visual.Size({w,h});
-            band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({radius,radius});
+            band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({clipRadius,clipRadius});
             if(tintVisual)tintVisual.Size({w,h});
             if(lightVisual)lightVisual.Size({w,h});
             layoutWidth=w;layoutHeight=h;layoutScale=scale;return;
@@ -267,6 +292,8 @@ struct LiquidGlass::Scene {
     ~Scene(){
         if(tracking&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,trackWindow,trackingId);
         tracking=false;unlink();setVisible(false);
+        if(popupRegion&&IsWindow(hwnd)){RemovePropW(hwnd,L"Daste.PopupSharedRadius");SetWindowRgn(hwnd,nullptr,TRUE);}
+        popupRegion=false;
         if(hwnd){for(auto key:{L"Daste.LiveBlurAmount",L"Daste.LiveBlurValue",L"Daste.LiveTintValue",L"Daste.LiveSaturationValue",L"Daste.LiveBrightnessValue",L"Daste.LiveOverlayValue",L"Daste.LiveParameterError",L"Daste.LiveGlassHost",L"Daste.LiveGlassGeneration"})RemovePropW(hwnd,key);}
         try{if(target){target.Root(nullptr);target.Close();}}catch(...){}
         if(host&&IsWindow(host))DestroyWindow(host);

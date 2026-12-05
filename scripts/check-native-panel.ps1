@@ -26,6 +26,15 @@ public static class DasteWindowCheck {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder cls,int max);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
+ [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+ [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
+ [DllImport("gdi32.dll")] private static extern bool EqualRgn(IntPtr a,IntPtr b);
+ [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
+ public static bool SameRegion(IntPtr front,IntPtr back){
+   IntPtr a=CreateRectRgn(0,0,0,0),b=CreateRectRgn(0,0,0,0);
+   try{return a!=IntPtr.Zero&&b!=IntPtr.Zero&&GetWindowRgn(front,a)>1&&GetWindowRgn(back,b)>1&&EqualRgn(a,b);}
+   finally{if(a!=IntPtr.Zero)DeleteObject(a);if(b!=IntPtr.Zero)DeleteObject(b);}
+ }
  public static IntPtr FindByProperty(uint processId,string property){
    IntPtr result=IntPtr.Zero;
    EnumWindows((hwnd,arg)=>{uint p;GetWindowThreadProcessId(hwnd,out p);if(p==processId&&GetProp(hwnd,property)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);
@@ -133,6 +142,18 @@ try {
  while([DasteWindowCheck]::FindModernMenu([uint32]$proc.Id) -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 100}
  if([DasteWindowCheck]::FindModernMenu([uint32]$proc.Id) -ne [IntPtr]::Zero){throw 'Tray menu did not dismiss'}
  Write-Host 'PASS: real shell tray callback opens painted Daste menu and Escape dismisses it'
+ # The exact command ID from Ditto's resource.h must reach the new dialog.
+ if(-not [DasteWindowCheck]::PostMessage($frame,0x111,[IntPtr]32872,[IntPtr]0)){throw 'Global hotkeys command failed'}
+ $until=[DateTime]::UtcNow.AddSeconds(10);$hotkeys=[IntPtr]::Zero
+ while($hotkeys -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $until){$hotkeys=[DasteWindowCheck]::FindByProperty([uint32]$proc.Id,'Daste.GlobalHotkeyDialog');Start-Sleep -Milliseconds 100}
+ if($hotkeys -eq [IntPtr]::Zero){throw 'Tray global hotkeys still opens legacy UI'}
+ if([DasteWindowCheck]::GetProp($hotkeys,'Daste.HotkeyRows').ToInt64() -lt 1){throw 'Native diagnostic has no registered hotkey rows'}
+ if($VerifyAcrylic){
+   $glass=[DasteWindowCheck]::GetProp($hotkeys,'Daste.LiveGlassHost')
+   if($glass -eq [IntPtr]::Zero -or -not [DasteWindowCheck]::SameRegion($hotkeys,$glass)){throw 'Foreground and backdrop rounded regions differ'}
+ }
+ if(-not [DasteWindowCheck]::PostMessage($hotkeys,0x111,[IntPtr]2,[IntPtr]0)){throw 'Cannot close native hotkey dialog'}
+ Write-Host 'PASS: real global hotkeys command uses native diagnostic and identical glass clip'
 }finally{
  if($proc){$proc.Refresh();if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force}}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

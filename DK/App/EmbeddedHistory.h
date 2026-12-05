@@ -14,6 +14,7 @@
 #include "../UI/Renderer/NativePrompt.h"
 #include "../UI/Renderer/NameDialog.h"
 #include "../UI/Renderer/HotkeyEditor.h"
+#include "../UI/Renderer/GlobalHotkeyDialog.h"
 #include "../UI/Renderer/AcrylicTuningDialog.h"
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include <uxtheme.h>
@@ -2932,6 +2933,32 @@ bool show(HWND owner,bool toggle=true) {
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
  } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
+}
+bool showGlobalHotkeys(HWND owner){
+ wchar_t mode[4]{};if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",mode,4)==1&&mode[0]==L'0')return false;
+ if(busy)return true;
+ dk::GlobalHotkeyDialog d;
+ d.chinese=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1;
+ const int appearance=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));
+ d.dark=appearance==2||(appearance==0&&DarkAppWindows10Setting());
+ HIGHCONTRASTW hc{sizeof(hc)};d.high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+ d.theme=d.dark?uiStyle.dark:uiStyle.light;
+ const int accent=(std::clamp)(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAccentColor"),0)),0,5);
+ d.theme.selection=accentColors[accent];
+ d.materialMode=dk::popupMaterialMode(CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),defaultMaterial)));
+ if(!panel)loadPersistentGlassParameters();
+ for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){
+  auto* k=g_HotKeys.ElementAt(i);if(!k)continue;
+  const bool primary=dk::primaryHotkey.active()&&k==theApp.m_pDittoHotKey;
+  const DWORD key=primary?LOWORD(dk::primaryHotkey.key()):k->GetKey();if(!key)continue;
+  auto label=primary?CString(L"Daste"):k->m_Name;
+  if(k->m_clipId>0){label=k->m_description;label.Insert(0,k->m_hkType==CHotKey::PASTE_OPEN_CLIP?(d.chinese?L"\u526a\u8d34\u6761\u76ee / ":L"Clip / "):(d.chinese?L"\u79fb\u52a8\u5230\u7ec4 / ":L"Move to group / "));}
+  const bool registered=primary?dk::primaryHotkey.registered():k->IsRegistered();
+  const bool physical=primary&&dk::primaryHotkey.bound()&&!registered;
+  auto chord=CHotKey::GetHotKeyDisplayStatic(key);
+  d.rows.push_back({label.GetString(),chord.GetString(),physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):registered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),registered||physical});
+ }
+ busy=true;const bool shown=d.run(owner);busy=false;return shown;
 }
 bool showSettings(HWND owner){
  if(legacySettingsRequested)return false;

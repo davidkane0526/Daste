@@ -89,6 +89,8 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     }catch(...){dk_native::activeMenu=nullptr;return false;}
 }
 LRESULT CMainFrame::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
+    # The real tray command uses Daste's diagnostic dialog, not the stock MFC list.
+    edit('src/MainFrm.cpp','void CMainFrame::OnFirstGlobalhotkeys()\n{','void CMainFrame::OnFirstGlobalhotkeys()\n{\n    if(dk_native::showGlobalHotkeys(m_hWnd)) return;')
     # Route normal tray and command-line settings to the native center.
     edit('src/MainFrm.cpp','void CMainFrame::OnFirstOption()\n{','void CMainFrame::OnFirstOption()\n{\n    if(dk_native::showSettings(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     # Load the Daste language before MainFrm creates its tray menu.

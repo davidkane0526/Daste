@@ -96,12 +96,14 @@ inline bool ensureKeyed(HWND hwnd,bool dark){
 inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
  BOOL on=dark&&!high;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));
  DWORD corner=high?1:2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));
+ DWORD border=0xffffffffu;DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
  DWORD none=1;DwmSetWindowAttribute(hwnd,38,&none,sizeof(none));
  BOOL hostBrush=FALSE;DwmSetWindowAttribute(hwnd,17,&hostBrush,sizeof(hostBrush));
  MARGINS clear{};DwmExtendFrameIntoClientArea(hwnd,&clear);
  const auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
  if(!(style&WS_CLIPCHILDREN))SetWindowLongPtrW(hwnd,GWL_STYLE,style|WS_CLIPCHILDREN);
  if(mode==8&&materialAllowed(high)&&ensureKeyed(hwnd,dark)){
+  DWORD flat=1,noBorder=0xfffffffeu;DwmSetWindowAttribute(hwnd,33,&flat,sizeof(flat));DwmSetWindowAttribute(hwnd,34,&noBorder,sizeof(noBorder));
   RemovePropW(hwnd,L"Daste.PopupSolidSafety");return;
  }
  clearKeyed(hwnd);RemovePropW(hwnd,L"Daste.PopupBackdrop");
