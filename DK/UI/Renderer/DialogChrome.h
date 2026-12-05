@@ -104,9 +104,13 @@ inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
  if(!(style&WS_CLIPCHILDREN))SetWindowLongPtrW(hwnd,GWL_STYLE,style|WS_CLIPCHILDREN);
  if(mode==8&&materialAllowed(high)&&ensureKeyed(hwnd,dark)){
   DWORD flat=1,noBorder=0xfffffffeu;DwmSetWindowAttribute(hwnd,33,&flat,sizeof(flat));DwmSetWindowAttribute(hwnd,34,&noBorder,sizeof(noBorder));
+  DWMNCRENDERINGPOLICY noFrame=DWMNCRP_DISABLED;DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&noFrame,sizeof(noFrame));
   RemovePropW(hwnd,L"Daste.PopupSolidSafety");return;
  }
  clearKeyed(hwnd);RemovePropW(hwnd,L"Daste.PopupBackdrop");
+ // Restore native chrome on the solid/accessibility fallback.
+ DWMNCRENDERINGPOLICY nativeFrame=DWMNCRP_USEWINDOWSTYLE;DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&nativeFrame,sizeof(nativeFrame));
+ DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
  if(mode&&!high)SetPropW(hwnd,L"Daste.PopupSolidSafety",reinterpret_cast<HANDLE>(INT_PTR(1)));
  else RemovePropW(hwnd,L"Daste.PopupSolidSafety");
 }

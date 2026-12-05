@@ -39,12 +39,11 @@ public static class DasteWindowCheck {
  }
  [DllImport("user32.dll")] private static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
  [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
- [DllImport("gdi32.dll")] private static extern bool EqualRgn(IntPtr a,IntPtr b);
  [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
- public static bool SameRegion(IntPtr front,IntPtr back){
-   IntPtr a=CreateRectRgn(0,0,0,0),b=CreateRectRgn(0,0,0,0);
-   try{return a!=IntPtr.Zero&&b!=IntPtr.Zero&&GetWindowRgn(front,a)>1&&GetWindowRgn(back,b)>1&&EqualRgn(a,b);}
-   finally{if(a!=IntPtr.Zero)DeleteObject(a);if(b!=IntPtr.Zero)DeleteObject(b);}
+ public static bool NoHardRegion(IntPtr hwnd){
+   IntPtr r=CreateRectRgn(0,0,0,0);
+   try{return r!=IntPtr.Zero&&GetWindowRgn(hwnd,r)==0;}
+   finally{if(r!=IntPtr.Zero)DeleteObject(r);}
  }
  public static IntPtr FindByProperty(uint processId,string property){
    IntPtr result=IntPtr.Zero;
@@ -167,10 +166,10 @@ try {
  Write-Host 'PASS: disabled primary shortcut has a real visible diagnostic row, not a registration failure'
  if($VerifyAcrylic){
    $glass=[DasteWindowCheck]::GetProp($hotkeys,'Daste.LiveGlassHost')
-   if($glass -eq [IntPtr]::Zero -or -not [DasteWindowCheck]::SameRegion($hotkeys,$glass)){throw 'Foreground and backdrop rounded regions differ'}
+   if($glass -eq [IntPtr]::Zero -or [DasteWindowCheck]::GetProp($hotkeys,'Daste.PopupSmoothRadius').ToInt64() -le 0 -or -not [DasteWindowCheck]::NoHardRegion($hotkeys) -or -not [DasteWindowCheck]::NoHardRegion($glass)){throw 'Popup must use one compositor contour without binary HWND regions'}
  }
  if(-not [DasteWindowCheck]::PostMessage($hotkeys,0x111,[IntPtr]2,[IntPtr]0)){throw 'Cannot close native hotkey dialog'}
- Write-Host 'PASS: real global hotkeys command uses native diagnostic and identical glass clip'
+ Write-Host 'PASS: real global hotkeys command uses native diagnostic and a single compositor clip'
 }finally{
  if($proc){$proc.Refresh();if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force}}
  Remove-Item Env:DASTE_NATIVE_PANEL -ErrorAction SilentlyContinue

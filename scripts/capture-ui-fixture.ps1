@@ -69,6 +69,32 @@ public static class DasteCapture {
    var p=new Point {X=10,Y=35};if(!ClientToScreen(hwnd,ref p))return uint.MaxValue;
    return ScreenPixel(p.X,p.Y);
  }
+ // Verify fractional edge coverage on the real desktop. A hard HRGN
+ // produces only outside/inside samples, even with identical radii.
+ public static int SmoothCornerCoverage(IntPtr dialog,int radius){
+   RECT r;if(radius<6||radius>100||!GetWindowRect(dialog,out r))return -1;
+   var dc=GetDC(IntPtr.Zero);if(dc==IntPtr.Zero)return -1;
+   try{
+     uint outside=GetPixel(dc,r.Left-3,r.Top+2);
+     uint inside=GetPixel(dc,r.Left+radius+2,r.Top+2);
+     uint tip=GetPixel(dc,r.Left+1,r.Top+1);
+     if(outside==uint.MaxValue||inside==uint.MaxValue||tip==uint.MaxValue)return -1;
+     int[] a=new int[3],b=new int[3];double contrast=0,tipError=0;
+     for(int c=0;c<3;c++){a[c]=(int)((outside>>(8*c))&255);b[c]=(int)((inside>>(8*c))&255);double d=b[c]-a[c];contrast+=d*d;double e=(int)((tip>>(8*c))&255)-a[c];tipError+=e*e;}
+     if(contrast<900)return -2;
+     if(tipError>Math.Max(225,contrast*.06))return -3;
+     int partial=0;
+     for(int y=1;y<radius;y++)for(int x=1;x<radius;x++){
+       double dx=radius-x-.5,dy=radius-y-.5;
+       if(Math.Abs(Math.Sqrt(dx*dx+dy*dy)-radius)>1.25)continue;
+       uint p=GetPixel(dc,r.Left+x,r.Top+y);if(p==uint.MaxValue)return -1;
+       double dot=0;
+       for(int c=0;c<3;c++)dot+=((int)((p>>(8*c))&255)-a[c])*(b[c]-a[c]);
+       double alpha=dot/contrast;if(alpha>.08&&alpha<.92)partial++;
+     }
+     return partial;
+   }finally{ReleaseDC(IntPtr.Zero,dc);}
+ }
  public static uint ScreenPixel(int x,int y){
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,x,y);}finally{ReleaseDC(IntPtr.Zero,dc);}
@@ -474,13 +500,20 @@ function Verify-Panel([IntPtr]$hwnd){
        Await-State { -not [DasteCapture]::HasKeyboardFocus($inline) } 'Text field enters transparent idle state'
        [void][DasteCapture]::SetWindowPos($dialog,[IntPtr](-1),100,100,0,0,0x11)
        $samples=@()
+       $cornerSamples=@()
+       $cornerRadius=[DasteCapture]::GetProp($dialog,'Daste.PopupSmoothRadius').ToInt64()
+       if($cornerRadius -le 0){throw 'Input dialog did not use the compositor rounded contour'}
        foreach($color in @([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))){
          $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
          try{$g.Clear($color)}finally{$g.Dispose()}
          $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
          [System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 400
          $samples+= [DasteCapture]::InlineNumberBlankPixel($dialog,2301)
+         $cornerSamples+= [DasteCapture]::SmoothCornerCoverage($dialog,[int]$cornerRadius)
        }
+       Write-Host "Desktop corner fractional coverage samples: $($cornerSamples -join ', ')"
+       if(($cornerSamples | Measure-Object -Maximum).Maximum -lt 2){throw 'Popup corner has no measurable antialiased transition on either contrasting backdrop'}
+       Write-Host 'PASS: real popup corner has fractional edge coverage without leaked tip pixels'
        if($samples[0] -eq [uint32]::MaxValue -or $samples[1] -eq [uint32]::MaxValue){throw 'Cannot sample idle text field'}
        $distance=0
        foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($samples[0] -shr $shift)-band 255)-[int](($samples[1] -shr $shift)-band 255))}
