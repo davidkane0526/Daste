@@ -1283,7 +1283,21 @@ try {
      $generation=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration')
      $hostWindow=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost')
      if($generation -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($hostWindow)){throw 'Missing visible live compositor host'}
-     $report.backend='Gaussian effect graph and real composition host'
+     # Move-only changes must synchronize immediately, without mouse input,
+      # repaint requests, waits, or rebuilding either compositor.
+      $original=New-Object DasteCapture+RECT
+      if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$original)){throw 'Cannot read initial panel bounds'}
+      try{
+        foreach($dy in @(17,9,3,0)){
+          if(-not [DasteCapture]::SetWindowPos($hwnd,[IntPtr]::Zero,$original.Left,($original.Top+$dy),0,0,0x15)){throw 'Cannot move persistent panel'}
+          $front=New-Object DasteCapture+RECT;$back=New-Object DasteCapture+RECT
+          if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$front) -or -not [DasteCapture]::GetWindowRect($hostWindow,[ref]$back)){throw 'Cannot read glass geometry'}
+          if($front.Left -ne $back.Left -or $front.Top -ne $back.Top -or $front.Right -ne $back.Right -or $front.Bottom -ne $back.Bottom){throw "Persistent glass lags move-only frame (offset $dy)"}
+          if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation){throw 'Move recreated persistent glass'}
+        }
+      }finally{[void][DasteCapture]::SetWindowPos($hwnd,[IntPtr]::Zero,$original.Left,$original.Top,0,0,0x15)}
+      $report.moveGeometry='all four bounds match without repaint or mouse input'
+      $report.backend='Gaussian effect graph and real composition host'
      [void][DasteCapture]::ActivateForeground($hwnd)
      Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Persistent panel actually focused'
      $report.focusedPixel=Measure-PersistentPixel $hwnd

@@ -7,7 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
+#include <commctrl.h>
+#pragma comment(lib,"comctl32.lib")
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -48,6 +49,9 @@ struct LiquidGlass::Scene {
     HWND host=nullptr;
     bool visible=false;
     bool shown=false;
+    bool tracking=false,syncing=false;
+    float layoutWidth=0.f,layoutHeight=0.f,layoutScale=0.f;
+    static constexpr UINT_PTR trackingId=0xD4582;
     UINT_PTR generation=0;
     float blurAmount=0.f;UINT32 tintRgb=0;int tintPercent=0;
     bool persistent=false,popup=false;
@@ -57,7 +61,6 @@ struct LiquidGlass::Scene {
     bool linked=false;
     comp::SpriteVisual lightVisual{nullptr};
     comp::CompositionColorBrush tintBrush{nullptr},lightBrush{nullptr};
-    RECT lastRect{};
     comp::CompositionEffectBrush blurBrush{nullptr};
     comp::SpriteVisual tintVisual{nullptr};
     comp::Compositor compositor{nullptr};
@@ -99,20 +102,44 @@ struct LiquidGlass::Scene {
     void unlink(){if(!linked)return;for(Scene** p=&first;*p;p=&(*p)->next){if(*p==this){*p=next;break;}}linked=false;}
 
     void stage(int value){if(hwnd)SetPropW(hwnd,L"Daste.LensStage",reinterpret_cast<HANDLE>(INT_PTR(value)));}
+    // Track the foreground HWND even when its D2D swap chain does not repaint.
+    static LRESULT CALLBACK trackWindow(HWND window,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+        auto* self=reinterpret_cast<Scene*>(ref);
+        if(msg==WM_NCDESTROY){
+            RemoveWindowSubclass(window,trackWindow,id);self->tracking=false;
+            self->setVisible(false);
+        }else if(msg==WM_SHOWWINDOW&&!wp){
+            self->setVisible(false);
+        }else if(msg==WM_WINDOWPOSCHANGED){
+            // The new outer rectangle is already committed at this point.
+            self->sync();
+        }
+        return DefSubclassProc(window,msg,wp,lp);
+    }
     void sync() noexcept {
-        if(!visible||!host||!IsWindow(hwnd)||!IsWindow(host))return;
+        if(syncing||!visible||!host||!IsWindow(hwnd)||!IsWindow(host))return;
         if(!IsWindowVisible(hwnd)||IsIconic(hwnd)){if(shown){ShowWindow(host,SW_HIDE);shown=false;}return;}
-        RECT wr{};
-        if(!GetWindowRect(hwnd,&wr))return;
+        struct Guard {bool& flag;explicit Guard(bool& f):flag(f){flag=true;}~Guard(){flag=false;}} guard(syncing);
+        RECT wr{},rc{};
+        if(!GetWindowRect(hwnd,&wr)||!GetClientRect(hwnd,&rc)||wr.right<=wr.left||wr.bottom<=wr.top)return;
+        // Update the effect geometry before exposing or resizing the companion.
+        // Persistent mode covers the entire outer HWND, including dialog frames.
+        try{
+            const UINT dpi=GetDpiForWindow(hwnd);
+            layout(float((std::max)(1L,rc.right-rc.left)),float((std::max)(1L,rc.bottom-rc.top)),float(dpi?dpi:96)/96.f);
+        }catch(...){
+            SetPropW(hwnd,L"Daste.LensError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(winrt::to_hresult()))));
+            return;
+        }
         // Keep the host on the same topmost band as its owner. Do not raise
         // a background modal dialog or the panel above unrelated windows.
         const bool topmost=(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
         if(topmost!=((GetWindowLongPtrW(host,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0))
           SetWindowPos(host,topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-        if(!shown||std::memcmp(&wr,&lastRect,sizeof(RECT))!=0||GetWindow(hwnd,GW_HWNDNEXT)!=host){
+        RECT actual{};
+        if(!shown||!IsWindowVisible(host)||!GetWindowRect(host,&actual)||!EqualRect(&wr,&actual)||GetWindow(hwnd,GW_HWNDNEXT)!=host){
             if(SetWindowPos(host,hwnd,wr.left,wr.top,wr.right-wr.left,wr.bottom-wr.top,
                 SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW)){
-                lastRect=wr;
                 shown=true;
             }
         }
@@ -195,20 +222,26 @@ struct LiquidGlass::Scene {
         SetPropW(hwnd,L"Daste.LiveGlassGeneration",reinterpret_cast<HANDLE>(generation));
         SetPropW(hwnd,L"Daste.LiveGlassHost",host);
         if(persistent){updateParameters();link();}
-        sync();
+        RECT rc{};GetClientRect(hwnd,&rc);
+        const UINT dpi=GetDpiForWindow(hwnd);
+        layout(float((std::max)(1L,rc.right)),float((std::max)(1L,rc.bottom)),float(dpi?dpi:96)/96.f);
+        if(!SetWindowSubclass(hwnd,trackWindow,trackingId,reinterpret_cast<DWORD_PTR>(this)))winrt::throw_hresult(E_FAIL);
+        tracking=true;
     }
     void layout(float w,float h,float scale){
+        if(persistent){
+            // The host covers the full outer HWND, including a native dialog frame.
+            RECT wr{};if(GetWindowRect(hwnd,&wr)){w=float((std::max)(1L,wr.right-wr.left));h=float((std::max)(1L,wr.bottom-wr.top));}
+        }
+        if(w==layoutWidth&&h==layoutHeight&&scale==layoutScale)return;
         stage(8);
         if(persistent){
-            // The host covers the full outer HWND, including a native dialog
-            // frame. Use its real physical dimensions, not just client size.
-            RECT wr{};if(GetWindowRect(hwnd,&wr)){w=float((std::max)(1L,wr.right-wr.left));h=float((std::max)(1L,wr.bottom-wr.top));}
             const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
             auto& band=bands[0];band.mask.Size({w,h});band.visual.Size({w,h});
             band.contour.Offset({0,0});band.contour.Size({w,h});band.contour.CornerRadius({radius,radius});
             if(tintVisual)tintVisual.Size({w,h});
             if(lightVisual)lightVisual.Size({w,h});
-            sync();return;
+            layoutWidth=w;layoutHeight=h;layoutScale=scale;return;
         }
         const float bevel=(std::min)({12.f*scale,w*.22f,h*.22f});
         const float radius=(std::min)({14.f*scale,w*.5f,h*.5f});
@@ -229,10 +262,11 @@ struct LiquidGlass::Scene {
             band.contour.Size({w-2*inset,h-2*inset});
             band.contour.CornerRadius({radius-inset,radius-inset});
         }
-        sync();
+        layoutWidth=w;layoutHeight=h;layoutScale=scale;
     }
     ~Scene(){
-        unlink();setVisible(false);
+        if(tracking&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,trackWindow,trackingId);
+        tracking=false;unlink();setVisible(false);
         if(hwnd){for(auto key:{L"Daste.LiveBlurAmount",L"Daste.LiveBlurValue",L"Daste.LiveTintValue",L"Daste.LiveSaturationValue",L"Daste.LiveBrightnessValue",L"Daste.LiveOverlayValue",L"Daste.LiveParameterError",L"Daste.LiveGlassHost",L"Daste.LiveGlassGeneration"})RemovePropW(hwnd,key);}
         try{if(target){target.Root(nullptr);target.Close();}}catch(...){}
         if(host&&IsWindow(host))DestroyWindow(host);
@@ -266,7 +300,7 @@ void LiquidGlass::attach(HWND hwnd,float blur,UINT32 rgb,int tint,bool popup) no
 }
 void LiquidGlass::resize(UINT width,UINT height,float dpi) noexcept {
     if(scene_&&width&&height){
-        try{scene_->layout(float(width),float(height),dpi/96.f);}
+        try{scene_->layout(float(width),float(height),dpi/96.f);scene_->sync();}
         catch(...){
             SetPropW(scene_->hwnd,L"Daste.LensError",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(winrt::to_hresult()))));
             reset();

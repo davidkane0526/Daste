@@ -2888,9 +2888,14 @@ bool show(HWND owner,bool toggle=true) {
    DWORD corner=2;DwmSetWindowAttribute(panel,33,&corner,sizeof(corner)); // Windows 11 round-corner hint; best effort.
    restingRect={rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,rc.left+(rc.right-rc.left-w)/2+w,rc.bottom};
    transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-   if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_SHOWWINDOW)){
+   if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_NOACTIVATE)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
+   // Prepare the live companion at its real dimensions while still hidden.
+   // Start the slide clock after GPU setup so cold creation cannot consume it.
+   if(materialPreference&&(materialMode==6||materialMode==8))renderer.ensure(panel);
+   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
+   SetWindowPos(panel,nullptr,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
    ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0)));UpdateWindow(panel);
    if(transition.active()&&!SetTimer(panel,transitionTimer,16,nullptr))settleTransition(panel);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
