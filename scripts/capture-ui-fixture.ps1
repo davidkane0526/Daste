@@ -6,7 +6,7 @@ $dir=Join-Path $env:RUNNER_TEMP ("daste-panel-smoke-"+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory $dir | Out-Null
 Copy-Item (Join-Path $BuildOutput '*') $dir -Recurse
 New-Item -ItemType File -Force (Join-Path $dir 'portable') | Out-Null
-@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=20','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
+@('[Daste]','DBPath3=Ditto.db','ConnectedToClipboard=0','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','PromptWhenDeletingClips=1','DasteAppearance=1','DasteAnimations=0','DittoHotKey=704','DasteAcrylic=0','DasteAcrylicTint=20','DasteUiAutoUpdate=0','DastePanelWidth=96','DasteCacheMiB=4','DastePanelHeight=386','DasteCardWidth=220') | Set-Content (Join-Path $dir 'Daste.Settings') -Encoding Unicode
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type @'
 using System;
@@ -129,6 +129,10 @@ public static class DasteCapture {
  public static bool Key(IntPtr hwnd,int key){return PostMessage(hwnd,0x100,(IntPtr)key,IntPtr.Zero)&&PostMessage(hwnd,0x101,(IntPtr)key,IntPtr.Zero);}
 
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+ public static IntPtr FindPrompt(uint processId,IntPtr owner) {
+   IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
+    if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetProp(hwnd,"Daste.PromptButtons")!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
+ }
  public static IntPtr FindNameDialog(uint processId,IntPtr owner) {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid!=processId||!IsWindowVisible(hwnd)||GetWindow(hwnd,4)!=owner)return true;
     if(GetDlgItem(hwnd,2301)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
@@ -273,6 +277,19 @@ function Verify-Panel([IntPtr]$hwnd){
  Write-Host 'PASS: collapsed search has no visible native surface and retains on-panel HWND coordinates'
  if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Native search failed'}
  Rows $hwnd 1 'Search narrows to one actual stored record'
+ if($VerifyVisual){
+   Send-Key $hwnd 0x2E
+   Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Modern deletion confirmation opens'
+   $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+   if([DasteCapture]::GetProp($confirmation,'Daste.PromptDefault').ToInt64() -ne 7 -or [DasteCapture]::GetProp($confirmation,'Daste.PromptButtons').ToInt64() -ne 2 -or [DasteCapture]::GetDlgItem($confirmation,6) -eq [IntPtr]::Zero -or [DasteCapture]::GetDlgItem($confirmation,7) -eq [IntPtr]::Zero){throw 'Deletion prompt did not preserve safe No default and both actions'}
+   if($CaptureVariants){Save-Window $confirmation (Join-Path (Split-Path -Parent $Output) 'native-confirm-delete.png')}
+   if(-not [DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Could not cancel deletion'}
+   Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Cancel restores history panel'
+   if(-not [DasteCapture]::SetText($search,'')){throw 'Could not refresh after cancelled deletion'}
+   Rows $hwnd 48 'Cancelled deletion preserves full history'
+   if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Could not requery cancelled deletion'}
+   Rows $hwnd 1 'Cancelled deletion preserves selected record in database'
+ }
  Send-Key $hwnd 0x20
  Await-State {
    $edit=[DasteCapture]::GetDlgItem($hwnd,101)
