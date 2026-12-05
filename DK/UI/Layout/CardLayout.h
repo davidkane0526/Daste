@@ -25,7 +25,7 @@ struct CardLayout {
         return (std::max<std::size_t>)(1,static_cast<std::size_t>((available+cardGap)/stride()));
     }
     std::size_t visible(float viewport)const noexcept{return fixedVisible(viewport)+ordinaryVisible(viewport);}
-    float fixedX(std::size_t i)const noexcept{return i?outerInset+cardWidth+pinGap+float(i-1)*(pinPeek(cardWidth)+pinGap):outerInset;}
+    float fixedX(std::size_t i)const noexcept{return outerInset+float(i)*pinPitch(cardWidth);}
     std::size_t newest()const noexcept{return count>pinned?pinned:0;}
     std::size_t home(float viewport)const noexcept{return fixedVisible(viewport)?0:(std::min)(pinned,count?count-1:0);}
     std::size_t slotIndex(std::size_t slot,float viewport)const noexcept{auto n=fixedVisible(viewport);return slot<n?slot:first+slot-n;}

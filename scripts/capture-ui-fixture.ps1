@@ -1242,13 +1242,16 @@ try {
    $span=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64()
    $secondWidth=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondWidth').ToInt64()-1
    $secondX=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondX').ToInt64()-1
-   if($span -ge 2*$width -or $secondWidth -ge $width -or $secondWidth -le 0){throw 'Two-pin stack is not compact'}
+   $exposedX=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondExposedX').ToInt64()-1
+   $exposedWidth=[DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondExposedWidth').ToInt64()-1
+   if($span -ge 2*$width -or $secondWidth -ge $width -or $secondWidth -lt .85*$width -or $exposedWidth -le 0 -or $exposedWidth -ge $secondWidth -or $secondX -ge (16+$width)){throw 'Two-pin stack must contain full-sized, genuinely overlapping projected cards'}
+   Write-Host "PASS: actual card overlap and exposed strip (full=$secondWidth, exposed=$exposedWidth)"
    $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
    $size=New-Object DasteCapture+RECT
    [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
    $top=if($size.Right/$scale -lt 930){104}else{66}
    if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-stack-rest.png')}
-   $hoverX=$secondX+$secondWidth/2
+   $hoverX=$exposedX+$exposedWidth/2
    if(-not [DasteCapture]::Move($hwnd,[int]($hoverX*$scale),[int](($top+90)*$scale))){throw 'Cannot hover compact second pin'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedFront').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedMotion').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondWidth').ToInt64() -eq ($width+1) } 'Second pin unfolds to full width'
    if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne $span){throw 'Pin animation changed ordinary viewport boundary'}
@@ -1262,7 +1265,7 @@ try {
    Send-Key $hwnd 0x23
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 50 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Ordinary scroll remains independent with two pins'
    if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne $span){throw 'Ordinary scrolling changed fixed stack width'}
-   Write-Host 'PASS: real two-pin compact stack, hover, leave, click and independent scrolling'
+   Write-Host 'PASS: real overlapping pin stack, front layer hit, hover, leave, click and independent scrolling'
  }
 }finally{
  Stop-Panel

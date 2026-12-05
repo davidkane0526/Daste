@@ -3,28 +3,31 @@
 #include <cmath>
 int main(){
  dk::PinnedStack s;s.sync(3);
+ constexpr float x=16,y=66,w=220,h=260;
  auto check=[&](){
-  float end=16.f;
+  auto z=s.order();assert(z[2]==s.front());
   for(std::size_t i=0;i<3;++i){
-   auto r=s.slice(i,16.f,220.f);
-   assert(std::abs(r.x-end)<.01f&&r.width>=dk::pinPeek(220.f)-.01f&&r.width<=220.01f);
-   assert(s.hit(r.x+r.width*.5f,16.f,220.f)==i);
-   end=r.x+r.width+dk::pinGap;
-   if(i<2)assert(s.hit(end-dk::pinGap*.5f,16.f,220.f)==dk::noPin);
+   const auto p=s.pose(i,x,y,w,h);
+   assert(p.width==w&&p.height==h&&p.scale>=.925f-.001f&&p.scale<=1.001f);
+   assert(p.x>=x&&p.right()<=x+dk::pinSpan(3,w)+.01f);
+   const auto exposed=s.exposed(i,x,y,w,h);assert(exposed.right>exposed.left);
+   assert(s.hit((exposed.left+exposed.right)*.5f,y+h*.5f,x,y,w,h,14)==i);
+   if(i>0)assert(s.pose(i-1,x,y,w,h).right()>p.x); // real occlusion
   }
-  assert(std::abs(end-dk::pinGap-16.f-dk::pinSpan(3,220.f))<.02f);
+  const auto front=s.pose(s.front(),x,y,w,h);
+  assert(s.hit(front.x+front.scale*w*.5f,front.y+front.scale*h*.5f,x,y,w,h,14)==s.front());
  };
- assert(s.front()==0&&s.slice(0,16.f,220.f).width==220.f);check();
- auto before=s.slice(2,16.f,220.f);
- s.retarget(2,100,true);assert(s.active()&&s.front()==2);check();
- assert(s.hit(before.x+before.width*.5f,16.f,220.f)==2);
- s.advance(190);check();assert(s.slice(2,16.f,220.f).width>before.width);
- const auto middle=s.slice(1,16.f,220.f);s.retarget(1,190,true);
- assert(s.slice(1,16.f,220.f).x==middle.x&&s.slice(1,16.f,220.f).width==middle.width);check();
- s.advance(370);assert(!s.active()&&s.slice(1,16.f,220.f).width==220.f);check();
- s.retarget(0,400,false);assert(!s.active()&&s.front()==0);check();
- s.sync(1);assert(s.slice(0,16.f,220.f).width==220.f&&!s.active());
- s.sync(0);assert(s.front()==dk::noPin&&s.hit(16,16,220)==dk::noPin);
+ assert(s.front()==0);check();assert(s.hit(16,66,x,y,w,h,14)==dk::noPin);
+ auto before=s.pose(2,x,y,w,h);
+ s.retarget(2,100,true);assert(s.active()&&s.front()==0);check();
+ s.advance(160);check();assert(s.pose(2,x,y,w,h).scale>before.scale&&s.front()==0);
+ s.advance(245);check();assert(s.front()==2);
+ auto middle=s.pose(1,x,y,w,h);s.retarget(1,245,true);
+ auto unchanged=s.pose(1,x,y,w,h);assert(middle.x==unchanged.x&&middle.y==unchanged.y&&middle.scale==unchanged.scale);check();
+ s.advance(505);assert(!s.active()&&s.front()==1&&s.pose(1,x,y,w,h).scale==1);check();
+ s.retarget(0,600,false);assert(!s.active()&&s.front()==0);check();
+ s.sync(1);auto single=s.pose(0,x,y,w,h);assert(single.scale==1&&single.skew==0&&single.x==x&&single.y==y);
+ s.sync(0);assert(s.front()==dk::noPin&&s.hit(x,y,x,y,w,h)==dk::noPin);
  dk::CardLayout l;l.count=40;l.pinned=3;l.first=3;l.selected=3;
  assert(l.fixedVisible(1200)==3&&l.ordinaryLeft(1200)<16+3*l.stride());
  auto left=l.ordinaryLeft(1200);l.moveOrdinary(1,1200);assert(l.ordinaryLeft(1200)==left);

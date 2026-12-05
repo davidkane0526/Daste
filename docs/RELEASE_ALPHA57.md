@@ -1,0 +1,5 @@
+# Alpha 57 — overlapping depth stack
+
+Replaces Alpha 56's compact slices with genuinely overlapping full-content cards. Rear cards retain their complete content under the foreground card, scale to 92.5%, and use a small affine tilt, vertical offset and depth shadow. A 260 ms quintic ease retargets from the displayed geometry and swaps z-order at the depth crossover. Rendering and inverse-projected rounded-card hit tests share the same pose and draw order. Visible side strips remain available to hover; quick actions require the fully settled foreground card, and moving pinned double-clicks cannot paste a different card. Ordinary viewport width is constant and system reduced-motion settings remain respected.
+
+The depth effect is 2.5D affine projection (not a perspective-camera 3D engine). It preserves the current material renderer and packages. Unit tests cover real occlusion, hit-testing, interrupted motion and layer crossover. Windows fixture checks overlap, exposed-strip hover, selection and unchanged ordinary viewport. Visual inspection and runtime performance remain required.

@@ -157,6 +157,15 @@ public:
         target_->FillRoundedRectangle(r,brush_.Get());
         if(selected) { brush_->SetColor(D2D1::ColorF(0xff9f0a)); target_->DrawRoundedRectangle(r,brush_.Get(),2); }
     }
+    // Scoped affine projection of an entire card (including its text and images).
+    // The target transform is restored even if card rendering throws.
+    template<class Draw> void projectCard(float scale,float skew,float x,float y,Draw&& draw){
+      D2D1_MATRIX_3X2_F old{};target_->GetTransform(&old);
+      struct Restore{ID2D1RenderTarget* target;D2D1_MATRIX_3X2_F saved;~Restore(){target->SetTransform(saved);}} restore{target_.Get(),old};
+      const D2D1::Matrix3x2F projection(scale,skew,0.f,scale,x,y);
+      target_->SetTransform(projection*D2D1::Matrix3x2F(old._11,old._12,old._21,old._22,old._31,old._32));
+      draw();
+    }
     void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
     void popClip(){target_->PopAxisAlignedClip();}
     bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0,int channel=0) {
