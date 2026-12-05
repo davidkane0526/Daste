@@ -10,6 +10,8 @@
 #include "LiveGlassAlpha.h"
 #include "NativeAcrylicBridge.h"
 #include <wrl/client.h>
+#include <algorithm>
+#include <cmath>
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"d3d11.lib")
 #pragma comment(lib,"dxgi.lib")
