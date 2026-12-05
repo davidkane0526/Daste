@@ -14,5 +14,7 @@ int main(){
     b.selected=20;b.normalize(1200);auto first=b.first;assert(first==18);b.selected=1;b.normalize(1200);assert(b.first==first&&b.fixedX(1)==86);
     assert(b.slotIndex(0,1200)==0&&b.slotIndex(2,1200)==18&&b.slotOf(18,1200)==2);
     b.moveOrdinary(1,1200);assert(b.selected==18&&b.first==18);
+    b.stackPins=false;assert(b.ordinaryLeft(1200)==480&&b.fixedX(1)==248&&b.fixedSpan(1200)==452);
+    b.stackPins=true;
     assert(b.fixedVisible(400)==0&&b.home(400)==2);b.count=2;b.normalize(400);assert(b.fixedVisible(400)==1);
 }

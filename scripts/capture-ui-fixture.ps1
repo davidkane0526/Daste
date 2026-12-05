@@ -1266,6 +1266,34 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SelectedCard').ToInt64() -eq 50 -and [DasteCapture]::GetProp($hwnd,'Daste.ScrollSettled').ToInt64() -eq 1 } 'Ordinary scroll remains independent with two pins'
    if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne $span){throw 'Ordinary scrolling changed fixed stack width'}
    Write-Host 'PASS: real overlapping pin stack, front layer hit, hover, leave, click and independent scrolling'
+   # Use the real Layout settings switch, then verify the full-width geometry
+   # and persisted value across a restart with the same disposable profile.
+   $panelW=$size.Right/$scale
+   $settingsX=if($panelW -lt 930){16+4*($panelW-32)/5+(($panelW-32)/5-4)/2}else{595}
+   $toolbarY=if($panelW -lt 930){69}else{30}
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 1 } 'Appearance settings opens from pinned history'
+   Click-SettingsTab $hwnd 1
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 2 } 'Layout settings opens'
+   Click-Setting $hwnd 5
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePinnedStack',99,$profile) -eq 0 } 'Layout switch saves classic tiles'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedStyle').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedSecondWidth').ToInt64() -eq ($width+1) } 'Classic tiles render live at full width'
+   $gap=[DasteCapture]::GetProp($hwnd,'Daste.CardGap').ToInt64()
+   if([DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -ne (2*$width+$gap+1)){throw 'Classic tiles do not have original nonoverlapping width'}
+   if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-pinned-classic.png')}
+   Stop-Panel
+   $hwnd=Start-Panel
+   Rows $hwnd 50 'Both pins retained after restart'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedStyle').ToInt64() -eq 1 } 'Classic style survives restart'
+   Click-Dip $hwnd $settingsX $toolbarY
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 1 } 'Settings opens after restart'
+   Click-SettingsTab $hwnd 1
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 2 } 'Layout opens after restart'
+   Click-Setting $hwnd 5
+   Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePinnedStack',99,$profile) -eq 1 } 'Layout switch restores depth stack'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PinnedStyle').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.PinnedSpan').ToInt64() -eq $span } 'Depth stack restores without restart'
  }
 }finally{
  Stop-Panel

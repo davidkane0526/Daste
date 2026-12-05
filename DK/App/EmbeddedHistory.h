@@ -135,7 +135,7 @@ bool favorites=false;
 int themeMode=0,accentIndex=0;
 constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
-int settingCount(){return settingsPage==layoutPage?5:settingsPage==historyPage?8:8;}
+int settingCount(){return settingsPage==layoutPage?6:8;}
 int settingBank(){return (settingsPage/4)*4;}
 dk::PanelTheme palette=dk::darkPanel;
 HWND host=nullptr;
@@ -243,7 +243,7 @@ bool pinMotionAllowed(){
  return animationsAllowed()&&!highContrast&&(!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled);
 }
 void resetPinStack(HWND hwnd){KillTimer(hwnd,pinStackTimer);pinStack.reset();pinnedPressId=0;}
-void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)));}
+void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.stackPins,layout.cardGap);}
 void updatePinFront(HWND hwnd){
  syncPinStack(hwnd);
  const auto fixed=layout.fixedVisible(clientWidth(hwnd));
@@ -964,7 +964,7 @@ void closeSettings(HWND hwnd){
 const wchar_t* settingName(int i){
  static const wchar_t* names[][8]={
  {L"Theme",L"Language",L"Smooth animations",L"Backdrop material",L"Panel width",L"Thumbnail cache",L"Accent color",L"Background opacity"},
- {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards"},
+ {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Pinned card style"},
  {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Application capture rules",L"Capture settings",L"Statistics"},
  {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database management",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins",L"More settings"},
  {L"Supported clipboard formats",L"Allow duplicate clips",L"Allow consecutive duplicates",L"Maximum clip size (bytes)",L"Ignore rapid copies (ms)",L"Clipboard save delay (ms)",L"Advanced settings",L"Back to basic settings"},
@@ -1727,7 +1727,12 @@ void changeSetting(HWND hwnd,int choice){
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int values[]={184,220,268};cardWidthDip=nextChoice(cardWidthDip,values,3);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),cardWidthDip);layout.cardWidth=static_cast<float>(cardWidthDip);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
    else if(choice==3){const int values[]={80,90,100,110,115,125};uiScalePercent=nextChoice(uiScalePercent,values,6);CGetSetOptions::SetProfileLong(_T("DasteUiScale"),uiScalePercent);renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));placeSearch(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}
-   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;CGetSetOptions::SetProfileLong(_T("DasteUiScale"),100);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),0);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
+   else if(choice==5){
+     layout.stackPins=!layout.stackPins;
+     CGetSetOptions::SetProfileLong(_T("DastePinnedStack"),layout.stackPins?1:0);
+     hovered=std::size_t(-1);cardActionHover=0;resetPinStack(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);
+   }
+   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;CGetSetOptions::SetProfileLong(_T("DastePinnedStack"),1);resetPinStack(hwnd);CGetSetOptions::SetProfileLong(_T("DasteUiScale"),100);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),0);CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
@@ -1763,7 +1768,7 @@ std::wstring settingValue(int i){
    case 3:return tr(L"View / switch / import database");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
-   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);}
+   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");}
  }
  return {};
 }
@@ -1920,6 +1925,7 @@ void drawSettings(float w,float h){
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
    bool toggle=(settingsPage==appearancePage&&i==2)||(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
    bool on=settingsPage==appearancePage?animationPreference:settingsPage==historyPage?(i==0?CGetSetOptions::GetCheckForMaxEntries()!=0:CGetSetOptions::GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:theApp.GetConnectCV());
+   if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
    if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
    if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
@@ -2045,7 +2051,7 @@ int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
  if(index<page.pinned){
    const auto pose=pinStack.pose(index,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop);
    // No action may fire on an obscured or still-moving back card.
-   if(index!=pinStack.front()||pose.scale<.999f||pinStack.active())return 0;
+   if(layout.stackPins&&(index!=pinStack.front()||pose.scale<.999f||pinStack.active()))return 0;
    if(pinStack.hit(x,y,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop,float(uiStyle.cardRadius))!=index)return 0;
    x=pose.localX(x);y=pose.localY(pose.x+x*pose.scale,y)+g.cardTop;right=layout.cardWidth;
  }else right=motion.x(index,layout.ordinaryLeft(w),layout.stride())+layout.cardWidth;
@@ -2243,6 +2249,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      backgroundColor=CGetSetOptions::GetProfileLong(_T("DasteBackgroundColor"),-1);
      systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicTint"),12))));
      systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteSystemAcrylicLuminosity"),65))));
+     layout.stackPins=CGetSetOptions::GetProfileLong(_T("DastePinnedStack"),1)!=0;
      themeMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=CGetSetOptions::GetProfileLong(_T("DasteAnimations"),1)!=0;materialPreference=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;materialMode=(std::max)(1,(std::min)(7,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12)));accentIndex=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAccentColor"),0));if(accentIndex<0||accentIndex>5)accentIndex=0;language=CGetSetOptions::GetProfileLong(_T("DasteLanguage"),1)==1?1:0;panelWidthPercent=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelWidth"),100));if(panelWidthPercent!=72&&panelWidthPercent!=84&&panelWidthPercent!=96&&panelWidthPercent!=100)panelWidthPercent=100;panelHeightDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DastePanelHeight"),0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiScale"),100))));cardWidthDip=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCardWidth"),220));if(cardWidthDip!=184&&cardWidthDip!=220&&cardWidthDip!=268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteCacheMiB"),4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
@@ -2626,7 +2633,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      }
      drawNavigation(w,h);
      const auto visualNow=GetTickCount64();const float reveal=pageReveal.value(visualNow),focusReveal=selectionReveal.value(visualNow);
-     const auto fixed=layout.fixedVisible(w);pinStack.sync(fixed);const float normalLeft=layout.ordinaryLeft(w);
+     const auto fixed=layout.fixedVisible(w);pinStack.sync(fixed,layout.stackPins,layout.cardGap);const float normalLeft=layout.ordinaryLeft(w);
      const bool hoverMotion=animationsAllowed();
      auto drawCard=[&](std::size_t i,float x){
        const auto& row=page.rows[i];const bool pinned=i<page.pinned;float right=x+layout.cardWidth;
@@ -2707,17 +2714,29 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.popClip();
      if(fixed){
        renderer.pushClip(D2D1::RectF(layout.outerInset-5,cardTop-5,(std::min)(normalLeft-2,w-layout.outerInset+5),cardBottom+7));
+       if(!layout.stackPins){for(std::size_t i=0;i<fixed&&i<page.rows.size();++i)drawCard(i,layout.fixedX(i));}
+       else {
        const auto order=pinStack.order();
        for(std::size_t layer=0;layer<fixed;++layer){
          const auto i=order[layer];if(i>=page.rows.size())continue;
          const auto pose=pinStack.pose(i,layout.outerInset,cardTop,layout.cardWidth,cardBottom-cardTop);
          renderer.projectCard(pose.scale,pose.skew,pose.x,pose.y-pose.scale*cardTop,[&]{
-           if(fixed>1&&!highContrast){
-             const auto depthRect=D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom);
-             for(int j=3;j>=1;--j)renderer.rounded(D2D1::RectF(depthRect.left-j,depthRect.top+1,depthRect.right+j,depthRect.bottom+j),float(uiStyle.cardRadius)+j,0x000000,darkAppearance?.075f:.045f);
+           const float depth=pinStack.depth(i);
+           if(fixed>1&&!highContrast&&uiStyle.cardShadow){
+             const auto r=D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom);
+             // Soft contact shadow, increasing continuously as a card approaches the front.
+             for(int j=5;j>=1;--j){
+               const float spread=j*(.45f+.35f*depth);
+               renderer.rounded(D2D1::RectF(r.left-spread,r.top+spread*.18f,r.right+spread,r.bottom+spread),float(uiStyle.cardRadius)+spread,0x000000,(darkAppearance?.022f:.013f)*(.65f+.55f*depth));
+             }
            }
            drawCard(i,0.f);
+           if(fixed>1&&!highContrast){
+             const auto r=D2D1::RectF(.5f,cardTop+.5f,layout.cardWidth-.5f,cardBottom-.5f);
+             renderer.insetOutline(r,float(uiStyle.cardRadius),dk::blendRgb(palette.line,palette.card,.42f+.25f*depth),.7f);
+           }
          });
+       }
        }
        renderer.popClip();
      }
@@ -2745,7 +2764,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        const auto exposedSecond=pinStack.exposed(1,layout.outerInset,cardTop,layout.cardWidth,cardBottom-cardTop);
        SetPropW(hwnd,L"Daste.PinnedFront",reinterpret_cast<HANDLE>(INT_PTR(fixed?pinStack.front()+1:0)));
        SetPropW(hwnd,L"Daste.PinnedMotion",reinterpret_cast<HANDLE>(INT_PTR(pinStack.active()?2:1)));
-       SetPropW(hwnd,L"Daste.PinnedSpan",reinterpret_cast<HANDLE>(INT_PTR(dk::pinSpan(fixed,layout.cardWidth)+1)));
+       SetPropW(hwnd,L"Daste.PinnedSpan",reinterpret_cast<HANDLE>(INT_PTR(layout.fixedSpan(w)+1)));
+       SetPropW(hwnd,L"Daste.PinnedStyle",reinterpret_cast<HANDLE>(INT_PTR(layout.stackPins?2:1)));
        SetPropW(hwnd,L"Daste.PinnedSecondX",reinterpret_cast<HANDLE>(INT_PTR(fixed>1?second.x+1:0)));
        SetPropW(hwnd,L"Daste.PinnedSecondWidth",reinterpret_cast<HANDLE>(INT_PTR(fixed>1?second.width*second.scale+1:0)));
        SetPropW(hwnd,L"Daste.PinnedSecondExposedX",reinterpret_cast<HANDLE>(INT_PTR(fixed>1?exposedSecond.left+1:0)));

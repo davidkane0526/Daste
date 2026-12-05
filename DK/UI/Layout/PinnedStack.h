@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 namespace dk {
 inline constexpr std::size_t maxVisiblePins=8,noPin=std::size_t(-1);
 inline constexpr float pinGap=4.f;
@@ -27,37 +28,54 @@ struct PinPose{
 };
 struct PinBounds{float left=0,top=0,right=0,bottom=0;};
 class PinnedStack {
- std::array<float,maxVisiblePins> weights_{},from_{};
+ std::array<float,maxVisiblePins> weights_{},velocity_{};
  std::size_t count_=0,front_=0,target_=0;
- std::uint64_t start_=0;
- bool active_=false;
- void finish()noexcept{front_=target_;weights_.fill(0.f);if(count_)weights_[front_]=1.f;active_=false;}
+ std::uint64_t start_=0,last_=0;
+ bool active_=false,stacked_=true;
+ float flatGap_=12.f;
+ void finish()noexcept{front_=target_;weights_.fill(0.f);velocity_.fill(0.f);if(count_)weights_[front_]=1.f;active_=false;}
 public:
- static constexpr std::uint64_t duration=260;
- void reset()noexcept{count_=front_=target_=0;active_=false;weights_.fill(0.f);from_.fill(0.f);}
- void sync(std::size_t n)noexcept{n=(std::min)(n,maxVisiblePins);if(n!=count_){count_=n;target_=0;finish();}}
+ // Analytic critically damped spring: no accumulated integration error,
+ // and both the displayed position and its velocity survive retargeting.
+ static constexpr std::uint64_t duration=440;
+ void reset()noexcept{count_=front_=target_=0;active_=false;weights_.fill(0.f);velocity_.fill(0.f);start_=last_=0;}
+ void sync(std::size_t n,bool stacked=true,float gap=12.f)noexcept{
+  n=(std::min)(n,maxVisiblePins);flatGap_=gap;
+  if(n!=count_||stacked!=stacked_){count_=n;stacked_=stacked;target_=0;finish();}
+ }
+ bool stacked()const noexcept{return stacked_;}
+ float depth(std::size_t i)const noexcept{return i<count_&&stacked_?weights_[i]:1.f;}
  std::size_t front()const noexcept{return count_?front_:noPin;}
  std::size_t count()const noexcept{return count_;}
  bool active()const noexcept{return active_;}
  void advance(std::uint64_t now,bool animate=true)noexcept{
   if(!active_)return;
-  if(!animate||now-start_>=duration){finish();return;}
-  float t=float(now-start_)/float(duration);
-  t=t*t*t*(t*(6.f*t-15.f)+10.f);
-  for(std::size_t i=0;i<count_;++i)weights_[i]=from_[i]*(1.f-t)+(i==target_?t:0.f);
-  // Only cross the actual z-order when the incoming card reaches the old card's depth.
-  // Keep order stable before that crossover; pointer hit testing uses the same order.
+  if(!animate||!stacked_||now-start_>=duration){finish();return;}
+  if(now<=last_)return;
+  const float dt=float(now-last_)*.001f,omega=27.f,decay=std::exp(-omega*dt);last_=now;
+  float residual=0.f;
+  for(std::size_t i=0;i<count_;++i){
+   const float goal=i==target_?1.f:0.f;
+   const float error=weights_[i]-goal,v=velocity_[i],b=v+omega*error;
+   const float next=goal+(error+b*dt)*decay;
+   velocity_[i]=(v-omega*b*dt)*decay;
+   weights_[i]=(std::max)(0.f,(std::min)(1.f,next));
+   residual=(std::max)(residual,std::abs(weights_[i]-goal)+std::abs(velocity_[i])*.025f);
+  }
   if(weights_[target_]>=weights_[front_])front_=target_;
+  if(residual<.001f)finish();
  }
  void retarget(std::size_t index,std::uint64_t now,bool animate)noexcept{
-  if(!count_)return;index=index<count_?index:0;
+  if(!count_||!stacked_)return;index=index<count_?index:0;
   if(index==target_){if(!animate)finish();return;}
-  from_=weights_;target_=index;start_=now;active_=animate&&count_>1;
+  // Preserve the last painted position AND velocity, including rapid reversals.
+  target_=index;start_=last_=now;active_=animate&&count_>1;
   if(!active_)finish();
  }
  PinPose pose(std::size_t i,float left,float top,float width,float height)const noexcept{
   if(i>=count_)return {};
-  const float back=1.f-weights_[i],scale=1.f-.075f*back,skew=.015f*back;
+  if(!stacked_)return {left+float(i)*(width+flatGap_),top,1.f,0.f,width,height};
+  const float back=1.f-weights_[i],scale=1.f-.075f*back,skew=.012f*back;
   const float x=left+float(i)*pinPitch(width)+width*(1.f-scale)*.5f;
   const float y=top+height*(1.f-scale)*.5f+4.f*back-skew*width*.5f;
   return {x,y,scale,skew,width,height};
@@ -82,6 +100,7 @@ public:
   if(i>=count_)return {};
   const auto p=pose(i,left,top,width,height);
   PinBounds r{p.x,p.y,p.right(),p.bottom()};
+  if(!stacked_)return r;
   if(i<front_)r.right=(std::min)(r.right,pose(i+1,left,top,width,height).x);
   if(i>front_)r.left=(std::max)(r.left,pose(i-1,left,top,width,height).right());
   r.right=(std::max)(r.left,r.right);return r;

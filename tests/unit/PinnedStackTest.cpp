@@ -24,8 +24,12 @@ int main(){
  s.advance(245);check();assert(s.front()==2);
  auto middle=s.pose(1,x,y,w,h);s.retarget(1,245,true);
  auto unchanged=s.pose(1,x,y,w,h);assert(middle.x==unchanged.x&&middle.y==unchanged.y&&middle.scale==unchanged.scale);check();
- s.advance(505);assert(!s.active()&&s.front()==1&&s.pose(1,x,y,w,h).scale==1);check();
- s.retarget(0,600,false);assert(!s.active()&&s.front()==0);check();
+ s.advance(500);check();s.advance(700);assert(!s.active()&&s.front()==1&&s.pose(1,x,y,w,h).scale==1);check();
+ s.retarget(0,800,false);assert(!s.active()&&s.front()==0);check();
+ s.sync(3,false,12.f);
+ for(std::size_t i=0;i<3;++i){auto p=s.pose(i,x,y,w,h);assert(p.scale==1&&p.skew==0&&p.x==x+float(i)*232.f&&p.y==y);assert(s.hit(p.x+w/2,y+h/2,x,y,w,h,14)==i);}
+ assert(s.hit(x+w+6,y+h/2,x,y,w,h)==dk::noPin);
+ s.retarget(2,900,true);assert(!s.active());
  s.sync(1);auto single=s.pose(0,x,y,w,h);assert(single.scale==1&&single.skew==0&&single.x==x&&single.y==y);
  s.sync(0);assert(s.front()==dk::noPin&&s.hit(x,y,x,y,w,h)==dk::noPin);
  dk::CardLayout l;l.count=40;l.pinned=3;l.first=3;l.selected=3;
