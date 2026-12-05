@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cwctype>
 #include "PanelTheme.h"
-#include "DialogChrome.h"
+#include "DialogInlineEdit.h"
 #pragma comment(lib,"dwmapi.lib")
 namespace dk {
 struct NameDialog {
@@ -33,7 +33,7 @@ struct NameDialog {
      SetWindowTextW(hwnd,self->title);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
      auto px=[&](int v){return MulDiv(v,dpi,96);};
      self->font=dialogChrome::font(dpi);
-     self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(rgb(self->theme.search));
+     self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(dialogChrome::editTone(self->theme));
      dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      const int header=px(dialogChrome::headerHeight(self->high));
@@ -54,23 +54,24 @@ struct NameDialog {
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
      if(!dialogChrome::header(hwnd,self->theme,self->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
      dialogChrome::styleButtons(hwnd);
-     SendMessageW(input,EM_SETLIMITTEXT,self->maxLength,0);SendMessageW(input,EM_SETSEL,0,-1);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
-     EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);return FALSE;
+     // Native text entry stays immediately available, with no auto-selected
+     // value, no client edge, and the shared subtle focus-only surface.
+     if(!dialogChrome::styleInlineEdit(input,self->theme,self->high,dialogChrome::InlineKind::text,self->ok&&self->ok[0]>=0x2e80)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+     SendMessageW(input,EM_SETLIMITTEXT,self->maxLength,0);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
+     EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);
+     const auto end=GetWindowTextLengthW(input);SendMessageW(input,EM_SETSEL,end,end);return FALSE;
    }
    if(!self)return FALSE;
    switch(msg){
    case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:dialogChrome::refresh(hwnd,self->dark,self->high,self->materialMode);return FALSE;
    case WM_ERASEBKGND:if(dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;break;
    case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(dialogChrome::background(hwnd,self->bg));
+   case WM_ACTIVATE:if(auto input=GetDlgItem(hwnd,inputId))InvalidateRect(input,nullptr,TRUE);break;
    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:{
-     auto dc=reinterpret_cast<HDC>(wp);bool input=GetDlgCtrlID(reinterpret_cast<HWND>(lp))==inputId;
-     SetTextColor(dc,rgb(input?self->theme.foreground:self->theme.muted));SetBkColor(dc,rgb(input?self->theme.search:self->theme.bg));
-     return reinterpret_cast<INT_PTR>(input?self->edit:dialogChrome::labelBackground(hwnd,reinterpret_cast<HWND>(lp),dc,self->bg));}
-   case WM_PAINT:{
-     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);auto dpi=GetDpiForWindow(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
-     auto pen=CreatePen(PS_SOLID,1,rgb(self->theme.muted));auto previous=SelectObject(dc,pen);
-     int lineY=self->multiline?rc.bottom-MulDiv(96,dpi,96):MulDiv(72+dialogChrome::headerHeight(self->high),dpi,96);MoveToEx(dc,MulDiv(20,dpi,96),lineY,nullptr);LineTo(dc,rc.right-MulDiv(20,dpi,96),lineY);
-     SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return TRUE;}
+     auto dc=reinterpret_cast<HDC>(wp);auto child=reinterpret_cast<HWND>(lp);
+     if(GetDlgCtrlID(child)==inputId)return reinterpret_cast<INT_PTR>(dialogChrome::inputBackground(hwnd,child,dc,self->theme,self->bg,self->edit,self->high));
+     SetTextColor(dc,rgb(self->theme.muted));SetBkColor(dc,rgb(self->theme.bg));
+     return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(hwnd,child,dc,self->bg));}
    case WM_DRAWITEM:{
      auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
      if(draw&&(draw->CtlID==IDOK||draw->CtlID==IDCANCEL)&&dialogChrome::button(draw,self->font,self->theme,draw->CtlID==IDOK,self->high))return TRUE;

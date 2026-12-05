@@ -1,0 +1,7 @@
+# Alpha 66 — shared shadow-free input chrome
+
+All Daste-owned native modal input fields now share DialogInlineEdit: parameter numbers, plain text, rename, password, multiline content and shortcut capture. Unfocused fields show foreground text over the existing surface, without a rectangular plate or shadow. Focus uses a subtle theme-derived color, not the previous dark card. Normal text and shortcut fields retain a thin baseline as an input affordance; numeric units remain aligned. Native edits keep selection, IME, tab navigation, undo and edit semantics. Password idle rendering never reads plaintext and paints only masked characters. Text dialogs focus the editor for immediate typing but no longer auto-select the existing value. Numeric parameter dialogs keep initial focus on Apply. Shortcut capture retains its real HOTKEY HWND. High contrast retains native accessibility styling.
+
+The existing transparent search host has no shadow or fill when keyed; it is intentionally unchanged to avoid regressing TSF/IME. Offscreen read-only preview surfaces and system-owned/legacy Ditto dialogs are not custom editors and are not restyled. Text-edit focus can still show native selection on intentional selection, and native scrollbars remain for multiline inputs.
+
+CI retains the existing real desktop and numeric tests; adds actual idle text-field backdrop response, text ink, border-free native shortcut capture and multiline input/cancel. User-hardware visual acceptance remains required.

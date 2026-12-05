@@ -3,7 +3,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include "PanelTheme.h"
-#include "DialogChrome.h"
+#include "DialogInlineEdit.h"
 namespace dk {
 struct HotkeyEditor{
  PanelTheme theme{};bool chinese=false,dark=false,high=false;DWORD key=0;int materialMode=0;
@@ -25,7 +25,7 @@ struct HotkeyEditor{
    auto child=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id,int x,int y,int w,int h){
     auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y+header),px(w),px(h),hwnd,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(c&&s->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(s->font),TRUE);return c;};
    child(L"STATIC",s->tr(L"Press the desired shortcut.",L"\u6309\u4e0b\u6240\u9700\u7684\u5feb\u6377\u952e\u3002"),SS_LEFT,100,20,18,350,24);
-   auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|WS_BORDER,2310,20,48,350,28);
+   auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|(s->high?WS_BORDER:0),2310,20,48,350,28);
    auto win=child(L"BUTTON",L"Windows (Win)",WS_TABSTOP|BS_AUTOCHECKBOX,2311,20,86,200,24);
    child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP|BS_OWNERDRAW,2312,20,139,96,30);
    child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,168,139,96,30);
@@ -33,11 +33,13 @@ struct HotkeyEditor{
    if(!edit||!win){EndDialog(hwnd,IDCANCEL);return TRUE;}
    if(!dialogChrome::header(hwnd,s->theme,s->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
    dialogChrome::styleButtons(hwnd);
+   if(!dialogChrome::styleInlineEdit(edit,s->theme,s->high,dialogChrome::InlineKind::shortcut,s->chinese)){EndDialog(hwnd,IDCANCEL);return TRUE;}
    SendMessageW(edit,HKM_SETHOTKEY,MAKEWORD(LOBYTE(s->key),HIBYTE(s->key)&~HOTKEYF_EXT),0);
    CheckDlgButton(hwnd,2311,(HIBYTE(s->key)&HOTKEYF_EXT)?BST_CHECKED:BST_UNCHECKED);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);SetFocus(edit);return FALSE;
   }
   if(!s)return FALSE;
   if(msg==WM_DWMCOMPOSITIONCHANGED||msg==WM_SETTINGCHANGE||msg==WM_THEMECHANGED){dialogChrome::refresh(hwnd,s->dark,s->high,s->materialMode);return FALSE;}
+  if(msg==WM_ACTIVATE){if(auto edit=GetDlgItem(hwnd,2310))InvalidateRect(edit,nullptr,TRUE);}
   if(msg==WM_ERASEBKGND&&dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;
   if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(dialogChrome::background(hwnd,s->bg));
   if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,rgb(s->theme.foreground));SetBkColor(dc,rgb(s->theme.bg));return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(hwnd,reinterpret_cast<HWND>(lp),dc,s->bg));}

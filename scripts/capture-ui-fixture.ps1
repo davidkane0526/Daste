@@ -42,6 +42,19 @@ public static class DasteCapture {
    var dc=GetDC(IntPtr.Zero);
    try{return GetPixel(dc,p.X,p.Y);}finally{ReleaseDC(IntPtr.Zero,dc);}
  }
+ [DllImport("user32.dll",EntryPoint="GetWindowLongW")] private static extern int InputStyle(IntPtr hwnd,int index);
+ public static bool InputEdgesRemoved(IntPtr hwnd){
+   return (InputStyle(hwnd,-16)&0x00800000)==0&&(InputStyle(hwnd,-20)&0x00020201)==0;
+ }
+ public static uint InlineTextBlankPixel(IntPtr dialog,int id){
+   var child=GetDlgItem(dialog,id);RECT r;
+   if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
+   return ScreenPixel(r.Right-8,(r.Top+r.Bottom)/2);
+ }
+ public static IntPtr FindHotkeyDialog(uint processId,IntPtr owner){
+   IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
+    if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetDlgItem(hwnd,2310)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
+ }
  public static uint InlineNumberBlankPixel(IntPtr dialog,int id){
    var child=GetDlgItem(dialog,id);RECT r;
    if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
@@ -425,6 +438,27 @@ function Verify-Panel([IntPtr]$hwnd){
        if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 8 -or [DasteCapture]::GetProp($dialog,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Glass-enabled input editor must use shared persistent glass'}
        Start-Sleep -Milliseconds 250
        Assert-ControlInk $dialog 2300 $false
+       $inline=[DasteCapture]::GetDlgItem($dialog,2301)
+       if([DasteCapture]::GetProp($inline,'Daste.InlineEdit').ToInt64() -ne 1 -or -not [DasteCapture]::InputEdgesRemoved($inline)){throw 'Native input still uses legacy frame'}
+       Await-State { [DasteCapture]::HasKeyboardFocus($inline) } 'Text input is immediately editable'
+       if(-not [DasteCapture]::SetText($inline,'20')){throw 'Cannot edit inline opacity'}
+       if(-not [DasteCapture]::PhysicalKey($inline,0x09)){throw 'Cannot tab out of inline text input'}
+       Await-State { -not [DasteCapture]::HasKeyboardFocus($inline) } 'Text field enters transparent idle state'
+       [void][DasteCapture]::SetWindowPos($dialog,[IntPtr](-1),100,100,0,0,0x11)
+       $samples=@()
+       foreach($color in @([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))){
+         $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
+         try{$g.Clear($color)}finally{$g.Dispose()}
+         $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
+         [System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 400
+         $samples+= [DasteCapture]::InlineTextBlankPixel($dialog,2301)
+       }
+       if($samples[0] -eq [uint32]::MaxValue -or $samples[1] -eq [uint32]::MaxValue){throw 'Cannot sample idle text field'}
+       $distance=0
+       foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($samples[0] -shr $shift)-band 255)-[int](($samples[1] -shr $shift)-band 255))}
+       if($distance -lt 12){throw 'Text input still has an opaque idle rectangle'}
+       Assert-ControlInk $dialog 2301 $false
+       Write-Host 'PASS: native text field idle pixels follow live backdrop and text is visible'
        Assert-ControlInk $dialog 1 $true
        Assert-ControlInk $dialog 2 $true
        if($CaptureVariants){Save-DesktopWindow $dialog (Join-Path (Split-Path -Parent $Output) 'native-input-material-desktop.png')}
@@ -1126,6 +1160,16 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 6 } 'Native paste page opens'
    Click-SettingsTab $hwnd 2
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 7 } 'Native shortcuts page opens'
+   Click-Setting $hwnd 3
+   Await-State { [DasteCapture]::FindHotkeyDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native shortcut editor opens'
+   $shortcutDialog=[DasteCapture]::FindHotkeyDialog([uint32]$script:proc.Id,$hwnd)
+   $shortcutInput=[DasteCapture]::GetDlgItem($shortcutDialog,2310)
+   if([DasteCapture]::GetProp($shortcutInput,'Daste.InlineEdit').ToInt64() -ne 1 -or -not [DasteCapture]::InputEdgesRemoved($shortcutInput)){throw 'Shortcut editor uses legacy input edges'}
+   Await-State { [DasteCapture]::HasKeyboardFocus($shortcutInput) } 'Native shortcut editor owns keyboard focus'
+   if(-not [DasteCapture]::PhysicalKey($shortcutInput,0x78)){throw 'Cannot enter shortcut F9'}
+   # Cancel, never alter the user's or fixture's registered shortcut.
+   [void][DasteCapture]::PostMessage($shortcutDialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+   Await-State { -not [DasteCapture]::IsWindow($shortcutDialog) } 'Native shortcut editor cancels safely'
    Click-SettingsTab $hwnd 3
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 8 } 'Native statistics page opens'
    Click-Setting $hwnd 7
@@ -1187,6 +1231,10 @@ try {
    [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
    Await-State { $next=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd); $next -ne [IntPtr]::Zero -and [DasteCapture]::GetText($next) -eq ([string][char]0x811A+[char]0x672C+[char]0x4EE3+[char]0x7801) } 'Native multiline script source editor opens'
    $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   $multiline=[DasteCapture]::GetDlgItem($dialog,2301)
+   if([DasteCapture]::GetProp($multiline,'Daste.InlineEdit').ToInt64() -ne 1 -or -not [DasteCapture]::InputEdgesRemoved($multiline)){throw 'Multiline input uses legacy frame'}
+   $scriptText="fixture line one`r`nfixture line two"
+   if(-not [DasteCapture]::SetText($multiline,$scriptText) -or [DasteCapture]::GetText($multiline) -ne $scriptText){throw 'Native multiline input failed'}
    [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
    Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Script creation cancelled without executing or saving'
    Click-SettingsTab $hwnd 1
