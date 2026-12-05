@@ -63,6 +63,7 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     BOOL reader=FALSE;
     if(::SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return false;
     if(dk_native::activeMenu)return false;
+    ::RemovePropW(owner,L"Daste.MenuFallbackReason");
     // Ask MFC to refresh each command before copying its state into the menu.
     ::SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(menu),0);
     const long mode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
@@ -71,7 +72,10 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     const auto& style=dk_native::uiStyle;
     try{
         dk::NativeMenu popup;
-        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark))return false;
+        if(!popup.prepare(owner,menu,dark?style.dark:style.light,false,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark)){
+            ::SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(8)));
+            return false;
+        }
         UINT result=0;
         dk_native::activeMenu=&popup;
         const bool shown=popup.trackTray(owner,x,y,result);

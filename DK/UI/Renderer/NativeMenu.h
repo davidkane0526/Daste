@@ -103,30 +103,35 @@ class NativeMenu {
    return DefWindowProcW(hwnd,msg,wp,lp);
  }
  bool openPopup(HWND owner,int x,int y){
-   // Long menus and screen-reader users keep the OS menu implementation.
-   BOOL reader=FALSE;if(entries_.size()>20||(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader))return false;
+   // Use the measured work-area bounds, not an arbitrary row count.
+   // The real tray resource has 21 rows (14 commands and 7 separators).
+   // The prepare() limit of 128 entries still bounds allocation and measurement.
+   RemovePropW(owner,L"Daste.MenuFallbackReason");
+   auto fallback=[&](int reason){SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(reason)));return false;};
+   BOOL reader=FALSE;if(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return fallback(1);
    MONITORINFO mi{};mi.cbSize=sizeof(mi);POINT pt{x,y};
-   if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi))return false;
+   if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi))return fallback(2);
    popupWidth_=px(240);popupHeight_=px(12);rows_.clear();
    for(auto& e:entries_){
-     MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return false;
+     MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return fallback(3);
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
    }
-   if(popupHeight_>mi.rcWork.bottom-mi.rcWork.top||popupWidth_>mi.rcWork.right-mi.rcWork.left)return false;
+   if(popupHeight_>mi.rcWork.bottom-mi.rcWork.top||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
    int top=px(6);for(auto& e:entries_){int height=px(e.separator?9:rowHeight_);rows_.push_back(RECT{px(6),top,popupWidth_-px(6),top+height});top+=height;}
    WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DROPSHADOW;
-   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
+   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return fallback(5);
    if(y+popupHeight_>mi.rcWork.bottom)y-=popupHeight_;
    x=(std::max)(int(mi.rcWork.left),(std::min)(x,int(mi.rcWork.right)-popupWidth_));
    y=(std::max)(int(mi.rcWork.top),(std::min)(y,int(mi.rcWork.bottom)-popupHeight_));
    owner_=owner;popup_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"Daste menu",WS_POPUP,x,y,popupWidth_,popupHeight_,owner,nullptr,cls.hInstance,this);
-   if(!popup_)return false;
+   if(!popup_)return fallback(6);
+   SetPropW(popup_,L"Daste.MenuRowCount",reinterpret_cast<HANDLE>(INT_PTR(entries_.size())));
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
    if(wantsMaterial_)acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_);
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
-   if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return false;}
+   if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;
  }
 public:
