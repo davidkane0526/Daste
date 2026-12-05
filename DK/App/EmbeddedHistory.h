@@ -1240,7 +1240,7 @@ void databaseInfo(HWND hwnd){
  if(result==IDOK)switchActiveDatabase(hwnd);
 }
 const wchar_t* materialName(int mode){
- const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency",L"Compatibility Acrylic (experimental)"};
+ const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency",L"Persistent live Acrylic"};
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
 void saveAcrylicParameters(){
@@ -2210,12 +2210,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
  }
  case WM_SHOWWINDOW:
-   if(!wp){if(searchHost)ShowWindow(searchHost,SW_HIDE);stopForegroundWatch(hwnd);}
+   if(!wp){renderer.visible(false);if(searchHost)ShowWindow(searchHost,SW_HIDE);stopForegroundWatch(hwnd);}
+   else renderer.visible(true);
    break;
  case WM_ACTIVATE:
  case WM_ACTIVATEAPP:{
    const auto result=DefWindowProcW(hwnd,msg,wp,lp);
-   if(dk::accentCompatibility::active(hwnd)){dk::accentCompatibility::refresh(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+   // Focus changes do not recreate or reconfigure the live material.
+   if(IsWindowVisible(hwnd)&&renderer.refracting())InvalidateRect(hwnd,nullptr,FALSE);
    if((msg==WM_ACTIVATE?LOWORD(wp)==WA_INACTIVE:!wp)&&IsWindowVisible(hwnd))SetTimer(hwnd,focusDismissTimer,80,nullptr);
    return result;
  }
@@ -2338,7 +2340,6 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    return 0;
  case WM_DWMCOMPOSITIONCHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: renderer.resetMaterial();applyTheme(hwnd);if(!animationsAllowed()){resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.closing()){parkPanel(hwnd);return 0;}if(transition.active())settleTransition(hwnd);}return 0;
  case WM_ERASEBKGND:
-   if(dk::accentCompatibility::erase(hwnd,reinterpret_cast<HDC>(wp)))return 1;
    if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){
      RECT erase{};GetClientRect(hwnd,&erase);
      if(erase.right>0&&erase.bottom>0)PatBlt(reinterpret_cast<HDC>(wp),0,0,erase.right,erase.bottom,BLACKNESS);

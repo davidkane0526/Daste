@@ -78,7 +78,9 @@ class NativeMenu {
    if(msg==WM_NCCREATE){self=static_cast<NativeMenu*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
    if(!self)return DefWindowProcW(hwnd,msg,wp,lp);
    switch(msg){
-   case WM_ERASEBKGND:accentCompatibility::erase(hwnd,reinterpret_cast<HDC>(wp));return 1;
+   case WM_ERASEBKGND:
+     if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){RECT r{};GetClientRect(hwnd,&r);PatBlt(reinterpret_cast<HDC>(wp),0,0,r.right,r.bottom,BLACKNESS);}
+     return 1;
    case WM_PAINT:{
      PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;

@@ -1124,8 +1124,7 @@ try {
    if([DasteCapture]::FindOptions([uint32]$script:proc.Id) -ne [IntPtr]::Zero){throw 'Unexpected legacy options window after advanced navigation'}
  }
  if($CaptureVariants -and $VerifySettings){
-   # Experimental path: verify the actual API and report real screen response,
-   # separately from mandatory SDK and Liquid Glass regressions.
+   # Mandatory visual acceptance for the persistent material, not a warning.
    Stop-Panel
    $profile=Join-Path $dir 'Daste.Settings'
    $original=Get-Content $profile -Raw
@@ -1134,55 +1133,76 @@ try {
    if($trial -match '(?m)^DasteMaterialMode=\d+'){$trial=$trial -replace '(?m)^DasteMaterialMode=\d+(?=\r?$)','DasteMaterialMode=8'}
    else{$trial=$trial -replace '(?m)^DasteAcrylic=1(?=\r?$)',"DasteAcrylic=1`r`nDasteMaterialMode=8"}
    $trial=$trial -replace '(?m)^DasteAppearance=\d+(?=\r?$)','DasteAppearance=1'
-   $report=[ordered]@{backend='not accepted';focusedPixel='not verified';inactivePixel='not verified';popup='not verified'}
+   $report=[ordered]@{backend='not verified';focusedPixel=-1;inactivePixel=-1;refocusedPixel=-1;popup='not verified'}
+   function Measure-PersistentPixel([IntPtr]$window){
+     $bitmap=$script:glassBackdropBitmap
+     $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))
+     $pixels=@()
+     foreach($color in $colors){
+       $g=[System.Drawing.Graphics]::FromImage($bitmap)
+       try{$g.Clear($color)}finally{$g.Dispose()}
+       $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
+       [System.Windows.Forms.Application]::DoEvents()
+       Start-Sleep -Milliseconds 400
+       $pixels+= [DasteCapture]::PanelPixel($window)
+     }
+     if($pixels[0] -eq [uint32]::MaxValue -or $pixels[1] -eq [uint32]::MaxValue){return -1}
+     $distance=0
+     foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($pixels[0] -shr $shift)-band 255)-[int](($pixels[1] -shr $shift)-band 255))}
+     return $distance
+   }
    try{
      Set-Content $profile $trial -Encoding Unicode -NoNewline
      $hwnd=Start-Panel
-     Rows $hwnd 48 'Compatibility material trial preserves history'
-     if([DasteCapture]::GetProp($hwnd,'Daste.AccentCompatibility').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 9){
-       $report.backend='Accent API accepted and composition presented'
-       [void][DasteCapture]::ActivateForeground($hwnd)
-       Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Compatibility panel actually focused'
-       $rect=New-Object DasteCapture+RECT
-       [void][DasteCapture]::GetWindowRect($hwnd,[ref]$rect)
-       $sx=$rect.Left+30;$sy=$rect.Top+64
-       function Measure-AccentPixel {
-         $bitmap=$script:glassBackdropBitmap
-         $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))
-         $pixels=@()
-         foreach($color in $colors){
-           $g=[System.Drawing.Graphics]::FromImage($bitmap)
-           try{$g.Clear($color)}finally{$g.Dispose()}
-           $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
-           [System.Windows.Forms.Application]::DoEvents()
-           Start-Sleep -Milliseconds 350
-           $pixels+= [DasteCapture]::PanelPixel($hwnd)
-         }
-         if($pixels[0] -eq [uint32]::MaxValue -or $pixels[1] -eq [uint32]::MaxValue){return -1}
-         $distance=0
-         foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($pixels[0] -shr $shift)-band 255)-[int](($pixels[1] -shr $shift)-band 255))}
-         return $distance
-       }
-       $report.focusedPixel=Measure-AccentPixel
-       Save-DesktopWindow $hwnd (Join-Path $parent 'native-compatibility-acrylic-focused.png')
-       Send-Key $hwnd 0x2E
-       Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Compatibility confirmation opened'
-       $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
-       [void][DasteCapture]::ActivateForeground($dialog)
-       Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Parent loses focus to actual confirmation'
-       $report.popup=if([DasteCapture]::GetProp($dialog,'Daste.AccentCompatibility').ToInt64() -eq 1){'Accent API accepted'}else{'fallback'}
-       $report.inactivePixel=Measure-AccentPixel
-       Save-DesktopWindow $hwnd (Join-Path $parent 'native-compatibility-acrylic-inactive.png')
-       if([DasteCapture]::GetProp($hwnd,'Daste.AccentCompatibility').ToInt64() -ne 1){throw 'Accent policy unexpectedly discarded on focus transfer'}
-       if($report.focusedPixel -ge 18 -and $report.inactivePixel -ge 18){Write-Host 'PASS: actual desktop colors influence panel pixels in both activation states'}
-       else{Write-Warning 'EXPERIMENT NOT VISUALLY VERIFIED: Accent policy accepted but backdrop response insufficient on this Windows host'}
-       [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
-       Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Compatibility confirmation cancels safely'
-       Rows $hwnd 48 'Compatibility trial preserves history after cancel'
-     }else{Write-Warning 'EXPERIMENT NOT VERIFIED: compatibility Accent policy unavailable; original material remains selectable'}
+     Rows $hwnd 48 'Persistent live material preserves history'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.LiveBlurAmount').ToInt64() -eq 26 -and [DasteCapture]::GetProp($hwnd,'Daste.PresentedMaterial').ToInt64() -eq 9 } 'Actual Gaussian composition graph presents'
+     $generation=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration')
+     $hostWindow=[DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost')
+     if($generation -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($hostWindow)){throw 'Missing visible live compositor host'}
+     $report.backend='Gaussian effect graph and real composition host'
+     [void][DasteCapture]::ActivateForeground($hwnd)
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Persistent panel actually focused'
+     $report.focusedPixel=Measure-PersistentPixel $hwnd
+     if($report.focusedPixel -lt 18){throw "Focused live material does not expose real desktop colors: $($report.focusedPixel)"}
+     Save-DesktopWindow $hwnd (Join-Path $parent 'native-persistent-acrylic-focused.png')
+     Send-Key $hwnd 0x2E
+     Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Persistent confirmation opened'
+     $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+     [void][DasteCapture]::ActivateForeground($dialog)
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $dialog } 'Parent loses focus to actual confirmation'
+     Await-State { [DasteCapture]::GetProp($dialog,'Daste.LiveBlurAmount').ToInt64() -eq 26 -and [DasteCapture]::Visible([DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost')) } 'Popup has independent visible Gaussian host'
+     $popupGeneration=[DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration')
+     $report.popup='Gaussian graph and visible host'
+     $report.inactivePixel=Measure-PersistentPixel $hwnd
+     if($report.inactivePixel -lt 18){throw "Unfocused live material does not expose real desktop colors: $($report.inactivePixel)"}
+     if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost') -ne $hostWindow){throw 'Focus transfer recreated live compositor'}
+     Save-DesktopWindow $hwnd (Join-Path $parent 'native-persistent-acrylic-inactive.png')
+     # Verify a real external foreground transition while both Daste HWNDs
+     # stay visible due to the modal owner contract. No forced Daste focus.
+     $external=New-Object System.Windows.Forms.Form
+     $external.Text='Daste persistent material focus fixture'
+     $external.StartPosition='Manual';$external.Left=0;$external.Top=0;$external.Width=160;$external.Height=80
+     try{
+       $external.Show();$external.Activate()
+       [void][DasteCapture]::ActivateForeground($external.Handle)
+       [System.Windows.Forms.Application]::DoEvents()
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'External app owns foreground'
+       if((Measure-PersistentPixel $hwnd) -lt 18){throw 'Parent loses desktop response when external app gets focus'}
+       if([DasteCapture]::GetProp($dialog,'Daste.LiveGlassGeneration') -ne $popupGeneration -or -not [DasteCapture]::Visible([DasteCapture]::GetProp($dialog,'Daste.LiveGlassHost'))){throw 'Popup live host disappeared or was rebuilt on external activation'}
+       Save-DesktopWindow $dialog (Join-Path $parent 'native-persistent-popup-inactive.png')
+     }finally{$external.Dispose()}
+     [void][DasteCapture]::ActivateForeground($dialog)
+     [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+     Await-State { -not [DasteCapture]::IsWindow($dialog) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Confirmation cancels safely'
+     [void][DasteCapture]::ActivateForeground($hwnd)
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $hwnd } 'Panel regains actual focus'
+     $report.refocusedPixel=Measure-PersistentPixel $hwnd
+     if($report.refocusedPixel -lt 18 -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation){throw 'Refocus lost live material or rebuilt compositor'}
+     Rows $hwnd 48 'Persistent material trial preserves history'
+     Write-Host 'PASS: real background response in focused, inactive, externally inactive and refocused states without rebuilding compositor'
    }finally{
-     $report | ConvertTo-Json | Set-Content (Join-Path $parent 'accent-compatibility-evidence.json') -Encoding UTF8
-     Write-Host ("Accent compatibility evidence: "+($report | ConvertTo-Json -Compress))
+     $report | ConvertTo-Json | Set-Content (Join-Path $parent 'persistent-acrylic-evidence.json') -Encoding UTF8
+     Write-Host ("Persistent Acrylic evidence: "+($report | ConvertTo-Json -Compress))
      Stop-Panel;Set-Content $profile $original -Encoding Unicode -NoNewline
    }
  }

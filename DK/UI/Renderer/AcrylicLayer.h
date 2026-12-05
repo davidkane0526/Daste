@@ -7,7 +7,7 @@
 #include <d2d1_1helper.h>
 #include <dcomp.h>
 #include "LiquidGlass.h"
-#include "AccentCompatibility.h"
+#include "LiveGlassAlpha.h"
 #include "NativeAcrylicBridge.h"
 #include <wrl/client.h>
 #pragma comment(lib,"dwmapi.lib")
@@ -77,14 +77,8 @@ public:
   if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
-   accentCompatibility::clear(hwnd_);
    if(accent_)accentBlur(hwnd_,0,false);
-   if(GetPropW(hwnd_,L"Daste.LensAlphaEnabled")){
-    DWM_BLURBEHIND blur{};blur.dwFlags=DWM_BB_ENABLE;blur.fEnable=FALSE;
-    DwmEnableBlurBehindWindow(hwnd_,&blur);
-    RemovePropW(hwnd_,L"Daste.LensAlphaEnabled");
-    RemovePropW(hwnd_,L"Daste.LensAlphaComposition");
-   }
+   liveGlassAlpha::disable(hwnd_);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
    redirect(hwnd_,false);
@@ -94,8 +88,7 @@ public:
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
-  if(mode!=6)lens_.reset();
-  if(mode!=8)accentCompatibility::clear(hwnd_);
+  if(mode!=6&&mode!=8)lens_.reset();
   const int nativeMode=mode==1||mode==2?mode:mode==3&&nativeWanted_?3:0;
   if(native_.active()&&native_.mode()!=nativeMode)native_.reset();
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
@@ -112,33 +105,17 @@ public:
    // Preserve the previous redirection policy for DWM Mica fallback.
    redirect(hwnd_,mode==1||mode==2,false);
   }
-  if(mode==8){redirect(hwnd_,false);return accentCompatibility::enable(hwnd_,nativeRgb_,dark);}
   if(mode==7)return true;
-  if(mode==6){
-   // Opt the top-level HWND into DWM per-pixel alpha composition. The
-   // one-pixel region lies outside the client area: unlike NULL/empty regions,
-   // it enables alpha without adding the Win11 dark blur-behind layer.
-   HRGN alphaRegion=CreateRectRgn(0,0,-1,-1);
-   if(!alphaRegion)return false;
-   DWM_BLURBEHIND blur{};
-   blur.dwFlags=DWM_BB_ENABLE|DWM_BB_BLURREGION;
-   blur.fEnable=TRUE;
-   blur.hRgnBlur=alphaRegion;
-   const HRESULT alphaHr=DwmEnableBlurBehindWindow(hwnd_,&blur);
-   DeleteObject(alphaRegion);
-   SetPropW(hwnd_,L"Daste.LensAlphaComposition",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(alphaHr))));
-   if(FAILED(alphaHr))return false;
-   SetPropW(hwnd_,L"Daste.LensAlphaEnabled",reinterpret_cast<HANDLE>(UINT_PTR(1)));
-   // WM_ERASEBKGND also clears to BLACKNESS while this property is present.
-   // Clear the existing redirection surface immediately before DComp presents.
-   RECT client{};
-   if(GetClientRect(hwnd_,&client)){
-    HDC dc=GetDC(hwnd_);
-    if(dc){PatBlt(dc,0,0,client.right,client.bottom,BLACKNESS);ReleaseDC(hwnd_,dc);}
-   }
-   lens_.attach(hwnd_);
-   // Alpha opt-in is applied during the first D2D paint. Schedule one follow-up
-   // erase/paint so DWM observes the alpha policy before the next BeginPaint.
+  if(mode==6||mode==8){
+   if(!liveGlassAlpha::enable(hwnd_))return false;
+   if(mode==8){
+    // This is the same persistent scene in foreground and background.
+    // No SDK backdrop controller or Accent policy participates.
+    lens_.reset();
+    lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10);
+    if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurAmount"))return false;
+   }else lens_.attach(hwnd_);
+   if(!lens_.refracting())return false;
    InvalidateRect(hwnd_,nullptr,TRUE);
    return true;
   }
@@ -188,7 +165,7 @@ public:
      FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
-  if(mode==6)lens_.visible(true);
+  if(mode==6||mode==8)lens_.visible(true);
   return true;
  }
  bool resize(UINT width,UINT height,float dpi){

@@ -4,7 +4,8 @@
 #include <commctrl.h>
 #include <memory>
 #include "NativeAcrylicBridge.h"
-#include "AccentCompatibility.h"
+#include "LiquidGlass.h"
+#include "LiveGlassAlpha.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
 #include "PopupMaterialPolicy.h"
@@ -69,26 +70,52 @@ inline bool ensureNative(HWND hwnd,bool dark,int mode){
   state.release();return true;
  }catch(...){return false;}
 }
-inline LRESULT CALLBACK accentPopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
- if(msg==WM_NCDESTROY){accentCompatibility::clear(hwnd);RemoveWindowSubclass(hwnd,accentPopupProc,id);return DefSubclassProc(hwnd,msg,wp,lp);}
- const auto result=DefSubclassProc(hwnd,msg,wp,lp);
- if((msg==WM_ACTIVATE||msg==WM_ACTIVATEAPP)&&accentCompatibility::active(hwnd)){
-   accentCompatibility::refresh(hwnd);RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+inline constexpr UINT_PTR livePopupSubclassId=0xD4580;
+struct PopupLiveBackdrop{
+ HWND hwnd=nullptr;LiquidGlass scene;bool dark=false;
+ ~PopupLiveBackdrop(){scene.reset();if(hwnd&&IsWindow(hwnd))liveGlassAlpha::disable(hwnd);}
+ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+  auto* self=reinterpret_cast<PopupLiveBackdrop*>(ref);
+  if(msg==WM_NCDESTROY){
+   RemoveWindowSubclass(hwnd,proc,id);RemovePropW(hwnd,L"Daste.PopupLiveSession");
+   RemovePropW(hwnd,L"Daste.PopupBackdrop");delete self;return DefSubclassProc(hwnd,msg,wp,lp);
+  }
+  if(msg==WM_SHOWWINDOW&&!wp)self->scene.visible(false);
+  if(msg==WM_SHOWWINDOW&&wp)self->scene.visible(true);
+  if(msg==WM_WINDOWPOSCHANGED){self->scene.visible(IsWindowVisible(hwnd)&&!IsIconic(hwnd));self->scene.sync();}
+  if(msg==WM_SIZE)self->scene.resize(LOWORD(lp),HIWORD(lp),float(GetDpiForWindow(hwnd)));
+  if(msg==WM_ACTIVATE||msg==WM_ACTIVATEAPP)self->scene.sync();
+  return DefSubclassProc(hwnd,msg,wp,lp);
  }
- return result;
+};
+inline void destroyLive(HWND hwnd){
+ auto* state=reinterpret_cast<PopupLiveBackdrop*>(RemovePropW(hwnd,L"Daste.PopupLiveSession"));
+ if(state){RemoveWindowSubclass(hwnd,PopupLiveBackdrop::proc,livePopupSubclassId);delete state;}
+}
+inline bool ensureLive(HWND hwnd,bool dark){
+ auto* old=reinterpret_cast<PopupLiveBackdrop*>(GetPropW(hwnd,L"Daste.PopupLiveSession"));
+ if(old&&old->dark==dark&&old->scene.refracting())return true;
+ destroyLive(hwnd);destroyNative(hwnd);
+ try{
+   auto state=std::make_unique<PopupLiveBackdrop>();state->hwnd=hwnd;state->dark=dark;
+   DWORD none=1;MARGINS all{-1,-1,-1,-1};DwmSetWindowAttribute(hwnd,38,&none,sizeof(none));
+   if(FAILED(DwmExtendFrameIntoClientArea(hwnd,&all))||!liveGlassAlpha::enable(hwnd))return false;
+   state->scene.attach(hwnd,26.f,dark?0x20242b:0xf4f7fa,dark?38:32);
+   if(!state->scene.refracting()||!GetPropW(hwnd,L"Daste.LiveBlurAmount"))return false;
+   if(!SetWindowSubclass(hwnd,PopupLiveBackdrop::proc,livePopupSubclassId,reinterpret_cast<DWORD_PTR>(state.get())))return false;
+   if(!SetPropW(hwnd,L"Daste.PopupLiveSession",reinterpret_cast<HANDLE>(state.get()))){
+      RemoveWindowSubclass(hwnd,PopupLiveBackdrop::proc,livePopupSubclassId);return false;
+   }
+   state->scene.visible(true);state.release();return true;
+ }catch(...){return false;}
 }
 inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
  if(!high){BOOL on=dark;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));DWORD corner=2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));}
  RemovePropW(hwnd,L"Daste.PopupBackdrop");
- if(mode!=8||!materialAllowed(high)){accentCompatibility::clear(hwnd);RemoveWindowSubclass(hwnd,accentPopupProc,0xD4580);}
+ if(mode!=8||!materialAllowed(high))destroyLive(hwnd);
  if(mode==8&&materialAllowed(high)){
-   destroyNative(hwnd);
-   if(accentCompatibility::enable(hwnd,dark?0x20242b:0xf2f2f2,dark)&&SetWindowSubclass(hwnd,accentPopupProc,0xD4580,0)){
-     SetPropW(hwnd,L"Daste.PopupBackdrop",reinterpret_cast<HANDLE>(INT_PTR(8)));return;
-   }
-   accentCompatibility::clear(hwnd);
-   RemoveWindowSubclass(hwnd,accentPopupProc,0xD4580);
-   mode=0; // Failed experiment: use ordinary solid controls, not fake glass.
+   if(ensureLive(hwnd,dark)){SetPropW(hwnd,L"Daste.PopupBackdrop",reinterpret_cast<HANDLE>(INT_PTR(8)));return;}
+   destroyLive(hwnd);mode=0;
  }
  // Do not set WS_EX_NOREDIRECTIONBITMAP: EDIT, HOTKEY and TRACKBAR
  // need the ordinary Win32 child-control surface.
