@@ -275,7 +275,7 @@ function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
  if($width -ge 930 -and $usable -ge 820){Click-Dip $hwnd ($edge+80) (96+$index*46)}
  else{$step=$usable/4;$top=if($width -lt 930){142}else{105};Click-Dip $hwnd ($edge+$index*$step+($step-6)/2) ($top-31)}
 }
-function Apply-Range([IntPtr]$hwnd,[int]$value){
+function Apply-Range([IntPtr]$hwnd,[int]$value,[bool]$verifyScale=$false){
  Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Range editor opens'
  $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
  $edit=[DasteCapture]::GetDlgItem($dialog,2301)
@@ -284,6 +284,15 @@ function Apply-Range([IntPtr]$hwnd,[int]$value){
  $previous=[DasteCapture]::GetText($edit)
  if(-not [DasteCapture]::SetTrackbar($dialog,2303,$value)){throw 'Cannot move shared slider'}
  Await-State { [DasteCapture]::GetText($edit) -eq [string]$value } 'Slider updates editable number'
+ if($verifyScale){
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $value } 'Scale is painted live before Apply'
+   if([DasteCapture]::GetPrivateProfileInt('Daste','DasteUiScale',100,(Join-Path $dir 'Daste.Settings')) -ne [int]$previous){throw 'Preview changed persistent scale before Apply'}
+   $hint=[DasteCapture]::GetText([DasteCapture]::GetDlgItem($dialog,2302))
+   if($hint -cne ('80 '+[char]0x2013+' 125 %')){throw 'Range hint Unicode is corrupted'}
+   $frame=New-Object DasteCapture+RECT;$close=New-Object DasteCapture+RECT
+   if(-not [DasteCapture]::GetWindowRect($dialog,[ref]$frame) -or -not [DasteCapture]::GetWindowRect([DasteCapture]::GetDlgItem($dialog,2389),[ref]$close)){throw 'Cannot read close button geometry'}
+   if([math]::Abs(($close.Top-$frame.Top)-($frame.Right-$close.Right)) -gt 1){throw 'Close button is not equally inset from top and right'}
+ }
  if(-not [DasteCapture]::SetText($edit,$previous)){throw 'Cannot restore range input'}
  Await-State { [DasteCapture]::TrackbarPosition($slider) -eq [int]$previous } 'Numeric input updates slider'
  if(-not [DasteCapture]::SetText($edit,[string]$value)){throw 'Cannot set range input'}
@@ -593,9 +602,17 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelHeight',99,$profile) -eq 386 } 'Restore explicit fixture height'
    # The independent scale setting changes actual paint DPI, then returns to baseline.
-   Click-Setting $hwnd 3;Apply-Range $hwnd 110
+   Click-Setting $hwnd 3;Apply-Range $hwnd 110 $true
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 110 } 'Application scale changes to 110 percent'
    foreach($scaleValue in @(115,125,80,90,100)){Send-Key $hwnd 0x0D;Apply-Range $hwnd $scaleValue;Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq $scaleValue } 'Scale range edits and persists'}
+   # Cancel restores the live view without saving the temporary value.
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Scale preview cancel dialog opens'
+   $scaleDialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   if(-not [DasteCapture]::SetTrackbar($scaleDialog,2303,117)){throw 'Cannot preview temporary scale'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 117 } 'Temporary scale visibly applied'
+   if(-not [DasteCapture]::PostMessage($scaleDialog,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Cannot cancel scale preview'}
+   Await-State { -not [DasteCapture]::IsWindow($scaleDialog) -and [DasteCapture]::GetProp($hwnd,'Daste.UiScale').ToInt64() -eq 100 -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteUiScale',99,$profile) -eq 100 } 'Cancel restores painted and saved scale'
    # Reset now selects full work-area width; restore the original fixture width before later geometry tests.
    Click-SettingsTab $hwnd 0
    Click-Setting $hwnd 4;Apply-Range $hwnd 72

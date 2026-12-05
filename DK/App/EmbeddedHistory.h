@@ -1327,10 +1327,29 @@ void chooseMaterial(HWND hwnd){
  CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),materialPreference?1:0);CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),materialMode);applyTheme(hwnd);
 }
 int chooseRange(HWND hwnd,const wchar_t* title,int value,int minimum,int maximum,const wchar_t* unit=L"%",void(*preview)(HWND,int)=nullptr){
- auto hint=std::to_wstring(minimum)+L" – "+std::to_wstring(maximum)+L" "+unit;
+ auto hint=std::to_wstring(minimum)+L" \u2013 "+std::to_wstring(maximum)+L" "+unit;
  dk::NameDialog dialog{title,title,hint.c_str(),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(value),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  dialog.numeric=true;dialog.minimum=minimum;dialog.maximum=maximum;dialog.number=value;dialog.unit=unit;dialog.preview=preview;
- busy=true;const bool ok=dialog.run(hwnd);busy=false;return ok?dialog.number:-1;
+ busy=true;const bool ok=dialog.run(hwnd);busy=false;
+ if(!ok&&preview)preview(hwnd,value);
+ return ok?dialog.number:-1;
+}
+// Range previews change only the live view. Persist on Apply; Cancel
+// restores the previous value through the same path.
+void previewPanelWidth(HWND hwnd,int value){
+ if(panelWidthPercent==value)return;
+ panelWidthPercent=value;resizePanelWidth(hwnd);refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
+void previewCardWidth(HWND hwnd,int value){
+ if(cardWidthDip==value)return;
+ cardWidthDip=value;layout.cardWidth=float(value);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
+ InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
+void previewUiScale(HWND hwnd,int value){
+ if(uiScalePercent==value)return;
+ uiScalePercent=value;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
+ placeSearch(hwnd);placePreview(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
+ InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
 void previewOpacity(HWND hwnd,int value){
  if(value==acrylicTint)return;
@@ -1743,7 +1762,7 @@ void changeSetting(HWND hwnd,int choice){
    case 1:language=1-language;CGetSetOptions::SetProfileLong(_T("DasteLanguage"),language);updateLanguage(hwnd);break;
    case 2:animationPreference=!animationPreference;CGetSetOptions::SetProfileLong(_T("DasteAnimations"),animationPreference?1:0);if(!animationPreference){resetNavigation(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.active())settleTransition(hwnd);}break;
    case 3:chooseMaterial(hwnd);break;
-   case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100);if(value>=0){panelWidthPercent=value;CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),value);resizePanelWidth(hwnd);}break;}
+   case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),value);break;}
    case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),cacheMiB);renderer.cacheBudget(cacheMiB);break;}
    case 6:chooseAccent(hwnd);break;
    case 7:chooseOpacity(hwnd);break;
@@ -1767,8 +1786,8 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==4){backgroundColor=-1;CGetSetOptions::SetProfileLong(_T("DasteBackgroundColor"),-1);themeMode=0;accentIndex=0;CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),0);animationPreference=materialPreference=true;materialMode=defaultMaterial;CGetSetOptions::SetProfileLong(_T("DasteMaterialMode"),defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();CGetSetOptions::SetProfileLong(_T("DasteAppearance"),0);CGetSetOptions::SetProfileLong(_T("DasteAnimations"),1);CGetSetOptions::SetProfileLong(_T("DasteAcrylic"),1);CGetSetOptions::SetProfileLong(_T("DastePanelWidth"),100);CGetSetOptions::SetProfileLong(_T("DasteCacheMiB"),4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);CGetSetOptions::SetProfileLong(_T("DastePanelHeight"),panelHeightDip);resizePanelWidth(hwnd);}
-   else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP");if(value>=0){cardWidthDip=value;CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),value);layout.cardWidth=static_cast<float>(value);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}}
-   else if(choice==3){const int value=chooseRange(hwnd,tr(L"Display scaling"),uiScalePercent,80,125);if(value>=0){uiScalePercent=value;CGetSetOptions::SetProfileLong(_T("DasteUiScale"),value);renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));placeSearch(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);}}
+   else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)CGetSetOptions::SetProfileLong(_T("DasteCardWidth"),value);}
+   else if(choice==3){const int value=chooseRange(hwnd,tr(L"Display scaling"),uiScalePercent,80,125,L"%",previewUiScale);if(value>=0)CGetSetOptions::SetProfileLong(_T("DasteUiScale"),value);}
    else if(choice==5){
      layout.stackPins=!layout.stackPins;
      CGetSetOptions::SetProfileLong(_T("DastePinnedStack"),layout.stackPins?1:0);
@@ -2592,7 +2611,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    else if(!wasDrag&&selection.size()>1&&layout.selected<page.rows.size())selection.click(layout.selected);
    InvalidateRect(hwnd,nullptr,FALSE);return 0;
  }
- case WM_MOUSELEAVE: resetHover(hwnd);cardActionHover=0;toolbarHover=-1;hovered=static_cast<std::size_t>(-1);updatePinFront(hwnd);return 0;
+ case WM_MOUSELEAVE: resetHover(hwnd);cardActionHover=0;toolbarHover=-1;hovered=static_cast<std::size_t>(-1);updatePinFront(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_CONTEXTMENU: {
    if(boardsOpen||settingsOpen||transition.closing())return 0;
    if(reinterpret_cast<HWND>(wp)!=hwnd)return DefWindowProc(hwnd,msg,wp,lp);
@@ -2708,9 +2727,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            float progress=(row.id==lastQuickId&&button==lastQuickButton)?actionPulse.value(visualNow):1.f;
            float pulse=4.f*progress*(1.f-progress);
            float size=(glyph==2?17.5f:17.f)+(hot?.7f*hoverStrength:0.f)+1.6f*pulse;
-           // Hover and pulse may change size, but never color an inactive action.
+           // Inactive icons remain grey at rest; hover previews the action color.
            const UINT32 neutral=darkAppearance?0xa3a3a3:0x858585;
-           const UINT32 color=highContrast?palette.ink:(on?active:neutral);
+           const UINT32 base=on?active:neutral;
+            const UINT32 color=highContrast?palette.ink:hot?dk::blendRgb(base,on?palette.foreground:active,on?.24f*hoverStrength:.85f*hoverStrength):base;
+            if(hot&&!highContrast)renderer.rounded(D2D1::RectF(left+2,cardTop+5,left+28,cardTop+31),6,active,.075f*hoverStrength);
            renderer.actionGlyph(glyph,left+(30.f-size)*.5f,cardTop+18.f-size*.5f,size,color,on,highContrast);
          };
          drawQuick(1,row.favorite,2,right-64,highContrast?palette.ink:darkAppearance?0xffb020:0xffa000);

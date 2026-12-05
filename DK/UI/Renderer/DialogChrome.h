@@ -179,7 +179,7 @@ struct HeaderState{
     SetDCBrushColor(dc,bg);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     const bool hot=GetPropW(d->hwndItem,L"Daste.ButtonHover")!=nullptr;
     // Small actual button surface retains a reliable hit target on keyed HWND.
-    RECT body=r;InflateRect(&body,-2,-2);
+    RECT body=r;const int inset=px(hwnd,2);InflateRect(&body,-inset,-inset);
     rounded(dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar));
     const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
     auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground));
@@ -205,7 +205,7 @@ inline bool header(HWND hwnd,const PanelTheme& t,bool high){
  if(!state->titleFont)return false;
  RECT r{};GetClientRect(hwnd,&r);wchar_t title[256]{};GetWindowTextW(hwnd,title,256);
  auto label=CreateWindowExW(0,L"STATIC",title,WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX|SS_CENTERIMAGE,px(hwnd,20),px(hwnd,8),(std::max)(1,int(r.right)-px(hwnd,68)),px(hwnd,24),hwnd,reinterpret_cast<HMENU>(INT_PTR(titleId)),GetModuleHandleW(nullptr),nullptr);
- auto close=CreateWindowExW(0,L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,r.right-px(hwnd,40),px(hwnd,5),px(hwnd,30),px(hwnd,30),hwnd,reinterpret_cast<HMENU>(INT_PTR(closeId)),GetModuleHandleW(nullptr),nullptr);
+ auto close=CreateWindowExW(0,L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,r.right-px(hwnd,35),px(hwnd,5),px(hwnd,30),px(hwnd,30),hwnd,reinterpret_cast<HMENU>(INT_PTR(closeId)),GetModuleHandleW(nullptr),nullptr);
  if(!label||!close){if(label)DestroyWindow(label);if(close)DestroyWindow(close);return false;}
  SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(state->titleFont),FALSE);
  SetWindowSubclass(close,hoverButton,0xD4584,0);
