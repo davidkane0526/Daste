@@ -130,7 +130,10 @@ class NativeMenu {
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
-   if(wantsMaterial_)acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
+   if(wantsMaterial_){
+     acrylic_.nativeParameters(theme_.bg,12,65);
+     acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
+   }
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;

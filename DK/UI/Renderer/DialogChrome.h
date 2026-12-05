@@ -1,6 +1,10 @@
 #pragma once
 #include <windows.h>
 #include <dwmapi.h>
+#include <commctrl.h>
+#include <memory>
+#include "NativeAcrylicBridge.h"
+#pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
 #include "PopupMaterialPolicy.h"
 #pragma comment(lib,"advapi32.lib")
@@ -24,6 +28,46 @@ inline bool materialAllowed(bool high){
  return status==ERROR_SUCCESS?value!=0:status==ERROR_FILE_NOT_FOUND||status==ERROR_PATH_NOT_FOUND;
 }
 inline bool hasMaterial(HWND hwnd){return GetPropW(hwnd,L"Daste.PopupBackdrop")!=nullptr;}
+inline constexpr UINT_PTR backdropSubclassId=0xD457E;
+struct PopupNativeBackdrop{
+ NativeAcrylicBridge bridge;
+ bool dark=false;int mode=0;
+ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+  if(msg==WM_NCDESTROY){
+   RemoveWindowSubclass(hwnd,proc,id);
+   RemovePropW(hwnd,L"Daste.PopupNativeSession");
+   RemovePropW(hwnd,L"Daste.PopupBackdrop");
+   delete reinterpret_cast<PopupNativeBackdrop*>(ref);
+  }
+  return DefSubclassProc(hwnd,msg,wp,lp);
+ }
+};
+inline void destroyNative(HWND hwnd){
+ auto* p=reinterpret_cast<PopupNativeBackdrop*>(RemovePropW(hwnd,L"Daste.PopupNativeSession"));
+ if(p){RemoveWindowSubclass(hwnd,PopupNativeBackdrop::proc,backdropSubclassId);delete p;}
+}
+inline bool ensureNative(HWND hwnd,bool dark,int mode){
+ auto* old=reinterpret_cast<PopupNativeBackdrop*>(GetPropW(hwnd,L"Daste.PopupNativeSession"));
+ if(old&&old->mode==mode&&old->dark==dark&&old->bridge.active())return true;
+ destroyNative(hwnd);
+ try{
+  auto state=std::make_unique<PopupNativeBackdrop>();
+  state->mode=mode;state->dark=dark;
+  const UINT32 rgb=dark?0x20242b:0xf4f7fa;
+  // Keep normal HWND redirection and child HWNDs for native text, IME,
+  // checkboxes and sliders. The SDK backdrop uses the bottom composition
+  // target rather than painting over the child control layer.
+  DWORD none=1;MARGINS all{-1,-1,-1,-1};
+  DwmSetWindowAttribute(hwnd,38,&none,sizeof(none));
+  if(FAILED(DwmExtendFrameIntoClientArea(hwnd,&all)))return false;
+  if(!state->bridge.start(hwnd,rgb,12,65,mode,dark))return false;
+  if(!SetWindowSubclass(hwnd,PopupNativeBackdrop::proc,backdropSubclassId,reinterpret_cast<DWORD_PTR>(state.get())))return false;
+  if(!SetPropW(hwnd,L"Daste.PopupNativeSession",reinterpret_cast<HANDLE>(state.get()))){
+   RemoveWindowSubclass(hwnd,PopupNativeBackdrop::proc,backdropSubclassId);return false;
+  }
+  state.release();return true;
+ }catch(...){return false;}
+}
 inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
  if(!high){BOOL on=dark;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));DWORD corner=2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));}
  RemovePropW(hwnd,L"Daste.PopupBackdrop");
@@ -31,12 +75,18 @@ inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
  // need the ordinary Win32 child-control surface.
  if(mode&&materialAllowed(high)){
   const DWORD type=popupSystemBackdrop(mode);DWORD actual=0;MARGINS all{-1,-1,-1,-1};
+  if(type!=1&&ensureNative(hwnd,dark,mode)){
+   SetPropW(hwnd,L"Daste.PopupBackdrop",reinterpret_cast<HANDLE>(INT_PTR(type)));return;
+  }
+  // System preset is a compatibility fallback and may follow OS focus policy.
+  destroyNative(hwnd);
   if(type!=1&&SUCCEEDED(DwmSetWindowAttribute(hwnd,38,&type,sizeof(type)))&&
      SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd,&all))&&
      SUCCEEDED(DwmGetWindowAttribute(hwnd,38,&actual,sizeof(actual)))&&actual==type){
    SetPropW(hwnd,L"Daste.PopupBackdrop",reinterpret_cast<HANDLE>(INT_PTR(actual)));return;
   }
  }
+ destroyNative(hwnd);
  DWORD none=1;MARGINS clear{};DwmSetWindowAttribute(hwnd,38,&none,sizeof(none));DwmExtendFrameIntoClientArea(hwnd,&clear);
 }
 inline HBRUSH background(HWND hwnd,HBRUSH solid){

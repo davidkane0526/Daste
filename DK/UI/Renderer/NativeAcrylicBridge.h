@@ -9,7 +9,9 @@ class NativeAcrylicBridge {
  using Create=void*(WINAPI*)(HWND,UINT32,int,int);
  using Update=BOOL(WINAPI*)(void*,UINT32,int,int);
  using Destroy=void(WINAPI*)(void*);
- struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;HANDLE context=INVALID_HANDLE_VALUE;bool privateRuntime=false;DWORD error=0;HRESULT bootstrapError=S_OK;};
+ using BackdropCreate=void*(WINAPI*)(HWND,UINT32,int,int,int,BOOL);
+ using BackdropUpdate=BOOL(WINAPI*)(void*,UINT32,int,int,BOOL);
+ struct Api{HMODULE module=nullptr;Create create=nullptr;Update update=nullptr;Destroy destroy=nullptr;BackdropCreate backdropCreate=nullptr;BackdropUpdate backdropUpdate=nullptr;HANDLE context=INVALID_HANDLE_VALUE;bool privateRuntime=false;DWORD error=0;HRESULT bootstrapError=S_OK;};
  // The SDK embeds its generated WinRT class manifest in the bridge DLL.
  // Calling an export from the legacy executable does not automatically activate
  // that DLL's context. Keep its context active across every bridge operation.
@@ -104,19 +106,22 @@ class NativeAcrylicBridge {
    a.create=reinterpret_cast<Create>(GetProcAddress(a.module,"DasteAcrylicCreate"));
    a.update=reinterpret_cast<Update>(GetProcAddress(a.module,"DasteAcrylicUpdate"));
    a.destroy=reinterpret_cast<Destroy>(GetProcAddress(a.module,"DasteAcrylicDestroy"));
+   a.backdropCreate=reinterpret_cast<BackdropCreate>(GetProcAddress(a.module,"DasteBackdropCreate"));
+   a.backdropUpdate=reinterpret_cast<BackdropUpdate>(GetProcAddress(a.module,"DasteBackdropUpdate"));
    if(!a.create||!a.update||!a.destroy){FreeLibrary(a.module);if(a.context!=INVALID_HANDLE_VALUE)ReleaseActCtx(a.context);a=Api{};a.error=ERROR_PROC_NOT_FOUND;return a;}
    return a;
   }();return result;
  }
- void* scene_=nullptr;
+ void* scene_=nullptr;int mode_=0;bool dark_=false;
 public:
  NativeAcrylicBridge()=default;
  NativeAcrylicBridge(const NativeAcrylicBridge&)=delete;
  NativeAcrylicBridge& operator=(const NativeAcrylicBridge&)=delete;
  ~NativeAcrylicBridge(){reset();}
  bool active()const{return scene_!=nullptr;}
- void reset(){if(scene_){const auto& a=api();Activation activation(a);a.destroy(scene_);scene_=nullptr;}}
- bool start(HWND hwnd,UINT32 rgb,int tint,int lum){
+ int mode()const{return active()?mode_:0;}
+ void reset(){if(scene_){const auto& a=api();Activation activation(a);a.destroy(scene_);scene_=nullptr;}mode_=0;}
+ bool start(HWND hwnd,UINT32 rgb,int tint,int lum,int mode=3,bool dark=false){
   reset();
   const HRESULT apartment=ensureApartment();
   if(FAILED(apartment)){
@@ -135,8 +140,16 @@ public:
   if(!a.create){fail(hwnd,a.error);return false;}
   Activation activation(a);
   if(!activation.ok){fail(hwnd,activation.error);return false;}
-  scene_=a.create(hwnd,rgb,tint,lum);return active();
+  if(a.backdropCreate&&a.backdropUpdate)scene_=a.backdropCreate(hwnd,rgb,tint,lum,mode,dark?TRUE:FALSE);
+  else if(mode==3)scene_=a.create(hwnd,rgb,tint,lum);
+  if(active()){mode_=mode;dark_=dark;}
+  return active();
  }
- bool update(UINT32 rgb,int tint,int lum){if(!active())return false;const auto& a=api();Activation activation(a);return activation.ok&&a.update(scene_,rgb,tint,lum);}
+ bool update(UINT32 rgb,int tint,int lum,bool dark){
+  if(!active())return false;const auto& a=api();Activation activation(a);if(!activation.ok)return false;
+  const bool ok=a.backdropUpdate?a.backdropUpdate(scene_,rgb,tint,lum,dark?TRUE:FALSE)!=FALSE:a.update(scene_,rgb,tint,lum)!=FALSE;
+  if(ok)dark_=dark;return ok;
+ }
+ bool update(UINT32 rgb,int tint,int lum){return update(rgb,tint,lum,dark_);}
 };
 }

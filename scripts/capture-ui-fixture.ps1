@@ -393,9 +393,9 @@ function Verify-Panel([IntPtr]$hwnd){
      Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Live glass opacity dialog opened'
      $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
      if([Environment]::OSVersion.Version.Build -ge 22621){
-       if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 3 -or [DasteCapture]::PopupBackdrop($dialog) -ne 3){throw 'Glass-enabled input editor did not activate DWM transient Acrylic'}
+       if([DasteCapture]::GetProp($dialog,'Daste.PopupBackdrop').ToInt64() -ne 3 -or [DasteCapture]::GetProp($dialog,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteCapture]::GetProp($dialog,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Glass-enabled input editor did not activate native Acrylic with independent input-active policy'}
        if($CaptureVariants){Save-DesktopWindow $dialog (Join-Path (Split-Path -Parent $Output) 'native-input-material-desktop.png')}
-       Write-Host 'PASS: material-enabled native input editor uses actual DWM backdrop attribute'
+       Write-Host 'PASS: material-enabled native input editor uses independently active SDK Acrylic'
      }
      [void][DasteCapture]::SetText([DasteCapture]::GetDlgItem($dialog,2301),'100')
      [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)
@@ -920,8 +920,37 @@ try {
      $confirmation=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
      $configured=[DasteCapture]::GetPrivateProfileInt('Daste','DasteMaterialMode',3,$profile)
      $expectedBackdrop=if($configured -eq 1){2}elseif($configured -eq 2){4}else{3}
-     if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop').ToInt64() -ne $expectedBackdrop -or [DasteCapture]::PopupBackdrop($confirmation) -ne $expectedBackdrop){throw 'Confirmation did not activate selected popup DWM backdrop'}
+     $expectedMode=if($configured -eq 1){1}elseif($configured -eq 2){2}else{3}
+     if([DasteCapture]::GetProp($confirmation,'Daste.PopupBackdrop').ToInt64() -ne $expectedBackdrop -or [DasteCapture]::GetProp($confirmation,'Daste.NativeBackdropMode').ToInt64() -ne $expectedMode -or [DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Confirmation did not activate selected independently active native backdrop'}
      Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-desktop.png')
+     # Real OS activation change, not synthetic WM_ACTIVATE or forced focus.
+     # A modal dialog keeps the panel visible, exercising both windows at once.
+     Add-Type -AssemblyName System.Windows.Forms
+     $focusFixture=New-Object System.Windows.Forms.Form
+     $focusFixture.Text='Daste inactive material fixture'
+     $focusFixture.Width=240;$focusFixture.Height=100
+     $focusFixture.StartPosition='Manual';$focusFixture.Left=0;$focusFixture.Top=0
+     try{
+       [void][DasteCapture]::ActivateForeground($confirmation)
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Material confirmation is actually focused'
+       $before=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
+       $panelBefore=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
+       $focusFixture.Show();$focusFixture.Activate()
+       [void][DasteCapture]::ActivateForeground($focusFixture.Handle)
+       [System.Windows.Forms.Application]::DoEvents()
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $focusFixture.Handle } 'External window actually takes focus from material confirmation'
+       Start-Sleep -Milliseconds 350
+       if(-not [DasteCapture]::Visible($confirmation) -or -not [DasteCapture]::Visible($hwnd)){throw 'Owned modal and parent must remain visible during external activation'}
+       $after=[DasteCapture]::GetProp($confirmation,'Daste.BackdropState').ToInt64()
+       $panelAfter=[DasteCapture]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
+       if([DasteCapture]::GetProp($confirmation,'Daste.BackdropInputActive').ToInt64() -ne 1 -or ($before -eq 1 -and $after -ne 1) -or ($panelBefore -eq 1 -and $panelAfter -ne 1)){throw 'Backdrop lost independent activation on real focus change'}
+       Write-Host "Backdrop SDK state: dialog $before -> $after, parent $panelBefore -> $panelAfter (1=active,2=system fallback)"
+       if($before -ne 1 -or $after -ne 1){Write-Warning 'OS policy prevents active SDK state; focus policy verified, actual blur not accepted'}
+       else{Write-Host 'PASS: actual active SDK backdrop state survives external focus change'}
+       Save-DesktopWindow $confirmation (Join-Path $parent 'native-confirm-material-inactive.png')
+     }finally{$focusFixture.Dispose()}
+     [void][DasteCapture]::ActivateForeground($confirmation)
+     Await-State { [DasteCapture]::GetForegroundWindow() -eq $confirmation } 'Confirmation regains actual focus'
      [void][DasteCapture]::PostMessage($confirmation,0x111,[IntPtr]2,[IntPtr]::Zero)
      Await-State { -not [DasteCapture]::IsWindow($confirmation) -and [DasteCapture]::IsWindowEnabled($hwnd) } 'Material confirmation safely cancels'
      Rows $hwnd 48 'Material confirmation preserves history'

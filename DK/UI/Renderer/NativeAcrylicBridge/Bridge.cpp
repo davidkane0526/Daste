@@ -59,11 +59,33 @@ struct Scene{
  comp::Compositor compositor{nullptr};
  comp::Desktop::DesktopWindowTarget target{nullptr};
  back::DesktopAcrylicController controller{nullptr};
+ back::MicaController mica{nullptr};
  back::SystemBackdropConfiguration configuration{nullptr};
+ winrt::event_token stateToken{};
+ bool watching=false;
+ int mode=3;
+ static void state(HWND hwnd,back::SystemBackdropState value)noexcept{
+  SetPropW(hwnd,L"Daste.BackdropState",reinterpret_cast<HANDLE>(INT_PTR(value==back::SystemBackdropState::Active?1:2)));
+ }
+ void configure(bool dark){
+  configuration.Theme(dark?back::SystemBackdropTheme::Dark:back::SystemBackdropTheme::Light);
+  configuration.IsInputActive(true);
+  SetPropW(hwnd,L"Daste.BackdropInputActive",reinterpret_cast<HANDLE>(INT_PTR(configuration.IsInputActive()?1:2)));
+ }
+ void watch(){
+  auto changed=[h=hwnd](const back::ISystemBackdropControllerWithTargets& sender,const winrt::Windows::Foundation::IInspectable&)noexcept{
+   try{state(h,sender.State());}catch(...){}
+  };
+  if(mica){stateToken=mica.StateChanged(changed);watching=true;state(hwnd,mica.State());}
+  else {stateToken=controller.StateChanged(changed);watching=true;state(hwnd,controller.State());}
+ }
  explicit Scene(HWND h):hwnd(h){}
  ~Scene(){
+  try{if(watching){if(mica)mica.StateChanged(stateToken);else if(controller)controller.StateChanged(stateToken);}}catch(...){}
   try{if(controller)controller.Close();}catch(...){}
-  controller=nullptr;configuration=nullptr;
+  try{if(mica)mica.Close();}catch(...){}
+  controller=nullptr;mica=nullptr;configuration=nullptr;
+  RemovePropW(hwnd,L"Daste.BackdropState");RemovePropW(hwnd,L"Daste.BackdropInputActive");RemovePropW(hwnd,L"Daste.NativeBackdropMode");
   try{if(target)target.Root(nullptr);}catch(...){}
   target=nullptr;compositor=nullptr;
   RemovePropW(hwnd,L"Daste.AcrylicTintApplied");RemovePropW(hwnd,L"Daste.AcrylicLuminosityApplied");
@@ -71,22 +93,25 @@ struct Scene{
  }
  void parameters(UINT32 rgb,int tint,int lum){
   const winrt::Windows::UI::Color c{255,static_cast<BYTE>(rgb>>16),static_cast<BYTE>(rgb>>8),static_cast<BYTE>(rgb)};
+  if(mica)return; // Mica retains its own theme-defined tint and luminosity.
   controller.TintColor(c);controller.FallbackColor(c);
   controller.TintOpacity(float(std::clamp(tint,0,100))/100.f);
   controller.LuminosityOpacity(float(std::clamp(lum,0,100))/100.f);
   SetPropW(hwnd,L"Daste.AcrylicTintApplied",reinterpret_cast<HANDLE>(INT_PTR(1+int(controller.TintOpacity()*100.f+0.5f))));
   SetPropW(hwnd,L"Daste.AcrylicLuminosityApplied",reinterpret_cast<HANDLE>(INT_PTR(1+int(controller.LuminosityOpacity()*100.f+0.5f))));
  }
- bool start(UINT32 rgb,int tint,int lum){
+ bool start(UINT32 rgb,int tint,int lum,int selectedMode=3,bool dark=false){
+  mode=selectedMode;
+  if(mode!=1&&mode!=2&&mode!=3)return false;
   stage(hwnd,4);
   // Distinguish WinRT class activation from the controller's capability method.
-  const winrt::hstring name{winrt::name_of<back::DesktopAcrylicController>()};
+  const winrt::hstring name=mode==3?winrt::hstring{winrt::name_of<back::DesktopAcrylicController>()}:winrt::hstring{winrt::name_of<back::MicaController>()};
   winrt::com_ptr<IActivationFactory> factory;
   const HRESULT factoryHr=RoGetActivationFactory(reinterpret_cast<HSTRING>(winrt::get_abi(name)),__uuidof(IActivationFactory),factory.put_void());
   SetPropW(hwnd,L"Daste.AcrylicFactoryStatus",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT>(factoryHr))));
   stage(hwnd,11);
   try{
-   if(!back::DesktopAcrylicController::IsSupported()){report(hwnd,HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));return false;}
+   if(!(mode==3?back::DesktopAcrylicController::IsSupported():back::MicaController::IsSupported())){report(hwnd,HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));return false;}
   }catch(const winrt::hresult_error& error){
    // Some hosts cannot answer the optional capability probe. Record it and
    // attempt the real documented controller creation/SetTarget instead.
@@ -100,22 +125,38 @@ struct Scene{
   winrt::check_hresult(compositor.as<abi::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
    hwnd,FALSE,reinterpret_cast<abi::IDesktopWindowTarget**>(winrt::put_abi(target))));
   target.Root(compositor.CreateContainerVisual());
-  stage(hwnd,6);controller=back::DesktopAcrylicController();
+  stage(hwnd,6);
+  if(mode==3)controller=back::DesktopAcrylicController();
+  else {mica=back::MicaController();mica.Kind(mode==2?back::MicaKind::BaseAlt:back::MicaKind::Base);}
   stage(hwnd,7);configuration=back::SystemBackdropConfiguration();
-  // Transient clipboard panel may be shown without taking input focus.
-  configuration.IsInputActive(true);
-  controller.SetSystemBackdropConfiguration(configuration);
-  stage(hwnd,8);if(!controller.SetTarget(winrt::Microsoft::UI::WindowId{reinterpret_cast<UINT64>(hwnd)},target)){report(hwnd,E_FAIL);return false;}
-  stage(hwnd,9);parameters(rgb,tint,lum);stage(hwnd,10);report(hwnd,S_OK);return true;
+  // Material activation is deliberately independent of actual input focus.
+  configure(dark);
+  if(mica)mica.SetSystemBackdropConfiguration(configuration);else controller.SetSystemBackdropConfiguration(configuration);
+  stage(hwnd,8);
+  const winrt::Microsoft::UI::WindowId id{reinterpret_cast<UINT64>(hwnd)};
+  if(!(mica?mica.SetTarget(id,target):controller.SetTarget(id,target))){report(hwnd,E_FAIL);return false;}
+  stage(hwnd,9);parameters(rgb,tint,lum);watch();
+  SetPropW(hwnd,L"Daste.NativeBackdropMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+  stage(hwnd,10);report(hwnd,S_OK);return true;
  }
 };
 }
-extern "C" __declspec(dllexport) void* WINAPI DasteAcrylicCreate(HWND hwnd,UINT32 rgb,int tint,int lum) noexcept{
+extern "C" __declspec(dllexport) void* WINAPI DasteBackdropCreate(HWND hwnd,UINT32 rgb,int tint,int lum,int mode,BOOL dark) noexcept{
  try{stage(hwnd,2);const HRESULT hr=runtimeStatus();if(FAILED(hr)){report(hwnd,hr);return nullptr;}
   stage(hwnd,3);ensureQueue();auto scene=std::make_unique<Scene>(hwnd);
-  if(!scene->start(rgb,tint,lum))return nullptr;return scene.release();}
+  if(!scene->start(rgb,tint,lum,mode,dark!=FALSE))return nullptr;return scene.release();}
  catch(const winrt::hresult_error& error){OutputDebugStringW(error.message().c_str());report(hwnd,error.code());return nullptr;}
  catch(...){report(hwnd,E_UNEXPECTED);return nullptr;}
+}
+extern "C" __declspec(dllexport) void* WINAPI DasteAcrylicCreate(HWND hwnd,UINT32 rgb,int tint,int lum) noexcept{
+ return DasteBackdropCreate(hwnd,rgb,tint,lum,3,FALSE);
+}
+extern "C" __declspec(dllexport) BOOL WINAPI DasteBackdropUpdate(void* p,UINT32 rgb,int tint,int lum,BOOL dark) noexcept{
+ if(!p)return FALSE;
+ auto* scene=static_cast<Scene*>(p);
+ try{scene->configure(dark!=FALSE);scene->parameters(rgb,tint,lum);report(scene->hwnd,S_OK);return TRUE;}
+ catch(const winrt::hresult_error& error){report(scene->hwnd,error.code());return FALSE;}
+ catch(...){report(scene->hwnd,E_UNEXPECTED);return FALSE;}
 }
 extern "C" __declspec(dllexport) BOOL WINAPI DasteAcrylicUpdate(void* p,UINT32 rgb,int tint,int lum) noexcept{
  if(!p)return FALSE;

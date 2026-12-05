@@ -58,7 +58,7 @@ public:
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
  bool refracting()const{return lens_.refracting();}
- bool nativeAcrylicActive()const{return native_.active();}
+ bool nativeAcrylicActive()const{return native_.mode()==3;}
  bool nativeParameters(UINT32 rgb,int tint,int luminosity){
   const bool changed=!nativeWanted_||nativeRgb_!=rgb||nativeTint_!=tint||nativeLuminosity_!=luminosity;
   nativeWanted_=true;nativeRgb_=rgb;nativeTint_=tint;nativeLuminosity_=luminosity;
@@ -93,19 +93,21 @@ public:
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
   if(mode!=6)lens_.reset();
-  if(mode!=3)native_.reset();
+  const int nativeMode=mode==1||mode==2?mode:mode==3&&nativeWanted_?3:0;
+  if(native_.active()&&native_.mode()!=nativeMode)native_.reset();
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
   if(accent_){accentBlur(hwnd_,0);accent_=false;}
   DWORD none=1;
   DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
-  if(mode==3&&nativeWanted_){
-   if(native_.active()&&native_.update(nativeRgb_,nativeTint_,nativeLuminosity_))return true;
+  if(nativeMode){
+   if(native_.active()&&native_.update(nativeRgb_,nativeTint_,nativeLuminosity_,dark))return true;
    redirect(hwnd_,true,false);
-   if(native_.start(hwnd_,nativeRgb_,nativeTint_,nativeLuminosity_)){
-    SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(1)));
+   if(native_.start(hwnd_,nativeRgb_,nativeTint_,nativeLuminosity_,nativeMode,dark)){
+    if(mode==3)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(1)));
     return true;
    }
-   redirect(hwnd_,false);
+   // Preserve the previous redirection policy for DWM Mica fallback.
+   redirect(hwnd_,mode==1||mode==2,false);
   }
   if(mode==7)return true;
   if(mode==6){

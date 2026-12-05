@@ -93,7 +93,8 @@ try {
    Write-Host ("WinRT factory HRESULT=0x{0:X8}, capability HRESULT=0x{1:X8}" -f $factoryStatus,$supportStatus)
    if(($RuntimeKind -eq 'Private' -and $runtimePath -ne 2) -or ($RuntimeKind -eq 'Shared' -and $runtimePath -ne 1)){throw 'Wrong SDK deployment path'}
    if($backend -ne 1 -or $tint -ne 13 -or $lum -ne 66){throw 'Real Acrylic controller unavailable or actual SDK values differ from 12/65; do not treat fallback as verified'}
-   Write-Host 'PASS: actual native Acrylic controller and SDK opacity readback'
+   if([DasteWindowCheck]::GetProp($hwnd,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteWindowCheck]::GetProp($hwnd,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Main panel native backdrop is not explicitly input-active'}
+   Write-Host 'PASS: actual native Acrylic controller, SDK opacity and independent material activation readback'
  }
  if($proc.ProcessName -ne 'Daste'){throw 'Expected independent Daste.exe process'}
  $newProfile=Join-Path $dir 'Daste.Settings'
@@ -124,7 +125,8 @@ try {
    $menuPath=[DasteWindowCheck]::GetProp($popup,'Daste.MenuMaterial').ToInt64()
    $menuBackdrop=[DasteWindowCheck]::GetProp($popup,'Daste.MenuBackdrop').ToInt64()
    Write-Host "Tray composition path=$menuPath, popup mode=$menuBackdrop"
-   if($menuPath -ne 2 -or $menuBackdrop -ne 3){throw 'Material-enabled tray menu did not use its Acrylic composition path'}
+   if($menuPath -ne 2 -or $menuBackdrop -ne 3 -or [DasteWindowCheck]::GetProp($popup,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteWindowCheck]::GetProp($popup,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Material-enabled tray menu did not use its independent native Acrylic controller'}
+   Write-Host 'PASS: tray and panel use independent input-active native backdrop controllers'
  }
  if(-not [DasteWindowCheck]::PostMessage($popup,256,[IntPtr]27,[IntPtr]0)){throw 'Tray menu Escape could not be posted'}
  $until=[DateTime]::UtcNow.AddSeconds(5)
