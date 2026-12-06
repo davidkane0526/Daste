@@ -61,9 +61,9 @@ inline AiResult requestAiText(const AiConfig& config,std::wstring_view selected,
 struct AiJob{std::mutex mutex;bool done=false;AiResult result;};
 inline std::shared_ptr<AiJob> startAiText(const AiConfig& config,std::wstring selected,int operation){
  auto job=std::make_shared<AiJob>();
- try{std::thread([job,config,selected=std::move(selected),operation]() mutable {
-  AiResult value;try{value=requestAiText(config,selected,operation);}catch(...){}
-  config.clear();if(!selected.empty())SecureZeroMemory(selected.data(),selected.size()*sizeof(wchar_t));
+ try{std::thread([job,cfg=config,selected=std::move(selected),operation]() mutable {
+  AiResult value;try{value=requestAiText(cfg,selected,operation);}catch(...){}
+  cfg.clear();if(!selected.empty())SecureZeroMemory(selected.data(),selected.size()*sizeof(wchar_t));
   std::lock_guard<std::mutex> lock(job->mutex);job->result=std::move(value);job->done=true;
  }).detach();}catch(...){return {};}
  return job;
