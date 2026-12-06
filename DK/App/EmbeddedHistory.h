@@ -559,6 +559,19 @@ void queueSearchCommit(HWND hwnd){
  KillTimer(hwnd,searchCommitTimer);
  if(!SetTimer(hwnd,searchCommitTimer,45,nullptr))submitChangedSearch(hwnd);
 }
+// The native EDIT updates immediately; the worker query is debounced.
+// Do not act on a result set belonging to a previous editor value.
+bool currentSearchForAction(HWND hwnd){
+ if(!searchBox)return true;
+ try{
+  wchar_t text[1025]{};
+  GetWindowTextW(searchBox,text,static_cast<int>(std::size(text)));
+  if(utf8(text)==query)return true;
+  KillTimer(hwnd,searchCommitTimer);
+  submitChangedSearch(hwnd);
+ }catch(...){status=tr(L"Invalid search");InvalidateRect(hwnd,nullptr,FALSE);}
+ return false;
+}
 std::vector<std::int64_t> selectedIds(){
  std::vector<std::int64_t> ids;ids.reserve(selection.size());
  for(std::size_t i=0;i<page.rows.size();++i)if(selection.contains(i))ids.push_back(page.rows[i].id);
@@ -569,6 +582,7 @@ bool sameDatabase(){
 }
 void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
+ if(!currentSearchForAction(hwnd))return;
  auto id=page.rows[layout.selected].id;
  try{if(!dk::ditto::exists(id))return;}catch(...){return;}
  auto owner=host;DestroyWindow(hwnd);
@@ -616,6 +630,7 @@ void finishFocusPaste(HWND hwnd){
 }
 void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=CString()) {
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
+ if(!currentSearchForAction(hwnd))return;
  if(selection.size()>1){
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
@@ -657,6 +672,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
 void requestPreview(HWND hwnd){
  if(previewing){if(!previewEditing)closePreview(hwnd);return;}
  if(busy||loading||settingsOpen||transition.closing()||!worker||layout.selected>=page.rows.size())return;
+ if(!currentSearchForAction(hwnd))return;
  if(selection.size()!=1||!selection.contains(layout.selected)){status=tr(L"Select one card to preview");InvalidateRect(hwnd,nullptr,FALSE);return;}
  try{resetMotion(hwnd);previewKind=page.rows[layout.selected].kind;previewing=detailLoading=true;detail={};refreshAccess(hwnd);setSearchVisible(hwnd,false);
      activeGeneration=worker->submit(Request{{},0,0,0,page.rows[layout.selected].id,false});
@@ -2418,6 +2434,7 @@ void rememberOrder(HWND hwnd){
 }
 void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
+ if(!currentSearchForAction(hwnd))return;
  auto id=page.rows[layout.selected].id;auto multiple=selection.size()>1;HMENU menu=CreatePopupMenu();if(!menu)return;
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),1,tr(L"Paste"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,tr(L"Paste as plain text"));
@@ -2631,6 +2648,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          const auto previousSlot=paginating&&layout.selected>=layout.pinned
              ?layout.slotOf(layout.selected,viewport):std::size_t(-1);
          renderer.clearBitmaps();page=std::move(*done->value);
+         SetPropW(hwnd,L"Daste.PageGeneration",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(done->generation)));
          layout.count=page.rows.size();layout.pinned=page.pinned;layout.first=layout.pinned;
          if(returningToPreviousPage&&layout.count>layout.pinned){
            const auto visible=(std::max<std::size_t>)(1,layout.ordinaryVisible(viewport));

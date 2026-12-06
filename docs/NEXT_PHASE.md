@@ -25,3 +25,5 @@ This is the current execution ledger; historical ROADMAP.md and release notes re
 Record actual UI paint CPU wall time (including draw/present; not display scan-out latency), last/peak microseconds and paint count; record header layout cache hit/miss counters and bounded count. CI checks real repaint reuse, not a synthetic frame-rate claim. Do not impose unsupported performance targets until a real-machine baseline exists.
 ## Working rules
 Keep main branch, existing immutable release pipeline, no test bypass. Report every stage transition, failure, release and acceptance requirement. Treat Alpha 76–80 allocations as an execution proposal; adjust with measured results. No background development implied by monitoring reminders.
+
+- Version 87 initial CI: build, native tests, visual filters and styled reading checks passed; later RTF preview timed out. Correct same-count query generation synchronization and guard stale-result actions; repeat all release gates.

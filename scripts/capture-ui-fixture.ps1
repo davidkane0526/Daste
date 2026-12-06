@@ -305,7 +305,7 @@ function Await-State([scriptblock]$Check,[string]$Label){
  if($script:proc -and -not $script:proc.HasExited){
    $diagnostic=[DasteCapture]::Find([uint32]$script:proc.Id)
    if($diagnostic -ne [IntPtr]::Zero){
-     foreach($property in @('Daste.UiConfigState','Daste.UiRevision','Daste.CardGap','Daste.CardRadius','Daste.RenderRows','Daste.SelectedCard','Daste.MaterialPath')){
+     foreach($property in @('Daste.UiConfigState','Daste.UiRevision','Daste.CardGap','Daste.CardRadius','Daste.RenderRows','Daste.PageGeneration','Daste.SelectedCard','Daste.MaterialPath','Daste.ReadingMode','Daste.PreviewEdit','Daste.PreviewEditing')){
        Write-Host ("Diagnostic {0}={1}" -f $property,[DasteCapture]::GetProp($diagnostic,$property).ToInt64())
      }
    }
@@ -976,6 +976,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -ne [IntPtr]::Zero } 'Original code preview opens'
    $originalCode=[DasteCapture]::GetText([DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit'))
+   if($originalCode -notlike 'def average(*return sum(values)*'){throw 'Code preview opened a stale or unexpected record'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]12,[IntPtr]0)){throw 'Cannot open code reading view'}
    Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');[DasteCapture]::GetProp($hwnd,'Daste.ReadingMode').ToInt64() -eq 12 -and [DasteCapture]::WindowClass($e) -eq 'RICHEDIT50W' -and [DasteCapture]::GetText($e) -like '*return sum(values)*' } 'Native highlighted code reading view'
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]11,[IntPtr]0)){throw 'Cannot open Markdown reading view'}
@@ -983,8 +984,13 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x71
    Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');[DasteCapture]::GetProp($hwnd,'Daste.ReadingMode') -eq [IntPtr]::Zero -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetText($e) -ceq $originalCode } 'Editing restores exact original text rather than rendered content'
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Reading view returns without mutation'
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Reading view returns without mutation'
+   # Both queries return one record. Row count alone cannot distinguish
+   # the old code result from the new RTF result during search debounce.
+   $codeGeneration=[DasteCapture]::GetProp($hwnd,'Daste.PageGeneration').ToInt64()
+   if($codeGeneration -le 0){throw 'Missing committed code query generation'}
    if(-not [DasteCapture]::SetText($search,'Synthetic RTF document preview')){throw 'Could not search RTF fixture'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PageGeneration').ToInt64() -gt $codeGeneration -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq 2 } 'New RTF query committed, not previous one-row code result'
    Rows $hwnd 1 'RTF and Unicode record found'
    Send-Key $hwnd 0x20
    Await-State {
