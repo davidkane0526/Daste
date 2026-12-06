@@ -156,7 +156,7 @@ public:
         stmt.reset();out.image=preview(id,640);return out;
     }
     // Classification uses real stored formats; text/link is a summary-only heuristic.
-    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false,HistoryLayer layer=HistoryLayer::combined){
+    PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false,HistoryLayer layer=HistoryLayer::combined,bool includeBoards=true){
         if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>6||board<0)throw std::invalid_argument("Invalid panel query");
         const char* sql=R"SQL(WITH clips AS (
 SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
@@ -181,7 +181,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
         check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));check(sqlite3_bind_int(raw,7,static_cast<int>(layer)));
-        PanelPage p;p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;
+        PanelPage p;if(includeBoards)p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;
         std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons;
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
@@ -214,7 +214,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
     // cannot duplicate or omit a record between the two SELECT statements.
     std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false){
         check(sqlite3_exec(db_.get(),"BEGIN",nullptr,nullptr,nullptr));
-        try{auto pins=queryPanel(text,0,200,kind,board,favorites,HistoryLayer::pinned);auto ordinary=queryPanel(text,before,limit,kind,board,favorites,HistoryLayer::ordinary);check(sqlite3_exec(db_.get(),"COMMIT",nullptr,nullptr,nullptr));return {std::move(pins),std::move(ordinary)};}
+        try{auto pins=queryPanel(text,0,200,kind,board,favorites,HistoryLayer::pinned,false);auto ordinary=queryPanel(text,before,limit,kind,board,favorites,HistoryLayer::ordinary);pins.boards=ordinary.boards;check(sqlite3_exec(db_.get(),"COMMIT",nullptr,nullptr,nullptr));return {std::move(pins),std::move(ordinary)};}
         catch(...){sqlite3_exec(db_.get(),"ROLLBACK",nullptr,nullptr,nullptr);throw;}
     }
     HistoryPage query(std::string_view text={},std::int64_t before=0,std::size_t limit=50) {

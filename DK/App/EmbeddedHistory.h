@@ -56,6 +56,7 @@
 #include <iterator>
 #include <ctime>
 #include <future>
+#include <chrono>
 #include <regex>
 #include <commctrl.h>
 namespace dk_native {
@@ -123,7 +124,7 @@ const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
 bool boardsOpen=false;
 std::size_t boardSelection=0;
 struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
-struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; };
+struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; std::uint64_t queryUs=0; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
@@ -835,6 +836,15 @@ void previewAction(HWND hwnd,int action){
  closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
+LARGE_INTEGER activationStart{};
+bool activationPending=false,activationWarm=false;
+void startActivationSample(bool warm){activationWarm=warm;activationPending=QueryPerformanceCounter(&activationStart)!=FALSE;}
+void finishActivationSample(HWND hwnd){
+ if(!activationPending)return;activationPending=false;LARGE_INTEGER now{},freq{};
+ if(!QueryPerformanceCounter(&now)||!QueryPerformanceFrequency(&freq)||freq.QuadPart<=0)return;
+ const auto us=static_cast<UINT_PTR>((std::max)(1LL,(now.QuadPart-activationStart.QuadPart)*1000000/freq.QuadPart));
+ SetPropW(hwnd,activationWarm?L"Daste.WarmFirstPresentUs":L"Daste.ColdFirstPresentUs",reinterpret_cast<HANDLE>(us));
+}
 struct PanelPaintSample {
  HWND hwnd;LARGE_INTEGER begin{},frequency{};
  explicit PanelPaintSample(HWND h):hwnd(h){QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&begin);}
@@ -852,6 +862,14 @@ struct PanelPaintSample {
 HRESULT presentPanel(HWND hwnd){
  const auto hr=renderer.end();
  if(SUCCEEDED(hr)){
+   if(IsWindowVisible(hwnd))finishActivationSample(hwnd);
+   SetPropW(hwnd,L"Daste.BodyLayoutHits",reinterpret_cast<HANDLE>(renderer.bodyCacheHits()+1));
+   SetPropW(hwnd,L"Daste.BodyLayoutMisses",reinterpret_cast<HANDLE>(renderer.bodyCacheMisses()+1));
+   SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));
+   SetPropW(hwnd,L"Daste.BitmapCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheBytes()+1)));
+   SetPropW(hwnd,L"Daste.BitmapCacheCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheCount()+1)));
+   SetPropW(hwnd,L"Daste.GdiObjects",reinterpret_cast<HANDLE>(UINT_PTR(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)+1)));
+   SetPropW(hwnd,L"Daste.UserObjects",reinterpret_cast<HANDLE>(UINT_PTR(GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS)+1)));
    SetPropW(hwnd,L"Daste.HeaderLayoutHits",reinterpret_cast<HANDLE>(renderer.headerCacheHits()+1));
    SetPropW(hwnd,L"Daste.HeaderLayoutMisses",reinterpret_cast<HANDLE>(renderer.headerCacheMisses()+1));
    SetPropW(hwnd,L"Daste.HeaderLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.headerCacheSize()+1)));
@@ -2380,12 +2398,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
      worker=std::make_unique<Worker>([dbPath=path](const Request& q){
+       const auto started=std::chrono::steady_clock::now();
        dk::HistoryReader reader(dbPath);
-       ViewPage out;if(q.detailId){out.detail=reader.detail(q.detailId);return out;}
+       ViewPage out;auto finish=[&]{out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
+       if(q.detailId){out.detail=reader.detail(q.detailId);finish();return out;}
        auto layers=reader.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;
        out.pinned=pins.rows.size();out.pinsMore=pins.more;out.more=result.more;out.boards=std::move(result.boards);
-       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});};append(pins.rows);append(result.rows);
-       return out;
+       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
+       finish();return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      SetPropW(hwnd,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(hwnd,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
      commitEvents=0;dk::historyPosted.store(false);dk::historyPanel.store(hwnd);historyDirty=liveRefresh=false;refreshSelection=0;pastePending=false;
@@ -2415,6 +2435,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(worker) {
      auto done=worker->take();
      if(done && done->generation==activeGeneration) {
+       if(done->value){
+         const auto us=static_cast<UINT_PTR>(done->value->queryUs);
+         SetPropW(hwnd,previewing?L"Daste.DetailQueryUs":L"Daste.PageQueryUs",reinterpret_cast<HANDLE>(us));
+       }
        if(previewing){detailLoading=false;if(done->value){detail=std::move(done->value->detail);showPreviewText(hwnd);}else detail={};InvalidateRect(hwnd,nullptr,FALSE);return 0;}
        const bool wasLive=liveRefresh;const auto keep=refreshSelection;liveRefresh=false;refreshSelection=0;
        loading=false;if(wasLive&&!done->value){historyDirty=true;SetTimer(hwnd,historyRefreshTimer,500,nullptr);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
@@ -2834,13 +2858,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          renderer.label(row.preview.width?std::to_wstring(row.preview.originalWidth)+L" \u00d7 "+std::to_wstring(row.preview.originalHeight)+L" px":std::wstring(tr(L"Dimensions unknown")),D2D1::RectF(x+12,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }else{
          auto body=D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-40);
-          if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-36),8,highContrast?palette.card:darkAppearance?0x252a33:0xf0f3f7);if(highContrast||darkAppearance)renderer.text(row.summary,body,palette.ink);else renderer.code(row.summary,body,0x263248);}
+          if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-36),8,highContrast?palette.card:darkAppearance?0x252a33:0xf0f3f7);if(highContrast||darkAppearance)renderer.cardBodyText(row.summary,body,palette.ink);else renderer.code(row.summary,body,0x263248);}
           else if(k==3){
-            renderer.text(row.summary,D2D1::RectF(body.left,body.top,body.right,body.bottom-20),palette.ink);
+            renderer.cardBodyText(row.summary,D2D1::RectF(body.left,body.top,body.right,body.bottom-20),palette.ink);
             renderer.label(tr(L"Local link preview"),D2D1::RectF(body.left,body.bottom-20,body.right,body.bottom),palette.cardMuted);
           }
-          else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,palette.toolbar);renderer.glyph(10,x+19,cardTop+78,24,palette.cardMuted);renderer.text(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
-          else renderer.text(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
+          else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,palette.toolbar);renderer.glyph(10,x+19,cardTop+78,24,palette.cardMuted);renderer.cardBodyText(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
+          else renderer.cardBodyText(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
          renderer.label(std::to_wstring(row.summaryChars)+tr(L" characters")+L"  \u00b7  "+dk::sizeLabel(row.bytes),D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }
        if(selection.contains(i)){
@@ -2964,6 +2988,7 @@ bool show(HWND owner,bool toggle=true) {
    auto newPath=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
    if(panel&&IsWindow(panel)&&newPath==path&&worker){
+     startActivationSample(true);
      bool clean=historyReady&&!loading&&!historyDirty&&!previewing&&!detailLoading&&!filter&&!board&&!favorites&&query.empty()&&cursors.size()==1;
      closePreview(panel);boardsOpen=settingsOpen=updateView=settingsIndexOpen=false;RemovePropW(panel,L"Daste.SettingsIndex");boardSelection=0;pickedOrder={};filter=0;board=0;favorites=false;hovered=static_cast<std::size_t>(-1);toolbarHover=-1;
      stopTransition(panel);searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();
@@ -2983,6 +3008,7 @@ bool show(HWND owner,bool toggle=true) {
      setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
    }
    if(panel&&IsWindow(panel))DestroyWindow(panel);
+   startActivationSample(false);
    path=std::move(newPath);
    boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;settingsIndexOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;historyReady=false;toolbarHover=-1;
    HINSTANCE instance=GetModuleHandleW(nullptr);

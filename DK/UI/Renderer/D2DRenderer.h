@@ -37,6 +37,10 @@ class D2DRenderer {
     std::deque<HeaderLayout> headerLayouts_;
     static constexpr std::size_t headerBudget_=128;
     UINT_PTR headerHits_=0,headerMisses_=0;
+    struct BodyLayout {std::wstring text;float width,height;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;};
+    std::deque<BodyLayout> bodyLayouts_;
+    static constexpr std::size_t bodyBudget_=64;
+    UINT_PTR bodyHits_=0,bodyMisses_=0;
 
 public:
     bool initialize() {
@@ -66,14 +70,19 @@ public:
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
           if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
         }
-        headerLayouts_.clear();
+        headerLayouts_.clear();bodyLayouts_.clear();
         text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
-    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();}
+    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();}
     UINT_PTR headerCacheHits()const noexcept{return headerHits_;}
     UINT_PTR headerCacheMisses()const noexcept{return headerMisses_;}
     std::size_t headerCacheSize()const noexcept{return headerLayouts_.size();}
+    UINT_PTR bodyCacheHits()const noexcept{return bodyHits_;}
+    UINT_PTR bodyCacheMisses()const noexcept{return bodyMisses_;}
+    std::size_t bodyCacheSize()const noexcept{return bodyLayouts_.size();}
+    std::size_t bitmapCacheBytes()const noexcept{return bitmapBytes_;}
+    std::size_t bitmapCacheCount()const noexcept{return bitmaps_.size();}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
@@ -443,6 +452,26 @@ public:
       DWRITE_TEXT_METRICS m{};if(FAILED(layout->GetMetrics(&m)))return;
       scroll=(std::max)(0.f,(std::min)(scroll,(std::max)(0.f,m.height-(rect.bottom-rect.top))));
       pushClip(rect);brush_->SetColor(D2D1::ColorF(ink));target_->DrawTextLayout(D2D1::Point2F(rect.left,rect.top-scroll),layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);popClip();
+    }
+    // Only bounded on-screen card summaries; no full preview or disk cache.
+    // Position and color are independent of the DirectWrite layout.
+    void cardBodyText(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){
+      const float width=rect.right-rect.left,height=rect.bottom-rect.top;
+      if(value.empty()||width<=0.f||height<=0.f)return;
+      if(value.size()>1024){text(value,rect,rgb);return;}
+      auto draw=[&](IDWriteTextLayout* layout){
+        brush_->SetColor(D2D1::ColorF(rgb));
+        target_->DrawTextLayout(D2D1::Point2F(rect.left,rect.top),layout,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+      };
+      for(const auto& entry:bodyLayouts_){
+        if(entry.width==width&&entry.height==height&&std::wstring_view(entry.text)==value){++bodyHits_;draw(entry.layout.Get());return;}
+      }
+      ++bodyMisses_;
+      BodyLayout entry{std::wstring(value),width,height,{}};
+      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),text_.Get(),width,height,entry.layout.GetAddressOf()))){text(value,rect,rgb);return;}
+      draw(entry.layout.Get());
+      if(bodyLayouts_.size()>=bodyBudget_)bodyLayouts_.pop_front();
+      try{bodyLayouts_.push_back(std::move(entry));}catch(...){/* Optional cache only. */}
     }
     void text(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb=0xe5e7eb) {
         brush_->SetColor(D2D1::ColorF(rgb));

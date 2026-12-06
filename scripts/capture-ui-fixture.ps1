@@ -359,11 +359,19 @@ function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 48 '48 real history cards on first page'
  if($VerifyVisual){
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64() -gt 1 } 'Real panel exposes paint timing and bounded title cache'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ColdFirstPresentUs').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PageQueryUs').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutCount').ToInt64() -gt 1 } 'Cold first present, page latency and card body cache measured'
+   $oldBodyHits=[DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutHits').ToInt64()
    $oldHits=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64()
    $oldMisses=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutMisses').ToInt64()
    $paintCount=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
    if(-not [DasteCapture]::InvalidateRect($hwnd,[IntPtr]::Zero,$false)){throw 'Cannot request actual panel redraw'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $paintCount -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64() -gt $oldHits } 'Repeated panel paint reuses title layouts'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutHits').ToInt64() -gt $oldBodyHits } 'Actual repaint reuses card summary layout'
+   $bodyCount=[DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutCount').ToInt64()-1
+   if($bodyCount -lt 1 -or $bodyCount -gt 64){throw 'Summary layout cache exceeds bound'}
+   $bitmapBytes=[DasteCapture]::GetProp($hwnd,'Daste.BitmapCacheBytes').ToInt64()-1
+   if($bitmapBytes -lt 0 -or $bitmapBytes -gt 4MB){throw 'Bitmap cache exceeds fixture budget'}
+   Write-Host ("Performance detail: cold first present {0} us, DB page {1} us, body cache {2}/64, bitmap payload {3} bytes, GDI {4}, USER {5}" -f [DasteCapture]::GetProp($hwnd,'Daste.ColdFirstPresentUs').ToInt64(),[DasteCapture]::GetProp($hwnd,'Daste.PageQueryUs').ToInt64(),$bodyCount,$bitmapBytes,([DasteCapture]::GetProp($hwnd,'Daste.GdiObjects').ToInt64()-1),([DasteCapture]::GetProp($hwnd,'Daste.UserObjects').ToInt64()-1))
    $cacheCount=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64()-1
    $newMisses=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutMisses').ToInt64()
    if($cacheCount -lt 1 -or $cacheCount -gt 128){throw 'Title layout cache exceeds bounded capacity'}
@@ -1765,6 +1773,8 @@ try {
      $hwnd=[DasteCapture]::Find([uint32]$script:proc.Id)
      if($hwnd -ne $oldPanel){throw 'Native panel was recreated instead of reused'}
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.WindowReused').ToInt64() -eq 1 } 'Global hotkey reuses the hidden native panel'
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.WarmFirstPresentUs').ToInt64() -gt 0 } 'Warm first present measured after real hotkey'
+     Write-Host ("Performance detail: warm first present {0} us" -f [DasteCapture]::GetProp($hwnd,'Daste.WarmFirstPresentUs').ToInt64())
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HotkeyRegistered').ToInt64() -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.HotkeyBound').ToInt64() -eq 1 } 'Default Ctrl+grave activates while the external editor owns its virtual registration'
      Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ActivationForeground').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -eq 0 } 'Hotkey activates panel without forcing search focus'
      Rows $hwnd 49 'Global-hotkey history loaded'
