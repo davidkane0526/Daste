@@ -181,6 +181,58 @@ inline bool insertOrder(std::int64_t source,std::int64_t target,std::int64_t gro
         return st.execDML()==1;
     }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
+// A conservative overwrite policy: never discard unrecognized formats.
+inline bool previewRevision(std::int64_t id,bool rich,int& crc){
+ try{
+  if(!exists(id))return false;
+  auto q=theApp.m_db.execQueryEx(_T("SELECT CRC FROM Main WHERE lID=%d AND bIsGroup=0"),int(id));
+  if(q.eof())return false;crc=q.getIntField(0);q.finalize();
+  auto f=theApp.m_db.execQueryEx(_T("SELECT strClipBoardFormat FROM Data WHERE lParentID=%d"),int(id));
+  bool text=false;
+  for(;!f.eof();f.nextRow()){
+   CString name=f.getStringField(0);
+   if(name==_T("CF_UNICODETEXT")||name==_T("CF_TEXT"))text=true;
+   else if(rich&&name==_T("Rich Text Format"))text=true;
+   else return false;
+  }
+  return text;
+ }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
+}
+inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,int expectedCrc,const std::wstring& value,const std::string& rtf){
+ if(value.empty()||value.size()>1048576||rtf.size()>4194304||!theApp.m_db.IsDatabaseOpen())return 0;
+ bool transaction=false;
+ try{
+  theApp.m_db.execDML(_T("BEGIN IMMEDIATE"));transaction=true;
+  int current=0;
+  if(!exists(source)||(overwrite&&(!previewRevision(source,!rtf.empty(),current)||current!=expectedCrc)))throw 1;
+  CClip clip;
+  if(!clip.AddFormat(CF_UNICODETEXT,const_cast<wchar_t*>(value.c_str()),UINT((value.size()+1)*sizeof(wchar_t)),true))throw 1;
+  if(!rtf.empty()&&!clip.AddFormat(theApp.m_RTFFormat,const_cast<char*>(rtf.c_str()),UINT(rtf.size()+1),false))throw 1;
+  int id=int(source);
+  if(!overwrite){
+   clip.MakeLatestOrder();clip.MakeLatestGroupOrder();
+   if(!clip.AddToDB(false)||clip.ID()<=0)throw 1;
+   id=clip.ID();
+  }else{
+   auto crc=clip.GenerateCRC();
+   auto del=theApp.m_db.compileStatement(_T("DELETE FROM Data WHERE lParentID=?"));
+   del.bind(1,id);if(del.execDML()<1)throw 1;
+   auto insert=[&](LPCTSTR name,const unsigned char* bytes,int count){
+    auto st=theApp.m_db.compileStatement(_T("INSERT INTO Data (lParentID,strClipBoardFormat,ooData) VALUES (?,?,?)"));
+    st.bind(1,id);st.bind(2,name);st.bind(3,bytes,count);
+    if(st.execDML()!=1)throw 1;
+   };
+   insert(_T("CF_UNICODETEXT"),reinterpret_cast<const unsigned char*>(value.c_str()),int((value.size()+1)*sizeof(wchar_t)));
+   if(!rtf.empty())insert(_T("Rich Text Format"),reinterpret_cast<const unsigned char*>(rtf.c_str()),int(rtf.size()+1));
+   auto main=theApp.m_db.compileStatement(_T("UPDATE Main SET mText=?,CRC=? WHERE lID=? AND bIsGroup=0"));
+   main.bind(1,static_cast<LPCTSTR>(clip.m_Desc));main.bind(2,int(crc));main.bind(3,id);
+   if(main.execDML()!=1)throw 1;
+  }
+  theApp.m_db.execDML(_T("COMMIT"));transaction=false;return id;
+ }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ if(transaction)try{theApp.m_db.execDML(_T("ROLLBACK"));}catch(...){}
+ return 0;
+}
 inline bool remove(std::int64_t id) {
     try {
         if(!exists(id)) return false;

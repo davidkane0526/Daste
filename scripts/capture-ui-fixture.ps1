@@ -392,7 +392,7 @@ function Verify-Panel([IntPtr]$hwnd){
  Send-Key $hwnd 0x20
  Await-State {
    $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-   $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and
+   $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and
     [DasteCapture]::GetText($edit) -like 'Meeting notes*Review the experiment and export figures.'
  } 'Space displays original stored Unicode text'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-preview.png')}
@@ -580,7 +580,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
       $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and
        [DasteCapture]::GetText($edit) -like '*C:\DasteFixture\example.txt*C:\DasteFixture\report.pdf*'
    } 'CF_HDROP preview displays both stored paths'
    Send-Key $hwnd 0x1B
@@ -857,7 +857,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or -not [DasteCapture]::SearchSurfaceEmpty($edit) -or -not [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or [DasteCapture]::SearchSurfaceEmpty($edit) -or [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      $text -like '*Research notes*First & second*Next line*- List item*' -and $text -notlike '*<h2>*'
    } 'HTML-only preview shows readable text without markup'
@@ -870,10 +870,10 @@ function Verify-Panel([IntPtr]$hwnd){
    Send-Key $hwnd 0x20
    Await-State {
      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or -not [DasteCapture]::SearchSurfaceEmpty($edit) -or -not [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
+     if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or [DasteCapture]::SearchSurfaceEmpty($edit) -or [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
-   } 'Offscreen RichEdit extracts RTF text instead of Unicode fallback'
+   } 'Visible RichEdit extracts RTF text instead of Unicode fallback'
    Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'RTF preview returns to history'
@@ -1169,8 +1169,17 @@ try {
    Send-Key $hwnd 0x20
    Await-State {
       $edit=[DasteCapture]::GetDlgItem($hwnd,101)
-      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and [DasteCapture]::SearchSurfaceEmpty($edit) -and [DasteCapture]::OutsidePanel($edit,$hwnd) -and [DasteCapture]::GetText($edit) -eq $token
+      $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and [DasteCapture]::GetText($edit) -eq $token
    } 'Actual new clipboard payload available in same window'
+   $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+   if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]0,[IntPtr]5)){throw 'Cannot select preview text'}
+   Await-State { [DasteCapture]::Selection($edit) -eq (5 -shl 16) } 'Preview supports real partial selection'
+   Send-Key $hwnd 0x71
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 } 'F2 opens native editing'
+   if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
+   Rows $hwnd 2 'Original and edited clips coexist'
  }
  if($VerifyCoreChinese){
    Stop-Panel

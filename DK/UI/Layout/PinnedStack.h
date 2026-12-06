@@ -75,9 +75,11 @@ public:
  PinPose pose(std::size_t i,float left,float top,float width,float height)const noexcept{
   if(i>=count_)return {};
   if(!stacked_)return {left+float(i)*(width+flatGap_),top,1.f,0.f,width,height};
-  const float back=1.f-weights_[i],scale=1.f-.075f*back,skew=.012f*back;
+  const float back=1.f-weights_[i];
+  const float distance=float(i>front_?i-front_:front_-i);
+  const float scale=1.f-(.045f+.020f*(std::min)(3.f,distance))*back,skew=.005f*back;
   const float x=left+float(i)*pinPitch(width)+width*(1.f-scale)*.5f;
-  const float y=top+height*(1.f-scale)*.5f+4.f*back-skew*width*.5f;
+  const float y=top+height*(1.f-scale)*.5f+3.f*back-skew*width*.5f;
   return {x,y,scale,skew,width,height};
  }
  // Farthest cards on each side first; nearest neighbours then active front.
