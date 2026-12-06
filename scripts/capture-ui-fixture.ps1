@@ -1275,6 +1275,13 @@ try {
    Write-Host 'PASS: blank header does not activate adjacent preview command'
    Send-Key $hwnd 0x71
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq $edit -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewHost') -eq $previewSurface } 'F2 opens native editing without recreating the shared surface or adding a background plate'
+   if(-not [DasteCapture]::SetText($edit,'prefix Ab12 suffix')){throw 'Cannot enter local transformation fixture'}
+   if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]7,[IntPtr]11)){throw 'Cannot select synthetic secret'}
+   Await-State { [DasteCapture]::Selection($edit) -eq (7 -bor (11 -shl 16)) } 'Select only the synthetic sensitive digits and letters'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]8,[IntPtr]0)){throw 'Cannot request local digit mask'}
+   Await-State { [DasteCapture]::GetText($edit) -ceq 'prefix Ab** suffix' } 'Digit masking changes only selected native text'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]6,[IntPtr]0)){throw 'Cannot request local uppercase'}
+   Await-State { [DasteCapture]::GetText($edit) -ceq 'prefix AB** suffix' } 'Uppercase retains transformed selection and surrounding text'
    if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Edited text saved as a new clip'

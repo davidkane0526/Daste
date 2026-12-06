@@ -21,6 +21,7 @@
 #pragma comment(lib,"uxtheme.lib")
 #include "../UI/Renderer/ReadableHtml.h"
 #include "../UI/Renderer/SafeTextRtf.h"
+#include "../UI/Renderer/PreviewContent.h"
 #include "../UI/Renderer/OwnedTextSurface.h"
 #include <richedit.h>
 #include "../../src/GroupName.h"
@@ -692,6 +693,7 @@ bool composing(HWND hwnd){
  auto n=ImmGetCompositionStringW(imc,GCS_COMPSTR,nullptr,0);ImmReleaseContext(hwnd,imc);return n>0;
 }
 COLORREF winColor(std::uint32_t c);
+void previewTextMenu(HWND owner,POINT point);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
  if(msg==WM_KEYDOWN&&!(id==searchId&&searchImeActive)&&!composing(hwnd)){
    auto parent=id==searchId?searchOwner():id==previewEditId&&previewHost?GetWindow(previewHost,GW_OWNER):GetParent(hwnd);
@@ -736,7 +738,12 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
     if(wp=='S'&&previewEditing){PostMessageW(GetParent(hwnd),previewCommand,2,0);return 0;}
    }
    if(msg==WM_KEYDOWN&&wp==VK_F2&&!composing(hwnd)){PostMessageW(GetParent(hwnd),previewCommand,1,0);return 0;}
-   if(msg==WM_CONTEXTMENU)return 0;
+   if(msg==WM_CONTEXTMENU){
+    POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    if(p.x==-1&&p.y==-1){RECT r{};GetWindowRect(hwnd,&r);p={r.left+12,r.top+12};}
+    if(previewHost)previewTextMenu(GetWindow(previewHost,GW_OWNER),p);
+    return 0;
+   }
    if(previewRich&&previewEditing&&msg==WM_PASTE){if(IsClipboardFormatAvailable(CF_UNICODETEXT))SendMessageW(hwnd,EM_PASTESPECIAL,CF_UNICODETEXT,0);return 0;}
    if(msg==WM_MOUSEWHEEL){
     UINT lines=3;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
@@ -823,8 +830,27 @@ DWORD CALLBACK writePreviewRtf(DWORD_PTR cookie,LPBYTE buffer,LONG count,LONG* w
  *written=0;if(count<0||out.data.size()+size_t(count)>4194304)return 1;
  try{out.data.append(reinterpret_cast<const char*>(buffer),size_t(count));*written=count;return 0;}catch(...){return 1;}
 }
+bool transformPreviewSelection(HWND hwnd,int action){
+ // Plain text only: RichEdit replacements could flatten mixed formatting.
+ if(!previewing||!previewEditing||previewRich||!previewEdit||action<5||action>8||composing(previewEdit))return false;
+ DWORD start=0,end=0;SendMessageW(previewEdit,EM_GETSEL,reinterpret_cast<WPARAM>(&start),reinterpret_cast<LPARAM>(&end));
+ const int n=GetWindowTextLengthW(previewEdit);
+ if(n<=0||n>1048576||start>=end||end>DWORD(n))return false;
+ std::wstring value(std::size_t(n)+1,L'\0');const int copied=GetWindowTextW(previewEdit,value.data(),n+1);
+ if(copied!=n)return false;
+ auto part=std::wstring_view(value).substr(start,end-start);
+ auto transformed=dk::transformSelection(part,static_cast<dk::TextTransform>(action));
+ if(transformed==part)return false;
+ SetFocus(previewEdit);
+ SendMessageW(previewEdit,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(transformed.c_str()));
+ SendMessageW(previewEdit,EM_SETSEL,start,start+transformed.size());
+ SendMessageW(previewEdit,EM_SETMODIFY,TRUE,0);
+ InvalidateRect(hwnd,nullptr,FALSE);return true;
+}
 void previewAction(HWND hwnd,int action){
- if(!previewing||busy||!previewEnabled(action))return;
+ if(!previewing||busy)return;
+ if(action>=5&&action<=8){transformPreviewSelection(hwnd,action);return;}
+ if(!previewEnabled(action))return;
  if(action==0){
   if(previewEditing&&SendMessageW(previewEdit,EM_GETMODIFY,0,0)){
    busy=true;const bool discard=prompt(hwnd,language?L"\u653e\u5f03\u672a\u4fdd\u5b58\u7684\u4fee\u6539\uff1f":L"Discard unsaved changes?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;
@@ -866,6 +892,35 @@ void previewAction(HWND hwnd,int action){
  SetPropW(hwnd,L"Daste.PreviewSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));
  SetPropW(hwnd,L"Daste.PreviewBackupId",reinterpret_cast<HANDLE>(INT_PTR(backupId)));
  closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
+}
+void previewTextMenu(HWND owner,POINT point){
+ if(!owner||!previewing||!previewEdit||busy)return;
+ DWORD a=0,b=0;SendMessageW(previewEdit,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
+ const bool selected=a<b;
+ const bool transform=previewEditing&&!previewRich&&selected;
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ auto add=[&](int id,const wchar_t* zh,const wchar_t* en,bool enabled){AppendMenuW(menu,MF_STRING|(enabled?0:MF_GRAYED),id,language?zh:en);};
+ add(1,L"\u590d\u5236\u9009\u4e2d",L"Copy selection",selected);
+ add(2,L"\u5168\u9009",L"Select all",true);
+ if(previewEditing){
+  add(3,L"\u64a4\u9500",L"Undo",SendMessageW(previewEdit,EM_CANUNDO,0,0)!=0);
+  add(4,L"\u7c98\u8d34",L"Paste",IsClipboardFormatAvailable(CF_UNICODETEXT)!=FALSE);
+  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  add(5,L"\u53bb\u9664\u9996\u5c3e\u7a7a\u767d",L"Trim selected whitespace",transform);
+  add(6,L"\u82f1\u6587\u8f6c\u5927\u5199",L"Uppercase selection",transform);
+  add(7,L"\u82f1\u6587\u8f6c\u5c0f\u5199",L"Lowercase selection",transform);
+  add(8,L"\u906e\u853d\u9009\u4e2d\u6570\u5b57",L"Mask selected digits",transform);
+ }
+ busy=true;const auto choice=styledMenu(owner,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,owner,nullptr);busy=false;DestroyMenu(menu);
+ if(!previewEdit||!previewing)return;
+ SetFocus(previewEdit);
+ switch(choice){
+ case 1:if(selected)SendMessageW(previewEdit,WM_COPY,0,0);break;
+ case 2:SendMessageW(previewEdit,EM_SETSEL,0,-1);break;
+ case 3:if(previewEditing)SendMessageW(previewEdit,WM_UNDO,0,0);break;
+ case 4:if(previewEditing)SendMessageW(previewEdit,WM_PASTE,0,0);break;
+ default:if(choice>=5&&choice<=8)previewAction(owner,int(choice));break;
+ }
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 LARGE_INTEGER activationStart{};
@@ -2747,7 +2802,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  }
  case WM_MOUSELEAVE: if(previewing){previewHover=-1;InvalidateRect(hwnd,nullptr,FALSE);return 0;}resetHover(hwnd);cardActionHover=0;toolbarHover=-1;hovered=static_cast<std::size_t>(-1);updatePinFront(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_CONTEXTMENU: {
-   if(boardsOpen||settingsOpen||previewing||transition.closing())return 0;
+   if(transition.closing())return 0;
+   if(previewing){
+     if(previewEdit){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};RECT r{};GetWindowRect(previewEdit,&r);
+       if(p.x==-1&&p.y==-1)p={r.left+12,r.top+12};
+       if(PtInRect(&r,p))previewTextMenu(hwnd,p);}
+     return 0;
+   }
+   if(boardsOpen||settingsOpen)return 0;
    if(reinterpret_cast<HWND>(wp)!=hwnd)return DefWindowProc(hwnd,msg,wp,lp);
    POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
    if(pt.x==-1&&pt.y==-1){pt={MulDiv(20,GetDpiForWindow(hwnd),96),MulDiv(100,GetDpiForWindow(hwnd),96)};ClientToScreen(hwnd,&pt);}

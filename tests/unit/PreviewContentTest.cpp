@@ -3,6 +3,13 @@
 #include "SafeTextRtf.h"
 #include <cassert>
 int main(){
+ using dk::TextTransform;
+ assert(dk::transformSelection(L" \t abc  \r\n",TextTransform::trim)==L"abc");
+ assert(dk::transformSelection(L" \t",TextTransform::trim).empty());
+ assert(dk::transformSelection(L"aBc\u4e2d09",TextTransform::upper)==L"ABC\u4e2d09");
+ assert(dk::transformSelection(L"aBc\u4e2d09",TextTransform::lower)==L"abc\u4e2d09");
+ assert(dk::transformSelection(L"ID 123-45 \uff10\uff19",TextTransform::maskDigits)==L"ID ***-** **");
+ assert(dk::transformSelection(L" a  b ",TextTransform::maskDigits)==L" a  b ");
  assert(dk::safeTextRtf(R"({\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}{\colortbl;\red255\green0\blue0;}\pard\f0\fs24 \b Bold\b0\par\cf1 Red})"));
  assert(dk::safeTextRtf(R"({\rtf1\ansi\uc1 \u20013? \{x\} \'e9})"));
  assert(!dk::safeTextRtf(R"({\rtf1{\object x}})"));

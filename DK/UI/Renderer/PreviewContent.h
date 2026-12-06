@@ -25,6 +25,24 @@ inline FileList dropFiles(const std::uint8_t* data,std::size_t size){
  if(!terminated)return {};
  return out;
 }
+// Explicit local transformations, never automatic storage or transmission.
+// Preserve non-ASCII text and surrogate pairs; do not infer that masking
+// digits alone removes all sensitive information.
+enum class TextTransform{trim=5,upper=6,lower=7,maskDigits=8};
+inline std::wstring transformSelection(std::wstring_view value,TextTransform mode){
+ auto space=[](wchar_t c){return c==L' '||c==L'\t'||c==L'\r'||c==L'\n';};
+ if(mode==TextTransform::trim){
+  while(!value.empty()&&space(value.front()))value.remove_prefix(1);
+  while(!value.empty()&&space(value.back()))value.remove_suffix(1);
+ }
+ std::wstring result(value);
+ for(auto& c:result){
+  if(mode==TextTransform::upper&&c>=L'a'&&c<=L'z')c=wchar_t(c-L'a'+L'A');
+  else if(mode==TextTransform::lower&&c>=L'A'&&c<=L'Z')c=wchar_t(c-L'A'+L'a');
+  else if(mode==TextTransform::maskDigits&&((c>=L'0'&&c<=L'9')||(c>=0xff10&&c<=0xff19)))c=L'*';
+ }
+ return result;
+}
 struct CodeSpan{unsigned start,length;bool comment;};
 // Conservative lexical accent only. No parser, execution, network or language autodetection.
 inline std::vector<CodeSpan> codeSpans(std::wstring_view text){
