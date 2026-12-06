@@ -1180,6 +1180,11 @@ try {
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
    Rows $hwnd 2 'Original and edited clips coexist'
+   # Isolate the new mutation test from later fixed-size pin/pagination tests.
+   $editedId=[DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64()
+   Stop-Panel
+   & python "$PSScriptRoot/seed-ui-fixture.py" $dir --cleanup-preview-edit $editedId $token
+   if($LASTEXITCODE -ne 0){throw 'Cannot verify and clean up isolated preview edit fixture'}
  }
  if($VerifyCoreChinese){
    Stop-Panel

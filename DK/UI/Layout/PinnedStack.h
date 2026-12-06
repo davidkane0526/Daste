@@ -76,8 +76,15 @@ public:
   if(i>=count_)return {};
   if(!stacked_)return {left+float(i)*(width+flatGap_),top,1.f,0.f,width,height};
   const float back=1.f-weights_[i];
-  const float distance=float(i>front_?i-front_:front_-i);
-  const float scale=1.f-(.045f+.020f*(std::min)(3.f,distance))*back,skew=.005f*back;
+  // Blend the depth of neighbouring cards continuously; the discrete
+  // hit-test/z-order front switch must not jump their scale mid-spring.
+  float distance=0.f,total=0.f;
+  for(std::size_t j=0;j<count_;++j){
+   distance+=weights_[j]*(std::min)(3.f,float(i>j?i-j:j-i));
+   total+=weights_[j];
+  }
+  if(total>0.f)distance/=total;
+  const float scale=1.f-(.045f+.020f*distance)*back,skew=.005f*back;
   const float x=left+float(i)*pinPitch(width)+width*(1.f-scale)*.5f;
   const float y=top+height*(1.f-scale)*.5f+3.f*back-skew*width*.5f;
   return {x,y,scale,skew,width,height};

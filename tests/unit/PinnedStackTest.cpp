@@ -8,7 +8,7 @@ int main(){
   auto z=s.order();assert(z[2]==s.front());
   for(std::size_t i=0;i<3;++i){
    const auto p=s.pose(i,x,y,w,h);
-   assert(p.width==w&&p.height==h&&p.scale>=.925f-.001f&&p.scale<=1.001f);
+   assert(p.width==w&&p.height==h&&p.scale>=.895f-.001f&&p.scale<=1.001f);
    assert(p.x>=x&&p.right()<=x+dk::pinSpan(3,w)+.01f);
    const auto exposed=s.exposed(i,x,y,w,h);assert(exposed.right>exposed.left);
    assert(s.hit((exposed.left+exposed.right)*.5f,y+h*.5f,x,y,w,h,14)==i);
@@ -18,6 +18,15 @@ int main(){
   assert(s.hit(front.x+front.scale*w*.5f,front.y+front.scale*h*.5f,x,y,w,h,14)==s.front());
  };
  assert(s.front()==0);check();assert(s.hit(16,66,x,y,w,h,14)==dk::noPin);
+ assert(std::abs(s.pose(1,x,y,w,h).scale-.935f)<.001f);
+ assert(std::abs(s.pose(2,x,y,w,h).scale-.915f)<.001f);
+ dk::PinnedStack deep;deep.sync(dk::maxVisiblePins);
+ for(std::size_t i=0;i<dk::maxVisiblePins;++i){
+  const auto p=deep.pose(i,x,y,w,h);
+  assert(p.scale>=.895f-.001f&&p.scale<=1.f&&p.right()<=x+dk::pinSpan(dk::maxVisiblePins,w)+.01f);
+  if(i)assert(deep.pose(i-1,x,y,w,h).right()>p.x);
+ }
+ assert(std::abs(deep.pose(7,x,y,w,h).scale-.895f)<.001f);
  auto before=s.pose(2,x,y,w,h);
  s.retarget(2,100,true);assert(s.active()&&s.front()==0);check();
  s.advance(160);check();assert(s.pose(2,x,y,w,h).scale>before.scale&&s.front()==0);

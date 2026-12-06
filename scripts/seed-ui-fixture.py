@@ -95,7 +95,26 @@ def pin_second(folder):
         changed=db.execute("UPDATE Main SET stickyClipOrder=200 WHERE bIsGroup=0 AND lParentID=-1 AND mText LIKE 'Hello from Daste%'").rowcount
         if changed!=1:raise ValueError("Expected second root fixture pin")
 
+def cleanup_preview_edit(folder,ident,token):
+    root=Path(os.environ["RUNNER_TEMP"]).resolve()
+    folder=Path(folder).resolve()
+    if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():raise ValueError("Disposable fixture only")
+    if not token.startswith("Daste-live-fixture-") or len(token)!=len("Daste-live-fixture-")+32 or any(c not in "0123456789abcdef" for c in token[-32:]):raise ValueError("Invalid synthetic edit token")
+    files=list(folder.glob("Ditto*.db"))
+    if len(files)!=1 or files[0].is_symlink():raise ValueError("Expected one disposable DB")
+    with sqlite3.connect(files[0].as_uri()+"?mode=rw",uri=True) as db:
+        original=db.execute("SELECT lID FROM Main WHERE bIsGroup=0 AND mText=?",(token,)).fetchall()
+        edited=db.execute("SELECT lID FROM Main WHERE bIsGroup=0 AND mText=?",(token+"-edited",)).fetchall()
+        if len(original)!=1 or edited!=[(ident,)] or original[0][0]==ident:raise ValueError("Original and new record identity mismatch")
+        for clip_id,value in ((original[0][0],token),(ident,token+"-edited")):
+            rows=db.execute("SELECT ooData FROM Data WHERE lParentID=? AND strClipBoardFormat='CF_UNICODETEXT'",(clip_id,)).fetchall()
+            if len(rows)!=1 or rows[0][0].decode("utf-16-le").rstrip("\x00")!=value:raise ValueError("Saved Unicode payload does not match expected text")
+        db.execute("DELETE FROM Data WHERE lParentID=?",(ident,))
+        if db.execute("DELETE FROM Main WHERE lID=? AND mText=?",(ident,token+"-edited")).rowcount!=1:raise ValueError("Could not remove isolated test record")
+    print("PASS: original and saved Unicode payloads verified; only synthetic edited copy removed")
+
 if __name__=="__main__":
-    if len(sys.argv)>2 and sys.argv[2]=="--pin-second":pin_second(sys.argv[1])
+    if len(sys.argv)>2 and sys.argv[2]=="--cleanup-preview-edit":cleanup_preview_edit(sys.argv[1],int(sys.argv[3]),sys.argv[4])
+    elif len(sys.argv)>2 and sys.argv[2]=="--pin-second":pin_second(sys.argv[1])
     elif len(sys.argv)>2 and sys.argv[2]=="--pin-existing":pin_existing(sys.argv[1])
     else:seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")
