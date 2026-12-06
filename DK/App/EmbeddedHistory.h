@@ -146,7 +146,8 @@ int lastQuickButton=0;
 int cardActionHover=0;std::int64_t lastQuickId=0;ULONGLONG lastQuickTick=0;
 bool previewing=false,detailLoading=false;
 dk::ClipDetail detail;
-HWND previewEdit=nullptr;
+HWND previewEdit=nullptr,previewHost=nullptr;
+COLORREF previewKey=CLR_INVALID;bool previewKeyed=false;
 bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
 int previewCrc=0;HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
 constexpr UINT previewCommand=WM_APP+173;
@@ -277,11 +278,12 @@ void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,
 void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
- searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);ShowWindow(hwnd,SW_HIDE);
+ searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);
 }
 void requestClose(HWND hwnd){
  if(busy||transition.closing())return;
  if(previewEditing)return; // Preserve the draft during external focus changes.
+ if(previewHost)ShowWindow(previewHost,SW_HIDE);
  if(searchHost&&IsWindowVisible(searchHost)){if(GetFocus()==searchBox)SetFocus(hwnd);ShowWindow(searchHost,SW_HIDE);}
  drag.cancel();dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();
  if(!animationsAllowed()){parkPanel(hwnd);return;}
@@ -346,10 +348,16 @@ void checkFocusDismiss(HWND hwnd){
 }
 void refreshAccess(HWND hwnd);
 void setSearchVisible(HWND hwnd,bool visible);
+void destroyPreviewSurface(HWND hwnd){
+ if(previewHost){ShowWindow(previewHost,SW_HIDE);DestroyWindow(previewHost);previewHost=nullptr;}
+ else if(previewEdit&&IsWindow(previewEdit))DestroyWindow(previewEdit);
+ previewEdit=nullptr;previewKeyed=false;previewKey=CLR_INVALID;
+ RemovePropW(hwnd,L"Daste.PreviewEdit");RemovePropW(hwnd,L"Daste.PreviewHost");RemovePropW(hwnd,L"Daste.PreviewTransparency");
+}
 void closePreview(HWND hwnd){
  if(!previewing)return;
  previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
- if(previewEdit){ShowWindow(previewEdit,SW_HIDE);DestroyWindow(previewEdit);previewEdit=nullptr;}if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}
+ destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}
  setSearchVisible(hwnd,true);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -684,9 +692,55 @@ void requestPreview(HWND hwnd){
  }catch(...){closePreview(hwnd);return;}
  InvalidateRect(hwnd,nullptr,FALSE);
 }
+COLORREF winColor(std::uint32_t c);
+LRESULT CALLBACK previewHostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+ auto owner=GetWindow(hwnd,GW_OWNER);
+ switch(msg){
+ case WM_COMMAND:case WM_NOTIFY:case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:
+  if(owner)return SendMessageW(owner,msg,wp,lp);break;
+ case WM_KEYDOWN:case previewCommand:
+  if(owner)return SendMessageW(owner,msg,wp,lp);break;
+ case WM_ERASEBKGND:{
+  RECT r{};GetClientRect(hwnd,&r);auto b=CreateSolidBrush(previewKey==CLR_INVALID?RGB(0,0,0):previewKey);
+  if(b){FillRect(reinterpret_cast<HDC>(wp),&r,b);DeleteObject(b);}return 1;
+ }
+ case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);auto b=CreateSolidBrush(previewKey==CLR_INVALID?RGB(0,0,0):previewKey);if(b){FillRect(ps.hdc,&ps.rcPaint,b);DeleteObject(b);}EndPaint(hwnd,&ps);return 0;}
+ case WM_CLOSE:if(owner)PostMessageW(owner,previewCommand,0,0);return 0;
+ }
+ return DefWindowProcW(hwnd,msg,wp,lp);
+}
+bool createPreviewHost(HWND owner){
+ if(previewHost)return true;
+ WNDCLASSW wc{};wc.lpfnWndProc=previewHostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"DastePreviewSurface";wc.hCursor=LoadCursorW(nullptr,IDC_IBEAM);
+ if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
+ previewHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,1,1,owner,nullptr,wc.hInstance,nullptr);
+ if(!previewHost)return false;
+ SetPropW(owner,L"Daste.PreviewHost",previewHost);return true;
+}
+void applyPreviewColors(HWND hwnd){
+ if(!previewHost)return;
+ const COLORREF solid=winColor(palette.bg);
+ COLORREF bg=RGB(GetRValue(solid)^1,GetGValue(solid)^1,GetBValue(solid)^1);
+ previewKeyed=false;
+ if(!highContrast){
+  auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);
+  if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex|WS_EX_LAYERED);
+  previewKeyed=SetLayeredWindowAttributes(previewHost,bg,255,LWA_COLORKEY|LWA_ALPHA)!=FALSE;
+ }
+ if(!previewKeyed){bg=solid;auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);if(ex&WS_EX_LAYERED)SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));}
+ previewKey=bg;
+ if(previewEdit&&previewRich)SendMessageW(previewEdit,EM_SETBKGNDCOLOR,FALSE,bg);
+ SetPropW(hwnd,L"Daste.PreviewTransparency",reinterpret_cast<HANDLE>(INT_PTR(previewKeyed?1:2)));
+ RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+}
 void placePreview(HWND hwnd){
- if(!previewEdit)return;auto dpi=uiDpi(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
- SetWindowPos(previewEdit,HWND_TOP,MulDiv(30,dpi,96),MulDiv(72,dpi,96),(std::max)(1,int(rc.right)-MulDiv(60,dpi,96)),(std::max)(1,int(rc.bottom)-MulDiv(120,dpi,96)),SWP_NOACTIVATE);
+ if(!previewEdit||!previewHost)return;auto dpi=uiDpi(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
+ const int width=(std::max)(1,int(rc.right)-MulDiv(60,dpi,96)),height=(std::max)(1,int(rc.bottom)-MulDiv(120,dpi,96));
+ POINT origin{MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
+ SetWindowPos(previewHost,HWND_TOP,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+ SetWindowPos(previewEdit,HWND_TOP,0,0,width,height,SWP_NOACTIVATE);
+ if(IsWindowVisible(hwnd)&&!transition.closing()){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);}
+ else ShowWindow(previewHost,SW_HIDE);
  InvalidateRect(previewEdit,nullptr,TRUE);
  SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(MulDiv(6,dpi,96),MulDiv(6,dpi,96)));
 }
@@ -697,7 +751,7 @@ bool composing(HWND hwnd){
 COLORREF winColor(std::uint32_t c);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
  if(msg==WM_KEYDOWN&&!(id==searchId&&searchImeActive)&&!composing(hwnd)){
-   auto parent=id==searchId?searchOwner():GetParent(hwnd);
+   auto parent=id==searchId?searchOwner():id==previewEditId&&previewHost?GetWindow(previewHost,GW_OWNER):GetParent(hwnd);
    if(wp==VK_ESCAPE||wp==VK_F12||(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
    if(wp==VK_TAB||(id==searchId&&wp==VK_DOWN)){SetFocus(parent);return 0;}
    if(id==searchId&&wp==VK_RETURN){KillTimer(parent,searchCommitTimer);submitChangedSearch(parent,true);return 0;}
@@ -740,7 +794,10 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    }
    if(msg==WM_KEYDOWN&&wp==VK_F2&&!composing(hwnd)){PostMessageW(GetParent(hwnd),previewCommand,1,0);return 0;}
    if(msg==WM_CONTEXTMENU)return 0;
-   return DefSubclassProc(hwnd,msg,wp,lp);
+   if(msg==WM_MOUSEWHEEL){const int lines=-GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA*3;if(lines)SendMessageW(hwnd,EM_LINESCROLL,0,lines);return 0;}
+   auto result=DefSubclassProc(hwnd,msg,wp,lp);
+   if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_KEYUP||msg==WM_LBUTTONUP)positionSearchIme(hwnd);
+   return result;
  }
  if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,editKeys,id);
  return DefSubclassProc(hwnd,msg,wp,lp);
@@ -758,10 +815,12 @@ bool showNativeRtf(HWND hwnd){
  // Keep the system DLL resident for the lifetime of the process.
  static HMODULE module=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(!module)return false;
- auto edit=CreateWindowExW(0,L"RICHEDIT50W",L"",WS_CHILD|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOOLEDRAGDROP|WS_TABSTOP,0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
+ if(!createPreviewHost(hwnd))return false;
+ auto edit=CreateWindowExW(0,L"RICHEDIT50W",L"",WS_CHILD|ES_MULTILINE|ES_AUTOVSCROLL|ES_NOOLEDRAGDROP|WS_TABSTOP,0,0,1,1,previewHost,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
  if(!edit)return false;
  SendMessageW(edit,EM_AUTOURLDETECT,FALSE,0);
- SendMessageW(edit,EM_SETBKGNDCOLOR,FALSE,RGB(255,255,255));
+ // The document's default background is the transparent host key.
+ applyPreviewColors(hwnd);SendMessageW(edit,EM_SETBKGNDCOLOR,FALSE,previewKey);
  RtfInput input{detail.markup};EDITSTREAM stream{};
  stream.dwCookie=reinterpret_cast<DWORD_PTR>(&input);stream.pfnCallback=readRtf;
  SendMessageW(edit,EM_STREAMIN,SF_RTF,reinterpret_cast<LPARAM>(&stream));
@@ -769,7 +828,7 @@ bool showNativeRtf(HWND hwnd){
  SendMessageW(edit,EM_SETREADONLY,TRUE,0);
  SendMessageW(edit,EM_SETSEL,0,0);
  if(!SetWindowSubclass(edit,editKeys,previewEditId,0)){DestroyWindow(edit);return false;}
- previewEdit=edit;previewRich=true;previewScroll=0;placePreview(hwnd);ShowWindow(edit,SW_SHOW);
+ previewEdit=edit;previewRich=true;previewScroll=0;SetPropW(hwnd,L"Daste.PreviewEdit",edit);applyPreviewColors(hwnd);placePreview(hwnd);
  return true;
 }
 void showPreviewText(HWND hwnd){
@@ -790,8 +849,9 @@ void showPreviewText(HWND hwnd){
  if(detail.truncated){content+=L"\r\n\r\n";content+=tr(L"[Preview limited to first 64 KiB]");}
  if(content.empty())content=tr(L"No stored text preview");
  content=dk::previewNewlines(content);
- previewEdit=CreateWindowExW(0,L"EDIT",content.c_str(),WS_CHILD|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_TABSTOP,-32768,-32768,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
- if(previewEdit){SendMessageW(previewEdit,EM_SETLIMITTEXT,1048576,0);if(!SetWindowSubclass(previewEdit,editKeys,previewEditId,0)){DestroyWindow(previewEdit);previewEdit=nullptr;return;}rebuildPreviewFont(GetDpiForWindow(hwnd));int tab=16;SendMessageW(previewEdit,EM_SETTABSTOPS,1,reinterpret_cast<LPARAM>(&tab));previewScroll=0;placePreview(hwnd);ShowWindow(previewEdit,SW_SHOW);}
+ if(!createPreviewHost(hwnd))return;
+ previewEdit=CreateWindowExW(0,L"EDIT",content.c_str(),WS_CHILD|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_TABSTOP,0,0,1,1,previewHost,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
+ if(previewEdit){SendMessageW(previewEdit,EM_SETLIMITTEXT,1048576,0);if(!SetWindowSubclass(previewEdit,editKeys,previewEditId,0)){DestroyWindow(previewEdit);previewEdit=nullptr;return;}rebuildPreviewFont(GetDpiForWindow(hwnd));int tab=16;SendMessageW(previewEdit,EM_SETTABSTOPS,1,reinterpret_cast<LPARAM>(&tab));previewScroll=0;SetPropW(hwnd,L"Daste.PreviewEdit",previewEdit);applyPreviewColors(hwnd);placePreview(hwnd);}
 }
 bool canEditPreview(){return previewEdit&&detail.id&&!detail.truncated&&!detail.markupTruncated&&detail.files.names.empty()&&!detail.image.width&&(previewRich||!detail.text.empty()||(!detail.markup.empty()&&detail.htmlMarkup));}
 struct PreviewRtfOutput {std::string data;};
@@ -880,7 +940,8 @@ void applyTheme(HWND hwnd){
  renderer.tint(acrylicTint);
  renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),systemAcrylicTint,systemAcrylicLuminosity);
  renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
- if(previewRich&&high&&previewEdit&&!previewEditing){DestroyWindow(previewEdit);previewEdit=nullptr;previewRich=false;showPreviewText(hwnd);}
+ if(previewRich&&high&&previewEdit&&!previewEditing){destroyPreviewSurface(hwnd);previewRich=false;showPreviewText(hwnd);}
+ if(previewHost)applyPreviewColors(hwnd);
  applySearchColors();
  if(searchBox&&(settingsOpen||boardsOpen||previewing))setSearchVisible(hwnd,false);if(previewEdit)InvalidateRect(previewEdit,nullptr,TRUE);InvalidateRect(hwnd,nullptr,FALSE);
  if(IsWindowVisible(hwnd))refreshVisibleMaterial(hwnd);
@@ -2312,8 +2373,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
  }
  case WM_SHOWWINDOW:
-   if(!wp){renderer.visible(false);if(searchHost)ShowWindow(searchHost,SW_HIDE);stopForegroundWatch(hwnd);}
-   else renderer.visible(true);
+   if(!wp){renderer.visible(false);if(searchHost)ShowWindow(searchHost,SW_HIDE);if(previewHost)ShowWindow(previewHost,SW_HIDE);stopForegroundWatch(hwnd);}
+   else {renderer.visible(true);if(previewEdit)placePreview(hwnd);}
    break;
  case WM_ACTIVATE:
  case WM_ACTIVATEAPP:{
@@ -2379,7 +2440,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SetBkMode(dc,OPAQUE);SetBkColor(dc,bg);SetTextColor(dc,winColor(darkAppearance&&!highContrast?0xffffff:palette.foreground));
      return reinterpret_cast<LRESULT>(searchBrush?searchBrush:GetSysColorBrush(COLOR_WINDOW));
    }
-   if(reinterpret_cast<HWND>(lp)==previewEdit){auto dc=reinterpret_cast<HDC>(wp);const auto bg=winColor(palette.bg);if(!previewBrush||previewBrushColor!=bg){if(previewBrush)DeleteObject(previewBrush);previewBrush=CreateSolidBrush(bg);previewBrushColor=bg;}SetBkMode(dc,OPAQUE);SetBkColor(dc,bg);SetTextColor(dc,winColor(palette.foreground));return reinterpret_cast<LRESULT>(previewBrush?previewBrush:GetSysColorBrush(COLOR_WINDOW));}break;
+   if(reinterpret_cast<HWND>(lp)==previewEdit){auto dc=reinterpret_cast<HDC>(wp);const auto bg=previewKey==CLR_INVALID?winColor(palette.bg):previewKey;if(!previewBrush||previewBrushColor!=bg){if(previewBrush)DeleteObject(previewBrush);previewBrush=CreateSolidBrush(bg);previewBrushColor=bg;}SetBkMode(dc,OPAQUE);SetBkColor(dc,bg);SetTextColor(dc,winColor(palette.foreground));return reinterpret_cast<LRESULT>(previewBrush?previewBrush:GetSysColorBrush(COLOR_WINDOW));}break;
  case previewCommand:previewAction(hwnd,int(wp));return 0;
  case WM_COMMAND:
    if(LOWORD(wp)==searchId && HIWORD(wp)==EN_CHANGE) { InvalidateRect(hwnd,nullptr,FALSE); queueSearchCommit(hwnd); return 0; }
@@ -2449,7 +2510,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    return 1;
  case WM_MOVE:
-   if(searchHost&&searchBox&&!transition.closing())placeSearch(hwnd);break;
+   if(searchHost&&searchBox&&!transition.closing())placeSearch(hwnd);if(previewEdit)placePreview(hwnd);break;
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
@@ -2596,6 +2657,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(LOWORD(lp)==HTCLIENT&&!busy&&!transition.closing()){
      POINT cursor{};GetCursorPos(&cursor);ScreenToClient(hwnd,&cursor);
      if(resizingHeight||cursor.y<MulDiv(9,uiDpi(hwnd),96)){SetCursor(LoadCursorW(nullptr,IDC_SIZENS));return TRUE;}
+     if(previewing&&previewEdit){POINT p=cursor;ClientToScreen(hwnd,&p);ScreenToClient(previewEdit,&p);RECT r{};GetClientRect(previewEdit,&r);if(PtInRect(&r,p)){SetCursor(LoadCursorW(nullptr,IDC_IBEAM));return TRUE;}}
      auto scale=96.f/uiDpi(hwnd);auto r=visibleSearch(geometry(hwnd).search);if(!settingsOpen&&!boardsOpen&&!previewing&&r.contains(cursor.x*scale,cursor.y*scale)&&cursor.x*scale<r.right-27){SetCursor(LoadCursorW(nullptr,searchExpanded?IDC_IBEAM:IDC_ARROW));return TRUE;}
    }break;
  case WM_MOUSEMOVE: {
@@ -2679,7 +2741,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      return 0;
    }
    if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<4;++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=settingBank()+i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
-   if(previewing){if(y<56&&msg==WM_LBUTTONDOWN){const float w=clientWidth(hwnd);if(x<150)previewAction(hwnd,0);else if(x>w-116)previewAction(hwnd,previewEditing?2:1);else if(previewEditing&&x>w-232)previewAction(hwnd,3);else if(x>w-(previewEditing?348:232))previewAction(hwnd,4);}return 0;}
+   if(previewing){
+     if(y<56&&msg==WM_LBUTTONDOWN){const float w=clientWidth(hwnd);if(x<150)previewAction(hwnd,0);else if(x>w-116)previewAction(hwnd,previewEditing?2:1);else if(previewEditing&&x>w-232)previewAction(hwnd,3);else if(x>w-(previewEditing?348:232))previewAction(hwnd,4);}
+     else if(previewEdit){
+       // Color-key blanks hit the main panel. Forward the original down
+       // to the real editor; its native mouse capture owns the drag/up.
+       POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&p);ScreenToClient(previewEdit,&p);
+       RECT r{};GetClientRect(previewEdit,&r);
+       if(PtInRect(&r,p)){SetFocus(previewEdit);SendMessageW(previewEdit,msg,wp,MAKELPARAM(p.x,p.y));}
+     }return 0;
+   }
    auto searchRect=visibleSearch(geometry(hwnd).search);
    if(searchRect.contains(x,y)){
      if(!searchExpanded){activateSearch(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
@@ -2899,7 +2970,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: if(searchHost){ShowWindow(searchHost,SW_HIDE);DestroyWindow(searchHost);searchHost=nullptr;searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}if(previewEdit)DestroyWindow(previewEdit);previewEdit=nullptr;if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: if(searchHost){ShowWindow(searchHost,SW_HIDE);DestroyWindow(searchHost);searchHost=nullptr;searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

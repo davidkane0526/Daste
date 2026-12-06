@@ -391,13 +391,13 @@ function Verify-Panel([IntPtr]$hwnd){
  }
  Send-Key $hwnd 0x20
  Await-State {
-   $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+   $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
    $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and
     [DasteCapture]::GetText($edit) -like 'Meeting notes*Review the experiment and export figures.'
  } 'Space displays original stored Unicode text'
  if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-preview.png')}
  Send-Key $hwnd 0x1B
- Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'Escape returns to history'
+ Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'Escape returns to history'
  if(-not [DasteCapture]::SetText($search,'')){throw 'Could not clear search'}
  Rows $hwnd 48 'Cleared search restores first page'
  $r=New-Object DasteCapture+RECT
@@ -579,7 +579,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 1 'File fixture found in actual history'
    Send-Key $hwnd 0x20
    Await-State {
-      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+      $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
       $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and
        [DasteCapture]::GetText($edit) -like '*C:\DasteFixture\example.txt*C:\DasteFixture\report.pdf*'
    } 'CF_HDROP preview displays both stored paths'
@@ -856,7 +856,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 1 'HTML-only record found'
    Send-Key $hwnd 0x20
    Await-State {
-     $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+     $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
      if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or [DasteCapture]::SearchSurfaceEmpty($edit) -or [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      $text -like '*Research notes*First & second*Next line*- List item*' -and $text -notlike '*<h2>*'
@@ -869,14 +869,14 @@ function Verify-Panel([IntPtr]$hwnd){
    Rows $hwnd 1 'RTF and Unicode record found'
    Send-Key $hwnd 0x20
    Await-State {
-     $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+     $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
      if($edit -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($edit) -or [DasteCapture]::SearchSurfaceEmpty($edit) -or [DasteCapture]::OutsidePanel($edit,$hwnd)){return $false}
      $text=[DasteCapture]::GetText($edit)
      ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
    } 'Visible RichEdit extracts RTF text instead of Unicode fallback'
    Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
-   Await-State { [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'RTF preview returns to history'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'RTF preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after RTF'}
    Rows $hwnd 48 'RTF preview preserves full history'
  }
@@ -1168,17 +1168,20 @@ try {
    Rows $hwnd 1 'Live search displays newly saved clip without reopening panel'
    Send-Key $hwnd 0x20
    Await-State {
-      $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+      $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
       $edit -ne [IntPtr]::Zero -and [DasteCapture]::Visible($edit) -and -not [DasteCapture]::SearchSurfaceEmpty($edit) -and -not [DasteCapture]::OutsidePanel($edit,$hwnd) -and [DasteCapture]::GetText($edit) -eq $token
    } 'Actual new clipboard payload available in same window'
-   $edit=[DasteCapture]::GetDlgItem($hwnd,101)
+   $previewSurface=[DasteCapture]::GetProp($hwnd,'Daste.PreviewHost')
+   if($previewSurface -eq [IntPtr]::Zero -or [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -ne 1){throw 'Preview must use isolated transparent text host'}
+   Write-Host 'PASS: preview uses isolated transparent host rather than panel GDI backing'
+   $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
    if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]0,[IntPtr]5)){throw 'Cannot select preview text'}
    Await-State { [DasteCapture]::Selection($edit) -eq (5 -shl 16) } 'Preview supports real partial selection'
    Send-Key $hwnd 0x71
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 } 'F2 opens native editing'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -eq 1 } 'F2 opens native editing without adding a background plate'
    if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetDlgItem($hwnd,101) -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
    Rows $hwnd 2 'Original and edited clips coexist'
    # Isolate the new mutation test from later fixed-size pin/pagination tests.
    $editedId=[DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64()
