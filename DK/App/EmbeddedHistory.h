@@ -21,6 +21,7 @@
 #pragma comment(lib,"uxtheme.lib")
 #include "../UI/Renderer/ReadableHtml.h"
 #include "../UI/Renderer/SafeTextRtf.h"
+#include "../UI/Renderer/OwnedTextSurface.h"
 #include <richedit.h>
 #include "../../src/GroupName.h"
 #include <dwmapi.h>
@@ -146,8 +147,9 @@ int lastQuickButton=0;
 int cardActionHover=0;std::int64_t lastQuickId=0;ULONGLONG lastQuickTick=0;
 bool previewing=false,detailLoading=false;
 dk::ClipDetail detail;
-HWND previewEdit=nullptr,previewHost=nullptr;
-COLORREF previewKey=CLR_INVALID;bool previewKeyed=false;
+dk::OwnedTextSurface previewSurface;
+HWND previewEdit=nullptr;HWND& previewHost=previewSurface.hwnd;
+COLORREF& previewKey=previewSurface.key;bool& previewKeyed=previewSurface.keyed;
 bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
 HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
 constexpr UINT previewCommand=WM_APP+173;
@@ -172,10 +174,11 @@ std::wstring timeLabel(std::int64_t seconds){
 std::uint64_t activeGeneration=0;
 std::string path;
 std::wstring status=L"Loading...";
-HWND searchBox=nullptr,searchHost=nullptr;
+dk::OwnedTextSurface searchSurface;
+HWND searchBox=nullptr;HWND& searchHost=searchSurface.hwnd;
 HBRUSH searchBrush=nullptr;COLORREF searchBrushColor=CLR_INVALID;
 bool searchRich=false,searchImeActive=false,searchImeUpdating=false;
-bool searchColorKey=false;COLORREF searchKeyColor=CLR_INVALID;
+bool& searchColorKey=searchSurface.keyed;COLORREF& searchKeyColor=searchSurface.key;
 HWND searchOwner(){return searchHost?GetWindow(searchHost,GW_OWNER):nullptr;}
 constexpr UINT_PTR searchCommitTimer=515,searchWatchTimer=516;
 constexpr DWORD searchImeEventMask=0x10000000u|0x20000000u; // ENM_STARTCOMPOSITION | ENM_ENDCOMPOSITION
@@ -349,7 +352,7 @@ void checkFocusDismiss(HWND hwnd){
 void refreshAccess(HWND hwnd);
 void setSearchVisible(HWND hwnd,bool visible);
 void destroyPreviewSurface(HWND hwnd){
- if(previewHost){ShowWindow(previewHost,SW_HIDE);DestroyWindow(previewHost);previewHost=nullptr;}
+ if(previewHost)previewSurface.destroy();
  else if(previewEdit&&IsWindow(previewEdit))DestroyWindow(previewEdit);
  previewEdit=nullptr;previewKeyed=false;previewKey=CLR_INVALID;
  RemovePropW(hwnd,L"Daste.PreviewKey");RemovePropW(hwnd,L"Daste.PreviewEdit");RemovePropW(hwnd,L"Daste.PreviewHost");RemovePropW(hwnd,L"Daste.PreviewTransparency");
@@ -456,27 +459,10 @@ void rebuildEditFont(HWND hwnd,UINT dpi){
 }
 COLORREF winColor(std::uint32_t c);
 std::uint32_t searchSurfaceColor(){return highContrast||backgroundColor<0?palette.bg:static_cast<std::uint32_t>(backgroundColor);}
-// A top-level owned layered surface isolates native GDI pixels from the
-// panel's DComp/DWM redirection surface. Its EDIT is an ordinary child.
-LRESULT CALLBACK searchHostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
- auto owner=GetWindow(hwnd,GW_OWNER);
- switch(msg){
- case WM_COMMAND:case WM_NOTIFY:case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:
-   if(owner)return SendMessageW(owner,msg,wp,lp);
-   break;
- case WM_ERASEBKGND:{RECT r{};GetClientRect(hwnd,&r);auto brush=CreateSolidBrush(searchKeyColor==CLR_INVALID?RGB(0,0,0):searchKeyColor);if(brush){FillRect(reinterpret_cast<HDC>(wp),&r,brush);DeleteObject(brush);}return 1;}
- case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);auto brush=CreateSolidBrush(searchKeyColor==CLR_INVALID?RGB(0,0,0):searchKeyColor);if(brush){FillRect(ps.hdc,&ps.rcPaint,brush);DeleteObject(brush);}EndPaint(hwnd,&ps);return 0;}
- case WM_CLOSE:ShowWindow(hwnd,SW_HIDE);return 0;
- }
- return DefWindowProcW(hwnd,msg,wp,lp);
-}
+// Search and preview share the same foreground-only native surface.
 bool createSearchHost(HWND owner){
- WNDCLASSW wc{};wc.lpfnWndProc=searchHostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"DasteSearchSurface";wc.hCursor=LoadCursorW(nullptr,IDC_IBEAM);
- if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
- searchHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,1,1,owner,nullptr,wc.hInstance,nullptr);
- if(!searchHost)return false;
- SetPropW(owner,L"Daste.SearchHost",searchHost);
- return true;
+ if(!searchSurface.create(owner,L"DasteSearchSurface"))return false;
+ SetPropW(owner,L"Daste.SearchHost",searchHost);return true;
 }
 // Keep the text host at its final screen coordinates even while collapsed.
 bool suppressSearchSurface(HWND edit){auto region=CreateRectRgn(0,0,0,0);if(!region)return false;if(!SetWindowRgn(edit,region,FALSE)){DeleteObject(region);return false;}return true;}
@@ -490,7 +476,7 @@ void positionSearchIme(HWND edit){
    caret={gui.rcCaret.left,gui.rcCaret.top};MapWindowPoints(gui.hwndCaret,edit,&caret,1);
  }else{
    DWORD first=0,last=0;SendMessageW(edit,EM_GETSEL,reinterpret_cast<WPARAM>(&first),reinterpret_cast<LPARAM>(&last));
-   if(searchRich){POINTL pos{};SendMessageW(edit,EM_POSFROMCHAR,reinterpret_cast<WPARAM>(&pos),last);caret={pos.x,pos.y};}
+   if(edit==previewEdit?previewRich:searchRich){POINTL pos{};SendMessageW(edit,EM_POSFROMCHAR,reinterpret_cast<WPARAM>(&pos),last);caret={pos.x,pos.y};}
    else{auto pos=SendMessageW(edit,EM_POSFROMCHAR,last,0);if(pos!=-1)caret={GET_X_LPARAM(pos),GET_Y_LPARAM(pos)};}
  }
  caret.x=(std::max)(0L,(std::min)(bounds.right-1,caret.x));caret.y=(std::max)(0L,(std::min)(bounds.bottom-1,caret.y));
@@ -512,10 +498,9 @@ void placeSearch(HWND hwnd,bool expanding=false) {
  const int y=MulDiv(static_cast<int>((r.top+r.bottom)/2),dpi,96)-height/2;
  const int width=(std::max)(1,MulDiv(rr-l,dpi,96));
  POINT origin{MulDiv(l,dpi,96),y};ClientToScreen(hwnd,&origin);
- if(!expanded){ShowWindow(searchHost,SW_HIDE);ShowWindow(searchBox,SW_HIDE);suppressSearchSurface(searchBox);}
- SetWindowPos(searchHost,HWND_TOPMOST,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
- SetWindowPos(searchBox,HWND_TOP,0,0,width,height,SWP_NOACTIVATE);
- if(expanded){SetWindowRgn(searchBox,nullptr,TRUE);ShowWindow(searchBox,SW_SHOWNA);ShowWindow(searchHost,SW_SHOWNA);RedrawWindow(searchHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
+ if(!expanded){searchSurface.hide();ShowWindow(searchBox,SW_HIDE);suppressSearchSurface(searchBox);}
+ const auto change=searchSurface.sync(hwnd,searchBox,origin,width,height);
+ if(expanded&&change.valid){if(!IsWindowVisible(searchBox))SetWindowRgn(searchBox,nullptr,TRUE);searchSurface.show(searchBox,change.repaint);}
  positionSearchIme(searchBox);
 }
 void activateSearch(HWND hwnd){
@@ -538,27 +523,7 @@ void applySearchColors(){
  if(!searchBox)return;
  const auto fg=winColor(darkAppearance&&!highContrast?0xffffff:palette.foreground);
  const auto solid=winColor(searchSurfaceColor());
- // Key the isolated top-level surface, never the child or glass panel.
- // Pick a nearby but distinct key to avoid accidentally removing text.
- auto bg=RGB(GetRValue(solid)^1,GetGValue(solid)^1,GetBValue(solid)^1);
- searchColorKey=false;
- if(searchHost&&!highContrast){
-   auto ex=GetWindowLongPtrW(searchHost,GWL_EXSTYLE);
-   if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(searchHost,GWL_EXSTYLE,ex|WS_EX_LAYERED);
-   // Explicitly enable both attributes: bAlpha is only defined when
-   // LWA_ALPHA is set. A color key must not dim the foreground glyphs.
-   if(SetLayeredWindowAttributes(searchHost,bg,255,LWA_COLORKEY|LWA_ALPHA)){
-     COLORREF actualKey=CLR_INVALID;BYTE actualAlpha=0;DWORD actualFlags=0;
-     searchColorKey=GetLayeredWindowAttributes(searchHost,&actualKey,&actualAlpha,&actualFlags)!=FALSE
-       &&(actualFlags&(LWA_COLORKEY|LWA_ALPHA))==(LWA_COLORKEY|LWA_ALPHA)
-       &&actualKey==bg&&actualAlpha==255;
-   }
- }
- if(!searchColorKey){
-   bg=solid;
-   if(searchHost){auto ex=GetWindowLongPtrW(searchHost,GWL_EXSTYLE);if(ex&WS_EX_LAYERED)SetWindowLongPtrW(searchHost,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));}
- }
- searchKeyColor=bg;
+ const auto bg=searchSurface.apply(solid,highContrast);
  if(searchRich){
    SendMessageW(searchBox,EM_SETBKGNDCOLOR,FALSE,bg);
    // Clear inherited per-character backgrounds, not the transient IME selection.
@@ -694,45 +659,13 @@ void requestPreview(HWND hwnd){
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 COLORREF winColor(std::uint32_t c);
-LRESULT CALLBACK previewHostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
- auto owner=GetWindow(hwnd,GW_OWNER);
- switch(msg){
- case WM_COMMAND:case WM_NOTIFY:case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:
-  if(owner)return SendMessageW(owner,msg,wp,lp);break;
- case WM_KEYDOWN:case previewCommand:
-  if(owner)return SendMessageW(owner,msg,wp,lp);break;
- case WM_ERASEBKGND:{
-  RECT r{};GetClientRect(hwnd,&r);auto b=CreateSolidBrush(previewKey==CLR_INVALID?RGB(0,0,0):previewKey);
-  if(b){FillRect(reinterpret_cast<HDC>(wp),&r,b);DeleteObject(b);}return 1;
- }
- case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);auto b=CreateSolidBrush(previewKey==CLR_INVALID?RGB(0,0,0):previewKey);if(b){FillRect(ps.hdc,&ps.rcPaint,b);DeleteObject(b);}EndPaint(hwnd,&ps);return 0;}
- case WM_CLOSE:if(owner)PostMessageW(owner,previewCommand,0,0);return 0;
- }
- return DefWindowProcW(hwnd,msg,wp,lp);
-}
 bool createPreviewHost(HWND owner){
- if(previewHost)return true;
- WNDCLASSW wc{};wc.lpfnWndProc=previewHostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"DastePreviewSurface";wc.hCursor=LoadCursorW(nullptr,IDC_IBEAM);
- if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
- previewHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,1,1,owner,nullptr,wc.hInstance,nullptr);
- if(!previewHost)return false;
+ if(!previewSurface.create(owner,L"DastePreviewSurface",previewCommand))return false;
  SetPropW(owner,L"Daste.PreviewHost",previewHost);return true;
 }
 void applyPreviewColors(HWND hwnd){
  if(!previewHost)return;
- const COLORREF solid=winColor(palette.bg);
- COLORREF bg=RGB(GetRValue(solid)^1,GetGValue(solid)^1,GetBValue(solid)^1);
- previewKeyed=false;
- if(!highContrast){
-  auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);
-  if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex|WS_EX_LAYERED);
-  if(SetLayeredWindowAttributes(previewHost,bg,255,LWA_COLORKEY|LWA_ALPHA)){
-   COLORREF actual=CLR_INVALID;BYTE alpha=0;DWORD flags=0;
-   previewKeyed=GetLayeredWindowAttributes(previewHost,&actual,&alpha,&flags)&&actual==bg&&alpha==255&&(flags&(LWA_COLORKEY|LWA_ALPHA))==(LWA_COLORKEY|LWA_ALPHA);
-  }
- }
- if(!previewKeyed){bg=solid;auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);if(ex&WS_EX_LAYERED)SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));}
- previewKey=bg;
+ const auto bg=previewSurface.apply(winColor(palette.bg),highContrast);
  if(previewEdit&&previewRich)SendMessageW(previewEdit,EM_SETBKGNDCOLOR,FALSE,bg);
  SetPropW(hwnd,L"Daste.PreviewTransparency",reinterpret_cast<HANDLE>(INT_PTR(previewKeyed?1:2)));
  SetPropW(hwnd,L"Daste.PreviewKey",reinterpret_cast<HANDLE>(INT_PTR(previewKey)+1));
@@ -742,21 +675,14 @@ void placePreview(HWND hwnd){
  if(!previewEdit||!previewHost)return;auto dpi=uiDpi(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
  const int width=(std::max)(1,int(rc.right)-MulDiv(60,dpi,96)),height=(std::max)(1,int(rc.bottom)-MulDiv(120,dpi,96));
  POINT origin{MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
- RECT actual{},child{};GetWindowRect(previewHost,&actual);GetClientRect(previewEdit,&child);
- const bool resized=actual.right-actual.left!=width||actual.bottom-actual.top!=height;
- const bool childResized=child.right!=width||child.bottom!=height;
- const bool moved=actual.left!=origin.x||actual.top!=origin.y;
- if(moved||resized)SetWindowPos(previewHost,nullptr,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOZORDER);
- if(childResized)SetWindowPos(previewEdit,nullptr,0,0,width,height,SWP_NOACTIVATE|SWP_NOZORDER);
+ const auto change=previewSurface.sync(hwnd,previewEdit,origin,width,height);if(!change.valid)return;
  const int margin=MulDiv(6,dpi,96);
  const DWORD margins=static_cast<DWORD>(SendMessageW(previewEdit,EM_GETMARGINS,0,0));
  if(LOWORD(margins)!=margin||HIWORD(margins)!=margin)
    SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(margin,margin));
- if(IsWindowVisible(hwnd)&&!transition.closing()){
-   const bool reveal=!IsWindowVisible(previewHost)||!IsWindowVisible(previewEdit);
-   if(reveal){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);}
-   if(reveal||resized||childResized)RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
- }else if(IsWindowVisible(previewHost))ShowWindow(previewHost,SW_HIDE);
+ if(IsWindowVisible(hwnd)&&!transition.closing())previewSurface.show(previewEdit,change.repaint);
+ else previewSurface.hide();
+ positionSearchIme(previewEdit);
 }
 bool composing(HWND hwnd){
  auto imc=ImmGetContext(hwnd);if(!imc)return false;
@@ -810,7 +736,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    if(msg==WM_CONTEXTMENU)return 0;
    if(msg==WM_MOUSEWHEEL){const int lines=-GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA*3;if(lines)SendMessageW(hwnd,EM_LINESCROLL,0,lines);return 0;}
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
-   if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_KEYUP||msg==WM_LBUTTONUP)positionSearchIme(hwnd);
+   if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_KEYUP||msg==WM_LBUTTONUP||msg==WM_INPUTLANGCHANGE||(msg==WM_IME_NOTIFY&&(wp==IMN_OPENCANDIDATE||wp==IMN_CHANGECANDIDATE)))positionSearchIme(hwnd);
    return result;
  }
  if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,editKeys,id);
@@ -3004,7 +2930,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: if(searchHost){ShowWindow(searchHost,SW_HIDE);DestroyWindow(searchHost);searchHost=nullptr;searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

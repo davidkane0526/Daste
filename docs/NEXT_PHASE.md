@@ -4,8 +4,8 @@ This is the current execution ledger; historical ROADMAP.md and release notes re
 |---|---|---|
 | Alpha 75 | Transparent selectable/editable preview | Published 2026-12-06 13:59 SGT; user visual acceptance pending |
 | Alpha 76 | Baseline and low-risk render optimization | Published 2026-12-06 14:41 SGT; CI passed; real-machine performance/visual acceptance pending |
-| Alpha 77 | Data integrity | In progress: read-snapshot exact revision, protected recovery copy in same transaction, draft guard, real overwrite test. Remaining: conflict/rollback/RTF and crash-recovery acceptance |
-| Alpha 78 | Shared rendering/input lifetime | Reduce redundant recreation, synchronize owned surfaces, preserve IME/material/DPI and compact corners |
+| Alpha 77 | Data integrity | Published 2026-12-06 15:13 SGT; full CI including overwrite and protected recovery copy passed. Remaining: conflict/rollback injection, rich-text and crash-recovery acceptance |
+| Alpha 78 | Shared rendering/input lifetime | In progress: shared OwnedTextSurface for search/preview, verified key reuse, owner Z-band and geometry sync, IME type fix; native motion/identity regression checks. Dialog and material engine consolidation remains incremental |
 | Alpha 79 | Performance | Measure warm/cold activation, frame timings, CPU/GPU resource churn, DB latency, memory; optimize demonstrated bottlenecks |
 | Alpha 80 | Interaction polish | Search, pinned stack, selectable preview, keyboard/accessibility, visual regressions |
 | Beta 1 | Windows stabilization | Full regression plus real Windows display/DPI and input acceptance |

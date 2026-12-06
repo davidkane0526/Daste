@@ -141,6 +141,12 @@ public static class DasteCapture {
  [DllImport("gdi32.dll")] private static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
  [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr objectHandle);
  [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out uint key,out byte alpha,out uint flags);
+ public static bool OwnedTextGeometry(IntPtr panel,IntPtr host,IntPtr edit,int id){
+   RECT a,b;
+   return host!=IntPtr.Zero&&edit!=IntPtr.Zero&&GetProp(host,"Daste.OwnedTextSurface").ToInt64()==1
+     &&GetWindow(host,4)==panel&&GetDlgItem(host,id)==edit&&GetWindowRect(host,out a)&&GetWindowRect(edit,out b)
+     &&a.Left==b.Left&&a.Top==b.Top&&a.Right==b.Right&&a.Bottom==b.Bottom&&!OutsidePanel(edit,panel);
+ }
  public static bool SearchIsolated(IntPtr panel,IntPtr edit){var host=GetProp(panel,"Daste.SearchHost");return host!=IntPtr.Zero&&GetWindow(host,4)==panel&&GetDlgItem(host,100)==edit;}
  public static bool SearchKeyed(IntPtr hwnd,uint expected){uint key,flags;byte alpha;bool ok=GetLayeredWindowAttributes(hwnd,out key,out alpha,out flags);Console.WriteLine("Search layered attributes: read={0}, flags=0x{1:X}, alpha={2}, key=0x{3:X6}, expected=0x{4:X6}",ok,flags,alpha,key,expected);return ok&&(flags&3)==3&&alpha==255&&key==expected;}
  public static bool SearchAvailable(IntPtr panel,IntPtr edit){return IsWindow(edit)&&Visible(panel)&&GetProp(panel,"Daste.SearchWidth").ToInt64()>0&&!OutsidePanel(edit,panel);}
@@ -779,7 +785,8 @@ function Verify-Panel([IntPtr]$hwnd){
    [void][DasteCapture]::GetWindowRect($search,[ref]$expandedRect)
    if($expandedRect.Left -ne $collapsedRect.Left -or $expandedRect.Top -ne $collapsedRect.Top){throw 'Search HWND moved when acquiring focus'}
    if(-not [DasteCapture]::UsesTsf($search)){throw 'Expected native RichEdit with TSF enabled'}
-   Write-Host 'PASS: RichEdit TSF active and input host retains position before and after focus'
+   if(-not [DasteCapture]::OwnedTextGeometry($hwnd,[DasteCapture]::GetProp($hwnd,'Daste.SearchHost'),$search,100)){throw 'Shared search surface owner or geometry mismatch'}
+   Write-Host 'PASS: RichEdit TSF active and shared input host retains position before and after focus'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Cannot clear search before typing'}
    if(-not [DasteCapture]::IsWindowUnicode($search)){throw 'Search control is not Unicode'}
    function Assert-SearchText([string]$expected,[string]$label){
@@ -1230,10 +1237,24 @@ try {
    if($previewSurface -eq [IntPtr]::Zero -or [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -ne 1){throw 'Preview must use isolated transparent text host'}
    Write-Host 'PASS: preview uses isolated transparent host rather than panel GDI backing'
    $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
+   if(-not [DasteCapture]::OwnedTextGeometry($hwnd,$previewSurface,$edit,101)){throw 'Shared preview surface owner or geometry mismatch'}
+   $panelRect=New-Object DasteCapture+RECT
+   $editRect=New-Object DasteCapture+RECT
+   if(-not [DasteCapture]::GetWindowRect($hwnd,[ref]$panelRect) -or -not [DasteCapture]::GetWindowRect($edit,[ref]$editRect)){throw 'Cannot inspect original preview geometry'}
+   if(-not [DasteCapture]::SetWindowPos($hwnd,[IntPtr]::Zero,$panelRect.Left,($panelRect.Top-4),0,0,0x15)){throw 'Cannot move panel with native preview'}
+   Await-State {
+     $r=New-Object DasteCapture+RECT
+     [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq $edit -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewHost') -eq $previewSurface -and [DasteCapture]::OwnedTextGeometry($hwnd,$previewSurface,$edit,101) -and [DasteCapture]::GetWindowRect($edit,[ref]$r) -and $r.Top -eq ($editRect.Top-4)
+   } 'Owned preview follows panel movement without editor recreation'
+   if(-not [DasteCapture]::SetWindowPos($hwnd,[IntPtr]::Zero,$panelRect.Left,$panelRect.Top,0,0,0x15)){throw 'Cannot restore panel after preview move'}
+   Await-State {
+     $r=New-Object DasteCapture+RECT
+     [DasteCapture]::GetWindowRect($edit,[ref]$r) -and $r.Top -eq $editRect.Top -and [DasteCapture]::GetText($edit) -eq $token
+   } 'Preview movement preserves the native text payload'
    if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]0,[IntPtr]5)){throw 'Cannot select preview text'}
    Await-State { [DasteCapture]::Selection($edit) -eq (5 -shl 16) } 'Preview supports real partial selection'
    Send-Key $hwnd 0x71
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -eq 1 } 'F2 opens native editing without adding a background plate'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq $edit -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewHost') -eq $previewSurface } 'F2 opens native editing without recreating the shared surface or adding a background plate'
    if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
