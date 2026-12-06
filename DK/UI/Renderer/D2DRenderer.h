@@ -4,6 +4,8 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <string_view>
+#include <string>
+#include <deque>
 #include <vector>
 #include <utility>
 #include "DibThumbnail.h"
@@ -31,6 +33,10 @@ class D2DRenderer {
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
     std::size_t bitmapBudget=4*1024*1024;
+    struct HeaderLayout {std::wstring text;float width;bool bottom;DWRITE_OVERHANG_METRICS ink;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;};
+    std::deque<HeaderLayout> headerLayouts_;
+    static constexpr std::size_t headerBudget_=128;
+    UINT_PTR headerHits_=0,headerMisses_=0;
 
 public:
     bool initialize() {
@@ -60,10 +66,14 @@ public:
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
           if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
         }
+        headerLayouts_.clear();
         text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
-    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;}
+    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();}
+    UINT_PTR headerCacheHits()const noexcept{return headerHits_;}
+    UINT_PTR headerCacheMisses()const noexcept{return headerMisses_;}
+    std::size_t headerCacheSize()const noexcept{return headerLayouts_.size();}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
@@ -253,17 +263,31 @@ public:
     void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=medium_->GetTextAlignment();auto p=medium_->GetParagraphAlignment();medium_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetTextAlignment(a);medium_->SetParagraphAlignment(p);}
     void cardHeaderText(std::wstring_view value,D2D1_RECT_F bounds,UINT32 rgb,bool bottom){
         if(value.empty()||bounds.right<=bounds.left)return;
-        auto* format=bottom?label_.Get():medium_.Get();
         constexpr float layoutHeight=64.f;
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),format,
-            bounds.right-bounds.left,layoutHeight,layout.GetAddressOf())))return;
-        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        DWRITE_OVERHANG_METRICS ink{};
-        if(FAILED(layout->GetOverhangMetrics(&ink)))return;
-        const float y=bottom?bounds.bottom-layoutHeight-ink.bottom:bounds.top+ink.top;
-        brush_->SetColor(D2D1::ColorF(rgb));
-        target_->DrawTextLayout(D2D1::Point2F(bounds.left,y),layout.Get(),brush_.Get());
+        const float width=bounds.right-bounds.left;
+        auto draw=[&](const HeaderLayout& entry){
+            const float y=bottom?bounds.bottom-layoutHeight-entry.ink.bottom:bounds.top+entry.ink.top;
+            brush_->SetColor(D2D1::ColorF(rgb));
+            target_->DrawTextLayout(D2D1::Point2F(bounds.left,y),entry.layout.Get(),brush_.Get());
+        };
+        for(const auto& entry:headerLayouts_){
+            if(entry.bottom==bottom&&entry.width==width&&std::wstring_view(entry.text)==value){
+                ++headerHits_;draw(entry);return;
+            }
+        }
+        ++headerMisses_;
+        HeaderLayout entry{std::wstring(value),width,bottom,{},{}};
+        auto* format=bottom?label_.Get():medium_.Get();
+        if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),format,width,layoutHeight,entry.layout.GetAddressOf())))return;
+        entry.layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        if(FAILED(entry.layout->GetOverhangMetrics(&entry.ink)))return;
+        draw(entry);
+        // Cache only bounded titles/metadata, never clipboard bodies or disk.
+        // FIFO avoids allocating/moving the collection on animation hits.
+        if(value.size()<=256){
+            if(headerLayouts_.size()>=headerBudget_)headerLayouts_.pop_front();
+            headerLayouts_.push_back(std::move(entry));
+        }
     }
     float mediumInkTop(std::wstring_view value,D2D1_RECT_F bounds,bool centered){
       Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;

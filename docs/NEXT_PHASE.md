@@ -1,0 +1,27 @@
+# Daste next-phase roadmap — 2026-12-06
+This is the current execution ledger; historical ROADMAP.md and release notes remain intact.
+| Stage | Scope | Status / exit criteria |
+|---|---|---|
+| Alpha 75 | Transparent selectable/editable preview | Published 2026-12-06 13:59 SGT; user visual acceptance pending |
+| Alpha 76 | Baseline and low-risk render optimization | Source changes submitted; full CI, timing evidence and visual acceptance required |
+| Alpha 77 | Data integrity | Draft lifecycle, overwrite transaction/CRC conflict, undo/backup, format retention and failure-path tests |
+| Alpha 78 | Shared rendering/input lifetime | Reduce redundant recreation, synchronize owned surfaces, preserve IME/material/DPI and compact corners |
+| Alpha 79 | Performance | Measure warm/cold activation, frame timings, CPU/GPU resource churn, DB latency, memory; optimize demonstrated bottlenecks |
+| Alpha 80 | Interaction polish | Search, pinned stack, selectable preview, keyboard/accessibility, visual regressions |
+| Beta 1 | Windows stabilization | Full regression plus real Windows display/DPI and input acceptance |
+| Beta 2 | Advanced local features | Search, preview, opt-in AI, sensitive data controls |
+| Beta 3 | Sync and portable core | Review existing Sync modules, authenticated encrypted sync, conflicts, offline recovery; shared model/storage interfaces |
+| Beta 4 | HDR/rendering | Capability detection, scRGB/SDR white level, display switching, fallback |
+| V1.0 | Stable Windows | No unresolved critical regressions, install/update/rollback |
+| V2.0 | macOS and Android | Native frontends; platform restrictions and permission-aware behavior |
+## First static audit
+- EmbeddedHistory.h is 3,102 lines at Alpha 75 baseline, mixing window lifecycle, data, UI state and rendering. Extract incrementally with tests; do not replace entire working panel.
+- LatestQuery already has a background latest-only query worker; its stop joins in-flight work. No evidence that all UI/database work is asynchronous: save/mutation and compositor lifecycle require timing and review.
+- D2DRenderer::cardHeaderText creates two DirectWrite layouts per rendered card each paint. Alpha 76 caches bounded layouts keyed by text, exact width and typography role; page/typography/render resource invalidation clears cache. No disk persistence.
+- placePreview previously repositions and synchronously repaints the entire native surface on every WM_MOVE/WM_SIZE. Alpha 76 avoids redundant sizing and forced repaint for move-only changes; preserves transparent host and existing editor.
+- AcrylicLayer::reset waits for compositor completion, and alpha probe performs one synchronous GPU readback. Measure these paths before altering them; preserve existing pixel tests.
+- Multiple animation timers and UI-thread save operations are review targets, not confirmed performance failures.
+## Measurement
+Record actual UI paint CPU wall time (including draw/present; not display scan-out latency), last/peak microseconds and paint count; record header layout cache hit/miss counters and bounded count. CI checks real repaint reuse, not a synthetic frame-rate claim. Do not impose unsupported performance targets until a real-machine baseline exists.
+## Working rules
+Keep main branch, existing immutable release pipeline, no test bypass. Report every stage transition, failure, release and acceptance requirement. Treat Alpha 76–80 allocations as an execution proposal; adjust with measured results. No background development implied by monitoring reminders.

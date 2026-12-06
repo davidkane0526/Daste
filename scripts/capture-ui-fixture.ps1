@@ -21,6 +21,7 @@ public static class DasteCapture {
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd,out RECT rect);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out RECT rect);
+ [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr hwnd,IntPtr rect,bool erase);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
  public static bool OutsidePanel(IntPtr child,IntPtr parent){RECT a,b;return GetWindowRect(child,out a)&&GetWindowRect(parent,out b)&&(a.Right<=b.Left||a.Left>=b.Right||a.Bottom<=b.Top||a.Top>=b.Bottom);}
  public static bool PhysicalClickControl(IntPtr hwnd){
@@ -351,6 +352,17 @@ function Write-UiSnapshot([string]$file,[string]$content){
 function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 48 '48 real history cards on first page'
  if($VerifyVisual){
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64() -gt 1 } 'Real panel exposes paint timing and bounded title cache'
+   $oldHits=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64()
+   $oldMisses=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutMisses').ToInt64()
+   $paintCount=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+   if(-not [DasteCapture]::InvalidateRect($hwnd,[IntPtr]::Zero,$false)){throw 'Cannot request actual panel redraw'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $paintCount -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64() -gt $oldHits } 'Repeated panel paint reuses title layouts'
+   $cacheCount=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64()-1
+   $newMisses=[DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutMisses').ToInt64()
+   if($cacheCount -lt 1 -or $cacheCount -gt 128){throw 'Title layout cache exceeds bounded capacity'}
+   Write-Host ("Performance baseline: paint last {0} us, peak {1} us, header hits +{2}, misses +{3}, cache {4}/128" -f [DasteCapture]::GetProp($hwnd,'Daste.PaintLastUs').ToInt64(),[DasteCapture]::GetProp($hwnd,'Daste.PaintPeakUs').ToInt64(),([DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64()-$oldHits),($newMisses-$oldMisses),$cacheCount)
+
    $config=Join-Path $dir 'ui/Daste.ui.json'
    if(-not (Test-Path $config -PathType Leaf)){throw 'Release missing live UI configuration'}
    $original=Get-Content $config -Raw

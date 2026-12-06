@@ -741,12 +741,21 @@ void placePreview(HWND hwnd){
  if(!previewEdit||!previewHost)return;auto dpi=uiDpi(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
  const int width=(std::max)(1,int(rc.right)-MulDiv(60,dpi,96)),height=(std::max)(1,int(rc.bottom)-MulDiv(120,dpi,96));
  POINT origin{MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
- SetWindowPos(previewHost,HWND_TOP,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
- SetWindowPos(previewEdit,HWND_TOP,0,0,width,height,SWP_NOACTIVATE);
- if(IsWindowVisible(hwnd)&&!transition.closing()){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
- else ShowWindow(previewHost,SW_HIDE);
- InvalidateRect(previewEdit,nullptr,TRUE);
- SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(MulDiv(6,dpi,96),MulDiv(6,dpi,96)));
+ RECT actual{},child{};GetWindowRect(previewHost,&actual);GetClientRect(previewEdit,&child);
+ const bool resized=actual.right-actual.left!=width||actual.bottom-actual.top!=height;
+ const bool childResized=child.right!=width||child.bottom!=height;
+ const bool moved=actual.left!=origin.x||actual.top!=origin.y;
+ if(moved||resized)SetWindowPos(previewHost,nullptr,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOZORDER);
+ if(childResized)SetWindowPos(previewEdit,nullptr,0,0,width,height,SWP_NOACTIVATE|SWP_NOZORDER);
+ const int margin=MulDiv(6,dpi,96);
+ const DWORD margins=static_cast<DWORD>(SendMessageW(previewEdit,EM_GETMARGINS,0,0));
+ if(LOWORD(margins)!=margin||HIWORD(margins)!=margin)
+   SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(margin,margin));
+ if(IsWindowVisible(hwnd)&&!transition.closing()){
+   const bool reveal=!IsWindowVisible(previewHost)||!IsWindowVisible(previewEdit);
+   if(reveal){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);}
+   if(reveal||resized||childResized)RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+ }else if(IsWindowVisible(previewHost))ShowWindow(previewHost,SW_HIDE);
 }
 bool composing(HWND hwnd){
  auto imc=ImmGetContext(hwnd);if(!imc)return false;
@@ -897,9 +906,26 @@ void previewAction(HWND hwnd,int action){
  closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
+struct PanelPaintSample {
+ HWND hwnd;LARGE_INTEGER begin{},frequency{};
+ explicit PanelPaintSample(HWND h):hwnd(h){QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&begin);}
+ ~PanelPaintSample(){
+  LARGE_INTEGER end{};if(frequency.QuadPart<=0||!QueryPerformanceCounter(&end))return;
+  const auto elapsed=(end.QuadPart-begin.QuadPart)*1000000/frequency.QuadPart;
+  const auto micros=static_cast<UINT_PTR>((std::max)(1LL,elapsed));
+  const auto count=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.PaintCount"));
+  const auto peak=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.PaintPeakUs"));
+  SetPropW(hwnd,L"Daste.PaintLastUs",reinterpret_cast<HANDLE>(micros));
+  SetPropW(hwnd,L"Daste.PaintPeakUs",reinterpret_cast<HANDLE>((std::max)(peak,micros)));
+  SetPropW(hwnd,L"Daste.PaintCount",reinterpret_cast<HANDLE>(count+1));
+ }
+};
 HRESULT presentPanel(HWND hwnd){
  const auto hr=renderer.end();
  if(SUCCEEDED(hr)){
+   SetPropW(hwnd,L"Daste.HeaderLayoutHits",reinterpret_cast<HANDLE>(renderer.headerCacheHits()+1));
+   SetPropW(hwnd,L"Daste.HeaderLayoutMisses",reinterpret_cast<HANDLE>(renderer.headerCacheMisses()+1));
+   SetPropW(hwnd,L"Daste.HeaderLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.headerCacheSize()+1)));
    int mode=renderer.acrylicActive()?materialMode:0;
    SetPropW(hwnd,L"Daste.LensActive",reinterpret_cast<HANDLE>(INT_PTR(renderer.refracting()?1:0)));
    SetPropW(hwnd,L"Daste.PresentedPreference",reinterpret_cast<HANDLE>(INT_PTR(materialPreference?materialMode+1:1)));
@@ -2791,6 +2817,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    return 0;
  }
  case WM_PAINT: {
+   PanelPaintSample sample(hwnd);
    PAINTSTRUCT ps{}; BeginPaint(hwnd,&ps);
    if(renderer.ensure(hwnd)) {
      renderer.dpi(static_cast<float>(uiDpi(hwnd)));SetPropW(hwnd,L"Daste.UiScale",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(uiScalePercent)));renderer.begin(highContrast||backgroundColor<0?palette.bg:backgroundColor);
