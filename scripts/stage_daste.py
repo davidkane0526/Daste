@@ -195,6 +195,66 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit("src/CopyThread.cpp","#include \"CopyThread.h\"","#include \"CopyThread.h\"\n#include \"../DK/UI/Renderer/WindowsOwnerIcon.h\"")
     edit("src/CopyThread.cpp","        pClip->m_dasteOwnerExe=dkExe;","    {\n        auto icon=dk::cachedOwnerIcon(dkOwner,dkPid,dkExe.GetString());\n        DWORD iconPid=0;\n        if(::GetClipboardOwner()==dkOwner) ::GetWindowThreadProcessId(dkOwner,&iconPid);\n        if(dkSequence==::GetClipboardSequenceNumber() && iconPid==dkPid) {\n            pClip->m_dasteOwnerExe=dkExe;\n            pClip->m_dasteOwnerIcon=std::move(icon);\n        }\n    }")
     edit("src/Clip.cpp","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();\n                if(m_dasteOwnerIcon.size()==16384) {\n                    theApp.m_db.execDML(_T(\"CREATE TABLE IF NOT EXISTS daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128),pixels BLOB NOT NULL CHECK(typeof(pixels)='blob' AND length(pixels)=16384)) WITHOUT ROWID\"));\n                    auto ic=theApp.m_db.compileStatement(_T(\"INSERT OR IGNORE INTO daste_ui_app_icon(owner_exe,pixels) SELECT ?,? WHERE (SELECT count(*) FROM daste_ui_app_icon)<1024\"));\n                    ic.bind(1,static_cast<LPCTSTR>(m_dasteOwnerExe)); ic.bind(2,m_dasteOwnerIcon.data(),16384); ic.execDML();\n                }")
+    # The foreground application rules run in ClipboardViewer. Recheck the
+    # actual clipboard owner here as well; the foreground can be different
+    # (e.g. a password manager copying while another application is active).
+    edit('src/CopyThread.cpp','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"\n#include "../Shared/Tokenizer.h"\n#include "WildCardMatch.h"')
+    edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;', '''    if(!dkExe.IsEmpty()) {
+        CString name=dkExe;name.MakeLower();
+        CString excluded=CGetSetOptions::GetCopyAppExclude();excluded.MakeLower();
+        CTokenizer rules(excluded,CGetSetOptions::GetCopyAppSeparator());
+        CString rule;
+        while(rules.Next(rule)) {
+            rule.Trim();
+            if(!rule.IsEmpty() && CWildCardMatch::WildMatch(rule,name,""))
+                return;
+        }
+    }
+    auto dkSameClipboard=[&]() {
+        return dkSequence!=0 && dkSequence==::GetClipboardSequenceNumber() && dkOwner==::GetClipboardOwner();
+    };
+    if(!dkSameClipboard())return;
+	CClip* pClip = new CClip;''')
+    edit('src/CopyThread.cpp','bResult = pClip->LoadFromClipboard(pSupportedTypes, activeWindow);','''if(!dkSameClipboard()) { delete pClip; return; }
+            delete pClip;
+            pClip=new CClip;
+            pClip->m_copyReason=theApp.GetCopyReason();
+            bResult = pClip->LoadFromClipboard(pSupportedTypes, true, activeWindow, activeWindowTitle);''')
+    edit('src/CopyThread.cpp','\tif(m_LocalConfig.m_bAsyncCopy)','    // Never queue bytes attributed to an earlier clipboard generation.\n    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)')
+    # The existing opt-out format policy is user-configurable. Reject invalid
+    # or inaccessible explicit opt-out payloads when the policy is enabled,
+    # rather than reading beyond a short HGLOBAL or treating it as permission.
+    edit('src/Clip.cpp','''		if (includeInHistory != nullptr)
+		{
+			bool doReturn = false;
+
+			DWORD* data = static_cast<DWORD*>(GlobalLock(includeInHistory));
+			if (data != nullptr)
+			{			
+				if(*data == 0)
+				{
+					Log(_T("CanIncludeInClipboardHistory is 0, skipping this clipboard change"));
+					doReturn = true;
+				}
+
+				GlobalUnlock(includeInHistory);				
+			}
+
+			GlobalFree(includeInHistory);
+			if (doReturn)
+			{
+				oleData.Release();
+				return FALSE;
+			}
+		}''','''        bool permitted=false;
+        if(includeInHistory!=nullptr) {
+            if(GlobalSize(includeInHistory)>=sizeof(DWORD)) {
+                const DWORD* data=static_cast<const DWORD*>(GlobalLock(includeInHistory));
+                if(data) { permitted=*data==1; GlobalUnlock(includeInHistory); }
+            }
+            GlobalFree(includeInHistory);
+        }
+        if(!permitted) { oleData.Release(); return FALSE; }''')
     # Duplicate clips return before the ordinary metadata block. Reuse the exact
     # staged block so an existing Chrome entry can acquire its missing app icon.
     clip_path=checkout/'src/Clip.cpp'

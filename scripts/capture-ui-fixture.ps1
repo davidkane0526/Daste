@@ -14,6 +14,31 @@ using System.Text;
 using System.Runtime.InteropServices;
 public static class DasteCapture {
  private delegate bool EnumProc(IntPtr hwnd,IntPtr arg);
+ [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+ [DllImport("user32.dll")] private static extern bool CloseClipboard();
+ [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+ [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format,IntPtr memory);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern uint RegisterClipboardFormat(string format);
+ [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint flags,UIntPtr bytes);
+ [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr memory);
+ [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr memory);
+ [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr memory);
+ private static bool PutClipboardBytes(uint format,byte[] data){
+   var h=GlobalAlloc(2,(UIntPtr)data.Length);if(h==IntPtr.Zero)return false;
+   var p=GlobalLock(h);if(p==IntPtr.Zero){GlobalFree(h);return false;}
+   Marshal.Copy(data,0,p,data.Length);GlobalUnlock(h);
+   if(SetClipboardData(format,h)!=IntPtr.Zero)return true;
+   GlobalFree(h);return false;
+ }
+ public static bool WritePrivateClipboard(IntPtr owner,string value,string marker,byte[] data){
+   uint format=RegisterClipboardFormat(marker);if(format==0||owner==IntPtr.Zero)return false;
+   for(int i=0;i<30;i++){
+     if(!OpenClipboard(owner)){System.Threading.Thread.Sleep(30);continue;}
+     try{return EmptyClipboard()&&PutClipboardBytes(format,data)&&PutClipboardBytes(13,Encoding.Unicode.GetBytes(value+"\0"));}
+     finally{CloseClipboard();}
+   }
+   return false;
+ }
  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr arg);
  [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent,EnumProc callback,IntPtr arg);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,StringBuilder cls,int max);
@@ -1237,6 +1262,27 @@ try {
    $token='Daste-live-fixture-'+[Guid]::NewGuid().ToString('N')
    if(-not [DasteCapture]::SetText($search,$token)){throw 'Cannot search live fixture'}
    Rows $hwnd 0 'Synthetic live record is absent before copy'
+   # Supply real registered Win32 formats alongside CF_UNICODETEXT.
+   # A foreign runner window owns these writes; all payloads are synthetic.
+   Add-Type -AssemblyName System.Windows.Forms
+   $privateOwner=New-Object System.Windows.Forms.Form
+   try{
+     $privateHandle=$privateOwner.Handle
+     foreach($case in @(
+       @{format='ExcludeClipboardContentFromMonitorProcessing';bytes=[byte[]]@(1,0,0,0);suffix='exclude'},
+       @{format='CanIncludeInClipboardHistory';bytes=[byte[]]@(0,0,0,0);suffix='deny'},
+       @{format='CanIncludeInClipboardHistory';bytes=[byte[]]@(0);suffix='invalid'}
+     )){
+       $secret=$token+'-private-'+$case.suffix
+       if(-not [DasteCapture]::SetText($search,$secret)){throw 'Cannot search synthetic private marker'}
+       Rows $hwnd 0 'Private synthetic payload absent before copy'
+       if(-not [DasteCapture]::WritePrivateClipboard($privateHandle,$secret,$case.format,$case.bytes)){throw 'Cannot write real private clipboard marker'}
+       Start-Sleep -Milliseconds 1800
+       Rows $hwnd 0 ('Privacy marker blocks clipboard capture: '+$case.suffix)
+     }
+   }finally{$privateOwner.Dispose()}
+   if(-not [DasteCapture]::SetText($search,$token)){throw 'Cannot restore ordinary live query'}
+   Rows $hwnd 0 'All private variants remain absent'
    $before=[DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64()
    Set-Clipboard -Value $token
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64() -gt $before } 'Actual Ditto copy batch committed while panel stayed open'
