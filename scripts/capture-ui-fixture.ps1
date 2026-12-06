@@ -70,6 +70,13 @@ public static class DasteCapture {
    if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
    return ScreenPixel(r.Left+4,(r.Top+r.Bottom)/2);
  }
+ public static uint InlineNumberReferencePixel(IntPtr dialog,int id){
+   var child=GetDlgItem(dialog,id);RECT r;
+   if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
+   // Adjacent to the left blank part of the numeric field, on the same
+   // material and row, rather than a remote margin or another control.
+   return ScreenPixel(r.Left-5,(r.Top+r.Bottom)/2);
+ }
  public static uint ControlBlankPixel(IntPtr dialog,int id,bool slider){
    var child=GetDlgItem(dialog,id);RECT r;
    if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
@@ -511,23 +518,38 @@ function Verify-Panel([IntPtr]$hwnd){
        [void][DasteCapture]::SetWindowPos($dialog,[IntPtr](-1),100,100,0,0,0x11)
        $samples=@()
        $margins=@()
+       $references=@()
        $cornerSamples=@()
        $cornerRadius=[DasteCapture]::GetProp($dialog,'Daste.PopupSmoothRadius').ToInt64()
        if($cornerRadius -le 0){throw 'Input dialog did not use the compositor rounded contour'}
-       foreach($color in @([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))){
+       # Start with a distinct third color to eliminate the original striped
+       # fixture as a possible baseline. Check local material agreement on
+       # EVERY color before accepting a sample, then require both changes.
+       foreach($color in @([System.Drawing.Color]::FromArgb(210,35,30),[System.Drawing.Color]::FromArgb(20,185,235),[System.Drawing.Color]::FromArgb(245,20,145))){
          $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
          try{$g.Clear($color)}finally{$g.Dispose()}
          $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
          [System.Windows.Forms.Application]::DoEvents()
          [DasteCapture]::FlushDesktop()
          if($margins.Count -gt 0){
-           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($margins[0],[DasteCapture]::DialogMarginPixel($dialog)) -ge 18 } 'New desktop color reaches popup material'
-           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($samples[0],[DasteCapture]::InlineNumberBlankPixel($dialog,2301)) -ge 12 } 'Idle numeric background follows new desktop color'
+           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($margins[-1],[DasteCapture]::DialogMarginPixel($dialog)) -ge 18 } 'New desktop color reaches popup material'
+           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($references[-1],[DasteCapture]::InlineNumberReferencePixel($dialog,2301)) -ge 12 } 'New desktop color reaches adjacent numeric material'
          }else{Start-Sleep -Milliseconds 400}
+         Await-State {
+           [DasteCapture]::FlushDesktop()
+           $ref=[DasteCapture]::InlineNumberReferencePixel($dialog,2301)
+           $actual=[DasteCapture]::InlineNumberBlankPixel($dialog,2301)
+           $d=[DasteCapture]::ColorDistance($ref,$actual)
+           $d -ge 0 -and $d -le 24
+         } 'Idle numeric field matches neighboring live material'
+         if($samples.Count -gt 0){
+           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($samples[-1],[DasteCapture]::InlineNumberBlankPixel($dialog,2301)) -ge 12 } 'Idle numeric background follows new desktop color'
+         }
          $margins+= [DasteCapture]::DialogMarginPixel($dialog)
+         $references+= [DasteCapture]::InlineNumberReferencePixel($dialog,2301)
          $samples+= [DasteCapture]::InlineNumberBlankPixel($dialog,2301)
          $cornerSamples+= [DasteCapture]::SmoothCornerCoverage($dialog,[int]$cornerRadius)
-         Write-Host ("Idle input pixel 0x{0:X6}, popup margin 0x{1:X6}" -f $samples[-1],$margins[-1])
+         Write-Host ("Idle input pixel 0x{0:X6}, adjacent 0x{1:X6}, popup margin 0x{2:X6}" -f $samples[-1],$references[-1],$margins[-1])
        }
        Write-Host "Desktop corner fractional coverage samples: $($cornerSamples -join ', ')"
        if(($cornerSamples | Measure-Object -Maximum).Maximum -lt 2){throw 'Popup corner has no measurable antialiased transition on either contrasting backdrop'}
