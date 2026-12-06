@@ -48,4 +48,32 @@ inline AdvancedSearch parseAdvancedSearch(std::string_view input){
  }
  return q;
 }
+// Build a canonical advanced query from visual controls without losing terms.
+// The existing syntax has no escaped quotes, so reject unrepresentable input.
+inline bool visualSearchQuery(std::string_view current,int command,std::string_view app,std::string& result){
+ auto q=parseAdvancedSearch(current);
+ if(!q.valid)return false;
+ if(!q.active&&!current.empty()){
+  if(current.find('"')!=current.npos||current.size()>1024)return false;
+  q.terms.emplace_back(current);
+ }
+ if(command==1)q.favorite=!q.favorite;
+ else if(command==2)q.pinned=!q.pinned;
+ else if(command==3){
+  if(app.empty()||app.size()>128)return false;
+  for(unsigned char c:app)if(c<32||c==127||c=='/'||c==92||c==':'||c=='"')return false;
+  q.app=std::string(app);
+ }else if(command==4)q.app.clear();
+ else if(command==5){q.favorite=q.pinned=false;q.kind=0;q.app.clear();}
+ else return false;
+ std::string value="? ";
+ auto add=[&](std::string_view term){if(value.size()>2)value+=' ';value.append(term);};
+ for(auto& term:q.terms)add("\""+term+"\"");
+ if(q.favorite)add("is:favorite");if(q.pinned)add("is:pinned");
+ if(q.kind){constexpr const char* types[]={"","text","image","link","file","rich","code"};add(std::string("type:")+types[q.kind]);}
+ if(!q.app.empty())add("app:\""+q.app+"\"");
+ if(value.size()>4096)return false;
+ result=std::move(value);return true;
+}
+
 }

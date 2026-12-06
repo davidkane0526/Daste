@@ -897,6 +897,15 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::SetText($search,'? is:favorite type:text "MEETING NOTES"')){throw 'Cannot set advanced favorite query'}
    Rows $hwnd 1 'Advanced case-insensitive phrase and favorite query'
    Await-State { [DasteCapture]::HasKeyboardFocus($search) } 'Advanced search retains native editor focus'
+   if(-not [DasteCapture]::SetText($search,'Meeting notes')){throw 'Cannot seed visual query'}
+   Rows $hwnd 1 'Literal query before visual filter'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AE,[IntPtr]1,[IntPtr]0)){throw 'Cannot invoke visual favorite filter'}
+   Await-State { [DasteCapture]::GetText($search) -ceq '? "Meeting notes" is:favorite' } 'Visual filter builds actual native query'
+   Rows $hwnd 1 'Visual filter queries actual favorite record'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AE,[IntPtr]2,[IntPtr]0)){throw 'Cannot invoke visual pinned filter'}
+   Rows $hwnd 0 'Visual pinned filter intersects favorite query'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AE,[IntPtr]5,[IntPtr]0)){throw 'Cannot clear visual filters'}
+   Rows $hwnd 1 'Clearing visual filters preserves search phrase'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55
@@ -962,6 +971,19 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'HTML preview returns to history'
    if(-not [DasteCapture]::SetText($search,'')){throw 'Could not restore history after HTML'}
    Rows $hwnd 48 'HTML preview preserves full history'
+   if(-not [DasteCapture]::SetText($search,'def average(')){throw 'Could not search code fixture'}
+   Rows $hwnd 1 'Code reading fixture found'
+   Send-Key $hwnd 0x20
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -ne [IntPtr]::Zero } 'Original code preview opens'
+   $originalCode=[DasteCapture]::GetText([DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit'))
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]12,[IntPtr]0)){throw 'Cannot open code reading view'}
+   Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');[DasteCapture]::GetProp($hwnd,'Daste.ReadingMode').ToInt64() -eq 12 -and [DasteCapture]::WindowClass($e) -eq 'RICHEDIT50W' -and [DasteCapture]::GetText($e) -like '*return sum(values)*' } 'Native highlighted code reading view'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]11,[IntPtr]0)){throw 'Cannot open Markdown reading view'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ReadingMode').ToInt64() -eq 11 } 'Markdown reading mode switches native control'
+   Send-Key $hwnd 0x71
+   Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');[DasteCapture]::GetProp($hwnd,'Daste.ReadingMode') -eq [IntPtr]::Zero -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetText($e) -ceq $originalCode } 'Editing restores exact original text rather than rendered content'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) } 'Reading view returns without mutation'
    if(-not [DasteCapture]::SetText($search,'Synthetic RTF document preview')){throw 'Could not search RTF fixture'}
    Rows $hwnd 1 'RTF and Unicode record found'
    Send-Key $hwnd 0x20

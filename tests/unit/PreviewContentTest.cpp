@@ -4,6 +4,13 @@
 #include <cassert>
 int main(){
  using dk::TextTransform;
+ auto reading=dk::makeReadingView(L"# Heading\r\n- item\n\x60\x60\x60python\nreturn 1\n\x60\x60\x60\nliteral <img src=x>",true);
+ assert(reading.text==L"Heading\r\u2022 item\rreturn 1\rliteral <img src=x>");
+ assert(reading.spans.size()==3&&reading.spans[0].style==dk::ReadingStyle::heading&&reading.spans[0].length==7);
+ assert(reading.spans[2].style==dk::ReadingStyle::keyword&&reading.text.substr(reading.spans[2].start,reading.spans[2].length)==L"return");
+ auto codeView=dk::makeReadingView(L"def f():\r\n return 1 # comment",false);
+ assert(codeView.text==L"def f():\r return 1 # comment");
+ assert(dk::makeReadingView(std::wstring(65537,L'x'),true).text.empty());
  std::wstring json=L"unchanged";
  assert(dk::formatJsonText(LR"({"a":[1,true,null],"a":-0.001e+99,"s":"a b \" \\ \u4e2d"})",true,json));
  std::wstring compact;

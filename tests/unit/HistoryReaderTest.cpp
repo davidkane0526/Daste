@@ -5,6 +5,14 @@
 #include <filesystem>
 int main(int argc,char** argv) {
     assert(argc==2);
+    std::string visual;
+    assert(dk::visualSearchQuery("Meeting notes",1,{},visual)&&visual=="? \"Meeting notes\" is:favorite");
+    assert(dk::visualSearchQuery(visual,2,{},visual));
+    auto built=dk::parseAdvancedSearch(visual);assert(built.favorite&&built.pinned&&built.terms.size()==1&&built.terms[0]=="Meeting notes");
+    assert(dk::visualSearchQuery(visual,3,"notepad.exe",visual)&&dk::parseAdvancedSearch(visual).app=="notepad.exe");
+    assert(dk::visualSearchQuery(visual,5,{},visual)&&visual=="? \"Meeting notes\"");
+    assert(!dk::visualSearchQuery("literal \"quote\"",1,{},visual));
+    assert(!dk::visualSearchQuery("? type:invalid",1,{},visual));
     const std::string path=argv[1];
     assert(!std::filesystem::exists(path));
     sqlite3* db=nullptr;

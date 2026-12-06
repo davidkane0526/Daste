@@ -61,4 +61,42 @@ inline std::vector<CodeSpan> codeSpans(std::wstring_view text){
  }
  return out;
 }
+enum class ReadingStyle{heading,code,keyword,comment};
+struct ReadingSpan{unsigned start,length;ReadingStyle style;unsigned level=0;};
+struct ReadingView{std::wstring text;std::vector<ReadingSpan> spans;};
+// Render a small safe Markdown block subset. No HTML engine, link activation,
+// external resources, filesystem access or code execution. CR is the native
+// RichEdit paragraph separator, so formatting ranges use its actual indices.
+inline ReadingView makeReadingView(std::wstring_view source,bool markdown){
+ ReadingView view;if(source.size()>65536)return view;
+ bool fenced=false;
+ for(std::size_t pos=0;pos<source.size();){
+  auto end=source.find_first_of(L"\r\n",pos);if(end==source.npos)end=source.size();
+  auto line=source.substr(pos,end-pos);bool newline=end<source.size();
+  pos=end;if(newline){if(source[pos++]==L'\r'&&pos<source.size()&&source[pos]==L'\n')++pos;}
+  if(markdown&&line.substr(0,3)==L"\x60\x60\x60"){fenced=!fenced;continue;}
+  unsigned level=0;
+  if(markdown&&!fenced){
+   while(level<6&&level<line.size()&&line[level]==L'#')++level;
+   if(level&&level<line.size()&&line[level]==L' ')line.remove_prefix(level+1);else level=0;
+  }
+  const auto start=static_cast<unsigned>(view.text.size());
+  if(markdown&&!fenced&&!level&&line.size()>=2&&(line[0]==L'-'||line[0]==L'*'||line[0]==L'+')&&line[1]==L' '){view.text+=L"\u2022 ";line.remove_prefix(2);}
+  view.text.append(line);
+  const auto length=static_cast<unsigned>(view.text.size())-start;
+  if(length&&view.spans.size()<2048){
+   if(level)view.spans.push_back({start,length,ReadingStyle::heading,level});
+   else if(fenced||!markdown){
+    view.spans.push_back({start,length,ReadingStyle::code,0});
+    for(auto span:codeSpans(line)){
+     if(view.spans.size()>=2048)break;
+     view.spans.push_back({start+span.start,span.length,span.comment?ReadingStyle::comment:ReadingStyle::keyword,0});
+    }
+   }
+  }
+  if(newline)view.text+=L'\r';
+ }
+ return view;
+}
+
 }
