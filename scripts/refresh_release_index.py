@@ -73,10 +73,17 @@ def put(path, data, old):
     sha, prior = old
     if data == prior:
         return
-    api(f"contents/{path}", "--method", "PUT",
-        "-f", f"message=Refresh verified release metadata: {path}",
-        "-f", "branch=main", "-f", "sha=" + sha,
-        "-f", "content=" + base64.b64encode(data).decode("ascii"))
+    # Pass JSON via stdin, never a growing base64 command-line argument.
+    # Windows CreateProcess rejects command lines longer than 32767 chars.
+    payload = json.dumps({
+        "message": f"Refresh verified release metadata: {path}",
+        "branch": "main",
+        "sha": sha,
+        "content": base64.b64encode(data).decode("ascii"),
+    })
+    subprocess.check_output(
+        ["gh", "api", f"repos/{REPO}/contents/{path}", "--method", "PUT", "--input", "-"],
+        input=payload, encoding="utf-8")
 
 def self_test():
     def item(n, *, draft=False, complete=True):
@@ -89,7 +96,24 @@ def self_test():
     n, u = classify([item(8), item(17), item(11), item(18,draft=True), item(19,complete=False), patch])
     assert n == [17,11,8] and u == [(17,10)]
     assert render(n,u).index("Alpha 17") < render(n,u).index("Alpha 11") < render(n,u).index("Alpha 8")
-    print("Release numeric ordering and asset filtering PASS")
+    # Regression: a realistic growing index must stay below the Windows
+    # command-line limit regardless of the serialized request-body size.
+    from unittest.mock import patch
+    large = render(list(range(1, 301))[::-1], u).encode("utf-8")
+    with patch("subprocess.check_output", return_value="{}") as call:
+        put("docs/RELEASES.md", large, ("expected-blob-sha", b"old"))
+        call.assert_called_once()
+        args, kwargs = call.call_args
+        assert args[0][-2:] == ["--input", "-"]
+        assert len(subprocess.list2cmdline(args[0])) < 1024
+        assert len(kwargs["input"]) > 32767
+        payload = json.loads(kwargs["input"])
+        assert payload["branch"] == "main" and payload["sha"] == "expected-blob-sha"
+        assert base64.b64decode(payload["content"]) == large
+        call.reset_mock()
+        put("docs/RELEASES.md", large, ("expected-blob-sha", large))
+        call.assert_not_called()
+    print("Release numeric ordering, asset filtering and large stdin payload PASS")
 
 def main():
     parser = argparse.ArgumentParser()
