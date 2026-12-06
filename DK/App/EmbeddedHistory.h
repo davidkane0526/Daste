@@ -832,14 +832,20 @@ DWORD CALLBACK writePreviewRtf(DWORD_PTR cookie,LPBYTE buffer,LONG count,LONG* w
 }
 bool transformPreviewSelection(HWND hwnd,int action){
  // Plain text only: RichEdit replacements could flatten mixed formatting.
- if(!previewing||!previewEditing||previewRich||!previewEdit||action<5||action>8||composing(previewEdit))return false;
+ if(!previewing||!previewEditing||previewRich||!previewEdit||action<5||action>10||composing(previewEdit))return false;
  DWORD start=0,end=0;SendMessageW(previewEdit,EM_GETSEL,reinterpret_cast<WPARAM>(&start),reinterpret_cast<LPARAM>(&end));
  const int n=GetWindowTextLengthW(previewEdit);
  if(n<=0||n>1048576||start>=end||end>DWORD(n))return false;
  std::wstring value(std::size_t(n)+1,L'\0');const int copied=GetWindowTextW(previewEdit,value.data(),n+1);
  if(copied!=n)return false;
  auto part=std::wstring_view(value).substr(start,end-start);
- auto transformed=dk::transformSelection(part,static_cast<dk::TextTransform>(action));
+ std::wstring transformed;
+ if(action>=9){
+  if(!dk::formatJsonText(part,action==9,transformed)||transformed.size()>1048576-(value.size()-part.size())){
+   busy=true;prompt(hwnd,language?L"\u9009\u4e2d\u5185\u5bb9\u4e0d\u662f\u6709\u6548 JSON\uff0c\u6216\u8d85\u51fa\u5904\u7406\u9650\u5236\u3002\u539f\u6587\u672a\u6539\u53d8\u3002":L"Invalid JSON or formatting limit exceeded. The draft is unchanged.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;
+   if(previewEdit)SetFocus(previewEdit);return false;
+  }
+ }else transformed=dk::transformSelection(part,static_cast<dk::TextTransform>(action));
  if(transformed==part)return false;
  SetFocus(previewEdit);
  SendMessageW(previewEdit,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(transformed.c_str()));
@@ -849,7 +855,7 @@ bool transformPreviewSelection(HWND hwnd,int action){
 }
 void previewAction(HWND hwnd,int action){
  if(!previewing||busy)return;
- if(action>=5&&action<=8){transformPreviewSelection(hwnd,action);return;}
+ if(action>=5&&action<=10){transformPreviewSelection(hwnd,action);return;}
  if(!previewEnabled(action))return;
  if(action==0){
   if(previewEditing&&SendMessageW(previewEdit,EM_GETMODIFY,0,0)){
@@ -910,6 +916,9 @@ void previewTextMenu(HWND owner,POINT point){
   add(6,L"\u82f1\u6587\u8f6c\u5927\u5199",L"Uppercase selection",transform);
   add(7,L"\u82f1\u6587\u8f6c\u5c0f\u5199",L"Lowercase selection",transform);
   add(8,L"\u906e\u853d\u9009\u4e2d\u6570\u5b57",L"Mask selected digits",transform);
+  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  add(9,L"JSON \u683c\u5f0f\u5316",L"Format selected JSON",transform);
+  add(10,L"JSON \u538b\u7f29",L"Minify selected JSON",transform);
  }
  busy=true;const auto choice=styledMenu(owner,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,owner,nullptr);busy=false;DestroyMenu(menu);
  if(!previewEdit||!previewing)return;
@@ -919,7 +928,7 @@ void previewTextMenu(HWND owner,POINT point){
  case 2:SendMessageW(previewEdit,EM_SETSEL,0,-1);break;
  case 3:if(previewEditing)SendMessageW(previewEdit,WM_UNDO,0,0);break;
  case 4:if(previewEditing)SendMessageW(previewEdit,WM_PASTE,0,0);break;
- default:if(choice>=5&&choice<=8)previewAction(owner,int(choice));break;
+ default:if(choice>=5&&choice<=10)previewAction(owner,int(choice));break;
  }
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}

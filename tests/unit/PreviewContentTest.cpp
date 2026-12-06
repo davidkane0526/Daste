@@ -4,6 +4,18 @@
 #include <cassert>
 int main(){
  using dk::TextTransform;
+ std::wstring json=L"unchanged";
+ assert(dk::formatJsonText(LR"({"a":[1,true,null],"a":-0.001e+99,"s":"a b \" \\ \u4e2d"})",true,json));
+ std::wstring compact;
+ assert(dk::formatJsonText(json,false,compact));
+ assert(compact==LR"({"a":[1,true,null],"a":-0.001e+99,"s":"a b \" \\ \u4e2d"})");
+ assert(dk::formatJsonText(L" { \"a\" : [ ] } ",true,json)&&json==L"{\r\n  \"a\": []\r\n}");
+ assert(dk::formatJsonText(L" 900719925474099312345 ",false,json)&&json==L"900719925474099312345");
+ for(auto bad:{L"{\"a\":1,}",L"[01]",L"[1e+]",L"{\"a\":}",L"true false",L"\"\\q\"",L"\"\\u12xx\"",L"[1.]",L"[1,,2]",L"//comment\n{}"}){
+  json=L"unchanged";assert(!dk::formatJsonText(bad,true,json)&&json==L"unchanged");
+ }
+ assert(!dk::formatJsonText(std::wstring(34,L'[')+L"0"+std::wstring(34,L']'),true,json));
+ assert(!dk::formatJsonText(std::wstring(65537,L' '),true,json));
  assert(dk::transformSelection(L" \t abc  \r\n",TextTransform::trim)==L"abc");
  assert(dk::transformSelection(L" \t",TextTransform::trim).empty());
  assert(dk::transformSelection(L"aBc\u4e2d09",TextTransform::upper)==L"ABC\u4e2d09");

@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "JsonTextFormatter.h"
 namespace dk {
 struct FileList{std::vector<std::u16string> names;bool truncated=false;};
 // DROPFILES is a 20-byte little-endian header followed by double-NUL UTF-16 paths.

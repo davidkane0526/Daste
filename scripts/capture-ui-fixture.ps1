@@ -1328,6 +1328,15 @@ try {
    Await-State { [DasteCapture]::GetText($edit) -ceq 'prefix Ab** suffix' } 'Digit masking changes only selected native text'
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]6,[IntPtr]0)){throw 'Cannot request local uppercase'}
    Await-State { [DasteCapture]::GetText($edit) -ceq 'prefix AB** suffix' } 'Uppercase retains transformed selection and surrounding text'
+   $json='{"a":[1,true],"s":"a b"}'
+   if(-not [DasteCapture]::SetText($edit,$json)){throw 'Cannot enter JSON fixture'}
+   if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]0,[IntPtr]$json.Length)){throw 'Cannot select JSON'}
+   Await-State { [DasteCapture]::Selection($edit) -eq ($json.Length -shl 16) } 'Select native JSON fixture'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]9,[IntPtr]0)){throw 'Cannot format native JSON'}
+   $formatted=("{"+[Environment]::NewLine+'  "a": ['+[Environment]::NewLine+'    1,'+[Environment]::NewLine+'    true'+[Environment]::NewLine+'  ],'+[Environment]::NewLine+'  "s": "a b"'+[Environment]::NewLine+"}")
+   Await-State { [DasteCapture]::GetText($edit) -ceq $formatted } 'Actual native JSON formatter preserves values and adds indentation'
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]10,[IntPtr]0)){throw 'Cannot minify native JSON'}
+   Await-State { [DasteCapture]::GetText($edit) -ceq $json } 'Actual native JSON minifier round trips original tokens'
    if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]2,[IntPtr]0)){throw 'Cannot save as new clip'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Edited text saved as a new clip'
