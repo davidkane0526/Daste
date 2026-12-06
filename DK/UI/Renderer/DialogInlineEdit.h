@@ -19,14 +19,14 @@ inline void removeInputEdges(HWND hwnd){
 }
 inline HBRUSH inputBackground(HWND parent,HWND control,HDC dc,const PanelTheme& theme,HBRUSH solid,HBRUSH focusBrush,bool high){
  if(high){SetTextColor(dc,GetSysColor(IsWindowEnabled(control)?COLOR_WINDOWTEXT:COLOR_GRAYTEXT));SetBkColor(dc,GetSysColor(COLOR_WINDOW));return GetSysColorBrush(COLOR_WINDOW);}
- SetTextColor(dc,rgb(IsWindowEnabled(control)?theme.foreground:theme.muted));
+ SetBkMode(dc,OPAQUE);SetTextColor(dc,rgb(IsWindowEnabled(control)?theme.foreground:theme.muted));
  // Keep the native caret/selection, but never introduce a focus plate.
  (void)focusBrush;
  if(auto* glass=keyed(parent)){SetBkColor(dc,glass->key);return glass->keyBrush;}
  SetBkColor(dc,rgb(theme.bg));return solid;
 }
 struct InlineEdit {
- PanelTheme theme{};InlineKind kind=InlineKind::text;bool chinese=false;
+ PanelTheme theme{};InlineKind kind=InlineKind::text;bool chinese=false,forceIdle=false;
  static std::wstring shortcutText(HWND hwnd,bool zh){
   auto k=static_cast<WORD>(SendMessageW(hwnd,HKM_GETHOTKEY,0,0));
   if(!LOBYTE(k))return zh?L"\u6309\u4e0b\u5feb\u6377\u952e":L"Press a shortcut";
@@ -81,12 +81,21 @@ struct InlineEdit {
  static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
   auto* self=reinterpret_cast<InlineEdit*>(ref);
   if(msg==WM_NCDESTROY){RemovePropW(hwnd,L"Daste.InlineEdit");RemovePropW(hwnd,L"Daste.InlineNumber");RemoveWindowSubclass(hwnd,proc,id);delete self;return DefSubclassProc(hwnd,msg,wp,lp);}
-  if(self->kind==InlineKind::shortcut||!inputEditing(hwnd)){
+  if(msg==WM_KILLFOCUS)self->forceIdle=true;
+  if(msg==WM_SETFOCUS)self->forceIdle=false;
+  if(self->kind==InlineKind::shortcut||self->forceIdle||!inputEditing(hwnd)){
    if(msg==WM_ERASEBKGND)return 1;
    if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);paint(hwnd,dc,self);EndPaint(hwnd,&ps);return 0;}
    if(msg==WM_PRINTCLIENT){paint(hwnd,reinterpret_cast<HDC>(wp),self);return 0;}
   }
   const auto result=DefSubclassProc(hwnd,msg,wp,lp);
+  // Native EDIT can leave its last focused backing pixels in the layered
+  // dialog surface until a later invalidation. Clear the entire client
+  // synchronously with the reserved key after native focus processing.
+  if(msg==WM_KILLFOCUS||msg==WM_SETFOCUS){
+   RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
+   return result;
+  }
   if(msg==WM_SETTEXT||msg==WM_SETFONT||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE||
      msg==EM_SETSEL||msg==HKM_SETHOTKEY||msg==WM_KEYDOWN||msg==WM_KEYUP||msg==WM_SYSKEYDOWN||msg==WM_SYSKEYUP||
      msg==WM_CHAR||msg==WM_VSCROLL||msg==WM_HSCROLL||msg==WM_IME_ENDCOMPOSITION)InvalidateRect(hwnd,nullptr,TRUE);

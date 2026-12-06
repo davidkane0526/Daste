@@ -352,7 +352,7 @@ void destroyPreviewSurface(HWND hwnd){
  if(previewHost){ShowWindow(previewHost,SW_HIDE);DestroyWindow(previewHost);previewHost=nullptr;}
  else if(previewEdit&&IsWindow(previewEdit))DestroyWindow(previewEdit);
  previewEdit=nullptr;previewKeyed=false;previewKey=CLR_INVALID;
- RemovePropW(hwnd,L"Daste.PreviewEdit");RemovePropW(hwnd,L"Daste.PreviewHost");RemovePropW(hwnd,L"Daste.PreviewTransparency");
+ RemovePropW(hwnd,L"Daste.PreviewKey");RemovePropW(hwnd,L"Daste.PreviewEdit");RemovePropW(hwnd,L"Daste.PreviewHost");RemovePropW(hwnd,L"Daste.PreviewTransparency");
 }
 void closePreview(HWND hwnd){
  if(!previewing)return;
@@ -725,12 +725,16 @@ void applyPreviewColors(HWND hwnd){
  if(!highContrast){
   auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);
   if(!(ex&WS_EX_LAYERED))SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex|WS_EX_LAYERED);
-  previewKeyed=SetLayeredWindowAttributes(previewHost,bg,255,LWA_COLORKEY|LWA_ALPHA)!=FALSE;
+  if(SetLayeredWindowAttributes(previewHost,bg,255,LWA_COLORKEY|LWA_ALPHA)){
+   COLORREF actual=CLR_INVALID;BYTE alpha=0;DWORD flags=0;
+   previewKeyed=GetLayeredWindowAttributes(previewHost,&actual,&alpha,&flags)&&actual==bg&&alpha==255&&(flags&(LWA_COLORKEY|LWA_ALPHA))==(LWA_COLORKEY|LWA_ALPHA);
+  }
  }
  if(!previewKeyed){bg=solid;auto ex=GetWindowLongPtrW(previewHost,GWL_EXSTYLE);if(ex&WS_EX_LAYERED)SetWindowLongPtrW(previewHost,GWL_EXSTYLE,ex&~LONG_PTR(WS_EX_LAYERED));}
  previewKey=bg;
  if(previewEdit&&previewRich)SendMessageW(previewEdit,EM_SETBKGNDCOLOR,FALSE,bg);
  SetPropW(hwnd,L"Daste.PreviewTransparency",reinterpret_cast<HANDLE>(INT_PTR(previewKeyed?1:2)));
+ SetPropW(hwnd,L"Daste.PreviewKey",reinterpret_cast<HANDLE>(INT_PTR(previewKey)+1));
  RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
 void placePreview(HWND hwnd){
@@ -739,7 +743,7 @@ void placePreview(HWND hwnd){
  POINT origin{MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
  SetWindowPos(previewHost,HWND_TOP,origin.x,origin.y,width,height,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
  SetWindowPos(previewEdit,HWND_TOP,0,0,width,height,SWP_NOACTIVATE);
- if(IsWindowVisible(hwnd)&&!transition.closing()){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);}
+ if(IsWindowVisible(hwnd)&&!transition.closing()){ShowWindow(previewEdit,SW_SHOWNA);ShowWindow(previewHost,SW_SHOWNA);RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
  else ShowWindow(previewHost,SW_HIDE);
  InvalidateRect(previewEdit,nullptr,TRUE);
  SendMessageW(previewEdit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(MulDiv(6,dpi,96),MulDiv(6,dpi,96)));
@@ -875,7 +879,7 @@ void previewAction(HWND hwnd,int action){
   if(previewRich)SendMessageW(previewEdit,EM_EXLIMITTEXT,0,1048576);
   SetPropW(hwnd,L"Daste.PreviewEditing",reinterpret_cast<HANDLE>(INT_PTR(1)));
   SetPropW(hwnd,L"Daste.PreviewCanOverwrite",reinterpret_cast<HANDLE>(INT_PTR(previewCanOverwrite?1:0)));
-  SetFocus(previewEdit);InvalidateRect(hwnd,nullptr,FALSE);return;
+  SetFocus(previewEdit);applyPreviewColors(hwnd);RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  if(action==4&&previewEdit){SetFocus(previewEdit);SendMessageW(previewEdit,WM_COPY,0,0);return;}
  if((action!=2&&action!=3)||!previewEditing||!sameDatabase()||(action==3&&!previewCanOverwrite))return;

@@ -55,6 +55,16 @@ public static class DasteCapture {
    IntPtr result=IntPtr.Zero;EnumWindows((hwnd,arg)=>{uint pid;GetWindowThreadProcessId(hwnd,out pid);
     if(pid==processId&&IsWindowVisible(hwnd)&&GetWindow(hwnd,4)==owner&&GetDlgItem(hwnd,2310)!=IntPtr.Zero){result=hwnd;return false;}return true;},IntPtr.Zero);return result;
  }
+ [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+ public static void FlushDesktop(){DwmFlush();}
+ public static int ColorDistance(uint a,uint b){
+   if(a==uint.MaxValue||b==uint.MaxValue)return -1;
+   int d=0;for(int i=0;i<24;i+=8)d+=Math.Abs((int)((a>>i)&255)-(int)((b>>i)&255));return d;
+ }
+ public static uint PreviewBlankPixel(IntPtr edit){
+   RECT r;if(edit==IntPtr.Zero||!GetWindowRect(edit,out r))return uint.MaxValue;
+   return ScreenPixel(r.Right-Math.Max(8,(r.Right-r.Left)/5),r.Top+(r.Bottom-r.Top)*3/4);
+ }
  public static uint InlineNumberBlankPixel(IntPtr dialog,int id){
    var child=GetDlgItem(dialog,id);RECT r;
    if(child==IntPtr.Zero||!GetWindowRect(child,out r))return uint.MaxValue;
@@ -500,6 +510,7 @@ function Verify-Panel([IntPtr]$hwnd){
        Await-State { -not [DasteCapture]::HasKeyboardFocus($inline) } 'Text field enters transparent idle state'
        [void][DasteCapture]::SetWindowPos($dialog,[IntPtr](-1),100,100,0,0,0x11)
        $samples=@()
+       $margins=@()
        $cornerSamples=@()
        $cornerRadius=[DasteCapture]::GetProp($dialog,'Daste.PopupSmoothRadius').ToInt64()
        if($cornerRadius -le 0){throw 'Input dialog did not use the compositor rounded contour'}
@@ -507,9 +518,16 @@ function Verify-Panel([IntPtr]$hwnd){
          $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
          try{$g.Clear($color)}finally{$g.Dispose()}
          $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
-         [System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 400
+         [System.Windows.Forms.Application]::DoEvents()
+         [DasteCapture]::FlushDesktop()
+         if($margins.Count -gt 0){
+           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($margins[0],[DasteCapture]::DialogMarginPixel($dialog)) -ge 18 } 'New desktop color reaches popup material'
+           Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($samples[0],[DasteCapture]::InlineNumberBlankPixel($dialog,2301)) -ge 12 } 'Idle numeric background follows new desktop color'
+         }else{Start-Sleep -Milliseconds 400}
+         $margins+= [DasteCapture]::DialogMarginPixel($dialog)
          $samples+= [DasteCapture]::InlineNumberBlankPixel($dialog,2301)
          $cornerSamples+= [DasteCapture]::SmoothCornerCoverage($dialog,[int]$cornerRadius)
+         Write-Host ("Idle input pixel 0x{0:X6}, popup margin 0x{1:X6}" -f $samples[-1],$margins[-1])
        }
        Write-Host "Desktop corner fractional coverage samples: $($cornerSamples -join ', ')"
        if(($cornerSamples | Measure-Object -Maximum).Maximum -lt 2){throw 'Popup corner has no measurable antialiased transition on either contrasting backdrop'}
@@ -874,6 +892,9 @@ function Verify-Panel([IntPtr]$hwnd){
      $text=[DasteCapture]::GetText($edit)
      ([DasteCapture]::WindowClass($edit) -eq 'RICHEDIT50W') -and ($text -like '*Styled heading*Original color*Plain paragraph*') -and ($text -notlike '*Plain fallback sentinel*')
    } 'Visible RichEdit extracts RTF text instead of Unicode fallback'
+   $richHost=[DasteCapture]::GetProp($hwnd,'Daste.PreviewHost')
+   $richKey=[DasteCapture]::GetProp($hwnd,'Daste.PreviewKey').ToInt64()-1
+   if($richHost -eq [IntPtr]::Zero -or $richKey -lt 0 -or -not [DasteCapture]::SearchKeyed($richHost,[uint32]$richKey)){throw 'RichEdit preview does not expose its real transparent key'}
    Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) 'native-rtf.png')
    Send-Key $hwnd 0x1B
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero -and [DasteCapture]::SearchAvailable($hwnd,$search) } 'RTF preview returns to history'
@@ -1449,6 +1470,36 @@ try {
      $report.refocusedPixel=Measure-PersistentPixel $hwnd
      if($report.refocusedPixel -lt 18 -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation){throw 'Refocus lost live material or rebuilt compositor'}
      Rows $hwnd 48 'Persistent material trial preserves history'
+     $previewSearch=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
+     if(-not [DasteCapture]::SetText($previewSearch,'Synthetic RTF document preview')){throw 'Cannot find transparent rich preview fixture'}
+     Rows $hwnd 1 'Persistent glass RTF fixture found'
+     Send-Key $hwnd 0x20
+     Await-State { $p=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');$p -ne [IntPtr]::Zero -and [DasteCapture]::Visible($p) -and [DasteCapture]::WindowClass($p) -eq 'RICHEDIT50W' } 'Actual RichEdit opens above persistent material'
+     $p=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
+     $ph=[DasteCapture]::GetProp($hwnd,'Daste.PreviewHost')
+     $pk=[DasteCapture]::GetProp($hwnd,'Daste.PreviewKey').ToInt64()-1
+     if($pk -lt 0 -or -not [DasteCapture]::SearchKeyed($ph,[uint32]$pk)){throw 'Rich preview host key invalid'}
+     $previewSamples=@()
+     foreach($color in @([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))){
+       $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
+       try{$g.Clear($color)}finally{$g.Dispose()}
+       $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update();[System.Windows.Forms.Application]::DoEvents();[DasteCapture]::FlushDesktop()
+       if($previewSamples.Count){Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($previewSamples[0],[DasteCapture]::PreviewBlankPixel($p)) -ge 18 } 'Rich preview blank pixels follow desktop color'}
+       else{Start-Sleep -Milliseconds 400}
+       $previewSamples+= [DasteCapture]::PreviewBlankPixel($p)
+     }
+     if([DasteCapture]::ColorDistance($previewSamples[0],$previewSamples[1]) -lt 18){throw 'Rich preview still contains a solid backing plate'}
+     Send-Key $hwnd 0x71
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 } 'Enter rich editing over live material'
+     $g=[System.Drawing.Graphics]::FromImage($script:glassBackdropBitmap)
+     try{$g.Clear([System.Drawing.Color]::FromArgb(245,20,145))}finally{$g.Dispose()}
+     $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update();[System.Windows.Forms.Application]::DoEvents()
+     Await-State { [DasteCapture]::FlushDesktop();[DasteCapture]::ColorDistance($previewSamples[1],[DasteCapture]::PreviewBlankPixel($p)) -ge 18 } 'Rich editing blank pixels remain live glass'
+     Save-DesktopWindow $hwnd (Join-Path $parent 'native-persistent-preview-edit.png')
+     Send-Key $hwnd 0x1B
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Exit unchanged rich editor'
+     if(-not [DasteCapture]::SetText($previewSearch,'')){throw 'Cannot restore history after transparent preview'}
+     Rows $hwnd 48 'Transparent preview preserves history'
      Write-Host 'PASS: real background response in focused, inactive, externally inactive and refocused states without rebuilding compositor'
      $size=New-Object DasteCapture+RECT
      [void][DasteCapture]::GetClientRect($hwnd,[ref]$size)
