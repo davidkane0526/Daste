@@ -1,9 +1,21 @@
 #include "PreviewContent.h"
+#include "../../DK/Services/AiTextContract.h"
 #include "ReadableHtml.h"
 #include "SafeTextRtf.h"
 #include <cassert>
 int main(){
  using dk::TextTransform;
+ assert(dk::aiJsonQuote(L"a\"\\\r\n")==L"\"a\\\"\\\\\\u000d\\u000a\"");
+ assert(!dk::aiKeyValid(L"abc\r\nInjected: x"));
+ assert(dk::aiKeyValid(L"")&&dk::aiKeyValid(L"local-test-key"));
+ assert(dk::aiRequestBody(L"test-model",L"literal \"text\"",21).find(L"literal \\\"text\\\"")!=std::wstring::npos);
+ assert(dk::aiRequestBody(L"test",std::wstring(8193,L'x'),21).empty());
+ std::wstring ai;
+ assert(dk::aiResponseText(LR"({"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"hello\n\u4e2d"}}]})",ai)&&ai==L"hello\n\u4e2d");
+ assert(!dk::aiResponseText(LR"({"choices":[{"message":{"content":null}}]})",ai));
+ assert(!dk::aiResponseText(LR"({"choices":[{"message":{"content":"a","content":"b"}}]})",ai));
+ assert(!dk::aiResponseText(LR"({"choices":[{"message":{"content":"\u0000"}}]})",ai));
+ assert(!dk::aiResponseText(LR"({"choices":[{"message":{"content":"\ud800"}}]})",ai));
  auto reading=dk::makeReadingView(L"# Heading\r\n- item\n\x60\x60\x60python\nreturn 1\n\x60\x60\x60\nliteral <img src=x>",true);
  assert(reading.text==L"Heading\r\u2022 item\rreturn 1\rliteral <img src=x>");
  assert(reading.spans.size()==3&&reading.spans[0].style==dk::ReadingStyle::heading&&reading.spans[0].length==7);
