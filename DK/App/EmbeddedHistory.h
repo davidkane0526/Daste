@@ -149,7 +149,7 @@ dk::ClipDetail detail;
 HWND previewEdit=nullptr,previewHost=nullptr;
 COLORREF previewKey=CLR_INVALID;bool previewKeyed=false;
 bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
-int previewCrc=0;HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
+HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
 constexpr UINT previewCommand=WM_APP+173;
 constexpr int previewEditId=101;
 // Toolbar and card hit regions are derived from PanelGeometry.
@@ -365,6 +365,7 @@ void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;reorderTa
 void refreshAccess(HWND hwnd){if(++accessSerial==0)++accessSerial;SetPropW(hwnd,L"Daste.AccessToken",reinterpret_cast<HANDLE>(accessSerial));NotifyWinEvent(EVENT_OBJECT_REORDER,hwnd,OBJID_CLIENT,CHILDID_SELF);}
 void closeBoards(HWND hwnd){if(!boardsOpen)return;boardsOpen=false;refreshAccess(hwnd);setSearchVisible(hwnd,true);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void requestPage(HWND hwnd) {
+ if(previewEditing){historyDirty=true;return;} // Never discard a draft during a background refresh.
  previousPageCursors.clear();
  liveRefresh=false;refreshSelection=0;historyDirty=false;KillTimer(hwnd,historyRefreshTimer);
  closeBoards(hwnd);
@@ -684,7 +685,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
  busy=false; InvalidateRect(hwnd,nullptr,FALSE);
 }
 void requestPreview(HWND hwnd){
- if(previewing){closePreview(hwnd);return;}
+ if(previewing){if(!previewEditing)closePreview(hwnd);return;}
  if(busy||loading||settingsOpen||transition.closing()||!worker||layout.selected>=page.rows.size())return;
  if(selection.size()!=1||!selection.contains(layout.selected)){status=tr(L"Select one card to preview");InvalidateRect(hwnd,nullptr,FALSE);return;}
  try{resetMotion(hwnd);previewKind=page.rows[layout.selected].kind;previewing=detailLoading=true;detail={};refreshAccess(hwnd);setSearchVisible(hwnd,false);
@@ -883,7 +884,7 @@ void previewAction(HWND hwnd,int action){
   closePreview(hwnd);return;
  }
  if(action==1&&canEditPreview()&&!previewEditing){
-  previewCanOverwrite=sameDatabase()&&dk::ditto::previewRevision(detail.id,previewRich,previewCrc);
+  previewCanOverwrite=sameDatabase()&&detail.revision.overwriteAllowed(previewRich)&&dk::ditto::previewRevision(detail.id,previewRich,detail.revision);
   previewEditing=true;SendMessageW(previewEdit,EM_SETREADONLY,FALSE,0);SendMessageW(previewEdit,EM_SETMODIFY,FALSE,0);
   if(previewRich)SendMessageW(previewEdit,EM_EXLIMITTEXT,0,1048576);
   SetPropW(hwnd,L"Daste.PreviewEditing",reinterpret_cast<HANDLE>(INT_PTR(1)));
@@ -893,16 +894,18 @@ void previewAction(HWND hwnd,int action){
  if(action==4&&previewEdit){SetFocus(previewEdit);SendMessageW(previewEdit,WM_COPY,0,0);return;}
  if((action!=2&&action!=3)||!previewEditing||!sameDatabase()||(action==3&&!previewCanOverwrite))return;
  if(action==3){
-  busy=true;const bool yes=prompt(hwnd,language?L"\u8986\u76d6\u539f\u6761\u76ee\uff1f":L"Overwrite the original clip?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;if(!yes)return;
+  busy=true;const bool yes=prompt(hwnd,language?L"\u8986\u76d6\u539f\u6761\u76ee\uff1f\n\u539f\u5185\u5bb9\u5c06\u4fdd\u5b58\u4e3a\u6536\u85cf\u5907\u4efd\u3002":L"Overwrite the original clip?\nThe original content will be kept as a protected favorite backup.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;busy=false;if(!yes)return;
  }
  const int n=GetWindowTextLengthW(previewEdit);
  if(n<=0||n>1048576)return;
  std::wstring value(size_t(n)+1,L'\0');const int copied=GetWindowTextW(previewEdit,value.data(),n+1);value.resize(size_t(copied));
  PreviewRtfOutput out;
  if(previewRich){EDITSTREAM stream{};stream.dwCookie=reinterpret_cast<DWORD_PTR>(&out);stream.pfnCallback=writePreviewRtf;SendMessageW(previewEdit,EM_STREAMOUT,SF_RTF,reinterpret_cast<LPARAM>(&stream));if(stream.dwError||out.data.empty())return;}
- busy=true;const auto saved=dk::ditto::savePreviewText(detail.id,action==3,previewCrc,value,out.data);busy=false;
+ std::int64_t backupId=0;
+ busy=true;const auto saved=dk::ditto::savePreviewText(detail.id,action==3,detail.revision,value,out.data,backupId);busy=false;
  if(!saved){busy=true;prompt(hwnd,language?L"\u4fdd\u5b58\u5931\u8d25\uff0c\u8349\u7a3f\u5df2\u4fdd\u7559\u3002":L"Save failed. Your draft is retained.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;}
  SetPropW(hwnd,L"Daste.PreviewSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));
+ SetPropW(hwnd,L"Daste.PreviewBackupId",reinterpret_cast<HANDLE>(INT_PTR(backupId)));
  closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
 }
 COLORREF winColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
@@ -3013,6 +3016,7 @@ bool show(HWND owner,bool toggle=true) {
  if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
  if(panel&&IsWindow(panel)){
    if(busy||nativeUpdate.installing())return true;
+   if(previewEditing){activatePanelWindow(panel);if(previewEdit)SetFocus(previewEdit);watchVisiblePanel();return true;}
    if(IsWindowVisible(panel)){
      if(toggle&&CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown())requestClose(panel);
      else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();}
@@ -3121,7 +3125,7 @@ bool showGlobalHotkeys(HWND owner){
 bool showSettings(HWND owner){
  if(legacySettingsRequested)return false;
  if(!show(owner,false))return false;
- if(panel&&IsWindow(panel)&&!busy){closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}
+ if(panel&&IsWindow(panel)&&!busy){if(previewEditing){previewAction(panel,0);if(previewEditing)return true;}closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}
  return true;
 }
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWindow(host))RemovePropW(host,L"Daste.UiStage");host=nullptr; }

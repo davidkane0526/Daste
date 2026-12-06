@@ -1240,8 +1240,23 @@ try {
    Rows $hwnd 2 'Original and edited clips coexist'
    # Isolate the new mutation test from later fixed-size pin/pagination tests.
    $editedId=[DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64()
+   if(-not [DasteCapture]::SetText($search,($token+'-edited'))){throw 'Cannot find new record for overwrite test'}
+   Rows $hwnd 1 'New edited clip selected independently'
+   Send-Key $hwnd 0x20
+   Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');$e -ne [IntPtr]::Zero -and [DasteCapture]::GetText($e) -eq ($token+'-edited') } 'Reopen saved text'
+   Send-Key $hwnd 0x71
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -eq 1 } 'Complete revision permits overwrite'
+   $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
+   if(-not [DasteCapture]::SetText($edit,($token+'-overwritten'))){throw 'Cannot change edit draft'}
+   if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]3,[IntPtr]0)){throw 'Cannot request overwrite'}
+   Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Overwrite confirms protected backup'
+   $confirm=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+   if(-not [DasteCapture]::PostMessage($confirm,0x111,[IntPtr]6,[IntPtr]::Zero)){throw 'Cannot confirm overwrite'}
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewBackupId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Overwrite and recovery copy commit atomically'
+   if([DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -ne $editedId){throw 'Overwrite changed original record identity'}
+   $backupId=[DasteCapture]::GetProp($hwnd,'Daste.PreviewBackupId').ToInt64()
    Stop-Panel
-   & python "$PSScriptRoot/seed-ui-fixture.py" $dir --cleanup-preview-edit $editedId $token
+   & python "$PSScriptRoot/seed-ui-fixture.py" $dir --cleanup-preview-edit $editedId $token $backupId
    if($LASTEXITCODE -ne 0){throw 'Cannot verify and clean up isolated preview edit fixture'}
  }
  if($VerifyCoreChinese){

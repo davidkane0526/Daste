@@ -3,8 +3,8 @@ This is the current execution ledger; historical ROADMAP.md and release notes re
 | Stage | Scope | Status / exit criteria |
 |---|---|---|
 | Alpha 75 | Transparent selectable/editable preview | Published 2026-12-06 13:59 SGT; user visual acceptance pending |
-| Alpha 76 | Baseline and low-risk render optimization | Source changes submitted; full CI, timing evidence and visual acceptance required |
-| Alpha 77 | Data integrity | Draft lifecycle, overwrite transaction/CRC conflict, undo/backup, format retention and failure-path tests |
+| Alpha 76 | Baseline and low-risk render optimization | Published 2026-12-06 14:41 SGT; CI passed; real-machine performance/visual acceptance pending |
+| Alpha 77 | Data integrity | In progress: read-snapshot exact revision, protected recovery copy in same transaction, draft guard, real overwrite test. Remaining: conflict/rollback/RTF and crash-recovery acceptance |
 | Alpha 78 | Shared rendering/input lifetime | Reduce redundant recreation, synchronize owned surfaces, preserve IME/material/DPI and compact corners |
 | Alpha 79 | Performance | Measure warm/cold activation, frame timings, CPU/GPU resource churn, DB latency, memory; optimize demonstrated bottlenecks |
 | Alpha 80 | Interaction polish | Search, pinned stack, selectable preview, keyboard/accessibility, visual regressions |

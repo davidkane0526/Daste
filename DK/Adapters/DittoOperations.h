@@ -6,6 +6,7 @@
 #include <cmath>
 #include "OrderSwap.h"
 #include "OrderInsert.h"
+#include "PreviewSnapshot.h"
 namespace dk::ditto {
 inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_SHIFT)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)||(GetAsyncKeyState(VK_LWIN)&0x8000)||(GetAsyncKeyState(VK_RWIN)&0x8000);}
 struct PasteTarget {
@@ -181,30 +182,35 @@ inline bool insertOrder(std::int64_t source,std::int64_t target,std::int64_t gro
         return st.execDML()==1;
     }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
-// A conservative overwrite policy: never discard unrecognized formats.
-inline bool previewRevision(std::int64_t id,bool rich,int& crc){
+// Exact format bytes plus the captured CRC, checked on the write
+// connection while BEGIN IMMEDIATE holds the database writer reservation.
+inline bool previewRevision(std::int64_t id,bool rich,const dk::PreviewSnapshot& revision){
  try{
-  if(!exists(id))return false;
+  if(!exists(id)||!revision.overwriteAllowed(rich))return false;
   auto q=theApp.m_db.execQueryEx(_T("SELECT CRC FROM Main WHERE lID=%d AND bIsGroup=0"),int(id));
-  if(q.eof())return false;crc=q.getIntField(0);q.finalize();
-  auto f=theApp.m_db.execQueryEx(_T("SELECT strClipBoardFormat FROM Data WHERE lParentID=%d"),int(id));
-  bool text=false;
-  for(;!f.eof();f.nextRow()){
-   CString name=f.getStringField(0);
-   if(name==_T("CF_UNICODETEXT")||name==_T("CF_TEXT"))text=true;
-   else if(rich&&name==_T("Rich Text Format"))text=true;
-   else return false;
+  if(q.eof()||q.getIntField(0)!=revision.crc)return false;q.finalize();
+  auto f=theApp.m_db.execQueryEx(_T("SELECT strClipBoardFormat,substr(ooData,1,65536),length(ooData),typeof(ooData) FROM Data WHERE lParentID=%d ORDER BY lID LIMIT 4"),int(id));
+  std::size_t index=0;
+  for(;!f.eof();f.nextRow(),++index){
+   if(index>=revision.formats.size())return false;
+   const auto& expected=revision.formats[index];
+   CString name=f.getStringField(0),type=f.getStringField(3);
+   CString expectedName(expected.name.c_str());
+   if(name!=expectedName||type!=_T("blob")||f.getIntField(2)!=int(expected.bytes.size()))return false;
+   int n=0;auto bytes=f.getBlobField(1,n);
+   if(!bytes||n!=int(expected.bytes.size())||!std::equal(expected.bytes.begin(),expected.bytes.end(),bytes))return false;
   }
-  return text;
+  return index==revision.formats.size();
  }catch(CException* ex){if(ex)ex->Delete();return false;}catch(...){return false;}
 }
-inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,int expectedCrc,const std::wstring& value,const std::string& rtf){
+inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,const dk::PreviewSnapshot& revision,const std::wstring& value,const std::string& rtf,std::int64_t& backupId){
+ backupId=0;
  if(value.empty()||value.size()>1048576||rtf.size()>4194304||!theApp.m_db.IsDatabaseOpen())return 0;
  bool transaction=false;
  try{
   theApp.m_db.execDML(_T("BEGIN IMMEDIATE"));transaction=true;
-  int current=0;
-  if(!exists(source)||(overwrite&&(!previewRevision(source,!rtf.empty(),current)||current!=expectedCrc)))throw 1;
+  if(!exists(source)||(overwrite&&!previewRevision(source,!rtf.empty(),revision)))throw 1;
+  std::int64_t pendingBackup=0;
   CClip clip;
   if(!clip.AddFormat(CF_UNICODETEXT,const_cast<wchar_t*>(value.c_str()),UINT((value.size()+1)*sizeof(wchar_t)),true))throw 1;
   if(!rtf.empty()&&!clip.AddFormat(theApp.m_RTFFormat,const_cast<char*>(rtf.c_str()),UINT(rtf.size()+1),false))throw 1;
@@ -215,6 +221,13 @@ inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,int expec
    id=clip.ID();
   }else{
    auto crc=clip.GenerateCRC();
+   // Visible protected recovery copy: preserve every original format byte,
+   // group and original order, but never duplicate a shortcut or pin.
+   auto backup=theApp.m_db.compileStatement(_T("INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) SELECT lDate,'[Daste backup] '||coalesce(mText,''),0,CAST(strftime('%s','now') AS INTEGER),CRC,0,lParentID,'',clipOrder,clipGroupOrder,0,lastPasteDate,-2147483647,-2147483647,0,0 FROM Main WHERE lID=? AND bIsGroup=0"));
+   backup.bind(1,id);if(backup.execDML()!=1)throw 1;
+   pendingBackup=theApp.m_db.lastRowId();if(pendingBackup<=0||pendingBackup>INT_MAX||pendingBackup==id)throw 1;
+   auto copy=theApp.m_db.compileStatement(_T("INSERT INTO Data(lParentID,strClipBoardFormat,ooData) SELECT ?,strClipBoardFormat,ooData FROM Data WHERE lParentID=?"));
+   copy.bind(1,int(pendingBackup));copy.bind(2,id);if(copy.execDML()!=int(revision.formats.size()))throw 1;
    auto del=theApp.m_db.compileStatement(_T("DELETE FROM Data WHERE lParentID=?"));
    del.bind(1,id);if(del.execDML()<1)throw 1;
    auto insert=[&](LPCTSTR name,const unsigned char* bytes,int count){
@@ -228,7 +241,7 @@ inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,int expec
    main.bind(1,static_cast<LPCTSTR>(clip.m_Desc));main.bind(2,int(crc));main.bind(3,id);
    if(main.execDML()!=1)throw 1;
   }
-  theApp.m_db.execDML(_T("COMMIT"));transaction=false;return id;
+  theApp.m_db.execDML(_T("COMMIT"));transaction=false;backupId=pendingBackup;return id;
  }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  if(transaction)try{theApp.m_db.execDML(_T("ROLLBACK"));}catch(...){}
  return 0;

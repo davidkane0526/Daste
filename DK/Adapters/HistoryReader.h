@@ -5,6 +5,7 @@
 #include "../UI/Renderer/DibThumbnail.h"
 #include "../UI/Renderer/OwnerIcon.h"
 #include "../UI/Renderer/PreviewContent.h"
+#include "PreviewSnapshot.h"
 #ifdef _WIN32
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/WindowsOwnerIcon.h"
@@ -22,7 +23,7 @@ namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
 struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
 struct Board { std::int64_t id; std::string title; };
-struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; };
+struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; PreviewSnapshot revision; };
 enum class HistoryLayer { combined=0, pinned=1, ordinary=2 };
 struct PanelPage { std::vector<PanelRow> rows; bool more=false; std::vector<Board> boards; };
 struct HistoryPage { std::vector<HistoryRow> rows; bool more=false; };
@@ -106,11 +107,29 @@ public:
     }
     ClipDetail detail(std::int64_t id){
         if(id<=0)throw std::invalid_argument("Invalid clip");
-        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(coalesce(mText,''),1,8192) FROM Main WHERE lID=?1 AND bIsGroup=0",-1,&raw,nullptr);
+        // Pin all queries to one SQLite read snapshot. The scoped rollback
+        // releases the read lock even if preview decoding throws.
+        check(sqlite3_exec(db_.get(),"BEGIN",nullptr,nullptr,nullptr));
+        struct ReadScope{sqlite3* db;~ReadScope(){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);}} scope{db_.get()};
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(coalesce(mText,''),1,8192),coalesce(CRC,0) FROM Main WHERE lID=?1 AND bIsGroup=0",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
         rc=sqlite3_step(raw);if(rc==SQLITE_DONE)return {};if(rc!=SQLITE_ROW)throw std::runtime_error("Detail read failed");
         auto s=reinterpret_cast<const char*>(sqlite3_column_text(raw,0));if(!s)throw std::runtime_error("Detail summary unavailable");
-        ClipDetail out;out.id=id;out.summary.assign(s,sqlite3_column_bytes(raw,0));stmt.reset();raw=nullptr;
+        ClipDetail out;out.id=id;out.summary.assign(s,sqlite3_column_bytes(raw,0));out.revision.crc=sqlite3_column_int(raw,1);stmt.reset();raw=nullptr;
+        rc=sqlite3_prepare_v2(db_.get(),"SELECT strClipBoardFormat,substr(ooData,1,65536),length(ooData),typeof(ooData) FROM Data WHERE lParentID=?1 ORDER BY lID LIMIT 4",-1,&raw,nullptr);
+        stmt.reset(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));bool complete=true;
+        while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            const auto* name=reinterpret_cast<const char*>(sqlite3_column_text(raw,0));
+            const auto* type=reinterpret_cast<const char*>(sqlite3_column_text(raw,3));
+            const auto n=sqlite3_column_bytes(raw,1);
+            const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,1));
+            if(!name||!type||std::string_view(type)!="blob"||!previewFormatSupported(name)||out.revision.has(name)||!bytes||n<=0||n>previewFormatLimit||sqlite3_column_int64(raw,2)!=n){complete=false;break;}
+            out.revision.formats.push_back({name,std::vector<std::uint8_t>(bytes,bytes+n)});
+        }
+        if(complete&&rc!=SQLITE_DONE)throw std::runtime_error("Preview revision read failed");
+        out.revision.complete=complete&&out.revision.has("CF_UNICODETEXT");
+        if(!out.revision.complete)out.revision.formats.clear();
+        stmt.reset();raw=nullptr;
         rc=sqlite3_prepare_v2(db_.get(),"SELECT substr(ooData,1,65536),length(ooData) FROM Data WHERE lParentID=?1 AND strClipBoardFormat='CF_UNICODETEXT' AND typeof(ooData)='blob' LIMIT 1",-1,&raw,nullptr);
         stmt.reset(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));rc=sqlite3_step(raw);
         if(rc==SQLITE_ROW){

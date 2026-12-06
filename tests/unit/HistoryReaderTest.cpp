@@ -24,6 +24,7 @@ int main(int argc,char** argv) {
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN lDate INTEGER DEFAULT 1700000000; CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB); INSERT INTO Main VALUES(6,'https://example.org',0,1700000001),(7,'picture',0,1700000002),(8,'file',0,1700000003),(9,'rich',0,1700000004); INSERT INTO Data VALUES(1,7,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000001020300'),(2,8,'CF_HDROP',NULL),(3,9,'HTML Format',NULL);",nullptr,nullptr,nullptr)==SQLITE_OK);
     assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN clipOrder REAL DEFAULT 0; ALTER TABLE Main ADD COLUMN clipGroupOrder REAL DEFAULT 0; ALTER TABLE Main ADD COLUMN stickyClipOrder REAL DEFAULT -2147483647; ALTER TABLE Main ADD COLUMN stickyClipGroupOrder REAL DEFAULT -2147483647; UPDATE Main SET clipOrder=lID,clipGroupOrder=lID; ALTER TABLE Main ADD COLUMN lParentID INTEGER DEFAULT -1; ALTER TABLE Main ADD COLUMN lDontAutoDelete INTEGER DEFAULT 0; UPDATE Main SET lDontAutoDelete=1700000000 WHERE lID=7; UPDATE Main SET lParentID=3 WHERE lID=7; INSERT INTO Data VALUES(4,4,'CF_UNICODETEXT',X'41002D4E0000');",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_exec(db,"ALTER TABLE Main ADD COLUMN CRC INTEGER DEFAULT 0; UPDATE Main SET CRC=12345 WHERE lID=4;",nullptr,nullptr,nullptr)==SQLITE_OK);
     assert(sqlite3_close(db)==SQLITE_OK);
     {
         dk::HistoryReader reader(path);
@@ -32,7 +33,10 @@ int main(int argc,char** argv) {
         auto starred=reader.queryPanel({},0,20,0,0,true);assert(starred.rows.size()==1&&starred.rows[0].id==7&&starred.rows[0].favorite);
         assert(reader.queryPanel({},0,20,1,0,true).rows.empty());
         auto detail=reader.detail(4);assert(detail.id==4&&detail.text==u"A\u4e2d"&&!detail.truncated);
-        assert(reader.detail(999).id==0&&reader.detail(7).image.width==1);
+        assert(detail.revision.overwriteAllowed(false)&&detail.revision.crc==12345&&detail.revision.formats.size()==1);
+        assert(detail.revision.formats[0].bytes==std::vector<std::uint8_t>({0x41,0,0x2d,0x4e,0,0}));
+        assert(!reader.detail(9).revision.overwriteAllowed(true));
+        assert(reader.detail(999).id==0&&reader.detail(7).image.width==1&&!reader.detail(7).revision.overwriteAllowed(false));
         auto images=reader.queryPanel({},0,20,2);assert(images.rows.size()==1&&images.rows[0].id==7&&images.rows[0].preview.width==1&&images.rows[0].preview.bgra[2]==3);
         auto links=reader.queryPanel({},0,20,3);assert(links.rows.size()==1&&links.rows[0].id==6&&links.rows[0].date==1700000001);
         assert(reader.queryPanel({},0,20,4).rows[0].id==8);
