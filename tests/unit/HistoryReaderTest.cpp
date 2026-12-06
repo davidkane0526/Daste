@@ -42,6 +42,14 @@ int main(int argc,char** argv) {
         assert(reader.queryPanel({},0,20,4).rows[0].id==8);
         assert(reader.queryPanel({},0,20,5).rows[0].id==9);
         assert(reader.queryPanel("picture",0,20,1).rows.empty());
+        assert(reader.queryPanel("PICTURE",0,20,0).rows.empty()); // literal unchanged
+        assert(reader.queryPanel("? PICTURE type:image is:favorite",0,20,0).rows[0].id==7);
+        assert(reader.queryPanel("? type:text picture",0,20,0).rows.empty());
+        assert(reader.queryPanel("? app:notepad",0,20,0).rows.empty()); // old schema
+        assert(reader.queryPanel("? \"100%_ literal\"",0,20,0).rows[0].id==4);
+        assert(reader.queryPanel("? \"' OR 1=1 --\"",0,20,0).rows.empty());
+        assert(reader.queryPanel("? type:unknown",0,20,0).rows.empty());
+        assert(reader.queryPanel("? \"unclosed",0,20,0).rows.empty());
         auto p=reader.queryPanel({},0,2,0);assert(p.more&&p.rows.size()==2&&p.rows[0].id==9&&p.rows[1].id==8);
     }
     // Old databases without provenance remain readable. New local labels are data, never paths.
@@ -74,6 +82,10 @@ int main(int argc,char** argv) {
         assert(result.rows[0].id==9&&result.rows[0].appIcon&&result.rows[0].appIcon->width==64&&result.rows[0].appIcon->bgra[0]==77);
         assert(result.rows[2].id==7&&result.rows[2].appIcon==result.rows[0].appIcon);
         assert(result.rows[3].id==6&&result.rows[3].appIcon&&result.rows[3].appIcon->width==32);
+        auto app=reader.queryPanel("? app:NOTEPAD",0,20,0);assert(app.rows.size()==2&&app.rows[0].id==9&&app.rows[1].id==7);
+        auto filtered=reader.queryPanel("? app:notepad type:image is:favorite PIC TURE",0,20,0,3);assert(filtered.rows.size()==1&&filtered.rows[0].id==7);
+        assert(reader.queryPanel("? app:untrusted",0,20,0).rows.empty());
+        assert(reader.queryPanel("? app:notepad",0,20,3).rows.empty());
     }
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"DELETE FROM Main WHERE lID=9;",nullptr,nullptr,nullptr)==SQLITE_OK);
@@ -105,6 +117,8 @@ int main(int argc,char** argv) {
         auto again=reader.queryPanel({},normal.rows.back().id,200,0,0,false,dk::HistoryLayer::pinned);assert(again.rows.size()==1&&again.rows[0].id==6);
         auto layers=reader.queryLayers({},normal.rows.back().id,2,0);assert(layers.first.rows.size()==1&&layers.first.rows[0].id==6&&layers.second.rows[0].id==7);
         assert(reader.queryPanel("picture",0,200,0,0,false,dk::HistoryLayer::pinned).rows.empty());
+        auto advanced=reader.queryLayers("? is:pinned type:link EXAMPLE",0,2,0);assert(advanced.first.rows.size()==1&&advanced.first.rows[0].id==6&&advanced.second.rows.empty());
+        auto literal=dk::parseAdvancedSearch("? \"app:note\"");assert(literal.valid&&literal.app.empty()&&literal.terms.size()==1&&literal.terms[0]=="app:note");
     }
     assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
     auto insert=[&](bool group,int a,int b,double x,double y,int parent,bool before){

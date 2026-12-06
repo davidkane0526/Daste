@@ -867,6 +867,11 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::PhysicalKey($search,0x0D)){throw 'Cannot send search Enter'}
    Rows $hwnd 1 'Enter submits focused query without pasting'
    Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::HasKeyboardFocus($search) -and [DasteCapture]::GetText($search) -ceq 'Meeting notes' } 'Search Enter keeps editor open and text unchanged'
+   if(-not [DasteCapture]::SetText($search,'? type:image "meeting notes"')){throw 'Cannot set advanced type query'}
+   Rows $hwnd 0 'Advanced query intersects content type and phrase'
+   if(-not [DasteCapture]::SetText($search,'? is:favorite type:text "MEETING NOTES"')){throw 'Cannot set advanced favorite query'}
+   Rows $hwnd 1 'Advanced case-insensitive phrase and favorite query'
+   Await-State { [DasteCapture]::HasKeyboardFocus($search) } 'Advanced search retains native editor focus'
    if(-not [DasteCapture]::SetText($search,'Daste fixture nonexistent query 82639')){throw 'Could not set empty-state query'}
    Rows $hwnd 0 'No-match search renders actual empty state'
    Click-Dip $hwnd ([int]($w/2)) 55

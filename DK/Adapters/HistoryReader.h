@@ -6,6 +6,7 @@
 #include "../UI/Renderer/OwnerIcon.h"
 #include "../UI/Renderer/PreviewContent.h"
 #include "PreviewSnapshot.h"
+#include "AdvancedSearch.h"
 #ifdef _WIN32
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/WindowsOwnerIcon.h"
@@ -158,7 +159,11 @@ public:
     // Classification uses real stored formats; text/link is a summary-only heuristic.
     PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false,HistoryLayer layer=HistoryLayer::combined,bool includeBoards=true){
         if(text.size()>4096||before<0||!limit||limit>200||kind<0||kind>6||board<0)throw std::invalid_argument("Invalid panel query");
-        const char* sql=R"SQL(WITH clips AS (
+        const auto advanced=parseAdvancedSearch(text);
+        const bool hasOwner=hasOwnerTable();
+        PanelPage p;if(includeBoards)p.boards=boards();
+        if(advanced.active&&(!advanced.valid||(!advanced.app.empty()&&!hasOwner)))return p;
+        std::string sql=R"SQL(WITH clips AS (
 SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
  CASE WHEN ?5=0 THEN coalesce(m.clipOrder,0) ELSE coalesce(m.clipGroupOrder,0) END AS ord,
  CASE WHEN ?5=0 THEN coalesce(m.stickyClipOrder,-2147483647) ELSE coalesce(m.stickyClipGroupOrder,-2147483647) END AS sticky,
@@ -178,10 +183,31 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
  SELECT CASE WHEN ?5=0 THEN coalesce(stickyClipOrder,-2147483647) ELSE coalesce(stickyClipGroupOrder,-2147483647) END,
  CASE WHEN ?5=0 THEN coalesce(clipOrder,0) ELSE coalesce(clipGroupOrder,0) END,lID FROM Main WHERE lID=?1))
  ORDER BY sticky DESC,ord DESC,lID DESC LIMIT ?3)SQL";
-        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
+        // Only fixed SQL fragments and generated numeric parameter indices.
+        // User text, including percent signs and SQL punctuation, is bound.
+        std::vector<std::string> bindings;
+        auto parameter=[&](const std::string& value){bindings.push_back(value);return std::string("?")+std::to_string(7+bindings.size());};
+        if(advanced.active){
+            std::string filters;
+            for(const auto& term:advanced.terms)filters+=" AND instr(lower(coalesce(m.mText,'')),lower("+parameter(term)+"))>0";
+            if(!advanced.app.empty())filters+=" AND EXISTS(SELECT 1 FROM daste_ui_source src WHERE src.clip_id=m.lID AND length(src.owner_exe) BETWEEN 1 AND 128 AND instr(src.owner_exe,'/')=0 AND instr(src.owner_exe,char(92))=0 AND instr(src.owner_exe,':')=0 AND instr(lower(src.owner_exe),lower("+parameter(advanced.app)+"))>0)";
+            if(advanced.favorite)filters+=" AND coalesce(m.lDontAutoDelete,0)>0";
+            const auto from=sql.find("FROM Main m WHERE m.bIsGroup=0 AND m.lID>0");
+            if(from==std::string::npos)throw std::logic_error("Advanced search query anchor");
+            sql.insert(from+std::string("FROM Main m WHERE m.bIsGroup=0 AND m.lID>0").size(),filters);
+            const auto outer=sql.find("FROM clips WHERE");
+            if(outer==std::string::npos)throw std::logic_error("Advanced search layer anchor");
+            std::string flags;
+            if(advanced.kind)flags+=" kind="+std::to_string(advanced.kind)+" AND";
+            if(advanced.pinned)flags+=" sticky<>-2147483647 AND";
+            sql.insert(outer+std::string("FROM clips WHERE").size(),flags);
+        }
+        sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),sql.c_str(),-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);
-        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,text.empty()?"":text.data(),static_cast<int>(text.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));check(sqlite3_bind_int(raw,7,static_cast<int>(layer)));
-        PanelPage p;if(includeBoards)p.boards=boards();const bool hasOwner=hasOwnerTable();std::size_t previewBytes=0;
+        const auto literal=advanced.active?std::string_view{}:text;
+        check(sqlite3_bind_int64(raw,1,before));check(sqlite3_bind_text(raw,2,literal.empty()?"":literal.data(),static_cast<int>(literal.size()),SQLITE_TRANSIENT));check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));check(sqlite3_bind_int(raw,4,kind));check(sqlite3_bind_int64(raw,5,board));check(sqlite3_bind_int(raw,6,favorites?1:0));check(sqlite3_bind_int(raw,7,static_cast<int>(layer)));
+        for(std::size_t i=0;i<bindings.size();++i)check(sqlite3_bind_text(raw,int(i+8),bindings[i].data(),int(bindings[i].size()),SQLITE_TRANSIENT));
+        std::size_t previewBytes=0;
         std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons;
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
             if(p.rows.size()==limit){p.more=true;return p;}
