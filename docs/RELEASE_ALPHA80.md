@@ -1,0 +1,6 @@
+# Alpha 80 — preview interaction and visual polish
+
+- Responsive preview toolbar shares exact paint, hit-test and accessibility bounds. Narrow panels use a compact back chevron and second-line title, with compact labels. No header command overlaps title or neighboring buttons. Add restrained hover/disabled states and distinguish save-new without changing panel corner radius or glass engine.
+- Preview buttons are individually exposed to MSAA, including disabled overwrite/edit state. Refresh accessible structure after preview loading and edit transition. Clicking blank header does not invoke actions. Do not run history hover, pin animation or history context menu while previewing.
+- Space in edit mode no longer closes the editor; panel-delivered printable characters forward to editor, editing Tab remains native. Accumulate fractional mouse wheel deltas and respect system scrolling preferences including page scroll. Preserve existing save/backup/discard protections and F2/Ctrl+S/Esc behavior.
+- Unit geometry tests cover narrow and wide windows, reading/editing and absent editor; native fixture tests blank-header safety, visible edit click and existing actual save/overwrite/transparent material paths. No claim of real-machine visual or physical IME acceptance. Search/stack refinements and data recovery gaps remain in Beta 1 backlog.

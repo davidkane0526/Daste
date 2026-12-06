@@ -1,6 +1,20 @@
 #include "PanelGeometry.h"
 #include <cassert>
 int main(){
+ for(float w:{256.f,320.f,360.f,640.f,759.f,760.f,983.f,1920.f}){
+  for(bool editing:{false,true})for(bool editor:{false,true}){
+   dk::PreviewToolbar g(w,editing,editor);
+   assert(g.visible(0)&&g.title.right>=g.title.left&&g.title.bottom<=72.f);
+   assert(g.visible(1)==(editor&&!editing)&&g.visible(2)==(editor&&editing)&&g.visible(3)==(editor&&editing)&&g.visible(4)==editor);
+   assert(g.at(w-20,50.f)==-1&&g.at(w-1,30.f)==-1);
+   for(int i=0;i<5;++i)if(g.visible(i)){
+    auto r=g.actions[i];assert(r.left>=12.f-.01f&&r.right<=w-12.f+.01f&&r.bottom<=44.f);
+    assert(g.at((r.left+r.right)/2,(r.top+r.bottom)/2)==i);
+    assert(!g.title.contains((r.left+r.right)/2,(r.top+r.bottom)/2));
+    for(int j=i+1;j<5;++j)if(g.visible(j)){auto q=g.actions[j];assert(r.right<=q.left||q.right<=r.left);}
+   }
+  }
+ }
  for(float w:{360.f,640.f,929.f,930.f,1280.f,1920.f}){
   dk::PanelGeometry g(w);assert(g.compact==(w<930));assert(g.search.right<=w);assert(g.cardTop>g.divider);assert(g.footerStatus.right<=g.prev.left&&g.prev.right<g.next.left&&g.next.right<=w&&g.next.bottom<=386);if(g.showTarget){assert(g.footerStatus.right<g.footerTarget.left&&g.footerTarget.right<g.prev.left);}
   for(std::size_t i=0;i<g.tabs.size();++i){auto r=g.tabs[i];assert(r.right<=w&&r.right>r.left&&r.bottom<g.cardTop);assert(g.tabAt((r.left+r.right)/2,(r.top+r.bottom)/2)==int(i));assert(!g.search.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}

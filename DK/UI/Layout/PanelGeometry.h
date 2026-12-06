@@ -35,6 +35,35 @@ struct PanelGeometry {
  }
  int tabAt(float x,float y)const noexcept {for(std::size_t i=0;i<tabs.size();++i)if(tabs[i].contains(x,y))return static_cast<int>(i);return -1;}
 };
+// Preview paint, pointer dispatch and accessibility share these exact bounds.
+// Action indices match the panel preview command contract.
+struct PreviewToolbar {
+ bool compact=false,editing=false,hasEditor=false;
+ PanelRect title{};
+ std::array<PanelRect,5> actions{};
+ PreviewToolbar(float width,bool edit,bool editor) noexcept:editing(edit),hasEditor(editor){
+  width=(std::max)(0.f,width);
+  compact=width<(editing&&hasEditor?760.f:640.f);
+  const float edge=12.f,gap=6.f,backWidth=compact?34.f:142.f;
+  const float backRight=(std::min)(width-edge,edge+backWidth);
+  actions[0]={edge,12.f,(std::max)(edge,backRight),44.f};
+  float right=(std::max)(edge,width-edge);
+  if(hasEditor){
+   const int count=editing?3:2;
+   const float available=(std::max)(0.f,right-backRight-gap*count);
+   const float buttonWidth=(std::min)(108.f,available/count);
+   auto place=[&](int action){actions[action]={right-buttonWidth,12.f,right,44.f};right-=buttonWidth+gap;};
+   place(editing?2:1);if(editing)place(3);place(4);
+  }
+  title=compact?PanelRect{edge,46.f,(std::max)(edge,width-edge),66.f}:
+      PanelRect{backRight+gap,12.f,(std::max)(backRight+gap,right-gap),44.f};
+ }
+ bool visible(int action)const noexcept{return action>=0&&action<5&&actions[action].right>actions[action].left;}
+ int at(float x,float y)const noexcept{
+  for(int i=0;i<5;++i)if(visible(i)&&actions[i].contains(x,y))return i;
+  return -1;
+ }
+};
 inline int panelHeightPixels(int available,int monitorHeight,unsigned dpi,int dip)noexcept{if(available<=0)return 0;double scale=(dpi?dpi:96)/96.0;auto requested=dip?int(dip*scale+.5):monitorHeight/3;return (std::min)(available,(std::max)(int(240*scale+.5),requested));}
 inline PanelRect searchBounds(PanelRect full,float progress)noexcept{auto width=full.right-full.left;auto collapsed=(std::min)(width,92.f);full.left=full.right-collapsed-(width-collapsed)*(std::max)(0.f,(std::min)(1.f,progress));return full;}
 // Shared settings paint/hit-test geometry, flush to the same left inset as history.

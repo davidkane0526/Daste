@@ -6,8 +6,8 @@ This is the current execution ledger; historical ROADMAP.md and release notes re
 | Alpha 76 | Baseline and low-risk render optimization | Published 2026-12-06 14:41 SGT; CI passed; real-machine performance/visual acceptance pending |
 | Alpha 77 | Data integrity | Published 2026-12-06 15:13 SGT; full CI including overwrite and protected recovery copy passed. Remaining: conflict/rollback injection, rich-text and crash-recovery acceptance |
 | Alpha 78 | Shared rendering/input lifetime | Published 2026-12-06 16:25 SGT; full CI passed. Dialog/material engine consolidation and real-machine IME/DPI acceptance remain incremental |
-| Alpha 79 | Performance | In progress: bounded card summary layout cache, one board metadata read per combined page, reserved row storage, cold/warm first-present and DB query timing, bitmap budget and GDI/USER counts. Alpha 78 CI paint sample 3448 us, peak 10073 us; hardware comparison pending |
-| Alpha 80 | Interaction polish | Search, pinned stack, selectable preview, keyboard/accessibility, visual regressions |
+| Alpha 79 | Performance | Published 2026-12-06 16:58 SGT; full CI passed. CI cold first present 49821 us, warm 3906 us, page query 5191 us, paint 4075 us/peak 16788 us; not a controlled speedup measurement |
+| Alpha 80 | Interaction polish | In progress: shared responsive preview toolbar geometry, exact pointer/MSAA action bounds, enabled states, native editing keyboard and fractional wheel behavior, prevent history hover/menu interference in preview. Compact geometry and native button/blank hit tests; real-machine acceptance and remaining search/stack polish tracked for Beta 1 |
 | Beta 1 | Windows stabilization | Full regression plus real Windows display/DPI and input acceptance |
 | Beta 2 | Advanced local features | Search, preview, opt-in AI, sensitive data controls |
 | Beta 3 | Sync and portable core | Review existing Sync modules, authenticated encrypted sync, conflicts, offline recovery; shared model/storage interfaces |

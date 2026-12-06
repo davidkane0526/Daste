@@ -1261,6 +1261,13 @@ try {
    } 'Preview movement preserves the native text payload'
    if(-not [DasteCapture]::PostMessage($edit,0xB1,[IntPtr]0,[IntPtr]5)){throw 'Cannot select preview text'}
    Await-State { [DasteCapture]::Selection($edit) -eq (5 -shl 16) } 'Preview supports real partial selection'
+   $previewSize=New-Object DasteCapture+RECT
+   [void][DasteCapture]::GetClientRect($hwnd,[ref]$previewSize)
+   $previewWidth=$previewSize.Right*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
+   Click-Dip $hwnd ($previewWidth-20) 50
+   Start-Sleep -Milliseconds 180
+   if([DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -ne 0 -or [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -ne $edit){throw 'Blank preview header incorrectly activates a command'}
+   Write-Host 'PASS: blank header does not activate adjacent preview command'
    Send-Key $hwnd 0x71
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewTransparency').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq $edit -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewHost') -eq $previewSurface } 'F2 opens native editing without recreating the shared surface or adding a background plate'
    if(-not [DasteCapture]::SetText($edit,($token+'-edited'))){throw 'Cannot edit selected preview'}
@@ -1273,8 +1280,8 @@ try {
    Rows $hwnd 1 'New edited clip selected independently'
    Send-Key $hwnd 0x20
    Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');$e -ne [IntPtr]::Zero -and [DasteCapture]::GetText($e) -eq ($token+'-edited') } 'Reopen saved text'
-   Send-Key $hwnd 0x71
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -eq 1 } 'Complete revision permits overwrite'
+   Click-Dip $hwnd ($previewWidth-55) 28
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -eq 1 } 'Visible edit button permits overwrite of complete revision'
    $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
    if(-not [DasteCapture]::SetText($edit,($token+'-overwritten'))){throw 'Cannot change edit draft'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]3,[IntPtr]0)){throw 'Cannot request overwrite'}
