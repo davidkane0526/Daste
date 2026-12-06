@@ -209,7 +209,9 @@ inline std::int64_t savePreviewText(std::int64_t source,bool overwrite,const dk:
  bool transaction=false;
  try{
   theApp.m_db.execDML(_T("BEGIN IMMEDIATE"));transaction=true;
-  if(!exists(source)||(overwrite&&!previewRevision(source,!rtf.empty(),revision)))throw 1;
+  // An independent save-as-new must remain available even if the source
+  // was deleted externally. Only overwrite requires a matching source.
+  if(overwrite&&!previewRevision(source,!rtf.empty(),revision))throw 1;
   std::int64_t pendingBackup=0;
   CClip clip;
   if(!clip.AddFormat(CF_UNICODETEXT,const_cast<wchar_t*>(value.c_str()),UINT((value.size()+1)*sizeof(wchar_t)),true))throw 1;

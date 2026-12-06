@@ -1284,6 +1284,43 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -eq 1 } 'Visible edit button permits overwrite of complete revision'
    $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
    if(-not [DasteCapture]::SetText($edit,($token+'-overwritten'))){throw 'Cannot change edit draft'}
+   function Preview-Fault([string]$mode){
+     & python "$PSScriptRoot/seed-ui-fixture.py" $dir --preview-failure $editedId $token $mode
+     if($LASTEXITCODE -ne 0){throw "Synthetic preview failure fixture failed: $mode"}
+   }
+   function Assert-FailedOverwrite([int]$kind){
+     if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]3,[IntPtr]0)){throw 'Cannot request failing overwrite'}
+     Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Failing overwrite asks confirmation'
+     $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+     if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]6,[IntPtr]::Zero)){throw 'Cannot confirm failing overwrite'}
+     Await-State {
+       $p=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+       $p -ne [IntPtr]::Zero -and [DasteCapture]::GetDlgItem($p,1) -ne [IntPtr]::Zero -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewSaveFailed').ToInt64() -eq $kind
+     } 'Real failing transaction reports retained draft'
+     $dialog=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)
+     if(-not [DasteCapture]::PostMessage($dialog,0x111,[IntPtr]1,[IntPtr]::Zero)){throw 'Cannot dismiss save error'}
+     Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -eq [IntPtr]::Zero -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq $edit -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEditing').ToInt64() -eq 1 -and [DasteCapture]::GetText($edit) -eq ($token+'-overwritten') } 'Failure leaves native draft intact'
+   }
+   Preview-Fault 'arm-rollback'
+   Assert-FailedOverwrite 1
+   Preview-Fault 'verify-rollback'
+   if([DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -ne 1){throw 'Retry disabled after rolled back transaction'}
+   Preview-Fault 'conflict'
+   Assert-FailedOverwrite 2
+   if([DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -ne 0){throw 'Stale revision remains overwriteable'}
+   Preview-Fault 'restore-conflict'
+   # The failed draft was proven intact; explicitly discard only this synthetic
+   # draft, reopen its verified source and exercise the successful transaction.
+   if(-not [DasteCapture]::PostMessage($edit,0xB9,[IntPtr]0,[IntPtr]0)){throw 'Cannot clear synthetic modified marker'}
+   Send-Key $edit 0x1B
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Close synthetic draft after verified failures'
+   Rows $hwnd 1 'Source still visible after conflict and rollback'
+   Send-Key $hwnd 0x20
+   Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');$e -ne [IntPtr]::Zero -and [DasteCapture]::GetText($e) -eq ($token+'-edited') } 'Original payload reloads after failed transactions'
+   Send-Key $hwnd 0x71
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewCanOverwrite').ToInt64() -eq 1 } 'Fresh revision permits overwrite'
+   $edit=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit')
+   if(-not [DasteCapture]::SetText($edit,($token+'-overwritten'))){throw 'Cannot change verified draft'}
    if(-not [DasteCapture]::PostMessage($hwnd,0x80AD,[IntPtr]3,[IntPtr]0)){throw 'Cannot request overwrite'}
    Await-State { [DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Overwrite confirms protected backup'
    $confirm=[DasteCapture]::FindPrompt([uint32]$script:proc.Id,$hwnd)

@@ -1,0 +1,6 @@
+# Daste Beta 1 — Windows stability, first pass
+
+- Internal native version 81, compatibility release tag `v0.1.0-alpha.81` (old installed updater constructs alpha tags directly). Beta 1 is the development stage, not a new updater protocol.
+- Independent save-as-new works even if the original clip was externally deleted. Overwrite remains guarded by exact captured format bytes and CRC; failed stale/unavailable revision disables overwrite and explains the save-new option. Draft remains in memory on failure. Native RichEdit paste accepts Unicode text, not arbitrary rich clipboard objects; existing rich formatting is retained at the insertion point.
+- Real disposable SQLite fixture injects an abort on replacement insert after backup and source deletion, verifies rollback leaves source and no backup, then mutates format bytes without changing CRC and verifies stale overwrite is rejected. Checks draft identity and payload after both errors, followed by verified successful overwrite and recovery copy. No production fault switches; all prior CI gates retained.
+- Remaining stability work: crash-persistent draft recovery (not implemented), dedicated RTF save/paste regression, deletion-source save-new test, real hardware IME/multi-display/DPI/visual checks, extended soak and additional search/stack polish. Do not claim complete Beta 1 acceptance from this first pass.

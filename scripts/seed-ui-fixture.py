@@ -95,6 +95,36 @@ def pin_second(folder):
         changed=db.execute("UPDATE Main SET stickyClipOrder=200 WHERE bIsGroup=0 AND lParentID=-1 AND mText LIKE 'Hello from Daste%'").rowcount
         if changed!=1:raise ValueError("Expected second root fixture pin")
 
+def preview_failure_fixture(folder,ident,token,mode):
+    root=Path(os.environ["RUNNER_TEMP"]).resolve()
+    folder=Path(folder).resolve()
+    if folder.parent!=root or not folder.name.startswith("daste-panel-smoke-") or not (folder/"portable").is_file():raise ValueError("Disposable fixture only")
+    if not token.startswith("Daste-live-fixture-") or len(token)!=len("Daste-live-fixture-")+32 or any(c not in "0123456789abcdef" for c in token[-32:]):raise ValueError("Invalid synthetic edit token")
+    files=list(folder.glob("Ditto*.db"))
+    if len(files)!=1 or files[0].is_symlink() or ident<=0:raise ValueError("Expected one disposable DB and positive clip id")
+    original=(token+"-edited"+"\0").encode("utf-16-le")
+    changed=(token+"-external"+"\0").encode("utf-16-le")
+    with sqlite3.connect(files[0].as_uri()+"?mode=rw",uri=True,timeout=5) as db:
+        row=db.execute("SELECT mText,CRC FROM Main WHERE lID=? AND bIsGroup=0",(ident,)).fetchone()
+        if not row or row[0]!=token+"-edited":raise ValueError("Not the isolated edited clip")
+        data=db.execute("SELECT lID,ooData FROM Data WHERE lParentID=? AND strClipBoardFormat='CF_UNICODETEXT'",(ident,)).fetchall()
+        if len(data)!=1 or data[0][1]!=(changed if mode=="restore-conflict" else original):raise ValueError("Unexpected synthetic payload")
+        if db.execute("SELECT count(*) FROM Main WHERE mText=?",( "[Daste backup] "+token+"-edited",)).fetchone()[0]:raise ValueError("Failed overwrite left an unexpected recovery row")
+        if mode=="conflict":
+            db.execute("UPDATE Data SET ooData=? WHERE lID=?",(changed,data[0][0]))
+        elif mode=="restore-conflict":
+            db.execute("UPDATE Data SET ooData=? WHERE lID=?",(original,data[0][0]))
+        elif mode=="arm-rollback":
+            # Abort after the recovery copy and source delete, during actual
+            # replacement of this record only. No production fault switch.
+            db.execute("CREATE TRIGGER daste_fixture_reject_preview BEFORE INSERT ON Data WHEN NEW.lParentID="+str(int(ident))+" BEGIN SELECT RAISE(ABORT,'synthetic overwrite failure'); END")
+        elif mode=="verify-rollback":
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='daste_fixture_reject_preview'").fetchone():raise ValueError("Fault trigger missing")
+            db.execute("DROP TRIGGER daste_fixture_reject_preview")
+        else:raise ValueError("Unknown failure fixture mode")
+        if db.execute("SELECT CRC FROM Main WHERE lID=?",(ident,)).fetchone()[0]!=row[1]:raise ValueError("Unexpected CRC mutation")
+    print("PASS: isolated preview failure fixture "+mode)
+
 def cleanup_preview_edit(folder,ident,token,backup):
     root=Path(os.environ["RUNNER_TEMP"]).resolve()
     folder=Path(folder).resolve()
@@ -117,6 +147,7 @@ def cleanup_preview_edit(folder,ident,token,backup):
 
 if __name__=="__main__":
     if len(sys.argv)>2 and sys.argv[2]=="--cleanup-preview-edit":cleanup_preview_edit(sys.argv[1],int(sys.argv[3]),sys.argv[4],int(sys.argv[5]))
+    elif len(sys.argv)>2 and sys.argv[2]=="--preview-failure":preview_failure_fixture(sys.argv[1],int(sys.argv[3]),sys.argv[4],sys.argv[5])
     elif len(sys.argv)>2 and sys.argv[2]=="--pin-second":pin_second(sys.argv[1])
     elif len(sys.argv)>2 and sys.argv[2]=="--pin-existing":pin_existing(sys.argv[1])
     else:seed(sys.argv[1],int(sys.argv[2]) if len(sys.argv)>2 else 0,len(sys.argv)>3 and sys.argv[3]=="boards",len(sys.argv)>4 and sys.argv[4]=="visual")

@@ -362,7 +362,7 @@ void destroyPreviewSurface(HWND hwnd){
 }
 void closePreview(HWND hwnd){
  if(!previewing)return;
- previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;previewHover=-1;previewWheel.reset();RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
+ previewing=detailLoading=false;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;previewHover=-1;previewWheel.reset();RemovePropW(hwnd,L"Daste.PreviewSaveFailed");RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
  destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}
  setSearchVisible(hwnd,true);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
@@ -737,6 +737,7 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    }
    if(msg==WM_KEYDOWN&&wp==VK_F2&&!composing(hwnd)){PostMessageW(GetParent(hwnd),previewCommand,1,0);return 0;}
    if(msg==WM_CONTEXTMENU)return 0;
+   if(previewRich&&previewEditing&&msg==WM_PASTE){if(IsClipboardFormatAvailable(CF_UNICODETEXT))SendMessageW(hwnd,EM_PASTESPECIAL,CF_UNICODETEXT,0);return 0;}
    if(msg==WM_MOUSEWHEEL){
     UINT lines=3;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
     const int steps=previewWheel.feed(-GET_WHEEL_DELTA_WPARAM(wp));
@@ -838,6 +839,7 @@ void previewAction(HWND hwnd,int action){
   SetPropW(hwnd,L"Daste.PreviewEditing",reinterpret_cast<HANDLE>(INT_PTR(1)));
   SetPropW(hwnd,L"Daste.PreviewCanOverwrite",reinterpret_cast<HANDLE>(INT_PTR(previewCanOverwrite?1:0)));
   previewHover=-1;refreshAccess(hwnd);
+  RemovePropW(hwnd,L"Daste.PreviewSaveFailed");
   SetFocus(previewEdit);applyPreviewColors(hwnd);RedrawWindow(previewHost,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  if(action==4&&previewEdit){SetFocus(previewEdit);SendMessageW(previewEdit,WM_COPY,0,0);return;}
@@ -852,7 +854,15 @@ void previewAction(HWND hwnd,int action){
  if(previewRich){EDITSTREAM stream{};stream.dwCookie=reinterpret_cast<DWORD_PTR>(&out);stream.pfnCallback=writePreviewRtf;SendMessageW(previewEdit,EM_STREAMOUT,SF_RTF,reinterpret_cast<LPARAM>(&stream));if(stream.dwError||out.data.empty())return;}
  std::int64_t backupId=0;
  busy=true;const auto saved=dk::ditto::savePreviewText(detail.id,action==3,detail.revision,value,out.data,backupId);busy=false;
- if(!saved){busy=true;prompt(hwnd,language?L"\u4fdd\u5b58\u5931\u8d25\uff0c\u8349\u7a3f\u5df2\u4fdd\u7559\u3002":L"Save failed. Your draft is retained.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;}
+ if(!saved){
+  const bool conflict=action==3&&!dk::ditto::previewRevision(detail.id,previewRich,detail.revision);
+  if(conflict){previewCanOverwrite=false;SetPropW(hwnd,L"Daste.PreviewCanOverwrite",reinterpret_cast<HANDLE>(INT_PTR(0)));refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+  SetPropW(hwnd,L"Daste.PreviewSaveFailed",reinterpret_cast<HANDLE>(INT_PTR(conflict?2:1)));
+  busy=true;
+  prompt(hwnd,conflict?(language?L"\u539f\u6761\u76ee\u5df2\u53d8\u66f4\uff0c\u65e0\u6cd5\u8986\u76d6\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\uff0c\u53ef\u53e6\u5b58\u4e3a\u65b0\u6761\u76ee\u3002":L"The original clip changed or is unavailable. Your draft is retained; save it as a new clip."):(language?L"\u4fdd\u5b58\u5931\u8d25\uff0c\u8349\u7a3f\u5df2\u4fdd\u7559\u3002":L"Save failed. Your draft is retained."),L"Daste",MB_OK|MB_ICONWARNING);
+  busy=false;if(previewEdit)SetFocus(previewEdit);return;
+ }
+ RemovePropW(hwnd,L"Daste.PreviewSaveFailed");
  SetPropW(hwnd,L"Daste.PreviewSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));
  SetPropW(hwnd,L"Daste.PreviewBackupId",reinterpret_cast<HANDLE>(INT_PTR(backupId)));
  closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
