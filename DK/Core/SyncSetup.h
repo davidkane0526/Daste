@@ -1,6 +1,8 @@
 #pragma once
-#include "PairingSession.h"
-#include <algorithm>
+#include "DeviceIdentity.h"
+#include <cstddef>
+#include <utility>
+#include <vector>
 
 namespace dk::core {
 // Setup-only candidates, NOT enrolled trust. No transport accepts this list.

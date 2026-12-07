@@ -153,6 +153,8 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME text_wire COMMAND text_wire_test)
   add_executable(sync_setup_test tests/unit/SyncSetupTest.cpp)
+  # Native Ditto CP_Main is C++17; test this UI-facing dependency at the same standard.
+  set_target_properties(sync_setup_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
   target_include_directories(sync_setup_test PRIVATE DK/Core)
   if(MSVC)
     target_compile_options(sync_setup_test PRIVATE /UNDEBUG)

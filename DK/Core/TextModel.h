@@ -1,4 +1,5 @@
 #pragma once
+#include "DeviceIdentity.h"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -29,13 +30,6 @@ inline bool validText(std::span<const std::uint8_t> b) noexcept {
             i+=2;
         } else if (u>=0xdc00 && u<=0xdfff) return false;
     }
-    return true;
-}
-inline bool validWireId(std::string_view s) noexcept {
-    if (s.empty() || s.size()>128) return false;
-    for (unsigned char c:s)
-        if (!((c>='a'&&c<='z') || (c>='A'&&c<='Z') ||
-              (c>='0'&&c<='9') || c=='-' || c=='_')) return false;
     return true;
 }
 inline bool validTextEvent(const TextEvent& e) noexcept {
