@@ -3,6 +3,7 @@
 #define SECURITY_WIN32
 #endif
 #include "WindowsIdentity.h"
+#include "../Core/PairingSession.h"
 #include <security.h>
 #include <schannel.h>
 #include <utility>
@@ -25,16 +26,16 @@ class SchannelHandshake {
   PCCERT_CONTEXT remote=nullptr,local=nullptr;
   struct FreeCert{PCCERT_CONTEXT& p;~FreeCert(){if(p)CertFreeCertificateContext(p);}} r{remote},l{local};
   if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_REMOTE_CERT_CONTEXT,&remote)!=SEC_E_OK||!remote||!remote->pCertInfo)return false;
-  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_LOCAL_CERT_CONTEXT,&local)!=SEC_E_OK||!local)return false;
+  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_LOCAL_CERT_CONTEXT,&local)!=SEC_E_OK||!local||!local->pCertInfo)return false;
   auto actual=certificatePin(remote);auto own=certificatePin(local);auto expectedOwn=certificatePin(cert_);
-  return CertVerifyTimeValidity(nullptr,remote->pCertInfo)==0&&actual&&*actual==pin_&&own&&expectedOwn&&*own==*expectedOwn;
+  return CertVerifyTimeValidity(nullptr,remote->pCertInfo)==0&&CertVerifyTimeValidity(nullptr,local->pCertInfo)==0&&actual&&*actual==pin_&&own&&expectedOwn&&*own==*expectedOwn;
  }
 public:
  enum class State{NeedInput,Continue,Complete,Failed};
  struct Step{State state;std::size_t consumed=0;std::vector<std::uint8_t> token;};
  SchannelHandshake(bool server,PCCERT_CONTEXT cert,std::string expectedPin):server_(server),pin_(std::move(expectedPin)){
   SecInvalidateHandle(&cred_);SecInvalidateHandle(&ctx_);
-  if(!cert||pin_.size()!=64||pin_.find_first_not_of("0123456789abcdef")!=std::string::npos){failed_=true;return;}
+  if(!cert||!cert->pCertInfo||CertVerifyTimeValidity(nullptr,cert->pCertInfo)!=0||!core::validPin(pin_)){failed_=true;return;}
   cert_=CertDuplicateCertificateContext(cert);if(!cert_){failed_=true;return;}
   SCHANNEL_CRED c{};c.dwVersion=SCHANNEL_CRED_VERSION;c.cCreds=1;c.paCred=&cert_;
   c.grbitEnabledProtocols=server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT;

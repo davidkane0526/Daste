@@ -3,27 +3,35 @@
 #include "SchannelHandshake.h"
 #include "SecureChannel.h"
 #include "TextStream.h"
+#include "../Core/PairingSession.h"
 namespace dk::sync::win {
 // Experimental single-worker, mutually pinned session. No listener or database ownership.
 // Gate must check current trusted peer, exact certificate pin and local opt-in; never a wire flag.
 class WindowsTextSession {
  using Channel=SecureChannel<TcpSocket,SchannelHandshake>;
+ core::DeviceIdentity local_,peer_;
+ bool identityValid_;
  Channel channel_;
- std::string local_,peer_;
  wire::TextStream stream_;
  wire::Bytes pending_;
  bool identity(const wire::Message& m,bool outbound)const{
-  if(m.kind==wire::Kind::Create)return m.origin==(outbound?local_:peer_);
-  if(m.kind==wire::Kind::Ack)return m.origin==(outbound?peer_:local_);
+  if(m.kind==wire::Kind::Create)return m.origin==(outbound?local_.id:peer_.id);
+  if(m.kind==wire::Kind::Ack)return m.origin==(outbound?peer_.id:local_.id);
   return false;
  }
 public:
  using Deadline=Channel::Deadline;
- WindowsTextSession(TcpSocket socket,bool server,PCCERT_CONTEXT cert,std::string pin,std::string local,std::string peer,std::function<bool()> gate)
- :channel_(std::move(socket),std::make_unique<SchannelHandshake>(server,cert,std::move(pin)),server,std::move(gate)),local_(std::move(local)),peer_(std::move(peer)){}
+ using TrustGate=std::function<bool(const core::DeviceIdentity&)>;
+ WindowsTextSession(TcpSocket socket,bool server,PCCERT_CONTEXT cert,core::DeviceIdentity local,core::DeviceIdentity peer,TrustGate gate)
+ :local_(std::move(local)),peer_(std::move(peer)),
+  identityValid_(core::validIdentity(local_)&&core::validIdentity(peer_)&&local_.id!=peer_.id&&local_.pin!=peer_.pin&&certificatePin(cert)==std::optional<std::string>(local_.pin)),
+  channel_(std::move(socket),std::make_unique<SchannelHandshake>(server,cert,peer_.pin),server,
+    [this,gate=std::move(gate)]{return identityValid_&&gate&&gate(peer_);}){}
+ WindowsTextSession(const WindowsTextSession&)=delete;
+ WindowsTextSession& operator=(const WindowsTextSession&)=delete;
  void close()noexcept{channel_.close();if(!pending_.empty())SecureZeroMemory(pending_.data(),pending_.size());pending_.clear();stream_=wire::TextStream{};}
  ~WindowsTextSession(){close();}
- bool start(Deadline deadline){if(!wire::id(local_)||!wire::id(peer_)||local_==peer_){close();return false;}return channel_.start(deadline);}
+ bool start(Deadline deadline){if(!identityValid_){close();return false;}return channel_.start(deadline);}
  bool send(const wire::Message& msg,Deadline deadline){
   try{
    if(!channel_.authorized()||!identity(msg,true)){close();return false;}
