@@ -169,7 +169,7 @@ public:
      FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||
      FAILED(device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,context_.GetAddressOf())))return fail();
   if(FAILED(display::bindCompositionTarget(context_.Get(),swap_.Get(),encoding_,dpi,surface_)))return fail();
-  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),width,height,dpi,whiteLevel_)))return fail();
+  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return fail();
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
      FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
@@ -181,7 +181,7 @@ public:
   if(!context_||!swap_||!width||!height)return false;
   context_->SetTarget(nullptr);hdrFrame_.reset();
   if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,encoding_,dpi,surface_)))return false;
-  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),width,height,dpi,whiteLevel_)))return false;
+  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return false;
   lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
  void probeGlassBackbufferAlpha() noexcept {

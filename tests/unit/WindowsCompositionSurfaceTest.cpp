@@ -12,7 +12,7 @@ static float half(std::uint16_t n){
  float value=exponent?std::ldexp(1.f+fraction/1024.f,exponent-15):std::ldexp(fraction/1024.f,-14);
  return n&0x8000?-value:value;
 }
-static void sample(ID3D11Device* device,ID3D11Texture2D* source,float r,float g,float b,float a){
+static void sample(ID3D11Device* device,ID3D11Texture2D* source,float r,float g,float b,float a,const char* label="FP16 primitive",UINT x=0,UINT y=0){
  D3D11_TEXTURE2D_DESC d{};source->GetDesc(&d);
  assert(d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT);
  d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;d.MiscFlags=0;
@@ -20,10 +20,12 @@ static void sample(ID3D11Device* device,ID3D11Texture2D* source,float r,float g,
  ComPtr<ID3D11DeviceContext> immediate;device->GetImmediateContext(immediate.GetAddressOf());
  immediate->CopyResource(staging.Get(),source);
  D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(immediate->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)));
- const auto* p=static_cast<const std::uint16_t*>(m.pData);
- float expected[]{r,g,b,a};
- for(int i=0;i<4;++i)assert(std::abs(half(p[i])-expected[i])<.01f);
+ assert(x<d.Width&&y<d.Height);
+ const auto* p=reinterpret_cast<const std::uint16_t*>(static_cast<const BYTE*>(m.pData)+y*m.RowPitch+x*8);
+ const float expected[]{r,g,b,a},actual[]{half(p[0]),half(p[1]),half(p[2]),half(p[3])};
  immediate->Unmap(staging.Get(),0);
+ std::cerr<<label<<" @ "<<x<<","<<y<<" actual RGBA "<<actual[0]<<","<<actual[1]<<","<<actual[2]<<","<<actual[3]<<" expected "<<r<<","<<g<<","<<b<<","<<a<<std::endl;
+ for(int i=0;i<4;++i)assert(std::isfinite(actual[i])&&std::abs(actual[i]-expected[i])<.01f);
 }
 int main(){
  // Real D3D/D2D and DXGI composition resources; no fake HDR monitor.
@@ -67,20 +69,22 @@ int main(){
  // texture, including >1 white, a midtone and unchanged fractional alpha.
  HdrFrame pass;
  assert(!validWhiteLevel(0)&&!validWhiteLevel(10001)&&validWhiteLevel(2500));
- assert(FAILED(pass.start(ctx.Get(),16,16,96,0)));
- assert(SUCCEEDED(pass.start(ctx.Get(),16,16,96,2500)));
- auto checkColor=[&](D2D1_COLOR_F color,float r,float g,float b,float a){
+ assert(FAILED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,0)));
+ assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,2500)));
+ auto checkColor=[&](const char* label,D2D1_COLOR_F color,float r,float g,float b,float a){
   ctx->BeginDraw();ctx->Clear(color);assert(SUCCEEDED(ctx->EndDraw()));
   assert(SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
-  ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),r,g,b,a);
-  // Rebind the same source via compose restoration on the next trial.
-  // Start recreates the intermediate to guarantee no stale data.
-  assert(SUCCEEDED(pass.start(ctx.Get(),16,16,96,2500)));
+  ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),r,g,b,a,label);sample(d3d.Get(),floatTexture.Get(),r,g,b,a,label,15,15);
+  // Exercise repeated execution on the identical resource generation.
+  // compose restores the source; temporarily unbind only for readback.
+  // Reattach by invoking a second pass with the same command list.
+  assert(SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
  };
  auto srgb=[](float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);};
- checkColor(D2D1::ColorF(1.f,1.f,1.f,1.f),2.5f,2.5f,2.5f,1.f);
- checkColor(D2D1::ColorF(.5f,.25f,1.f,.5f),srgb(.5f)*2.5f*(128.f/255),srgb(.25f)*2.5f*(128.f/255),2.5f*(128.f/255),128.f/255);
- checkColor(D2D1::ColorF(0,0.f),0,0,0,0);
+ checkColor("200 nit opaque white",D2D1::ColorF(1.f,1.f,1.f,1.f),2.5f,2.5f,2.5f,1.f);
+ checkColor("half-alpha midtone",D2D1::ColorF(.5f,.25f,1.f,.5f),srgb(.5f)*2.5f*(128.f/255),srgb(.25f)*2.5f*(128.f/255),2.5f*(128.f/255),128.f/255);
+ checkColor("sRGB near-black branch",D2D1::ColorF(5.f/255,10.f/255,11.f/255,1.f),srgb(5.f/255)*2.5f,srgb(10.f/255)*2.5f,srgb(11.f/255)*2.5f,1.f);
+ checkColor("transparent black",D2D1::ColorF(0,0.f),0,0,0,0);
  ctx->SetTarget(nullptr);pass.reset();target.Reset();
  std::cout<<"SDR to linear scRGB white compensation and alpha readback passed\n";
  // Only actual reported scRGB support may activate the swap chain. If the
