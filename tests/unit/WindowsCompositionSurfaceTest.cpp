@@ -70,7 +70,9 @@ int main(){
  HdrFrame pass;
  assert(!validWhiteLevel(0)&&!validWhiteLevel(10001)&&validWhiteLevel(2500));
  assert(FAILED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,0)));
- assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,2500)));
+ const auto startHr=pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,2500);
+ std::cerr<<"HdrFrame initialization: "<<pass.initializationStage()<<" HRESULT 0x"<<std::hex<<static_cast<unsigned long>(startHr)<<std::dec<<" "<<pass.compilerError()<<std::endl;
+ assert(SUCCEEDED(startHr));
  auto checkColor=[&](const char* label,D2D1_COLOR_F color,float r,float g,float b,float a){
   ctx->BeginDraw();ctx->Clear(color);assert(SUCCEEDED(ctx->EndDraw()));
   assert(SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
