@@ -380,6 +380,26 @@ function Write-UiSnapshot([string]$file,[string]$content){
  [IO.File]::WriteAllText($temp,$content,[Text.UTF8Encoding]::new($false))
  [IO.File]::Move($temp,$file,$true)
 }
+function Assert-RedundantSize([IntPtr]$hwnd,[string]$label){
+ Rows $hwnd 48 "$label history ready"
+ $size=New-Object DasteCapture+RECT
+ if(-not [DasteCapture]::GetClientRect($hwnd,[ref]$size) -or $size.Right -le 0 -or $size.Bottom -le 0){throw 'Cannot inspect native render size'}
+ $oldResize=[DasteCapture]::GetProp($hwnd,'Daste.ResizeCalls').ToInt64()
+ $oldSkip=[DasteCapture]::GetProp($hwnd,'Daste.ResizeSkipped').ToInt64()
+ $oldDpi=[DasteCapture]::GetProp($hwnd,'Daste.DpiCalls').ToInt64()
+ $oldDpiSkip=[DasteCapture]::GetProp($hwnd,'Daste.DpiSkipped').ToInt64()
+ $oldGeneration=[DasteCapture]::GetProp($hwnd,'Daste.RenderGeneration').ToInt64()
+ $oldPaint=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+ if($oldResize -lt 1 -or $oldSkip -lt 1 -or $oldDpi -lt 1 -or $oldDpiSkip -lt 1 -or $oldGeneration -lt 1){throw 'Missing render lifetime counters'}
+ $packed=[IntPtr](([long]$size.Bottom -shl 16) -bor ([long]$size.Right -band 65535))
+ for($i=0;$i -lt 5;$i++){
+   if(-not [DasteCapture]::PostMessage($hwnd,0x5,[IntPtr]::Zero,$packed)){throw 'Cannot post same-size WM_SIZE'}
+ }
+ if(-not [DasteCapture]::InvalidateRect($hwnd,[IntPtr]::Zero,$false)){throw 'Cannot request fresh paint'}
+ Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ResizeSkipped').ToInt64() -ge ($oldSkip+5) -and [DasteCapture]::GetProp($hwnd,'Daste.DpiSkipped').ToInt64() -gt $oldDpiSkip -and [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $oldPaint -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq 49 } "$label five same-size events and unchanged DPI skip redundant target work"
+ if([DasteCapture]::GetProp($hwnd,'Daste.ResizeCalls').ToInt64() -ne $oldResize -or [DasteCapture]::GetProp($hwnd,'Daste.DpiCalls').ToInt64() -ne $oldDpi -or [DasteCapture]::GetProp($hwnd,'Daste.RenderGeneration').ToInt64() -ne $oldGeneration){throw "$label redundant event recreated or changed target"}
+ Write-Host ("PASS: {0} retained target generation {1}; skipped five buffer resizes and unchanged DPI setters" -f $label,$oldGeneration)
+}
 function Verify-Panel([IntPtr]$hwnd){
  Rows $hwnd 48 '48 real history cards on first page'
  if($VerifyVisual){
@@ -392,6 +412,7 @@ function Verify-Panel([IntPtr]$hwnd){
    if(-not [DasteCapture]::InvalidateRect($hwnd,[IntPtr]::Zero,$false)){throw 'Cannot request actual panel redraw'}
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $paintCount -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutHits').ToInt64() -gt $oldHits } 'Repeated panel paint reuses title layouts'
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutHits').ToInt64() -gt $oldBodyHits } 'Actual repaint reuses card summary layout'
+   Assert-RedundantSize $hwnd 'Solid renderer'
    $bodyCount=[DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutCount').ToInt64()-1
    if($bodyCount -lt 1 -or $bodyCount -gt 64){throw 'Summary layout cache exceeds bound'}
    $bitmapBytes=[DasteCapture]::GetProp($hwnd,'Daste.BitmapCacheBytes').ToInt64()-1
@@ -782,6 +803,7 @@ function Verify-Panel([IntPtr]$hwnd){
    Await-State { [DasteCapture]::SearchAvailable($hwnd,$search) -and [DasteCapture]::GetProp($hwnd,'Daste.CardWidth').ToInt64() -eq 220 } 'Default card layout rendered'
    Rows $hwnd 48 'Layout changes retain current history'
    # Message-driven top-edge drag; same path as real pointer events, no host cursor movement.
+   $resizeBeforeDrag=[DasteCapture]::GetProp($hwnd,'Daste.ResizeCalls').ToInt64()
    $scale=[DasteCapture]::GetDpiForWindow($hwnd)/96.0
    if(-not [DasteCapture]::DragHeight($hwnd,[int]($r.Right/2),[int](5*$scale),-[int](40*$scale))){throw 'Could not post height drag'}
    Await-State {
@@ -789,6 +811,7 @@ function Verify-Panel([IntPtr]$hwnd){
      [DasteCapture]::GetClientRect($hwnd,[ref]$sz) -and $sz.Bottom -gt ($r.Bottom+20*$scale) -and
      [DasteCapture]::GetPrivateProfileInt('Daste','DastePanelHeight',99,$profile) -eq 426
    } 'Top-edge drag changes and persists actual panel height'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.ResizeCalls').ToInt64() -gt $resizeBeforeDrag -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq 49 } 'Actual height change still resizes live render target'
    if(-not [DasteCapture]::DragHeight($hwnd,[int]($r.Right/2),[int](5*$scale),[int](40*$scale))){throw 'Could not restore height by drag'}
    Await-State {
      $sz=New-Object DasteCapture+RECT
@@ -1254,6 +1277,7 @@ try {
    Rows $hwnd 48 'Material-enabled profile renders real history'
    $material=[DasteCapture]::GetProp($hwnd,'Daste.MaterialPath').ToInt64()
    if($material -notin @(1,2)){throw 'No confirmed renderer material path'}
+   Assert-RedundantSize $hwnd 'Material-enabled renderer'
    $evidence=[ordered]@{commit=$env:GITHUB_SHA;materialPath=if($material -eq 2){'DWM composition'}else{'solid fallback'};capture='not attempted';backdropBlur='NOT VERIFIED';dpi=[DasteCapture]::GetDpiForWindow($hwnd)}
    if($material -eq 2){
      try{

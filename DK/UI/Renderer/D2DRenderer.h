@@ -26,7 +26,7 @@ class D2DRenderer {
     float tint_=0.42f;int materialMode_=3;
     display::HdrPolicy hdrPolicy_;
     bool hdrDirty_=true,creatingTarget_=false,releasingTarget_=false,resizingTarget_=false;
-    UINT_PTR targetGeneration_=0;
+    UINT_PTR targetGeneration_=0,resizeCalls_=0,resizeSkipped_=0,dpiCalls_=0,dpiSkipped_=0;
     struct TargetGuard{bool& flag;explicit TargetGuard(bool& f):flag(f){flag=true;}~TargetGuard(){flag=false;}};
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_,caption_;
@@ -91,6 +91,10 @@ public:
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
     bool targetTransitionActive()const noexcept{return creatingTarget_||releasingTarget_||resizingTarget_;}
     UINT_PTR targetGeneration()const noexcept{return targetGeneration_;}
+    UINT_PTR resizeCalls()const noexcept{return resizeCalls_;}
+    UINT_PTR resizeSkipped()const noexcept{return resizeSkipped_;}
+    UINT_PTR dpiCalls()const noexcept{return dpiCalls_;}
+    UINT_PTR dpiSkipped()const noexcept{return dpiSkipped_;}
     void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
@@ -163,12 +167,22 @@ public:
         return true;
     }
     void resize(UINT width,UINT height) {
-        if(targetTransitionActive())return;
+        if(targetTransitionActive()||!target_||!width||!height)return;
+        // Compare the live target's physical pixel size, not a cached
+        // WM_SIZE or DIP size. Theme/device recovery may replace the target.
+        const auto pixels=target_->GetPixelSize();
+        if(pixels.width==width&&pixels.height==height){++resizeSkipped_;return;}
         TargetGuard guard(resizingTarget_);
-        if(acrylicActive()){if(!width||!height)return;float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);const bool wasHdr=hdrActive();if(!acrylic_.resize(width,height,dx)){discard();if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;}return;}
-        if(hwndTarget_ && width && height && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
+        ++resizeCalls_;
+        if(acrylicActive()){float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);const bool wasHdr=hdrActive();if(!acrylic_.resize(width,height,dx)){discard();if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;}return;}
+        if(hwndTarget_ && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
     }
-    void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
+    void dpi(float dpi) {
+        if(!target_||!(dpi>0.f))return;
+        float x=0.f,y=0.f;target_->GetDpi(&x,&y);
+        if(x==dpi&&y==dpi){++dpiSkipped_;return;}
+        target_->SetDpi(dpi,dpi);++dpiCalls_;
+    }
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
