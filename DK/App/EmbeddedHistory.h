@@ -38,6 +38,7 @@
 #include "../UI/Layout/CardDrag.h"
 #include "../UI/Layout/BoardGrid.h"
 #include "../UI/Localization.h"
+#include "../Core/SyncSetup.h"
 #include "../UI/Accessibility/PanelAccessible.h"
 #include <windowsx.h>
 #define DASTE_EMBEDDED_SQLITE 1
@@ -110,8 +111,10 @@ bool animationPreference=true,materialPreference=true,settingsOpen=false;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage, scriptsPage, networkDetailsPage, hotkeyDetailsPage, behaviorPage };
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools",L"Scripts",L"Network details",L"Shortcut behavior",L"Panel behavior"};
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage, scriptsPage, networkDetailsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage };
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools",L"Scripts",L"Network details",L"Shortcut behavior",L"Panel behavior",L"Secure sync",L"Pairing preparation"};
+dk::core::SyncSetup syncSetup;
+std::wstring syncLocalName;
 int settingsSelection=0,settingsPage=appearancePage;
 bool settingsIndexOpen=false;int settingsIndexSelection=0;
 dk::VisualProgress settingsReveal;
@@ -142,6 +145,7 @@ constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0x
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
 int settingCount(){return settingsPage==layoutPage?6:8;}
 int settingBank(){return (settingsPage/4)*4;}
+int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
 dk::PanelTheme palette=dk::darkPanel;
 HWND host=nullptr;
 std::size_t hovered=static_cast<std::size_t>(-1);
@@ -1313,7 +1317,9 @@ const wchar_t* settingName(int i){
  {L"Copy scripts",L"Paste scripts",L"Add copy script",L"Add paste script",L"Active copy scripts",L"Active paste scripts",L"Script changes",L"Back to advanced settings"},
  {L"Trusted incoming devices",L"Additional network passwords",L"Request files by IP",L"Notify on manual receipt",L"Append sender information",L"Received clips",L"Sent clips",L"Back to advanced settings"},
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
- {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"}};
+ {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
+ {L"Secure sync service",L"Local device name",L"Device preparation",L"Supported sync content",L"Approval policy",L"Pending transfers",L"Application capture rules",L"Back to basic settings"},
+ {L"Device drafts",L"Add device draft",L"Review device fingerprint",L"Rename device draft",L"Remove device draft",L"Clear device drafts",L"Pairing status",L"Back to secure sync"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -1697,7 +1703,8 @@ void goSettingsPage(HWND hwnd,int pageIndex){
 dk::PanelRect categoryRect(float w,float h,int i){
  const float left=16.f,top=w<930.f?104.f:77.f,gap=8.f;
  const float width=(std::max)(1.f,(w-2*left-3*gap)/4.f);
- const float height=(std::max)(1.f,(h-top-20.f-3*gap)/4.f);
+ const int rows=(static_cast<int>(std::size(settingsTabs))+3)/4;
+ const float height=(std::max)(1.f,(h-top-20.f-(rows-1)*gap)/rows);
  const float x=left+(i%4)*(width+gap),y=top+(i/4)*(height+gap);
  return {x,y,x+width,y+height};
 }
@@ -2069,9 +2076,99 @@ std::wstring advancedValue(int i){
  if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(CGetSetOptions::GetTotalCopyCount());case 1:return std::to_wstring(CGetSetOptions::GetTotalPasteCount());case 2:return std::to_wstring(CGetSetOptions::GetTripCopyCount());case 3:return std::to_wstring(CGetSetOptions::GetTripPasteCount());case 4:try{return std::to_wstring(theApp.m_db.execScalar(_T("SELECT COUNT(lID) FROM Main WHERE bIsGroup=0")));}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
  return {};
 }
+// Native setup-only UI. Do not connect to legacy network friends or mutate live history.
+bool syncReadOnly(int i){
+ if(settingsPage==syncPage)return i==0||i==3||i==4||i==5;
+ if(settingsPage==syncDevicesPage)return i==0||i==6;
+ return false;
+}
+std::wstring syncSettingValue(int i){
+ if(settingsPage==syncPage){
+  switch(i){
+   case 0:return tr(L"Not available yet");
+   case 1:return syncLocalName.empty()?tr(L"Not configured"):syncLocalName;
+   case 2:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
+   case 3:return tr(L"Plain text only");
+   case 4:return tr(L"Manual approval per item");
+   case 5:return tr(L"Service not connected");
+   case 6:case 7:return tr(L"Open");
+  }
+ }else if(settingsPage==syncDevicesPage){
+  switch(i){
+   case 0:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
+   case 1:return tr(L"Add");
+   case 2:case 3:case 4:return syncSetup.drafts().empty()?tr(L"No device drafts"):tr(L"Choose device");
+   case 5:return tr(L"Current session only");
+   case 6:return tr(L"Not paired");
+   case 7:return tr(L"Open");
+  }
+ }
+ return {};
+}
+bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out){
+ dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),initial,palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
+ d.maxLength=128;
+ busy=true;const bool ok=d.run(hwnd);busy=false;
+ if(ok)out=std::move(d.value);return ok;
+}
+int chooseSyncDraft(HWND hwnd){
+ const auto& list=syncSetup.drafts();if(list.empty())return -1;
+ HMENU menu=CreatePopupMenu();if(!menu)return -1;
+ for(std::size_t i=0;i<list.size();++i){
+  auto label=wide(list[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
+  label+=L" / "+wide(list[i].device.id);
+  AppendMenuW(menu,MF_STRING,6800+i,label.c_str());
+ }
+ RECT r{};GetWindowRect(hwnd,&r);busy=true;
+ auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
+ busy=false;DestroyMenu(menu);return id>=6800&&id-6800<list.size()?static_cast<int>(id-6800):-1;
+}
+void syncSetupSetting(HWND hwnd,int choice){
+ if(syncReadOnly(choice))return;
+ if(settingsPage==syncPage){
+  if(choice==1){
+   std::wstring name;
+   if(syncInput(hwnd,L"Local device name",L"Choose a device label, not a credential.",syncLocalName,name)){
+    if(!dk::core::validDeviceName(utf8(name))){prompt(hwnd,tr(L"Invalid device information."),L"Daste",MB_OK);return;}
+    if(CGetSetOptions::SetProfileString(_T("DasteSyncDisplayName"),CString(name.c_str())))syncLocalName=std::move(name);
+    else prompt(hwnd,tr(L"Could not save device name."),L"Daste",MB_OK);
+   }
+  }else if(choice==2)goSettingsPage(hwnd,syncDevicesPage);
+  else if(choice==6)goSettingsPage(hwnd,filtersPage);
+  else if(choice==7)goSettingsPage(hwnd,systemPage);
+  return;
+ }
+ if(choice==7){goSettingsPage(hwnd,syncPage);return;}
+ if(choice==1){
+  if(syncSetup.drafts().size()>=dk::core::SyncSetup::limit){prompt(hwnd,tr(L"Device draft limit reached."),L"Daste",MB_OK);return;}
+  std::wstring name,id,pin;
+  if(!syncInput(hwnd,L"Remote device name",L"Choose a device label, not a credential.",L"",name)||
+     !syncInput(hwnd,L"Remote device ID",L"Enter the ID from the other device.",L"",id)||
+     !syncInput(hwnd,L"Certificate fingerprint",L"Enter the full 64-character SHA-256 fingerprint.",L"",pin))return;
+  auto p=utf8(pin);for(char& ch:p)if(ch>='A'&&ch<='F')ch=char(ch-'A'+'a');
+  if(!syncSetup.add({{utf8(id),std::move(p)},utf8(name)})){
+   prompt(hwnd,tr(L"Invalid or duplicate device information."),L"Daste",MB_OK|MB_ICONWARNING);return;
+  }
+  prompt(hwnd,tr(L"Device draft saved for this session. Pairing and transfer are not active."),L"Daste",MB_OK);return;
+ }
+ if(choice==5){if(!syncSetup.drafts().empty()&&confirmOption(hwnd,L"Clear all device drafts for this session?"))syncSetup.clear();return;}
+ if(choice<2||choice>4)return;
+ int index=chooseSyncDraft(hwnd);if(index<0)return;
+ const auto draft=syncSetup.drafts()[static_cast<std::size_t>(index)];
+ if(choice==2){
+  std::wstring info=std::wstring(tr(L"Remote device name"))+L": "+wide(draft.name)+L"\n"+tr(L"Remote device ID")+L": "+wide(draft.device.id)+L"\n"+tr(L"Certificate fingerprint")+L":\n";
+  for(std::size_t n=0;n<draft.device.pin.size();n+=16){info+=wide(draft.device.pin.substr(n,16));info+=L"\n";}
+  info+=tr(L"Not paired. Verify the full fingerprint independently before future enrollment.");
+  prompt(hwnd,info.c_str(),tr(L"Review device fingerprint"),MB_OK);return;
+ }
+ if(choice==3){std::wstring name;if(syncInput(hwnd,L"Rename device draft",L"Choose a device label, not a credential.",wide(draft.name),name)&&!syncSetup.rename(static_cast<std::size_t>(index),utf8(name)))prompt(hwnd,tr(L"Invalid device information."),L"Daste",MB_OK);}
+ if(choice==4&&confirmOption(hwnd,L"Remove this device draft?"))syncSetup.remove(static_cast<std::size_t>(index));
+}
+
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy)return;
- if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
+ if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
+ else if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
  else if(settingsPage==appearancePage){
    switch(choice){
    case 0:themeMode=(themeMode+1)%3;CGetSetOptions::SetProfileLong(_T("DasteAppearance"),themeMode);applyTheme(hwnd);break;
@@ -2116,6 +2213,8 @@ void changeSetting(HWND hwnd,int choice){
 void animateSettings(HWND hwnd){settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
+ auto savedName=CGetSetOptions::GetProfileString(_T("DasteSyncDisplayName"),_T(""));syncLocalName=savedName.GetString();
+ if(!dk::core::validDeviceName(utf8(syncLocalName)))syncLocalName.clear();
  resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");updateView=false;settingsPage=appearancePage;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);
  setSearchVisible(hwnd,false);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -2125,6 +2224,7 @@ dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(i);}
 dk::PanelRect settingTab(float w,int i){return settingsGeometry(w).tab(i);}
 std::wstring settingValue(int i){
  auto on=[](bool b){return tr(b?L"On":L"Off");};
+ if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
  if(settingsPage==appearancePage){
    switch(i){
@@ -2283,7 +2383,7 @@ void drawSettings(float w,float h){
  auto sg=settingsGeometry(w);
  const int icons[]={4,1,0,4};
  auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
- for(int i=0;i<4;++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
+ for(int i=0;i<settingTabCount();++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    bool active=i==settingsPage%4,hot=i==settingTabHover;
    if(active||hot){renderer.rounded(rect,8,active?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,8,palette.line,.75f);}
    if(active){renderer.rounded(D2D1::RectF(r.left+3,r.top+9,r.left+6,r.bottom-9),1.5f,palette.selection);}
@@ -2296,14 +2396,14 @@ void drawSettings(float w,float h){
    else renderer.medium(text,D2D1::RectF(left,row.top+5,right,row.top+25),color);
  };
  for(int i=0;i<settingCount();++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left+5,r.top+3,r.right-5,r.bottom-3);
-   const bool readOnly=(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5)||(settingsPage==scriptsPage&&i>=4&&i<=6)||(settingsPage==networkDetailsPage&&(i==5||i==6));
+   const bool readOnly=syncReadOnly(i)||(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5)||(settingsPage==scriptsPage&&i>=4&&i<=6)||(settingsPage==networkDetailsPage&&(i==5||i==6));
    const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
    bool toggle=(settingsPage==appearancePage&&i==2)||(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
    bool on=settingsPage==appearancePage?animationPreference:settingsPage==historyPage?(i==0?CGetSetOptions::GetCheckForMaxEntries()!=0:CGetSetOptions::GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:theApp.GetConnectCV());
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
-   if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
+   if(settingsPage>=syncPage)toggle=false;else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
    if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
    else{drawSettingLabel(settingName(i),r,r.left+14,r.right-42,palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+14,r.top+25,r.right-42,r.bottom-4),palette.cardMuted);}
@@ -2576,10 +2676,10 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
      add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"Settings"));
      result.focused=settingsIndexSelection+1;return result;
    }
-   for(int i=0;i<4;++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingBank()+i]));
-   for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
+   for(int i=0;i<settingTabCount();++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingBank()+i]));
+   for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(syncReadOnly(i)?STATE_SYSTEM_READONLY:0),settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
    add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"All settings categories"));
-   result.focused=settingsSelection+5;
+   result.focused=settingsSelection+settingTabCount()+1;
  }else if(!previewing){
    const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
    for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],tr(names[i]));
@@ -2611,7 +2711,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp!=accessSerial||busy||transition.closing()||drag.armed())return 0;
    LONG id=static_cast<LONG>(lp);
    if(boardsOpen){if(id<=-201&&id>=-205)boardCommand(hwnd,-201-id);else if(id==-206||id==-207){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));moveBoardSelection(hwnd,(id==-206?-1:1)*static_cast<int>(grid.capacity()));}else if(id<=-1000&&id>=-1100){auto i=static_cast<std::size_t>(-1000-id);if(i<=page.boards.size()){boardSelection=i;openSelectedBoard(hwnd);}}return 0;}
-   if(settingsOpen){if(nativeUpdate.installing())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(settingsIndexOpen){if(id==-305)selectSettingsCategory(hwnd);else if(id<=-700&&id>-700-static_cast<int>(std::size(settingsTabs)))goSettingsPage(hwnd,-700-id);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>=-304){settingsPage=settingBank()-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
+   if(settingsOpen){if(nativeUpdate.installing())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(settingsIndexOpen){if(id==-305)selectSettingsCategory(hwnd);else if(id<=-700&&id>-700-static_cast<int>(std::size(settingsTabs)))goSettingsPage(hwnd,-700-id);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>-301-settingTabCount()){settingsPage=settingBank()-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(previewing){if(id<=-110&&id>=-114)previewAction(hwnd,-110-id);return 0;}
    if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;case -6:showHiddenPins(hwnd);break;}return 0;}
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
@@ -2849,7 +2949,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(settingsOpen){switch(wp){
     case VK_ESCAPE:closeSettings(hwnd);return 0;
     case VK_F6:SetPropW(hwnd,L"Daste.SettingsF6Dispatched",reinterpret_cast<HANDLE>(INT_PTR(1)));selectSettingsCategory(hwnd);return 0;
-    case VK_TAB:settingsPage=settingBank()+(settingsPage+((GetKeyState(VK_SHIFT)&0x8000)?3:1))%4;settingsSelection=0;animateSettings(hwnd);break;
+    case VK_TAB:{int count=settingTabCount();settingsPage=settingBank()+(settingsPage-settingBank()+((GetKeyState(VK_SHIFT)&0x8000)?count-1:1))%count;settingsSelection=0;animateSettings(hwnd);break;}
     case VK_UP:{int col=settingsSelection%2,row=settingsSelection/2;int candidate=(settingsGeometry(clientWidth(hwnd)).rows-1)*2+col;if(row>0)settingsSelection-=2;else settingsSelection=candidate<settingCount()?candidate:settingCount()-1;break;}
     case VK_DOWN:if(settingsSelection+2<settingCount())settingsSelection+=2;else settingsSelection%=2;break;
     case VK_LEFT:settingsSelection=(settingsSelection+settingCount()-1)%settingCount();break;
@@ -2951,7 +3051,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(tile!=settingHover){settingHover=tile;InvalidateRect(hwnd,nullptr,FALSE);}
      TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;
    }
-   if(settingsOpen){int tile=-1,tab=-1;auto w=clientWidth(hwnd);for(int i=0;i<settingCount();++i)if(settingRect(w,i).contains(x,y))tile=i;for(int i=0;i<4;++i)if(settingTab(w,i).contains(x,y))tab=i;if(tile!=settingHover||tab!=settingTabHover){settingHover=tile;settingTabHover=tab;beginHover(hwnd);}TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;}
+   if(settingsOpen){int tile=-1,tab=-1;auto w=clientWidth(hwnd);for(int i=0;i<settingCount();++i)if(settingRect(w,i).contains(x,y))tile=i;for(int i=0;i<settingTabCount();++i)if(settingTab(w,i).contains(x,y))tab=i;if(tile!=settingHover||tab!=settingTabHover){settingHover=tile;settingTabHover=tab;beginHover(hwnd);}TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;}
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
@@ -3011,7 +3111,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(msg==WM_LBUTTONDOWN)for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i)if(categoryRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){goSettingsPage(hwnd,i);break;}
      return 0;
    }
-   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<4;++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=settingBank()+i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
+   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<settingTabCount();++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=settingBank()+i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
    if(previewing){
      const auto toolbar=dk::PreviewToolbar(clientWidth(hwnd),previewEditing,previewEdit!=nullptr);
      const int command=toolbar.at(x,y);

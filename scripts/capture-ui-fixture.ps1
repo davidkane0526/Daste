@@ -1550,9 +1550,26 @@ try {
    $dpi=[DasteCapture]::GetDpiForWindow($hwnd)
    $cw=($sz.Right*96.0/$dpi-32-24)/4
    $categoryTop=if($sz.Right*96.0/$dpi -lt 930){104}else{77}
-   $ch=($sz.Bottom*96.0/$dpi-$categoryTop-20-24)/4
+   $ch=($sz.Bottom*96.0/$dpi-$categoryTop-20-32)/5
    Click-Dip $hwnd (16+$cw/2) ($categoryTop+3*($ch+8)+$ch/2)
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 0 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Mouse selects scripts directly from index'
+   Send-Key $hwnd 0x75
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Open category index for secure sync'
+   Send-Key $hwnd 0x23
+   Send-Key $hwnd 0x25
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 17 } 'Secure sync setup page opens'
+   Click-Setting $hwnd 2
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 18 } 'Device draft page opens'
+   Click-Setting $hwnd 1
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Native device draft name dialog opens'
+   $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
+   [void][DasteCapture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+   Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -eq [IntPtr]::Zero } 'Cancel device draft without pairing'
+   Send-Key $hwnd 0x75
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Return from device setup'
+   Click-Dip $hwnd (16+$cw/2) ($categoryTop+3*($ch+8)+$ch/2)
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 13 } 'Return to scripts after sync setup'
    Click-Setting $hwnd 2
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Add copy script opens native name editor'
    $dialog=[DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd)
