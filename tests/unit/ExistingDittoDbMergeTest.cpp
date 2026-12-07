@@ -60,7 +60,8 @@ int wmain(int argc,wchar_t** argv){
  )SQL");
  sqlite3_close(db);
  // Exercise the production background service against real SQLite files.
- std::future<dk::DatabaseMergeResult> task;
+ dk::BackgroundTaskGate databaseGate;
+ dk::BackgroundTaskSlot<dk::DatabaseMergeResult> task(databaseGate);
  assert(dk::launchBackgroundTask(task,[current,source]{return dk::runDatabaseMerge(current,source,true);}));
  assert(task.wait_for(std::chrono::seconds(30))==std::future_status::ready);
  auto result=task.get();
@@ -113,7 +114,7 @@ int wmain(int argc,wchar_t** argv){
  dk::PreviewOverwriteRequest request;request.path=dk::sqliteUtf8Path(edit.c_str());request.source=1;request.revision={true,42,{{"CF_UNICODETEXT",{0x61,0,0,0}}}};request.text=u"new";request.description=u"new";request.crc=43;
  auto stale=request;stale.revision.crc=99;assert(dk::overwritePreview(stale).conflict);
  exec(db,"BEGIN IMMEDIATE");
- std::future<dk::PreviewOverwriteResult> write;
+ dk::BackgroundTaskSlot<dk::PreviewOverwriteResult> write(databaseGate);
  assert(dk::launchBackgroundTask(write,[request]{return dk::overwritePreview(request);}));
  assert(write.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
  assert(write.wait_for(std::chrono::seconds(8))==std::future_status::ready);
