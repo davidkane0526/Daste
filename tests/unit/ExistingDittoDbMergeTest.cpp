@@ -28,11 +28,22 @@ static void schema(sqlite3* db){
  CREATE TABLE MainDeletes(clipID INTEGER,modifiedDate INTEGER);
  )SQL");
 }
-int main(){
+int wmain(int argc,wchar_t** argv){
+ if(argc==3&&std::wstring(argv[1])==L"--interrupt-private"){
+  dk::DatabasePublication staged(argv[2]);if(!staged.reserve())return 10;
+  auto db=open(staged.path());schema(db);exec(db,"BEGIN IMMEDIATE; INSERT INTO Main(lID,mText) VALUES(1,'unfinished')");
+  // Actual abnormal process exit: no SQLite close or RAII destructor.
+  ExitProcess(73);
+ }
  auto current=freshPath(),source=freshPath(),merged=freshPath(),bad=freshPath();
  auto db=open(current);schema(db);
  exec(db,"INSERT INTO Main VALUES(1,100,'same',0,0,42,0,-1,'',1,0,-2147483647,-2147483647,0,0); INSERT INTO Data VALUES(1,1,'CF_UNICODETEXT',X'6100'); INSERT INTO Types VALUES(1,'CF_UNICODETEXT'); INSERT INTO CopyBuffers VALUES(1,1,1); INSERT INTO MainDeletes VALUES(10,100)");
- sqlite3_close(db);
+ // Keep an active WAL writer open while backing up committed data.
+ exec(db,"PRAGMA journal_mode=WAL; INSERT INTO MainDeletes VALUES(11,101); BEGIN IMMEDIATE; INSERT INTO MainDeletes VALUES(12,102)");
+ auto snapshot=freshPath();assert(dk::backupDittoDb(current.c_str(),snapshot.c_str()));
+ auto copied=open(snapshot,SQLITE_OPEN_READONLY);assert(query(copied,"SELECT count(*) FROM MainDeletes WHERE clipID=11")==1&&query(copied,"SELECT count(*) FROM MainDeletes WHERE clipID=12")==0);sqlite3_close(copied);
+ assert(dk::databaseSidecarsAbsent(snapshot));assert(!dk::backupDittoDb(current.c_str(),snapshot.c_str()));
+ exec(db,"ROLLBACK; DELETE FROM MainDeletes WHERE clipID=11");sqlite3_close(db);DeleteFileW(snapshot.c_str());
  db=open(source);schema(db);
  exec(db,R"SQL(
  INSERT INTO Main VALUES(1,200,'same',0,0,42,0,-1,'',9,0,-2147483647,-2147483647,0,0);
@@ -72,5 +83,18 @@ int main(){
  db=open(source);assert(query(db,"SELECT count(*) FROM Main")==5);exec(db,"UPDATE Main SET lParentID=999 WHERE lID=4");sqlite3_close(db);
  assert(!dk::mergeDittoDb(current.c_str(),source.c_str(),bad.c_str()));
  assert(!dk::existingLocalDb(bad.c_str()));
+ // Race a public destination into existence after private reservation.
+ auto race=freshPath();{dk::DatabasePublication staged(race.c_str());assert(staged.reserve());assert(dk::copyDittoToPrivate(current.c_str(),staged.path()));auto other=open(race);schema(other);exec(other,"INSERT INTO Main(lID,mText) VALUES(99,'keep')");sqlite3_close(other);assert(!staged.publish());}
+ db=open(race,SQLITE_OPEN_READONLY);assert(query(db,"SELECT count(*) FROM Main WHERE lID=99")==1);sqlite3_close(db);DeleteFileW(race.c_str());
+ // Crash a separate process while its private SQLite transaction is open.
+ auto interrupted=freshPath();wchar_t executable[32768]{};assert(GetModuleFileNameW(nullptr,executable,32768)>0);
+ std::wstring command=std::wstring(1,wchar_t(34))+executable+wchar_t(34)+L" --interrupt-private "+wchar_t(34)+interrupted+wchar_t(34);
+ STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};assert(CreateProcessW(executable,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi));CloseHandle(pi.hThread);
+ assert(WaitForSingleObject(pi.hProcess,15000)==WAIT_OBJECT_0);DWORD code=0;assert(GetExitCodeProcess(pi.hProcess,&code)&&code==73);CloseHandle(pi.hProcess);
+ assert(!dk::existingLocalDb(interrupted.c_str()));
+ WIN32_FIND_DATAW item{};auto mask=interrupted+L".daste-*.partial";auto h=FindFirstFileW(mask.c_str(),&item);assert(h!=INVALID_HANDLE_VALUE);FindClose(h);
+ auto partial=interrupted.substr(0,interrupted.find_last_of(L"\\\\/")+1)+item.cFileName;
+ assert(dk::backupDittoDb(current.c_str(),interrupted.c_str()));assert(dk::compatibleDittoDb(interrupted.c_str()));
+ DeleteFileW((partial+L"-journal").c_str());DeleteFileW(partial.c_str());DeleteFileW(interrupted.c_str());
  DeleteFileW(current.c_str());DeleteFileW(source.c_str());DeleteFileW(merged.c_str());
 }

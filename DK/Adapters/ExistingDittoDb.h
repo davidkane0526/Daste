@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <string>
 #include <vector>
+#include <utility>
 namespace dk {
 inline bool nativeDaste(){
  wchar_t v[4]{};return !(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",v,4)==1&&v[0]==L'0');
@@ -104,30 +105,99 @@ inline std::wstring importedDatabasePath(const std::wstring& current){
  }
  return {};
 }
-inline bool backupDittoDb(const wchar_t* source,const wchar_t* destination){
- if(!compatibleDittoDb(source)||!destination||!*destination||GetFileAttributesW(destination)!=INVALID_FILE_ATTRIBUTES)return false;
- auto srcPath=sqliteUtf8Path(source),dstPath=sqliteUtf8Path(destination);if(srcPath.empty()||dstPath.empty())return false;
+// A private same-directory file is reserved with CREATE_NEW, never by
+// checking then opening the public path. Interrupted operations may leave
+// an identifiable .partial file, but never an apparently complete DB.
+inline bool databaseArtifactAbsent(const std::wstring& path){
+ if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+ const auto error=GetLastError();
+ return error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND;
+}
+inline bool databaseSidecarsAbsent(const std::wstring& path){
+ return databaseArtifactAbsent(path+L"-wal")&&databaseArtifactAbsent(path+L"-shm")&&databaseArtifactAbsent(path+L"-journal");
+}
+class DatabasePublication {
+ std::wstring destination_,temporary_;
+public:
+ explicit DatabasePublication(const wchar_t* destination):destination_(destination?destination:L""){}
+ DatabasePublication(const DatabasePublication&)=delete;
+ DatabasePublication& operator=(const DatabasePublication&)=delete;
+ ~DatabasePublication(){
+   if(temporary_.empty())return;
+   DeleteFileW((temporary_+L"-wal").c_str());
+   DeleteFileW((temporary_+L"-shm").c_str());
+   DeleteFileW((temporary_+L"-journal").c_str());
+   DeleteFileW(temporary_.c_str());
+ }
+ bool reserve(){
+   if(!temporary_.empty()||destination_.empty()||!databaseArtifactAbsent(destination_)||!databaseSidecarsAbsent(destination_))return false;
+   for(unsigned i=0;i<64;++i){
+     auto candidate=destination_+L".daste-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(i)+L".partial";
+     if(!databaseSidecarsAbsent(candidate))continue;
+     HANDLE h=CreateFileW(candidate.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+     if(h==INVALID_HANDLE_VALUE){if(GetLastError()==ERROR_FILE_EXISTS||GetLastError()==ERROR_ALREADY_EXISTS)continue;return false;}
+     CloseHandle(h);temporary_=std::move(candidate);return true;
+   }
+   return false;
+ }
+ const std::wstring& path()const noexcept{return temporary_;}
+ bool publish(){
+   if(temporary_.empty()||!databaseArtifactAbsent(destination_)||!databaseSidecarsAbsent(destination_)||!databaseSidecarsAbsent(temporary_))return false;
+   HANDLE h=CreateFileW(temporary_.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(h==INVALID_HANDLE_VALUE)return false;
+   const BOOL flushed=FlushFileBuffers(h);CloseHandle(h);
+   if(!flushed)return false;
+   // Same directory/volume and no REPLACE_EXISTING or COPY_ALLOWED:
+   // a racing destination is retained; only our private file is removed.
+   if(!MoveFileExW(temporary_.c_str(),destination_.c_str(),MOVEFILE_WRITE_THROUGH))return false;
+   temporary_.clear();return true;
+ }
+};
+inline bool checkedStandaloneDatabase(sqlite3* db){
+ if(!db)return false;
+ // No WAL/rollback sidecar may be required by the published artifact.
+ // Force a standalone rollback-journal database, then validate all btrees.
+ sqlite3_stmt* st=nullptr;
+ bool ok=sqlite3_prepare_v2(db,"PRAGMA journal_mode=DELETE",-1,&st,nullptr)==SQLITE_OK;
+ if(ok){ok=sqlite3_step(st)==SQLITE_ROW;const auto* mode=ok?sqlite3_column_text(st,0):nullptr;ok=mode&&std::string(reinterpret_cast<const char*>(mode))=="delete"&&sqlite3_step(st)==SQLITE_DONE;}
+ sqlite3_finalize(st);st=nullptr;
+ if(!ok)return false;
+ ok=sqlite3_prepare_v2(db,"PRAGMA quick_check",-1,&st,nullptr)==SQLITE_OK;
+ if(ok){ok=sqlite3_step(st)==SQLITE_ROW;const auto* result=ok?sqlite3_column_text(st,0):nullptr;ok=result&&std::string(reinterpret_cast<const char*>(result))=="ok"&&sqlite3_step(st)==SQLITE_DONE;}
+ sqlite3_finalize(st);return ok;
+}
+// Only called with our exclusively reserved private file.
+inline bool copyDittoToPrivate(const wchar_t* source,const std::wstring& privatePath){
+ if(!compatibleDittoDb(source)||privatePath.empty())return false;
+ const auto srcPath=sqliteUtf8Path(source),dstPath=sqliteUtf8Path(privatePath.c_str());if(srcPath.empty()||dstPath.empty())return false;
  sqlite3* src=nullptr;sqlite3* dst=nullptr;
  int rc=sqlite3_open_v2(srcPath.c_str(),&src,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);
  if(rc!=SQLITE_OK){if(src)sqlite3_close_v2(src);return false;}
- rc=sqlite3_open_v2(dstPath.c_str(),&dst,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,nullptr);
- if(rc!=SQLITE_OK){if(dst)sqlite3_close_v2(dst);sqlite3_close_v2(src);DeleteFileW(destination);return false;}
- sqlite3_busy_timeout(src,1500);sqlite3_busy_timeout(dst,1500);
- sqlite3_backup* backup=sqlite3_backup_init(dst,"main",src,"main");bool ok=false;
- if(backup){
-   for(unsigned attempt=0;attempt<2000;++attempt){
-     rc=sqlite3_backup_step(backup,-1);
-     if(rc==SQLITE_DONE){ok=true;break;}
-     if(rc==SQLITE_OK)continue;
-     if(rc==SQLITE_BUSY||rc==SQLITE_LOCKED){Sleep(50);continue;}
-     break;
+ rc=sqlite3_open_v2(dstPath.c_str(),&dst,SQLITE_OPEN_READWRITE|SQLITE_OPEN_NOMUTEX,nullptr);
+ if(rc!=SQLITE_OK){if(dst)sqlite3_close_v2(dst);sqlite3_close_v2(src);return false;}
+ sqlite3_busy_timeout(src,500);sqlite3_busy_timeout(dst,500);
+ bool ok=false;
+ if(sqlite3_exec(dst,"PRAGMA synchronous=FULL",nullptr,nullptr,nullptr)==SQLITE_OK){
+   sqlite3_backup* backup=sqlite3_backup_init(dst,"main",src,"main");
+   if(backup){
+     const auto deadline=GetTickCount64()+30000;
+     do{
+       rc=sqlite3_backup_step(backup,256);
+       if(rc==SQLITE_DONE){ok=true;break;}
+       if(rc!=SQLITE_OK&&rc!=SQLITE_BUSY&&rc!=SQLITE_LOCKED)break;
+       if(rc!=SQLITE_OK)Sleep(50);
+     }while(GetTickCount64()<deadline);
+     ok=sqlite3_backup_finish(backup)==SQLITE_OK&&ok;
    }
-   int finish=sqlite3_backup_finish(backup);ok=ok&&finish==SQLITE_OK;
  }
- sqlite3_close_v2(dst);sqlite3_close_v2(src);
- if(ok)ok=compatibleDittoDb(destination);
- if(!ok)DeleteFileW(destination);
- return ok;
+ if(ok)ok=checkedStandaloneDatabase(dst);
+ const auto dstClose=sqlite3_close_v2(dst);const auto srcClose=sqlite3_close_v2(src);
+ return ok&&dstClose==SQLITE_OK&&srcClose==SQLITE_OK&&compatibleDittoDb(privatePath.c_str());
+}
+inline bool backupDittoDb(const wchar_t* source,const wchar_t* destination){
+ if(!source||!destination||sameDatabasePath(source,destination))return false;
+ DatabasePublication publication(destination);
+ return publication.reserve()&&copyDittoToPrivate(source,publication.path())&&publication.publish();
 }
 inline constexpr char protectedClipFilter[]=
  "bIsGroup=0 AND (coalesce(lDontAutoDelete,0)>0 OR coalesce(stickyClipOrder,-2147483647)>-2147483647 OR coalesce(stickyClipGroupOrder,-2147483647)>-2147483647)";
@@ -145,8 +215,10 @@ inline long long dittoClipCount(const wchar_t* path,bool protectedOnly=false){
 // are collapsed; different favorites/pins/shortcuts/groups remain separate.
 inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wchar_t* destination,bool protectedOnly=false){
  if(!current||!source||!destination||sameDatabasePath(current,source)||sameDatabasePath(current,destination)||sameDatabasePath(source,destination))return false;
- if(!compatibleDittoDb(source)||!backupDittoDb(current,destination))return false;
- auto dstPath=sqliteUtf8Path(destination),srcPath=sqliteUtf8Path(source);
+ if(!compatibleDittoDb(source))return false;
+ DatabasePublication publication(destination);
+ if(!publication.reserve()||!copyDittoToPrivate(current,publication.path()))return false;
+ auto dstPath=sqliteUtf8Path(publication.path().c_str()),srcPath=sqliteUtf8Path(source);
  sqlite3* db=nullptr;
  bool ok=sqlite3_open_v2(dstPath.c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_URI|SQLITE_OPEN_NOMUTEX,nullptr)==SQLITE_OK;
  auto run=[&](const std::string& sql){return sqlite3_exec(db,sql.c_str(),nullptr,nullptr,nullptr)==SQLITE_OK;};
@@ -169,12 +241,13 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
  };
  if(ok){
    sqlite3_busy_timeout(db,1500);
+   ok=run("PRAGMA synchronous=FULL");
    // URI mode=ro applies to ATTACH as well. Confirm SQLite opened it read-only.
    std::string uri="file:";const char* hex="0123456789ABCDEF";
    for(unsigned char ch:srcPath){if(ch=='\\')uri+='/';else if((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='/'||ch==':'||ch=='-'||ch=='_'||ch=='.')uri+=static_cast<char>(ch);else{uri+='%';uri+=hex[ch>>4];uri+=hex[ch&15];}}
    uri+="?mode=ro";
    sqlite3_stmt* st=nullptr;
-   ok=sqlite3_prepare_v2(db,"ATTACH DATABASE ? AS incoming",-1,&st,nullptr)==SQLITE_OK;
+   if(ok)ok=sqlite3_prepare_v2(db,"ATTACH DATABASE ? AS incoming",-1,&st,nullptr)==SQLITE_OK;
    if(ok)ok=sqlite3_bind_text(st,1,uri.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK&&sqlite3_step(st)==SQLITE_DONE;
    sqlite3_finalize(st);ok=ok&&sqlite3_db_readonly(db,"incoming")==1;
  }
@@ -234,9 +307,8 @@ inline bool mergeDittoDb(const wchar_t* current,const wchar_t* source,const wcha
    if(ok&&!protectedOnly)ok=run("INSERT INTO main.CopyBuffers("+join(names)+") SELECT "+join(values)+" FROM incoming.CopyBuffers s JOIN merge_ids m ON m.old_id=s.lClipID WHERE NOT EXISTS(SELECT 1 FROM main.CopyBuffers d WHERE d.lCopyBuffer IS s.lCopyBuffer)");
  }
  if(ok)ok=run("COMMIT");else if(db)run("ROLLBACK");
- if(db)sqlite3_close_v2(db);
- if(ok)ok=compatibleDittoDb(destination);
- if(!ok)DeleteFileW(destination);
- return ok;
+ if(ok)ok=run("DETACH DATABASE incoming")&&checkedStandaloneDatabase(db);
+ if(db){const auto rc=sqlite3_close_v2(db);ok=ok&&rc==SQLITE_OK;}
+ return ok&&compatibleDittoDb(publication.path().c_str())&&publication.publish();
 }
 }

@@ -1535,7 +1535,7 @@ void completeProtectedImport(HWND hwnd){
    return;
  }
  CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),CString(result.current.c_str()));
- CGetSetOptions::SetDBPath(CString(result.destination.c_str()));
+ if(!CGetSetOptions::SetDBPath(CString(result.destination.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
  auto info=std::wstring(tr(L"Your previous Daste database remains at:"))+L"\n"+result.current+L"\n\n"+tr(L"Daste will reopen using the imported database.");
  busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
