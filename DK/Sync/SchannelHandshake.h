@@ -74,18 +74,29 @@ public:
   if((server_||started_)&&input.empty())return {State::NeedInput,0,{}};
   if(!server_&&!started_&&!input.empty()){failed_=true;return {State::Failed,0,{}};}
   SecBuffer in[2]{{static_cast<ULONG>(input.size()),SECBUFFER_TOKEN,const_cast<std::uint8_t*>(input.data())},{0,SECBUFFER_EMPTY,nullptr}};
-  SecBufferDesc ib{SECBUFFER_VERSION,2,in};SecBuffer out{0,SECBUFFER_TOKEN,nullptr};SecBufferDesc ob{SECBUFFER_VERSION,1,&out};
-  struct Free{SecBuffer& b;~Free(){if(b.pvBuffer)FreeContextBuffer(b.pvBuffer);}} free{out};
+  SecBufferDesc ib{SECBUFFER_VERSION,2,in};
+  // Schannel requires an ALERT output buffer in addition to TOKEN when
+  // requesting allocated output, on both client and server (MS Learn).
+  SecBuffer outputs[2]{{0,SECBUFFER_TOKEN,nullptr},{0,SECBUFFER_ALERT,nullptr}};
+  SecBufferDesc ob{SECBUFFER_VERSION,2,outputs};
+  struct Free {
+   SecBuffer (&b)[2];
+   ~Free(){
+    if(b[1].pvBuffer&&b[1].pvBuffer!=b[0].pvBuffer)FreeContextBuffer(b[1].pvBuffer);
+    if(b[0].pvBuffer)FreeContextBuffer(b[0].pvBuffer);
+   }
+  } free{outputs};
+  auto& out=outputs[0];
   ULONG attrs=0;TimeStamp expiry{};SECURITY_STATUS rc;
   auto old=started_?&ctx_:nullptr;
-  if(server_)rc=AcceptSecurityContext(&cred_,old,&ib,ASC_REQ_ALLOCATE_MEMORY|ASC_REQ_STREAM|ASC_REQ_CONFIDENTIALITY|ASC_REQ_MUTUAL_AUTH,SECURITY_NATIVE_DREP,&ctx_,&ob,&attrs,&expiry);
-  else rc=InitializeSecurityContextW(&cred_,old,nullptr,ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_CONFIDENTIALITY|ISC_REQ_MUTUAL_AUTH|ISC_REQ_MANUAL_CRED_VALIDATION|ISC_REQ_USE_SUPPLIED_CREDS,0,SECURITY_NATIVE_DREP,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,&expiry);
-  diagnostic("handshake-step",rc,attrs);
+  if(server_)rc=AcceptSecurityContext(&cred_,old,&ib,ASC_REQ_ALLOCATE_MEMORY|ASC_REQ_STREAM|ASC_REQ_CONFIDENTIALITY|ASC_REQ_MUTUAL_AUTH,0,&ctx_,&ob,&attrs,&expiry);
+  else rc=InitializeSecurityContextW(&cred_,old,nullptr,ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_CONFIDENTIALITY|ISC_REQ_MUTUAL_AUTH|ISC_REQ_MANUAL_CRED_VALIDATION|ISC_REQ_USE_SUPPLIED_CREDS,0,0,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,&expiry);
+  diagnostic(started_?"handshake-continue":"handshake-initial",rc,attrs);
   if(rc==SEC_E_INCOMPLETE_MESSAGE)return {State::NeedInput,0,{}};
   if(rc!=SEC_E_OK&&rc!=SEC_I_CONTINUE_NEEDED){failed_=true;return {State::Failed,0,{}};}
   started_=true;std::size_t consumed=input.size();
   if(in[1].BufferType==SECBUFFER_EXTRA){if(in[1].cbBuffer>consumed){failed_=true;return {State::Failed,0,{}};}consumed-=in[1].cbBuffer;}
-  if(out.cbBuffer>256*1024||(out.cbBuffer&&!out.pvBuffer)){failed_=true;return {State::Failed,0,{}};}
+  if(out.BufferType!=SECBUFFER_TOKEN||out.cbBuffer>256*1024||(out.cbBuffer&&!out.pvBuffer)){failed_=true;return {State::Failed,0,{}};}
   if(rc==SEC_E_OK){
    // ASC_REQ_MUTUAL_AUTH remains mandatory. ASC_RET_MUTUAL_AUTH may depend
    // on Windows account mapping; the actual negotiated certificates are
