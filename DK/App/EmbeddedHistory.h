@@ -43,6 +43,8 @@
 #include "../UI/Renderer/WindowsDisplayCapability.h"
 #include "../UI/Accessibility/PanelAccessible.h"
 #include <windowsx.h>
+#include <mmsystem.h>
+#pragma comment(lib,"winmm.lib")
 #define DASTE_EMBEDDED_SQLITE 1
 #include "../Adapters/HistoryReader.h"
 #undef DASTE_EMBEDDED_SQLITE
