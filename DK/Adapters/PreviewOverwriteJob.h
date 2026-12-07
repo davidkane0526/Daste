@@ -1,5 +1,10 @@
 #pragma once
-#include <sqlite3.h>
+#if defined(__has_include)
+#  if __has_include(<sqlite3.h>)
+#    include <sqlite3.h>
+#  endif
+#endif
+// The Windows MFC host supplies SQLite through its precompiled header.
 #include "PreviewSnapshot.h"
 #include <algorithm>
 #include <climits>

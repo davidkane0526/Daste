@@ -1,3 +1,4 @@
+#include <sqlite3.h>
 #include "PreviewOverwriteJob.h"
 #include <cassert>
 #include <cstdio>
