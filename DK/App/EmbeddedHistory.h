@@ -209,6 +209,7 @@ constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521;
 std::future<dk::PreviewOverwriteResult> previewSave;
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
+bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
 HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
 constexpr UINT previewCommand=WM_APP+173,visualSearchCommand=WM_APP+174;
 constexpr int previewEditId=101;
@@ -927,6 +928,7 @@ void showPreviewText(HWND hwnd){
 }
 bool canEditPreview(){return previewEdit&&detail.id&&!detail.truncated&&!detail.markupTruncated&&detail.files.names.empty()&&!detail.image.width&&(previewRich||!detail.text.empty()||(!detail.markup.empty()&&detail.htmlMarkup));}
 bool previewEnabled(int action){
+ if(previewSave.valid())return false;
  switch(action){case 0:return true;case 1:return !previewEditing&&canEditPreview();case 2:return previewEdit&&previewEditing;case 3:return previewEdit&&previewEditing&&previewCanOverwrite;case 4:return previewEdit!=nullptr;default:return false;}
 }
 const wchar_t* previewLabel(int action,bool compact=false){
@@ -1004,6 +1006,7 @@ void startPreviewAi(HWND hwnd,int operation){
  if(aiJob){aiSource=detail.id;SetPropW(hwnd,L"Daste.AiPending",reinterpret_cast<HANDLE>(1));if(!SetTimer(hwnd,aiResultTimer,150,nullptr)){aiSource=0;aiJob.reset();RemovePropW(hwnd,L"Daste.AiPending");}}
  InvalidateRect(hwnd,nullptr,FALSE);
 }
+bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,const std::string& rtf,bool overwrite,bool closeOnSuccess,bool aiResult);
 void completePreviewAi(HWND hwnd){
  if(!aiJob){KillTimer(hwnd,aiResultTimer);return;}
  if(busy||modalDepth)return;
@@ -1020,63 +1023,82 @@ void completePreviewAi(HWND hwnd){
   dk::NameDialog review{L"Daste AI",language?L"\u68c0\u67e5 AI \u7ed3\u679c":L"Review AI result",language?L"\u4ec5\u53e6\u5b58\u65b0\u6761\u76ee\uff0c\u4e0d\u8986\u76d6\u539f\u6587\u3002":L"Save as a new clip only; the original stays unchanged.",language?L"\u53e6\u5b58":L"Save new",tr(L"Cancel"),dk::previewNewlines(result.text),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
   review.multiline=true;review.preserveWhitespace=true;review.maxLength=16384;
   if(review.run(hwnd)&&sameDatabase()){
-   std::int64_t backup=0;const auto saved=dk::ditto::savePreviewText(source,false,detail.revision,review.value,{},backup);
-   if(saved){historyDirty=true;SetPropW(hwnd,L"Daste.AiSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));prompt(hwnd,language?L"\u5df2\u53e6\u5b58\u65b0\u6761\u76ee\u3002":L"Saved as a new clip.",L"Daste",MB_OK);}
-   else prompt(hwnd,L"Could not save AI result.",L"Daste",MB_OK|MB_ICONWARNING);
+   if(!startPreviewWrite(hwnd,source,review.value,{},false,false,true))
+    prompt(hwnd,L"Could not start the background save. Your AI result is still available for review.",L"Daste",MB_OK|MB_ICONWARNING);
+   else return;
   }
  }
  busy=false;if(previewEdit)SetFocus(previewEdit);InvalidateRect(hwnd,nullptr,FALSE);
 }
-void finishPreviewSave(HWND hwnd,std::int64_t saved,std::int64_t backupId,bool conflict){
+void finishPreviewSave(HWND hwnd,std::int64_t saved,std::int64_t backupId,bool conflict,
+                      bool closeOnSuccess=true,bool aiResult=false,bool wasEditing=true){
  if(!saved){
+  if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
   if(conflict){previewCanOverwrite=false;SetPropW(hwnd,L"Daste.PreviewCanOverwrite",reinterpret_cast<HANDLE>(INT_PTR(0)));refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
   SetPropW(hwnd,L"Daste.PreviewSaveFailed",reinterpret_cast<HANDLE>(INT_PTR(conflict?2:1)));
   busy=true;
   prompt(hwnd,conflict?(language?L"\u539f\u6761\u76ee\u5df2\u53d8\u66f4\uff0c\u65e0\u6cd5\u8986\u76d6\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\uff0c\u53ef\u53e6\u5b58\u4e3a\u65b0\u6761\u76ee\u3002":L"The original clip changed or is unavailable. Your draft is retained; save it as a new clip."):(language?L"\u4fdd\u5b58\u5931\u8d25\uff0c\u8349\u7a3f\u5df2\u4fdd\u7559\u3002":L"Save failed. Your draft is retained."),L"Daste",MB_OK|MB_ICONWARNING);
-  busy=false;if(previewEdit)SetFocus(previewEdit);return;
+  busy=false;if(wasEditing&&previewEdit)SetFocus(previewEdit);return;
  }
  RemovePropW(hwnd,L"Daste.PreviewSaveFailed");
  SetPropW(hwnd,L"Daste.PreviewSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));
  SetPropW(hwnd,L"Daste.PreviewBackupId",reinterpret_cast<HANDLE>(INT_PTR(backupId)));
- closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);
+ if(aiResult){
+  historyDirty=true;SetPropW(hwnd,L"Daste.AiSavedId",reinterpret_cast<HANDLE>(INT_PTR(saved)));
+  if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
+  busy=true;prompt(hwnd,language?L"\u5df2\u53e6\u5b58\u65b0\u6761\u76ee\u3002":L"Saved as a new clip.",L"Daste AI",MB_OK);busy=false;
+  if(wasEditing&&previewEdit)SetFocus(previewEdit);return;
+ }
+ if(closeOnSuccess){closePreview(hwnd);cursors.assign(1,0);requestPage(hwnd);}
 }
 void completePreviewSave(HWND hwnd){
  if(!previewSave.valid()||previewSave.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
  KillTimer(hwnd,previewSaveTimer);
- dk::PreviewOverwriteResult result;
- try{result=previewSave.get();}catch(...){}
+ dk::PreviewOverwriteResult result;try{result=previewSave.get();}catch(...){}
  const auto source=previewSaveSource;previewSaveSource=0;
  const auto savedPath=std::move(previewSavePath);previewSavePath.clear();
- RemovePropW(hwnd,L"Daste.PreviewSavePending");
- busy=false;
- if(!previewing||!previewEditing||!previewEdit||detail.id!=source||path!=savedPath||!sameDatabase()){
-   if(previewEdit&&previewEditing)SendMessageW(previewEdit,EM_SETREADONLY,FALSE,0);
-   historyDirty=true;InvalidateRect(hwnd,nullptr,FALSE);return;
+ const bool wasEditing=previewSaveWasEditing,closeOnSuccess=previewSaveCloseOnSuccess,aiResult=previewSaveAiResult,isNew=previewSaveIsNew;
+ previewSaveWasEditing=true;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveIsNew=false;
+ RemovePropW(hwnd,L"Daste.PreviewSavePending");busy=false;
+ if(result.saved&&isNew&&path==savedPath&&sameDatabase()){
+  CClip::m_LastAddedCRC=static_cast<DWORD>(result.crc);CClip::m_lastAddedID=static_cast<int>(result.saved);
+  if(!CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty())PlaySound(CGetSetOptions::m_csPlaySoundOnCopy,NULL,SND_FILENAME|SND_ASYNC);
  }
- SendMessageW(previewEdit,EM_SETREADONLY,FALSE,0);
- finishPreviewSave(hwnd,result.saved,result.backup,result.conflict);
+ if(!previewing||!previewEdit||(!wasEditing&&!aiResult)||detail.id!=source||path!=savedPath||!sameDatabase()){
+  if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
+  historyDirty=true;InvalidateRect(hwnd,nullptr,FALSE);return;
+ }
+ finishPreviewSave(hwnd,result.saved,result.backup,result.conflict,closeOnSuccess,aiResult,wasEditing);
 }
-bool startPreviewOverwrite(HWND hwnd,const std::wstring& value,const std::string& rtf){
- if(previewSave.valid()||!sameDatabase()||!previewEdit)return false;
+bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,const std::string& rtf,
+                      bool overwrite,bool closeOnSuccess,bool aiResult){
+ if(previewSave.valid()||!sameDatabase()||!previewEdit||source<=0||source!=detail.id||
+    value.empty()||value.size()>1048576||rtf.size()>4194304)return false;
  try{
-   // Keep the upstream format/CRC policy on its owner thread. Only the
-   // immutable prepared payload and captured path cross to the worker.
-   CClip clip;
-   if(!clip.AddFormat(CF_UNICODETEXT,const_cast<wchar_t*>(value.c_str()),UINT((value.size()+1)*sizeof(wchar_t)),true))return false;
-   if(!rtf.empty()&&!clip.AddFormat(theApp.m_RTFFormat,const_cast<char*>(rtf.c_str()),UINT(rtf.size()+1),false))return false;
-   dk::PreviewOverwriteRequest request;
-   request.path=path;request.source=detail.id;request.revision=detail.revision;
-   request.description.assign(clip.m_Desc.GetString(),clip.m_Desc.GetString()+clip.m_Desc.GetLength());
-   request.text.assign(value.begin(),value.end());request.rtf=rtf;request.crc=int(clip.GenerateCRC());
-   previewSavePath=request.path;previewSaveSource=request.source;
-   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr))return false;
-   if(!dk::launchBackgroundTask(previewSave,[request=std::move(request)]{return dk::overwritePreview(request);})){
-     KillTimer(hwnd,previewSaveTimer);return false;
-   }
-   busy=true;SendMessageW(previewEdit,EM_SETREADONLY,TRUE,0);
-   SetPropW(hwnd,L"Daste.PreviewSavePending",reinterpret_cast<HANDLE>(1));
-   InvalidateRect(hwnd,nullptr,FALSE);return true;
+  // MFC format preparation and CRC stay on their owning UI thread. The
+  // immutable request and independent SQLite transaction run in the worker.
+  CClip clip;
+  if(!clip.AddFormat(CF_UNICODETEXT,const_cast<wchar_t*>(value.c_str()),UINT((value.size()+1)*sizeof(wchar_t)),true))return false;
+  if(!rtf.empty()&&!clip.AddFormat(theApp.m_RTFFormat,const_cast<char*>(rtf.c_str()),UINT(rtf.size()+1),false))return false;
+  dk::PreviewOverwriteRequest request;
+  request.path=path;request.source=source;
+  if(overwrite)request.revision=detail.revision;
+  request.description.assign(clip.m_Desc.GetString(),clip.m_Desc.GetString()+clip.m_Desc.GetLength());
+  request.text.assign(value.begin(),value.end());request.rtf=rtf;request.crc=int(clip.GenerateCRC());
+  previewSavePath=request.path;previewSaveSource=source;
+  previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
+  if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
+  if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite]{
+      return overwrite?dk::overwritePreview(request):dk::savePreviewAsNew(request);
+  })){
+   KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;
+   previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;
+  }
+  busy=true;SendMessageW(previewEdit,EM_SETREADONLY,TRUE,0);
+  SetPropW(hwnd,L"Daste.PreviewSavePending",reinterpret_cast<HANDLE>(1));
+  InvalidateRect(hwnd,nullptr,FALSE);return true;
  }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;
  return false;
 }
 void previewAction(HWND hwnd,int action){
@@ -1102,7 +1124,7 @@ void previewAction(HWND hwnd,int action){
  if(action==1&&canEditPreview()&&!previewEditing){
   // Derived styled text is never an editable source or persisted as RTF.
   if(readingMode){destroyPreviewSurface(hwnd);readingMode=0;previewRich=false;showPreviewText(hwnd);if(!canEditPreview())return;}
-  previewCanOverwrite=sameDatabase()&&detail.revision.overwriteAllowed(previewRich)&&dk::ditto::previewRevision(detail.id,previewRich,detail.revision);
+  previewCanOverwrite=sameDatabase()&&detail.revision.overwriteAllowed(previewRich);
   previewEditing=true;SendMessageW(previewEdit,EM_SETREADONLY,FALSE,0);SendMessageW(previewEdit,EM_SETMODIFY,FALSE,0);
   if(previewRich)SendMessageW(previewEdit,EM_EXLIMITTEXT,0,1048576);
   SetPropW(hwnd,L"Daste.PreviewEditing",reinterpret_cast<HANDLE>(INT_PTR(1)));
@@ -1121,13 +1143,9 @@ void previewAction(HWND hwnd,int action){
  std::wstring value(size_t(n)+1,L'\0');const int copied=GetWindowTextW(previewEdit,value.data(),n+1);value.resize(size_t(copied));
  PreviewRtfOutput out;
  if(previewRich){EDITSTREAM stream{};stream.dwCookie=reinterpret_cast<DWORD_PTR>(&out);stream.pfnCallback=writePreviewRtf;SendMessageW(previewEdit,EM_STREAMOUT,SF_RTF,reinterpret_cast<LPARAM>(&stream));if(stream.dwError||out.data.empty())return;}
- if(action==3){
-  if(!startPreviewOverwrite(hwnd,value,out.data))finishPreviewSave(hwnd,0,0,false);
-  return;
- }
- std::int64_t backupId=0;
- busy=true;const auto saved=dk::ditto::savePreviewText(detail.id,false,detail.revision,value,out.data,backupId);busy=false;
- finishPreviewSave(hwnd,saved,backupId,false);
+ if(!startPreviewWrite(hwnd,detail.id,value,out.data,action==3,true,false))
+  finishPreviewSave(hwnd,0,0,false,true,false,true);
+ return;
 }
 
 void previewTextMenu(HWND owner,POINT point){
@@ -3323,7 +3341,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
           if(!toolbar.compact)renderer.middle(previewLabel(action),D2D1::RectF(r.left+30,r.top,r.right-5,r.bottom),ink);
         }else renderer.centered(previewLabel(action,toolbar.compact),r,ink);
        }
-       renderer.label(previewEditing?(language?L"\u7f16\u8f91\u6a21\u5f0f  |  Ctrl+S \u53e6\u5b58  |  Esc \u8fd4\u56de":L"Editing | Ctrl+S saves a new clip | Esc returns"):(language?L"\u53ef\u9009\u4e2d\u6587\u5b57  |  Ctrl+C \u590d\u5236  |  F2 \u7f16\u8f91":L"Select text | Ctrl+C copies | F2 edits"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
+       renderer.label(previewSave.valid()?(language?L"\u6b63\u5728\u4fdd\u5b58...":L"Saving..."):previewEditing?(language?L"\u7f16\u8f91\u6a21\u5f0f  |  Ctrl+S \u53e6\u5b58  |  Esc \u8fd4\u56de":L"Editing | Ctrl+S saves a new clip | Esc returns"):(language?L"\u53ef\u9009\u4e2d\u6587\u5b57  |  Ctrl+C \u590d\u5236  |  F2 \u7f16\u8f91":L"Select text | Ctrl+C copies | F2 edits"),D2D1::RectF(20,h-41,w-20,h-10),palette.muted);
        const auto hr=presentPanel(hwnd);
        EndPaint(hwnd,&ps);return 0;
      }
@@ -3483,7 +3501,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSave={};previewSavePath.clear();previewSaveSource=0;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSave={};previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

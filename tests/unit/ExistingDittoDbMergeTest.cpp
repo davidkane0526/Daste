@@ -128,6 +128,11 @@ int wmain(int argc,wchar_t** argv){
  assert(query(db,"SELECT count(*) FROM Main WHERE lDontAutoDelete>0 AND CRC=42")==1);
  assert(query(db,"SELECT count(*) FROM Data WHERE lParentID=1 AND ooData=X'6E00650077000000'")==1);
  assert(query(db,"SELECT count(*) FROM Data WHERE lParentID<>1 AND ooData=X'61000000'")==1);
+ auto create=request;create.source=0;create.text=u"new clip";create.description=u"new clip";create.crc=44;
+ auto created=dk::savePreviewAsNew(create);
+ assert(created.saved>1&&created.backup==0&&!created.conflict&&created.crc==44);
+ assert(query(db,"SELECT count(*) FROM Main WHERE mText='new clip' AND CRC=44 AND clipOrder=2")==1);
+ assert(query(db,"SELECT count(*) FROM Data WHERE lParentID=(SELECT lID FROM Main WHERE mText='new clip') AND strClipBoardFormat='CF_UNICODETEXT' AND ooData=X'6E0065007700200063006C00690070000000'")==1);
  assert(dk::overwritePreview(request).conflict);
  sqlite3_close(db);DeleteFileW(edit.c_str());
  DeleteFileW(current.c_str());DeleteFileW(source.c_str());DeleteFileW(merged.c_str());

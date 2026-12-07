@@ -2,6 +2,7 @@
 #include "PreviewSnapshot.h"
 #include <algorithm>
 #include <climits>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -19,6 +20,7 @@ struct PreviewOverwriteRequest {
 struct PreviewOverwriteResult {
     std::int64_t saved=0, backup=0;
     bool conflict=false;
+    int crc=0;
 };
 namespace preview_write {
 inline void require(bool condition) { if(!condition)throw std::runtime_error("Preview transaction failed"); }
@@ -98,4 +100,51 @@ inline PreviewOverwriteResult overwritePreview(const PreviewOverwriteRequest& r)
         return {};
     }
 }
+
+inline PreviewOverwriteResult savePreviewAsNew(const PreviewOverwriteRequest& r) {
+    using namespace preview_write;
+    if(r.path.empty()||r.text.empty()||r.text.size()>1048576||r.rtf.size()>4194304)return {};
+    sqlite3* raw=nullptr;
+    int rc=sqlite3_open_v2(r.path.c_str(),&raw,SQLITE_OPEN_READWRITE|SQLITE_OPEN_NOMUTEX,nullptr);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> db(raw,sqlite3_close);
+    if(rc!=SQLITE_OK)return {};
+    sqlite3_busy_timeout(raw,1500);
+    if(sqlite3_exec(raw,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)!=SQLITE_OK)return {};
+    try {
+        double order=0.0;
+        auto latest=prepare(raw,"SELECT clipOrder FROM Main ORDER BY clipOrder DESC LIMIT 1");
+        rc=sqlite3_step(latest.get());
+        if(rc==SQLITE_ROW)order=sqlite3_column_double(latest.get(),0)+1.0;
+        else require(rc==SQLITE_DONE);
+        latest.reset();
+        const auto now=static_cast<sqlite3_int64>(std::time(nullptr));
+        auto main=prepare(raw,
+            "INSERT INTO Main(lDate,mText,lShortCut,lDontAutoDelete,CRC,bIsGroup,lParentID,QuickPasteText,clipOrder,clipGroupOrder,globalShortCut,lastPasteDate,stickyClipOrder,stickyClipGroupOrder,MoveToGroupShortCut,GlobalMoveToGroupShortCut) "
+            "VALUES(?,?,0,0,?,0,-1,'',?,0,0,?,-2147483647,-2147483647,0,0)");
+        integer(main.get(),1,now);
+        require(sqlite3_bind_text16(main.get(),2,r.description.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK);
+        integer(main.get(),3,r.crc);
+        require(sqlite3_bind_double(main.get(),4,order)==SQLITE_OK);
+        integer(main.get(),5,now);
+        changed(raw,main.get(),1);
+        const auto id=sqlite3_last_insert_rowid(raw);
+        require(id>0&&id<=INT_MAX);
+        auto insert=[&](const char* name,const void* data,int count){
+            auto st=prepare(raw,"INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES (?,?,?)");
+            integer(st.get(),1,id);
+            require(sqlite3_bind_text(st.get(),2,name,-1,SQLITE_STATIC)==SQLITE_OK);
+            require(sqlite3_bind_blob(st.get(),3,data,count,SQLITE_TRANSIENT)==SQLITE_OK);
+            changed(raw,st.get(),1);
+        };
+        // CClip::AddToDataTable stores formats in reverse insertion order.
+        if(!r.rtf.empty())insert("Rich Text Format",r.rtf.c_str(),static_cast<int>(r.rtf.size()+1));
+        insert("CF_UNICODETEXT",r.text.c_str(),static_cast<int>((r.text.size()+1)*sizeof(char16_t)));
+        require(sqlite3_exec(raw,"COMMIT",nullptr,nullptr,nullptr)==SQLITE_OK);
+        return {id,0,false,r.crc};
+    } catch(...) {
+        sqlite3_exec(raw,"ROLLBACK",nullptr,nullptr,nullptr);
+        return {};
+    }
+}
+
 }
