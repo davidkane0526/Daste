@@ -10,6 +10,9 @@
 ## CI findings
 The first Windows attempt (run 47828196871) caught two call sites and the unit fixture still using the old one-argument worker callback. Those missed files were not included in the first aggregate commit tree. The follow-up restores the two call-site updates and cancellation-specific unit coverage. Do not treat the initial failed run as a successful validation.
 
+## Validation
+Windows Actions run 47829029684 completed successfully. Native CTest: 44/44 passed; `history_reader_scale` passed in 2.70 s total fixture time. Upstream and integrated Daste Release x64 builds passed. The integrated UI run passed startup, live literal/advanced search, Unicode and rich-text preview, actual Pinboards, hotkey/paste, and hidden capture/reopen checks. The scale timing includes all fixture operations and is not a single-query measurement.
+
 ## Limits
 - Arbitrary substring search still scans candidate text; this is not a full-text index. The 100k fixture is a baseline for evaluating an optional sidecar FTS/trigram index without changing the user's Ditto database.
 - Cancellation is cooperative. SQLite checks the progress handler during VM execution; thumbnail decode and OS icon lookup are checked between calls.
