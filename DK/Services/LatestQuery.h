@@ -57,8 +57,8 @@ public:
     std::uint64_t submit(Request request) {
         std::lock_guard lock(mutex_);
         if(stopped_) throw std::logic_error("Worker stopped");
-        if(activeCancellation_) activeCancellation_->store(true,std::memory_order_release);
         auto cancellation=std::make_shared<std::atomic<bool>>(false);
+        if(activeCancellation_) activeCancellation_->store(true,std::memory_order_release);
         ++generation_; result_.reset(); pending_=Pending{generation_,std::move(request),std::move(cancellation)};
         cv_.notify_one(); return generation_;
     }
