@@ -2841,9 +2841,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
-     worker=std::make_unique<Worker>([dbPath=path](const Request& q){
+     worker=std::make_unique<Worker>([dbPath=path](const Request& q,const std::atomic<bool>& cancelled){
        const auto started=std::chrono::steady_clock::now();
-       dk::HistoryReader reader(dbPath);
+       dk::HistoryReader reader(dbPath,&cancelled);
        ViewPage out;auto finish=[&]{out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
        if(q.detailId){out.detail=reader.detail(q.detailId);finish();return out;}
        auto layers=reader.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;

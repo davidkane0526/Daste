@@ -93,8 +93,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         0,0,1,1,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(searchId)),GetModuleHandleW(nullptr),nullptr);
      if(!searchBox) return -1;
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
-     worker=std::make_unique<Worker>([dbPath=path](const Request& q){
-       dk::HistoryReader reader(dbPath);
+     worker=std::make_unique<Worker>([dbPath=path](const Request& q,const std::atomic<bool>& cancelled){
+       dk::HistoryReader reader(dbPath,&cancelled);
        auto result=reader.query(q.query,q.before,100);
        ViewPage out; out.more=result.more;
        for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary)});
