@@ -1,6 +1,6 @@
 # Alpha 115 — core boundary and acceptance
 
-Baseline: Alpha 114 final CI run 47862752239 succeeded. Alpha 115 verification is pending until its own workflow completes.
+Baseline: Alpha 114 final CI run 47862752239 succeeded. Alpha 115 CI run 47872143262 passed native tests and both Windows builds, including the combined SQLite fixture.
 
 ## Existing reuse boundary
 

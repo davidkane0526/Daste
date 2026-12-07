@@ -52,6 +52,7 @@
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/DittoOperations.h"
+#include "../Adapters/DittoClipboardLoadPort.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/BackgroundTask.h"
 #include "../Adapters/DatabaseMergeJob.h"
@@ -760,8 +761,9 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
  if(selection.size()>1){
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
-   busy=true;auto ids=selectedIds();auto ok=dk::ditto::copyMany(ids,plain);busy=false;
-   status=ok?tr(L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
+   busy=true;auto ids=selectedIds();dk::ditto::ClipboardLoadPort clipboard;
+   const auto loaded=clipboard.load({std::move(ids),plain?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
+   status=loaded.loaded()?tr(L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  const auto id=page.rows[layout.selected].id;
  if(!selection.contains(layout.selected))return;
@@ -778,9 +780,13 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
      status=tr(L"Delete failed");
    }
  } else if(command==1) {
-   status=dk::ditto::copy(id,plain)?tr(L"Ditto reported clipboard load"):tr(L"Copy failed");
+   dk::ditto::ClipboardLoadPort clipboard;
+   const auto loaded=clipboard.load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
+   status=loaded.loaded()?tr(L"Ditto reported clipboard load"):tr(L"Copy failed");
  } else {
-   if(!dk::ditto::copy(id,plain,scriptGuid))status=tr(L"Cannot load clip");
+   dk::ditto::ClipboardLoadPort clipboard(scriptGuid);
+   const auto loaded=clipboard.load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
+   if(!loaded.loaded())status=tr(L"Cannot load clip");
    else if(!CGetSetOptions::GetSendPasteAfterSelection()){status=tr(L"Copied without sending paste");}
    else if(!pasteTarget.validTarget()){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
