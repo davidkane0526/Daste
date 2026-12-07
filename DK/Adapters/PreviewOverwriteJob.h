@@ -1,4 +1,5 @@
 #pragma once
+#include <sqlite3.h>
 #include "PreviewSnapshot.h"
 #include <algorithm>
 #include <climits>
