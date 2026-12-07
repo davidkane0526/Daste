@@ -9,6 +9,7 @@
 #include "LiquidGlass.h"
 #include "LiveGlassAlpha.h"
 #include "NativeAcrylicBridge.h"
+#include "CompositionSurface.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -153,18 +154,13 @@ public:
   // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
-  DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=width;desc.Height=height;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
-  desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.Scaling=DXGI_SCALING_STRETCH;
-  desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
-  if(FAILED(dxFactory->CreateSwapChainForComposition(d3d_.Get(),&desc,nullptr,swap_.GetAddressOf())))return fail();
+  // Keep production UI SDR until all palette, image and white-level conversions
+  // are ready. The same helpers also construct the isolated scRGB fixture.
+  if(FAILED(display::createCompositionSwapChain(dxFactory.Get(),d3d_.Get(),width,height,display::SurfaceEncoding::Bgra8,swap_)))return fail();
   if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory_.GetAddressOf()))||
      FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||
      FAILED(device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,context_.GetAddressOf())))return fail();
-  Ptr<IDXGISurface> buffer;
-  if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return fail();
-  auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
-  if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return fail();
-  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);context_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+  if(FAILED(display::bindCompositionTarget(context_.Get(),swap_.Get(),display::SurfaceEncoding::Bgra8,dpi,surface_)))return fail();
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
      FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
@@ -174,12 +170,8 @@ public:
  }
  bool resize(UINT width,UINT height,float dpi){
   if(!context_||!swap_||!width||!height)return false;
-  context_->SetTarget(nullptr);surface_.Reset();
-  if(FAILED(swap_->ResizeBuffers(0,width,height,DXGI_FORMAT_UNKNOWN,0)))return false;
-  Ptr<IDXGISurface> buffer;if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return false;
-  auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
-  if(FAILED(context_->CreateBitmapFromDxgiSurface(buffer.Get(),&props,surface_.GetAddressOf())))return false;
-  context_->SetTarget(surface_.Get());context_->SetDpi(dpi,dpi);lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
+  if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,display::SurfaceEncoding::Bgra8,dpi,surface_)))return false;
+  lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
  void probeGlassBackbufferAlpha() noexcept {
   if(alphaProbeDone_||!lens_.refracting()||!swap_||!d3d_||!context_||!surface_||!hwnd_)return;

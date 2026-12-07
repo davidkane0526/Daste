@@ -1,0 +1,94 @@
+#include "CompositionSurface.h"
+#include <dcomp.h>
+#include <cassert>
+#include <iostream>
+#include <cmath>
+#include <cstdint>
+using Microsoft::WRL::ComPtr;
+using namespace dk::display;
+static float half(std::uint16_t n){
+ const int exponent=(n>>10)&31;const int fraction=n&1023;
+ float value=exponent?std::ldexp(1.f+fraction/1024.f,exponent-15):std::ldexp(fraction/1024.f,-14);
+ return n&0x8000?-value:value;
+}
+static void sample(ID3D11Device* device,ID3D11Texture2D* source,float r,float g,float b,float a){
+ D3D11_TEXTURE2D_DESC d{};source->GetDesc(&d);
+ assert(d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT);
+ d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;d.MiscFlags=0;
+ ComPtr<ID3D11Texture2D> staging;assert(SUCCEEDED(device->CreateTexture2D(&d,nullptr,staging.GetAddressOf())));
+ ComPtr<ID3D11DeviceContext> immediate;device->GetImmediateContext(immediate.GetAddressOf());
+ immediate->CopyResource(staging.Get(),source);
+ D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(immediate->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)));
+ const auto* p=static_cast<const std::uint16_t*>(m.pData);
+ float expected[]{r,g,b,a};
+ for(int i=0;i<4;++i)assert(std::abs(half(p[i])-expected[i])<.01f);
+ immediate->Unmap(staging.Get(),0);
+}
+int main(){
+ // Real D3D/D2D and DXGI composition resources; no fake HDR monitor.
+ ComPtr<ID3D11Device> d3d;
+ HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d.GetAddressOf(),nullptr,nullptr);
+ if(FAILED(hr))assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d.ReleaseAndGetAddressOf(),nullptr,nullptr)));
+ ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory2> factory;
+ assert(SUCCEEDED(d3d.As(&dxgi))&&SUCCEEDED(dxgi->GetAdapter(adapter.GetAddressOf()))&&SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))));
+ ComPtr<ID2D1Factory1> d2d;ComPtr<ID2D1Device> device;ComPtr<ID2D1DeviceContext> ctx;
+ assert(SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf())));
+ assert(SUCCEEDED(d2d->CreateDevice(dxgi.Get(),device.GetAddressOf()))&&SUCCEEDED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,ctx.GetAddressOf())));
+ ComPtr<IDXGISwapChain1> swap;ComPtr<ID2D1Bitmap1> target;
+ assert(FAILED(createCompositionSwapChain(factory.Get(),d3d.Get(),0,32,SurfaceEncoding::ScRgbFloat16,swap))&&!swap);
+ // Require real SDR fallback to remain functional on every runner.
+ assert(SUCCEEDED(createCompositionSwapChain(factory.Get(),d3d.Get(),64,32,SurfaceEncoding::Bgra8,swap)));
+ assert(SUCCEEDED(bindCompositionTarget(ctx.Get(),swap.Get(),SurfaceEncoding::Bgra8,96,target)));
+ assert(FAILED(bindCompositionTarget(ctx.Get(),swap.Get(),SurfaceEncoding::ScRgbFloat16,96,target)));
+ assert(SUCCEEDED(bindCompositionTarget(ctx.Get(),swap.Get(),SurfaceEncoding::Bgra8,96,target)));
+ assert(SUCCEEDED(resizeCompositionTarget(ctx.Get(),swap.Get(),80,40,SurfaceEncoding::Bgra8,120,target)));
+ assert(target->GetPixelSize().width==80&&target->GetPixelFormat().format==DXGI_FORMAT_B8G8R8A8_UNORM);
+ ctx->SetTarget(nullptr);target.Reset();swap.Reset();
+ // A float render target readback is mandatory even on SDR desktops.
+ D3D11_TEXTURE2D_DESC tex{};tex.Width=16;tex.Height=16;tex.MipLevels=1;tex.ArraySize=1;tex.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+ tex.SampleDesc.Count=1;tex.Usage=D3D11_USAGE_DEFAULT;tex.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+ ComPtr<ID3D11Texture2D> floatTexture;assert(SUCCEEDED(d3d->CreateTexture2D(&tex,nullptr,floatTexture.GetAddressOf())));
+ ComPtr<IDXGISurface> surface;assert(SUCCEEDED(floatTexture.As(&surface)));
+ ComPtr<ID2D1ColorContext> color;assert(SUCCEEDED(ctx->CreateColorContext(D2D1_COLOR_SPACE_SCRGB,nullptr,0,color.GetAddressOf())));
+ auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,D2D1::PixelFormat(tex.Format,D2D1_ALPHA_MODE_PREMULTIPLIED),96,96,color.Get());
+ assert(SUCCEEDED(ctx->CreateBitmapFromDxgiSurface(surface.Get(),&props,target.GetAddressOf())));
+ auto paint=[&](ID3D11Texture2D* source){
+  ctx->BeginDraw();ctx->Clear(D2D1::ColorF(0,0.f));
+  ComPtr<ID2D1SolidColorBrush> brush;
+  assert(SUCCEEDED(ctx->CreateSolidColorBrush(D2D1::ColorF(4.f,1.f,.5f,.5f),brush.GetAddressOf())));
+  ctx->FillRectangle(D2D1::RectF(0,0,8,8),brush.Get());
+  assert(SUCCEEDED(ctx->EndDraw()));
+  ctx->SetTarget(nullptr);
+  sample(d3d.Get(),source,2.f,.5f,.25f,.5f);
+ };
+ ctx->SetTarget(target.Get());paint(floatTexture.Get());target.Reset();
+ // Only actual reported scRGB support may activate the swap chain. If the
+ // runner lacks it, report HRESULT explicitly; the float test above still ran.
+ hr=createCompositionSwapChain(factory.Get(),d3d.Get(),64,32,SurfaceEncoding::ScRgbFloat16,swap);
+ if(FAILED(hr)){
+  std::cout<<"scRGB swap-chain unavailable on runner: HRESULT 0x"<<std::hex<<static_cast<unsigned long>(hr)<<" (real FP16 texture and SDR fallback passed)\n";
+  assert(!swap);
+  assert(SUCCEEDED(createCompositionSwapChain(factory.Get(),d3d.Get(),64,32,SurfaceEncoding::Bgra8,swap)));
+  assert(SUCCEEDED(bindCompositionTarget(ctx.Get(),swap.Get(),SurfaceEncoding::Bgra8,96,target)));
+  ctx->SetTarget(nullptr);target.Reset();return 0;
+ }
+ assert(SUCCEEDED(bindCompositionTarget(ctx.Get(),swap.Get(),SurfaceEncoding::ScRgbFloat16,96,target)));
+ assert(target->GetPixelFormat().format==DXGI_FORMAT_R16G16B16A16_FLOAT&&target->GetPixelFormat().alphaMode==D2D1_ALPHA_MODE_PREMULTIPLIED);
+ {ComPtr<ID2D1ColorContext> actual;target->GetColorContext(actual.GetAddressOf());assert(actual&&actual->GetColorSpace()==D2D1_COLOR_SPACE_SCRGB);}
+ {ComPtr<ID3D11Texture2D> buffer;assert(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))));paint(buffer.Get());}
+ assert(SUCCEEDED(resizeCompositionTarget(ctx.Get(),swap.Get(),96,48,SurfaceEncoding::ScRgbFloat16,96,target)));
+ assert(target->GetPixelSize().width==96&&target->GetPixelFormat().format==DXGI_FORMAT_R16G16B16A16_FLOAT);
+ // Actual DirectComposition attachment on an isolated test window, never the
+ // user's panel or a display-settings change.
+ HWND hwnd=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,L"STATIC",L"Daste FP16 fixture",WS_POPUP,0,0,96,48,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+ assert(hwnd);
+ ComPtr<IDCompositionDevice> comp;ComPtr<IDCompositionTarget> root;ComPtr<IDCompositionVisual> visual;
+ assert(SUCCEEDED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(comp.GetAddressOf()))));
+ assert(SUCCEEDED(comp->CreateTargetForHwnd(hwnd,TRUE,root.GetAddressOf()))&&SUCCEEDED(comp->CreateVisual(visual.GetAddressOf())));
+ assert(SUCCEEDED(visual->SetContent(swap.Get()))&&SUCCEEDED(root->SetRoot(visual.Get()))&&SUCCEEDED(comp->Commit()));
+ ctx->BeginDraw();ctx->Clear(D2D1::ColorF(1.f,1.f,1.f,.5f));assert(SUCCEEDED(ctx->EndDraw()));
+ assert(SUCCEEDED(swap->Present(1,0)));
+ ctx->SetTarget(nullptr);target.Reset();root->SetRoot(nullptr);comp->Commit();
+ visual.Reset();root.Reset();comp.Reset();DestroyWindow(hwnd);
+ std::cout<<"FP16 scRGB composition, extended range, premultiplied alpha and resize passed\n";
+}
