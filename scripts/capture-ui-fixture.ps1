@@ -1591,6 +1591,10 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HdrRequested').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.HdrOutput').ToInt64() -eq 1 } 'HDR request preserves SDR on existing glass mode'
    Click-Setting $hwnd 6
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HdrRequested').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.HdrOutput').ToInt64() -eq 1 } 'HDR opt out restores default'
+   $oldGeneration=[DasteCapture]::GetProp($hwnd,'Daste.RenderGeneration').ToInt64()
+   if($oldGeneration -le 0){throw 'Missing actual render target generation'}
+   [void][DasteCapture]::PostMessage($hwnd,0x031A,[IntPtr]::Zero,[IntPtr]::Zero)
+   Await-State { [DasteCapture]::IsWindow($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.RenderGeneration').ToInt64() -gt $oldGeneration -and [DasteCapture]::GetProp($hwnd,'Daste.FrameRecovery').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 19 } 'Theme notification rebuilds actual renderer on same panel and clears recovery'
    Send-Key $hwnd 0x75
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Category index after display diagnostics'
    Send-Key $hwnd 0x23

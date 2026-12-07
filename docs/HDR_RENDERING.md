@@ -31,3 +31,5 @@ Alpha 98 final CI 47775703475 passed all 41 native tests and both Windows builds
 
 ## Alpha 100 — Beta 4 preview packaging and acceptance
 Alpha 99 run 47778382952 passed all required CI jobs. Version 100 uses the existing Windows workflow, explicitly marked release commit, source-SHA guard, native/Windows build/UI gates, installer smoke, actual updater package verification, size limits, checksums and immutable prerelease/index publication. HDR remains session-only and off by default; hardware acceptance has not been run. See RELEASE_ALPHA100.md for scope and manual acceptance. Packaging/publication pending; CI passing is not equivalent to physical display acceptance.
+
+Alpha 100 packaging/publication verified: run 47780856547, all jobs including publish-alpha100 succeeded; release index refreshed by e4126454. Physical acceptance remains NOT RUN. V1.0 stabilization starts with Alpha 101 (bounded frame recovery and render-target lifecycle guards); no new native release requested in this increment.

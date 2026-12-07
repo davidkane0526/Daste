@@ -25,7 +25,9 @@ class D2DRenderer {
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     float tint_=0.42f;int materialMode_=3;
     display::HdrPolicy hdrPolicy_;
-    bool hdrDirty_=true,creatingTarget_=false;
+    bool hdrDirty_=true,creatingTarget_=false,releasingTarget_=false,resizingTarget_=false;
+    UINT_PTR targetGeneration_=0;
+    struct TargetGuard{bool& flag;explicit TargetGuard(bool& f):flag(f){flag=true;}~TargetGuard(){flag=false;}};
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_,caption_;
     struct ActionIcon {
@@ -87,7 +89,9 @@ public:
     std::size_t bitmapCacheBytes()const noexcept{return bitmapBytes_;}
     std::size_t bitmapCacheCount()const noexcept{return bitmaps_.size();}
     void cacheBudget(unsigned mib){bitmapBudget=std::size_t(mib)*1024*1024;clearBitmaps();}
-    void discard() { glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    bool targetTransitionActive()const noexcept{return creatingTarget_||releasingTarget_||resizingTarget_;}
+    UINT_PTR targetGeneration()const noexcept{return targetGeneration_;}
+    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;
@@ -115,8 +119,8 @@ public:
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
     void visible(bool value){acrylic_.visible(value);}
     bool ensure(HWND hwnd) {
-        if(creatingTarget_)return false;
-        struct BuildGuard{bool& flag;BuildGuard(bool& f):flag(f){flag=true;}~BuildGuard(){flag=false;}} guard(creatingTarget_);
+        if(targetTransitionActive())return false;
+        TargetGuard guard(creatingTarget_);
         if(hdrPolicy_.requested()&&wantsAcrylic_&&display::hdrMaterial(materialMode_)){
           auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
           const auto key=reinterpret_cast<std::uintptr_t>(monitor);
@@ -155,10 +159,12 @@ public:
             if(hdrActive())hdrPolicy_.fail();
             discard(); return false;
         }
+        ++targetGeneration_;
         return true;
     }
     void resize(UINT width,UINT height) {
-        if(creatingTarget_)return;
+        if(targetTransitionActive())return;
+        TargetGuard guard(resizingTarget_);
         if(acrylicActive()){if(!width||!height)return;float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);const bool wasHdr=hdrActive();if(!acrylic_.resize(width,height,dx)){discard();if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;}return;}
         if(hwndTarget_ && width && height && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
     }
@@ -228,7 +234,7 @@ public:
       brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));
       target_->DrawRoundedRectangle(bounds,brush_.Get(),1.f);
     }
-    HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive(),wasHdr=hdrActive();discard();if(was){if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
+    HRESULT end() { if(!target_)return D2DERR_RECREATE_TARGET;auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive(),wasHdr=hdrActive();discard();if(was){if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
         brush_->SetColor(D2D1::ColorF(selected?0x354a65:0x292c34));
