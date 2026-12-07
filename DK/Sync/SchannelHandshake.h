@@ -9,6 +9,9 @@
 #include <utility>
 #include <algorithm>
 #include <cstring>
+#ifdef DASTE_TLS_TEST_DIAGNOSTICS
+#include <cstdio>
+#endif
 #pragma comment(lib,"secur32.lib")
 namespace dk::sync::win {
 // Experimental TLS 1.2 handshake and record primitives. No socket ownership.
@@ -20,15 +23,30 @@ class SchannelHandshake {
  std::string pin_;
  SecPkgContext_StreamSizes sizes_{};
  bool records_=false;
+ // Test-only status codes, never certificates, pins, tokens or clipboard content.
+ void diagnostic(const char* stage,SECURITY_STATUS status=SEC_E_OK,ULONG detail=0)const noexcept{
+#ifdef DASTE_TLS_TEST_DIAGNOSTICS
+  std::fprintf(stderr,"Schannel %s %s status=0x%08lx detail=0x%08lx\n",
+    server_?"server":"client",stage,static_cast<unsigned long>(status),static_cast<unsigned long>(detail));
+  std::fflush(stderr);
+#else
+  (void)stage;(void)status;(void)detail;
+#endif
+ }
  bool verify(){
   SecPkgContext_ConnectionInfo info{};
-  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_CONNECTION_INFO,&info)!=SEC_E_OK || info.dwProtocol!=(server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT) || info.dwCipherStrength<128)return false;
+  auto rc=QueryContextAttributesW(&ctx_,SECPKG_ATTR_CONNECTION_INFO,&info);
+  if(rc!=SEC_E_OK||info.dwProtocol!=(server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT)||info.dwCipherStrength<128){diagnostic("connection-info",rc,info.dwProtocol);return false;}
   PCCERT_CONTEXT remote=nullptr,local=nullptr;
   struct FreeCert{PCCERT_CONTEXT& p;~FreeCert(){if(p)CertFreeCertificateContext(p);}} r{remote},l{local};
-  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_REMOTE_CERT_CONTEXT,&remote)!=SEC_E_OK||!remote||!remote->pCertInfo)return false;
-  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_LOCAL_CERT_CONTEXT,&local)!=SEC_E_OK||!local||!local->pCertInfo)return false;
+  rc=QueryContextAttributesW(&ctx_,SECPKG_ATTR_REMOTE_CERT_CONTEXT,&remote);
+  if(rc!=SEC_E_OK||!remote||!remote->pCertInfo){diagnostic("remote-certificate",rc);return false;}
+  rc=QueryContextAttributesW(&ctx_,SECPKG_ATTR_LOCAL_CERT_CONTEXT,&local);
+  if(rc!=SEC_E_OK||!local||!local->pCertInfo){diagnostic("local-certificate",rc);return false;}
+  if(CertVerifyTimeValidity(nullptr,remote->pCertInfo)!=0||CertVerifyTimeValidity(nullptr,local->pCertInfo)!=0){diagnostic("certificate-validity");return false;}
   auto actual=certificatePin(remote);auto own=certificatePin(local);auto expectedOwn=certificatePin(cert_);
-  return CertVerifyTimeValidity(nullptr,remote->pCertInfo)==0&&CertVerifyTimeValidity(nullptr,local->pCertInfo)==0&&actual&&*actual==pin_&&own&&expectedOwn&&*own==*expectedOwn;
+  if(!actual||*actual!=pin_||!own||!expectedOwn||*own!=*expectedOwn){diagnostic("certificate-pin-mismatch");return false;}
+  return true;
  }
 public:
  enum class State{NeedInput,Continue,Complete,Failed};
@@ -39,9 +57,14 @@ public:
   cert_=CertDuplicateCertificateContext(cert);if(!cert_){failed_=true;return;}
   SCHANNEL_CRED c{};c.dwVersion=SCHANNEL_CRED_VERSION;c.cCreds=1;c.paCred=&cert_;
   c.grbitEnabledProtocols=server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT;
-  if(!server_)c.dwFlags=SCH_CRED_NO_DEFAULT_CREDS|SCH_CRED_MANUAL_CRED_VALIDATION;
+  // Device certificates identify Daste peers, not Windows/domain accounts.
+  c.dwFlags=server_?SCH_CRED_NO_SYSTEM_MAPPER:(SCH_CRED_NO_DEFAULT_CREDS|SCH_CRED_MANUAL_CRED_VALIDATION);
+#ifdef SCH_CRED_DISABLE_RECONNECTS
+  c.dwFlags|=SCH_CRED_DISABLE_RECONNECTS;
+#endif
   TimeStamp expiry{};
-  if(AcquireCredentialsHandleW(nullptr,const_cast<wchar_t*>(UNISP_NAME_W),server_?SECPKG_CRED_INBOUND:SECPKG_CRED_OUTBOUND,nullptr,&c,nullptr,nullptr,&cred_,&expiry)!=SEC_E_OK)failed_=true;
+  auto rc=AcquireCredentialsHandleW(nullptr,const_cast<wchar_t*>(UNISP_NAME_W),server_?SECPKG_CRED_INBOUND:SECPKG_CRED_OUTBOUND,nullptr,&c,nullptr,nullptr,&cred_,&expiry);
+  if(rc!=SEC_E_OK){diagnostic("acquire-credentials",rc);failed_=true;}
  }
  SchannelHandshake(const SchannelHandshake&)=delete;
  SchannelHandshake& operator=(const SchannelHandshake&)=delete;
@@ -56,13 +79,22 @@ public:
   ULONG attrs=0;TimeStamp expiry{};SECURITY_STATUS rc;
   auto old=started_?&ctx_:nullptr;
   if(server_)rc=AcceptSecurityContext(&cred_,old,&ib,ASC_REQ_ALLOCATE_MEMORY|ASC_REQ_STREAM|ASC_REQ_CONFIDENTIALITY|ASC_REQ_MUTUAL_AUTH,SECURITY_NATIVE_DREP,&ctx_,&ob,&attrs,&expiry);
-  else rc=InitializeSecurityContextW(&cred_,old,nullptr,ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_CONFIDENTIALITY|ISC_REQ_MUTUAL_AUTH|ISC_REQ_MANUAL_CRED_VALIDATION,0,SECURITY_NATIVE_DREP,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,&expiry);
+  else rc=InitializeSecurityContextW(&cred_,old,nullptr,ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_CONFIDENTIALITY|ISC_REQ_MUTUAL_AUTH|ISC_REQ_MANUAL_CRED_VALIDATION|ISC_REQ_USE_SUPPLIED_CREDS,0,SECURITY_NATIVE_DREP,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,&expiry);
+  diagnostic("handshake-step",rc,attrs);
   if(rc==SEC_E_INCOMPLETE_MESSAGE)return {State::NeedInput,0,{}};
   if(rc!=SEC_E_OK&&rc!=SEC_I_CONTINUE_NEEDED){failed_=true;return {State::Failed,0,{}};}
   started_=true;std::size_t consumed=input.size();
   if(in[1].BufferType==SECBUFFER_EXTRA){if(in[1].cbBuffer>consumed){failed_=true;return {State::Failed,0,{}};}consumed-=in[1].cbBuffer;}
   if(out.cbBuffer>256*1024||(out.cbBuffer&&!out.pvBuffer)){failed_=true;return {State::Failed,0,{}};}
-  if(rc==SEC_E_OK){ULONG required=server_?(ASC_RET_CONFIDENTIALITY|ASC_RET_STREAM|ASC_RET_MUTUAL_AUTH):(ISC_RET_CONFIDENTIALITY|ISC_RET_STREAM|ISC_RET_MUTUAL_AUTH);if((attrs&required)!=required||!verify()){failed_=true;return {State::Failed,0,{}};}done_=true;}
+  if(rc==SEC_E_OK){
+   // ASC_REQ_MUTUAL_AUTH remains mandatory. ASC_RET_MUTUAL_AUTH may depend
+   // on Windows account mapping; the actual negotiated certificates are
+   // independently required and checked on both endpoints instead.
+   ULONG required=server_?(ASC_RET_CONFIDENTIALITY|ASC_RET_STREAM):(ISC_RET_CONFIDENTIALITY|ISC_RET_STREAM);
+   if((attrs&required)!=required){diagnostic("required-context-flags",rc,attrs);failed_=true;return {State::Failed,0,{}};}
+   if(!verify()){failed_=true;return {State::Failed,0,{}};}
+   done_=true;
+  }
   Step result{done_?State::Complete:State::Continue,consumed,{}};
   if(out.cbBuffer){auto p=static_cast<const std::uint8_t*>(out.pvBuffer);result.token.assign(p,p+out.cbBuffer);}return result;
  }
@@ -70,9 +102,10 @@ public:
  // The caller must revalidate consent and peer trust for each operation; false permanently closes this context.
  bool beginRecords(bool authorized){
   if(!authorized||!done_||failed_||records_){failed_=true;return false;}
-  if(QueryContextAttributesW(&ctx_,SECPKG_ATTR_STREAM_SIZES,&sizes_)!=SEC_E_OK||
+  auto rc=QueryContextAttributesW(&ctx_,SECPKG_ATTR_STREAM_SIZES,&sizes_);
+  if(rc!=SEC_E_OK||
      !sizes_.cbMaximumMessage||sizes_.cbMaximumMessage>16384||
-     sizes_.cbHeader>65536||sizes_.cbTrailer>65536){failed_=true;return false;}
+     sizes_.cbHeader>65536||sizes_.cbTrailer>65536){diagnostic("stream-sizes",rc);failed_=true;return false;}
   records_=true;return true;
  }
  std::size_t maxPlaintext() const noexcept {return records_&&!failed_?sizes_.cbMaximumMessage:0;}
