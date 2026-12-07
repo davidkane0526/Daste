@@ -103,3 +103,6 @@ UI live reload (Alpha 13 candidate): `ui/Daste.ui.json` external visual tokens; 
 
 
 GitHub UI update client (Alpha 14 candidate): fixed public Daste release channel, checked on panel open/15 min while open, SHA-256 and strict JSON verification, automatic UI application and manual rollback. See [remote update contract](docs/UI_REMOTE_UPDATE.md). Full binary upgrades remain manual; no auto-install of unsigned executable archives.
+
+## Beta 4 preview / native version 100
+Alpha 99 Windows and native CI passed (47778382952). Alpha 100 requests a Windows x64 prerelease through the existing gated publication workflow; no release is claimed until the workflow publishes its verified artifacts. See [Beta 4 preview scope and real-machine acceptance](docs/RELEASE_ALPHA100.md). Experimental HDR remains off by default, with SDR fallback. Secure sync remains an offline/test foundation, not a deployed cross-device service.
