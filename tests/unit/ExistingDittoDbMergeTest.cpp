@@ -1,6 +1,7 @@
 #include <sqlite3.h>
 #include "ExistingDittoDb.h"
 #include "DatabaseMergeJob.h"
+#include "PreviewOverwriteJob.h"
 #include "../../DK/Services/BackgroundTask.h"
 #include <cassert>
 #include <string>
@@ -105,5 +106,29 @@ int wmain(int argc,wchar_t** argv){
  auto partial=interrupted.substr(0,interrupted.find_last_of(L"\\\\/")+1)+item.cFileName;
  assert(dk::backupDittoDb(current.c_str(),interrupted.c_str()));assert(dk::compatibleDittoDb(interrupted.c_str()));
  DeleteFileW((partial+L"-journal").c_str());DeleteFileW(partial.c_str());DeleteFileW(interrupted.c_str());
+ // Dedicated writer fixture: conflict, real write lock, atomic rollback,
+ // protected recovery bytes and a successful independent-connection write.
+ auto edit=freshPath();db=open(edit);schema(db);
+ exec(db,"ALTER TABLE Main ADD COLUMN MoveToGroupShortCut INTEGER DEFAULT 0; ALTER TABLE Main ADD COLUMN GlobalMoveToGroupShortCut INTEGER DEFAULT 0; INSERT INTO Main(lID,lDate,mText,CRC,bIsGroup,lParentID,clipOrder,stickyClipOrder,stickyClipGroupOrder) VALUES(1,100,'a',42,0,-1,1,-2147483647,-2147483647); INSERT INTO Data VALUES(1,1,'CF_UNICODETEXT',X'61000000')");
+ dk::PreviewOverwriteRequest request;request.path=dk::sqliteUtf8Path(edit.c_str());request.source=1;request.revision={true,42,{{"CF_UNICODETEXT",{0x61,0,0,0}}}};request.text=u"new";request.description=u"new";request.crc=43;
+ auto stale=request;stale.revision.crc=99;assert(dk::overwritePreview(stale).conflict);
+ exec(db,"BEGIN IMMEDIATE");
+ std::future<dk::PreviewOverwriteResult> write;
+ assert(dk::launchBackgroundTask(write,[request]{return dk::overwritePreview(request);}));
+ assert(write.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+ assert(write.wait_for(std::chrono::seconds(8))==std::future_status::ready);
+ auto locked=write.get();assert(!locked.saved&&!locked.conflict);exec(db,"ROLLBACK");
+ exec(db,"CREATE TRIGGER fail_update BEFORE UPDATE ON Main BEGIN SELECT RAISE(ABORT,'fixture'); END");
+ assert(!dk::overwritePreview(request).saved);
+ assert(query(db,"SELECT count(*) FROM Main")==1&&query(db,"SELECT count(*) FROM Data WHERE ooData=X'61000000'")==1);
+ exec(db,"DROP TRIGGER fail_update");
+ assert(dk::launchBackgroundTask(write,[request]{return dk::overwritePreview(request);}));
+ assert(write.wait_for(std::chrono::seconds(8))==std::future_status::ready);
+ auto saved=write.get();assert(saved.saved==1&&saved.backup>1&&!saved.conflict);
+ assert(query(db,"SELECT count(*) FROM Main WHERE lDontAutoDelete>0 AND CRC=42")==1);
+ assert(query(db,"SELECT count(*) FROM Data WHERE lParentID=1 AND ooData=X'6E00650077000000'")==1);
+ assert(query(db,"SELECT count(*) FROM Data WHERE lParentID<>1 AND ooData=X'61000000'")==1);
+ assert(dk::overwritePreview(request).conflict);
+ sqlite3_close(db);DeleteFileW(edit.c_str());
  DeleteFileW(current.c_str());DeleteFileW(source.c_str());DeleteFileW(merged.c_str());
 }
