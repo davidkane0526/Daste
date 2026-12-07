@@ -1,10 +1,5 @@
 #pragma once
-#if defined(__has_include)
-#  if __has_include(<sqlite3.h>)
-#    include <sqlite3.h>
-#  endif
-#endif
-// The Windows MFC host supplies SQLite through its precompiled header.
+#include "SqliteWrite.h"
 #include "PreviewSnapshot.h"
 #include <algorithm>
 #include <climits>
@@ -29,17 +24,7 @@ struct PreviewOverwriteResult {
     int crc=0;
 };
 namespace preview_write {
-inline void require(bool condition) { if(!condition)throw std::runtime_error("Preview transaction failed"); }
-using Statement=std::unique_ptr<sqlite3_stmt,decltype(&sqlite3_finalize)>;
-inline Statement prepare(sqlite3* db,const char* sql) {
-    sqlite3_stmt* raw=nullptr;
-    int rc=sqlite3_prepare_v2(db,sql,-1,&raw,nullptr);
-    Statement st(raw,sqlite3_finalize);require(rc==SQLITE_OK);return st;
-}
-inline void integer(sqlite3_stmt* st,int i,std::int64_t n) {require(sqlite3_bind_int64(st,i,n)==SQLITE_OK);}
-inline void changed(sqlite3* db,sqlite3_stmt* st,int n) {
-    require(sqlite3_step(st)==SQLITE_DONE && sqlite3_changes(db)==n);
-}
+using namespace sqlite_write;
 inline bool revisionMatches(sqlite3* db,const PreviewOverwriteRequest& r) {
     auto q=prepare(db,"SELECT CRC FROM Main WHERE lID=? AND bIsGroup=0");
     integer(q.get(),1,r.source);

@@ -1,5 +1,8 @@
 #pragma once
-#include "PreviewOverwriteJob.h"
+#include "SqliteWrite.h"
+#include <climits>
+#include <ctime>
+#include <string>
 #include "OrderInsert.h"
 #include "OrderSwap.h"
 #include <cmath>
@@ -18,7 +21,7 @@ struct ClipMutationRequest {
 };
 struct ClipMutationResult { bool committed=false; std::size_t count=0; std::int64_t createdId=0; };
 inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
- using namespace preview_write;
+ using namespace sqlite_write;
  using K=ClipMutationKind;
  const bool creating=r.kind==K::createBoard,renaming=r.kind==K::renameBoard;
  const bool moving=r.kind==K::moveBoard,reordering=r.kind==K::insertOrder||r.kind==K::swapOrder;
