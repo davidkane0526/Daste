@@ -13,6 +13,7 @@ function Write-Failure([string]$Message){
 }
 trap {
     if(-not $SelfTest -and -not $VerifyPackage){Write-Failure $_.Exception.GetBaseException().Message}
+    if($SelfTest -or $VerifyPackage){Write-Host ('Updater test location: '+$_.ScriptStackTrace)}
     Write-Error $_ -ErrorAction Continue
     exit 1
 }
@@ -155,11 +156,25 @@ function Read-Intent([string]$Root,[string]$Work){
     Assert-Workspace $Root $Work
     $journal=Join-Path $Work 'intent.json'
     if(-not (File-HashOrAbsent $journal) -or (Get-Item -LiteralPath $journal).Length -gt 4194304){throw 'Invalid recovery journal'}
-    $plan=@(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($journal)))
+    $json=[IO.File]::ReadAllText($journal)
+    if(-not $json.TrimStart().StartsWith('[')){throw 'Recovery plan must be a JSON array'}
+    # Windows PowerShell 5.1 returns a JSON array as a single pipeline
+    # object, whereas newer pwsh enumerates it. Assign before normalizing.
+    $decoded=ConvertFrom-Json -InputObject $json
+    $plan=@($decoded)
     if($plan.Count -lt 1 -or $plan.Count -gt 10000){throw 'Invalid recovery plan length'}
     $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $recordIndex=0
     foreach($item in $plan){
-        if($item.name -isnot [string] -or -not (Is-Managed $item.name) -or -not $seen.Add($item.name) -or $item.old -isnot [string] -or $item.new -isnot [string] -or $item.old -notmatch '^(?:[a-f0-9]{64})?$' -or $item.new -notmatch '^[a-f0-9]{64}$'){throw 'Invalid recovery record'}
+        ++$recordIndex
+        if($null -eq $item -or $item -is [Array] -or $item -isnot [pscustomobject]){throw "Invalid recovery record $recordIndex object type"}
+        foreach($key in @('name','old','new')){
+            if($null -eq $item.PSObject.Properties[$key]){throw "Invalid recovery record $recordIndex missing $key"}
+        }
+        if($item.name -isnot [string] -or -not (Is-Managed $item.name)){throw "Invalid recovery record $recordIndex managed name"}
+        if(-not $seen.Add($item.name)){throw "Invalid recovery record $recordIndex duplicate name"}
+        if($item.old -isnot [string] -or $item.old -notmatch '^(?:[a-f0-9]{64})?$'){throw "Invalid recovery record $recordIndex old hash"}
+        if($item.new -isnot [string] -or $item.new -notmatch '^[a-f0-9]{64}$'){throw "Invalid recovery record $recordIndex new hash"}
         if($item.name -eq 'ui/Daste.ui.json' -and $item.old){throw 'Recovery plan may not replace existing UI configuration'}
         [void](Safe-Path $Root $item.name)
         [void](Safe-Path (Join-Path $Work 'stage') $item.name)
@@ -177,7 +192,7 @@ function New-Intent([string]$Root,[string]$Work,[string[]]$Names){
         if($name -eq 'ui/Daste.ui.json' -and $oldHash){continue}
         $newHash=File-HashOrAbsent (Safe-Path (Join-Path $Work 'stage') $name)
         if(-not $newHash -or (File-HashOrAbsent (Rollback-Path (Join-Path $Work 'backup') $name))){throw 'Invalid staged or backup file'}
-        $records.Add([pscustomobject]@{name=$name;old=$oldHash;new=$newHash})
+        $records.Add([pscustomobject]@{name=[string]$name;old=[string]$oldHash;new=[string]$newHash})
     }
     # A separate script survives even if the root updater is absent mid-rename.
     [IO.File]::Copy($PSCommandPath,(Join-Path $Work 'Recover-DasteUpdate.ps1'),$false)
@@ -345,7 +360,8 @@ if($SelfTest){
             [IO.File]::WriteAllText((Join-Path $st 'Daste.exe'),'new')
             [IO.File]::WriteAllText((Join-Path $st 'Daste-native-version.txt'),'DASTE-NATIVE 43')
             [IO.File]::WriteAllText((Join-Path $st 'extra.dll'),'new dependency')
-            $null=New-Intent $root $work @('Daste.exe','Daste-native-version.txt','extra.dll')
+            $plan=@(New-Intent $root $work @('Daste.exe','Daste-native-version.txt','extra.dll'))
+            if($plan.Count -ne 3 -or @($plan | Where-Object {$_.name -eq 'extra.dll' -and $_.old -eq ''}).Count -ne 1){throw 'JSON plan did not round-trip three individual records and an absent original'}
             if($boundary -in @('installed','conflict')){Install-Intent $root $work}
             else{
                 [IO.File]::Move((Join-Path $root 'Daste.exe'),(Join-Path $bk 'Daste.exe.rollback'))
