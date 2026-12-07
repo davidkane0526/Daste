@@ -1,0 +1,9 @@
+# Alpha 103 updater recovery
+
+Update transaction now records an immutable hash plan before moving any managed files. An independent recovery script is copied into the per-update workspace, including when the root updater is itself replaced. Existing clipboard databases, profile files and user UI configuration remain excluded. Dependencies first, executable next, version marker last.
+
+After launch the updater requires both the expected native version and a successful actual history frame from the same PID. If the new process has exited or launch failed, verify the saved bytes, restore old managed files and restart the old executable. Never kill a live but unready process. Keep pending recovery if the process is running or bytes conflict.
+
+To recover an interrupted future update: close Daste normally (check no instance is using this installation), find the matching .daste-update-* directory, run its Recover-DasteUpdate.ps1 with Windows PowerShell and -RecoverPending. The root DasteUpdate.ps1 also supports -RecoverPending. Do not delete the workspace or overwrite files manually. Recovery refuses multiple pending journals, reparse points and conflicting file hashes. It does not touch databases or profiles. Successful and rolled-back markers distinguish resolved transactions. No background update service.
+
+CI: self-test covers simulated old-file rename, new-file rename, completed replacement without readiness, conflict refusal, repeat recovery, history preservation; real release package verification will exercise the durable path on a subsequent gated release. No real crash/power-cut or actual user-machine upgrade verified yet. Version 100's existing updater cannot retroactively use the new recovery logic for the first upgrade from 100; the new protection applies once the new updater is installed. SHA-256 is integrity verification, not an independent publisher signature. No new release requested in this increment.
