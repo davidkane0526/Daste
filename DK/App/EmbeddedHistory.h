@@ -703,9 +703,10 @@ void finishFocusPaste(HWND hwnd){
  status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }
 bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int64_t> ids,
-                       bool enabled=false,std::int64_t group=0,bool quick=false){
- if(clipMutation.valid()||!sameDatabase()||ids.empty()||ids.size()>48)return false;
- dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled};
+                       bool enabled=false,std::int64_t group=0,bool quick=false,
+                       std::u16string name={},double sourceRank=0,double targetRank=0){
+ if(clipMutation.valid()||!sameDatabase()||ids.size()>48||(ids.empty()&&kind!=dk::ClipMutationKind::createBoard))return false;
+ dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
  if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{return dk::mutateClips(request);})){
@@ -721,13 +722,23 @@ void completeClipMutation(HWND hwnd){
  auto request=std::move(pendingMutation);pendingMutation={};const bool quick=mutationQuick;mutationQuick=false;
  RemovePropW(hwnd,L"Daste.ClipMutationPending");busy=false;
  if(request.path!=path||!sameDatabase()){historyDirty=true;return;}
+ using K=dk::ClipMutationKind;
  if(!result.committed){
-  status=tr(request.kind==dk::ClipMutationKind::pin?L"Pin change failed":request.kind==dk::ClipMutationKind::remove?L"Delete failed":L"Favorites update failed");
-  InvalidateRect(hwnd,nullptr,FALSE);return;
+  if(request.kind==K::insertOrder||request.kind==K::swapOrder){
+   pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");cursors.assign(1,0);requestPage(hwnd);return;
+  }
+  status=tr(request.kind==K::pin?L"Pin change failed":request.kind==K::remove?L"Delete failed":request.kind==K::renameBoard?L"Rename failed":request.kind==K::createBoard?L"Create pinboard failed":request.kind==K::moveBoard?L"Move failed":L"Favorites update failed");
+  if(request.kind==K::renameBoard){operationNotice=status;cursors.assign(1,0);requestPage(hwnd);}
+  else InvalidateRect(hwnd,nullptr,FALSE);
+  return;
  }
- const auto id=request.ids.front();
+ const auto id=request.ids.empty()?result.createdId:request.ids.front();
  if(request.kind==dk::ClipMutationKind::remove)theApp.OnDeleteID(static_cast<long>(id));
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
+ if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
+ if(request.kind==K::renameBoard){operationNotice=tr(L"Pinboard renamed");cursors.assign(1,0);requestPage(hwnd);return;}
+ if(request.kind==K::moveBoard){operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size())+tr(L" clips");requestPage(hwnd);return;}
+ if(request.kind==K::insertOrder||request.kind==K::swapOrder){pickedOrder={};operationNotice=tr(L"Card inserted");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==dk::ClipMutationKind::favorite&&quick&&!favorites&&!loading){
   for(auto& row:page.rows)if(row.id==id)row.favorite=request.enabled;
   actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);
@@ -1452,9 +1463,12 @@ bool nameBoard(HWND hwnd,bool rename,std::wstring& value){
 }
 void createBoard(HWND hwnd){
  if(busy||loading||previewing||!sameDatabase())return;
- busy=true;std::int64_t id=0;
- try{std::wstring value;if(nameBoard(hwnd,false,value)&&sameDatabase()){CString name(value.c_str());id=dk::ditto::createBoard(name);}}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
- busy=false;if(id>0){board=id;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);}
+ busy=true;std::wstring value;bool accepted=false;
+ try{accepted=nameBoard(hwnd,false,value);}catch(CException* ex){if(ex)ex->Delete();}catch(...){}
+ busy=false;
+ if(accepted&&!startClipMutation(hwnd,dk::ClipMutationKind::createBoard,{},false,0,false,std::u16string(value.begin(),value.end()))){
+  status=tr(L"Create pinboard failed");InvalidateRect(hwnd,nullptr,FALSE);
+ }
 }
 std::wstring menuTitle(const dk::Board& b){
  auto title=wide(b.title);if(title.empty())title=tr(L"Untitled board");
@@ -1471,8 +1485,9 @@ void moveBoard(HWND hwnd,POINT pt){
  if(choice!=1200&&(choice<1201||choice-1201>=boards.size()))return;
  if(!sameDatabase())return;
  auto dest=choice==1200?-1:boards[choice-1201].id;
- busy=true;std::size_t done=0;for(auto id:ids)if(dk::ditto::moveToBoard(id,dest))++done;busy=false;
- operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(done)+L"/"+std::to_wstring(ids.size())+tr(L" clips");requestPage(hwnd);
+ if(!startClipMutation(hwnd,dk::ClipMutationKind::moveBoard,std::move(ids),false,dest)){
+  status=tr(L"Move failed");InvalidateRect(hwnd,nullptr,FALSE);
+ }
 }
 void closeSettings(HWND hwnd){
  if(!settingsOpen)return;
@@ -2658,7 +2673,11 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
    }
  }else{
    try{std::wstring value;for(const auto& item:page.boards)if(item.id==id){value=wide(item.title);break;}
-     if(nameBoard(hwnd,true,value)&&sameDatabase()){CString name(value.c_str());ok=dk::ditto::renameBoard(id,name);operationNotice=ok?tr(L"Pinboard renamed"):tr(L"Rename failed");}
+     if(nameBoard(hwnd,true,value)&&sameDatabase()){
+       busy=false;
+       if(startClipMutation(hwnd,dk::ClipMutationKind::renameBoard,{id},false,0,false,std::u16string(value.begin(),value.end())))return;
+       operationNotice=tr(L"Rename failed");
+     }
    }catch(CException* ex){if(ex)ex->Delete();}catch(...){}
  }
  busy=false;cursors.assign(1,0);requestPage(hwnd);
@@ -2775,9 +2794,8 @@ bool canReorder(std::size_t i){
 void insertCard(HWND hwnd,const PendingOrder& source,std::size_t i,bool before){
  if(!orderScope()||!source.id||source.scope!=board||i>=page.rows.size()||!sameDatabase())return;
  const auto& dest=page.rows[i];if(dest.id==source.id||dest.stickyOrder!=-2147483647.)return;
- busy=true;bool ok=dk::ditto::insertOrder(source.id,dest.id,board,source.rank,dest.sortOrder,before);busy=false;
- pickedOrder={};
- operationNotice=ok?tr(L"Card inserted"):tr(L"Order changed, tied or too dense; no change");
+ if(startClipMutation(hwnd,dk::ClipMutationKind::insertOrder,{source.id,dest.id},before,board,false,{},source.rank,dest.sortOrder))return;
+ pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");
  cursors.assign(1,0);requestPage(hwnd);
 }
 void rememberOrder(HWND hwnd){

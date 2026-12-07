@@ -21,6 +21,11 @@ int main(int argc,char** argv){
  CREATE TRIGGER MainDeletes_delete_data_trigger BEFORE DELETE ON MainDeletes BEGIN DELETE FROM Data WHERE lParentID=old.clipID; DELETE FROM CopyBuffers WHERE lClipID=old.clipID; END;
  INSERT INTO Main VALUES(1,0,-1,0,-2147483647,-2147483647,11),(2,0,10,0,-2147483647,-2147483647,22),(3,0,10,0,5,8,33),(10,1,-1,0,-2147483647,-2147483647,0);
  INSERT INTO Data VALUES(1,X'0102'); INSERT INTO CopyBuffers VALUES(1);
+ ALTER TABLE Main ADD COLUMN lDate INTEGER;
+ ALTER TABLE Main ADD COLUMN mText TEXT;
+ ALTER TABLE Main ADD COLUMN clipOrder REAL;
+ ALTER TABLE Main ADD COLUMN clipGroupOrder REAL;
+ UPDATE Main SET clipOrder=lID,clipGroupOrder=lID;
  )SQL");
  using K=dk::ClipMutationKind;
  auto run=[&](K k,std::vector<std::int64_t> ids,bool on=false,std::int64_t group=0){return dk::mutateClips({path,k,std::move(ids),group,on});};
@@ -41,6 +46,35 @@ int main(int argc,char** argv){
  assert(run(K::pin,{2},false,10).committed);assert(scalar(db,"SELECT stickyClipGroupOrder FROM Main WHERE lID=2")==-2147483647);
  assert(scalar(db,"SELECT CRC FROM Main WHERE lID=2")==22);
  assert(!run(K::remove,{10}).committed);
+ dk::ClipMutationRequest create{path,K::createBoard,{},0,false,u"Board 'quoted'"};
+ auto board=dk::mutateClips(create);assert(board.committed&&board.createdId>10);
+ assert(scalar(db,"SELECT count(*) FROM Main WHERE bIsGroup=1 AND mText='Board ''quoted''' AND lDontAutoDelete>0")==1);
+ dk::ClipMutationRequest rename{path,K::renameBoard,{board.createdId},0,false,u"Renamed"};
+ assert(dk::mutateClips(rename).committed);
+ assert(scalar(db,"SELECT count(*) FROM Main WHERE mText='Renamed' AND bIsGroup=1")==1);
+ rename.ids={2};assert(!dk::mutateClips(rename).committed);
+ assert(!run(K::moveBoard,{1,2},false,99).committed);
+ exec(db,"CREATE TRIGGER fail_move BEFORE UPDATE OF lParentID ON Main WHEN old.lID=2 BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+ assert(!run(K::moveBoard,{1,2},false,board.createdId).committed);
+ assert(scalar(db,"SELECT lParentID FROM Main WHERE lID=1")==-1);
+ exec(db,"DROP TRIGGER fail_move");
+ assert(run(K::moveBoard,{1,2},false,board.createdId).count==2);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=1")==0);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=2")==1);
+ assert(scalar(db,"SELECT clipOrder FROM Main WHERE lID=1")==1);
+ // Unpin the globally pinned first clip; group order remains independent.
+ assert(run(K::pin,{1},false).committed);
+ dk::ClipMutationRequest reorder{path,K::insertOrder,{1,2},board.createdId,true,{},0.,1.};
+ assert(dk::mutateClips(reorder).committed);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=1")==2);
+ assert(!dk::mutateClips(reorder).committed); // stale observed source rank
+ dk::ClipMutationRequest swap{path,K::swapOrder,{1,2},board.createdId,false,{},2.,1.};
+ assert(dk::mutateClips(swap).committed);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=1")==1);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=2")==2);
+ assert(run(K::moveBoard,{1},false,-1).committed);
+ assert(scalar(db,"SELECT lParentID FROM Main WHERE lID=1")==-1);
+ assert(scalar(db,"SELECT clipGroupOrder FROM Main WHERE lID=1")==1);
  exec(db,"BEGIN IMMEDIATE");
  auto locked=std::async(std::launch::async,[&]{return run(K::favorite,{2},true);});
  assert(locked.wait_for(std::chrono::seconds(6))==std::future_status::ready);assert(!locked.get().committed);exec(db,"ROLLBACK");
