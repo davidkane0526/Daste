@@ -175,7 +175,7 @@ const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
 bool boardsOpen=false;
 std::size_t boardSelection=0;
 struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
-struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; std::uint64_t queryUs=0; };
+struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; std::uint64_t queryUs=0,thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailCacheBytes=0; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
@@ -2961,10 +2961,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=CGetSetOptions::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
-     worker=std::make_unique<Worker>([dbPath=path](const Request& q,const std::atomic<bool>& cancelled){
+     worker=std::make_unique<Worker>([dbPath=path,thumbnailCache=dk::ThumbnailSourceCache{}](const Request& q,const std::atomic<bool>& cancelled) mutable {
        const auto started=std::chrono::steady_clock::now();
-       dk::HistoryReader reader(dbPath,&cancelled);
-       ViewPage out;auto finish=[&]{out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
+       dk::HistoryReader reader(dbPath,&cancelled,&thumbnailCache);
+       ViewPage out;auto finish=[&]{out.thumbnailHits=thumbnailCache.hits();out.thumbnailMisses=thumbnailCache.misses();out.thumbnailCacheBytes=thumbnailCache.bytes();out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
        if(q.detailId){out.detail=reader.detail(q.detailId);finish();return out;}
        auto layers=reader.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;
        out.pinned=pins.rows.size();out.pinsMore=pins.more;out.more=result.more;out.boards=std::move(result.boards);
@@ -3003,6 +3003,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(done->value){
          const auto us=static_cast<UINT_PTR>(done->value->queryUs);
          SetPropW(hwnd,previewing?L"Daste.DetailQueryUs":L"Daste.PageQueryUs",reinterpret_cast<HANDLE>(us));
+         SetPropW(hwnd,L"Daste.CpuThumbnailHits",reinterpret_cast<HANDLE>(UINT_PTR(done->value->thumbnailHits+1)));
+         SetPropW(hwnd,L"Daste.CpuThumbnailMisses",reinterpret_cast<HANDLE>(UINT_PTR(done->value->thumbnailMisses+1)));
+         SetPropW(hwnd,L"Daste.CpuThumbnailCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(done->value->thumbnailCacheBytes+1)));
        }
        if(previewing){detailLoading=false;if(done->value){detail=std::move(done->value->detail);showPreviewText(hwnd);}else detail={};refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
        const bool wasLive=liveRefresh;const auto keep=refreshSelection;liveRefresh=false;refreshSelection=0;

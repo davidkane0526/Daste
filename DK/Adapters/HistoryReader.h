@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 #endif
 #include "../UI/Renderer/DibThumbnail.h"
+#include "../UI/Renderer/ThumbnailSourceCache.h"
 #include "../UI/Renderer/OwnerIcon.h"
 #include "../UI/Renderer/PreviewContent.h"
 #include "PreviewSnapshot.h"
@@ -35,12 +36,13 @@ class HistoryReader {
     struct Finalize { void operator()(sqlite3_stmt* p) const { sqlite3_finalize(p); } };
     std::unique_ptr<sqlite3,Close> db_;
     const std::atomic<bool>* cancelled_=nullptr;
+    ThumbnailSourceCache* thumbnailCache_=nullptr;
     void checkCancelled() const { if(cancelled_&&cancelled_->load(std::memory_order_relaxed))throw std::runtime_error("History query cancelled"); }
     static int progress(void* context) noexcept { const auto* flag=static_cast<const std::atomic<bool>*>(context);return flag&&flag->load(std::memory_order_relaxed)?1:0; }
     static void check(int rc) { if(rc!=SQLITE_OK) throw std::runtime_error("History SQLite operation failed"); }
     Thumbnail preview(std::int64_t id,unsigned edge=160) {
         sqlite3_stmt* raw=nullptr;
-        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData,strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5','PNG') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 33 AND 8388608 ORDER BY CASE strClipBoardFormat WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 ELSE 2 END LIMIT 3",-1,&raw,nullptr);
+        auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData,strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5','PNG') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 33 AND CASE WHEN strClipBoardFormat='PNG' THEN 8388608 ELSE 67108864 END ORDER BY CASE strClipBoardFormat WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 ELSE 2 END LIMIT 3",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
             checkCancelled();
@@ -49,13 +51,16 @@ class HistoryReader {
             if(n>0){
                 const auto* fmt=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));
                 if(!fmt)continue;
+                const auto size=static_cast<std::size_t>(n);
+                if(thumbnailCache_)if(const auto* cached=thumbnailCache_->find(id,edge,fmt,b,size)){checkCancelled();return *cached;}
                 Thumbnail t;
                 if(std::string_view(fmt)=="PNG"){
 #ifdef _WIN32
-                    t=pngThumbnail(b,static_cast<std::size_t>(n),edge);
+                    t=pngThumbnail(b,size,edge,cancelled_);
 #endif
-                }else t=dibThumbnail(b,static_cast<std::size_t>(n),edge);
-                if(!t.bgra.empty())return t;
+                }else t=dibThumbnail(b,size,edge,cancelled_);
+                checkCancelled();
+                if(!t.bgra.empty()){if(thumbnailCache_)thumbnailCache_->store(id,edge,fmt,b,size,t);checkCancelled();return t;}
             }
         }
         if(rc!=SQLITE_DONE)throw std::runtime_error("Image query failed");
@@ -96,7 +101,7 @@ class HistoryReader {
         return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
     }
 public:
-    explicit HistoryReader(const std::string& path,const std::atomic<bool>* cancelled=nullptr):cancelled_(cancelled) {
+    explicit HistoryReader(const std::string& path,const std::atomic<bool>* cancelled=nullptr,ThumbnailSourceCache* thumbnailCache=nullptr):cancelled_(cancelled),thumbnailCache_(thumbnailCache) {
         sqlite3* raw=nullptr;
         int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READONLY,nullptr);
         db_.reset(raw); check(rc); check(sqlite3_busy_timeout(raw,250));

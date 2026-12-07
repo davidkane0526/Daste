@@ -7,5 +7,6 @@ int main(){
  assert(t.bgra[0]==0&&t.bgra[1]==0&&t.bgra[2]==255&&t.bgra[3]==255);
  assert(t.bgra[4]==127&&t.bgra[5]==255&&t.bgra[6]==127&&t.bgra[7]==255);
  assert(dk::pngThumbnail(png,8).bgra.empty());
+ std::atomic<bool> cancelled{true};assert(dk::pngThumbnail(png,sizeof(png),160,&cancelled).bgra.empty());
  auto reduced=dk::pngThumbnail(png,sizeof(png),1);assert(reduced.width==1&&reduced.height==1);
 }
