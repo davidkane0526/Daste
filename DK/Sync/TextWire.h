@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/TextModel.h"
 #include <cstdint>
 #include <cstddef>
 #include <optional>
@@ -7,25 +8,17 @@
 #include <string_view>
 #include <vector>
 namespace dk::sync::wire {
-using Bytes=std::vector<std::uint8_t>;
-inline constexpr std::size_t maxText=1024*1024, maxMeta=3*129+8, header=12;
+using core::Bytes;
+inline constexpr std::size_t maxText=core::textLimit, maxMeta=3*129+8, header=12;
 enum class Kind:std::uint16_t { Create=4, Ack=12 };
 enum class AckStage:std::uint8_t { Quarantined=1, Applied=2 };
 struct Message { Kind kind; std::string event, origin, object; std::uint64_t seq=0; Bytes data; AckStage stage=AckStage::Quarantined; };
-inline bool id(std::string_view s) {
- if(s.empty()||s.size()>128)return false;
- for(unsigned char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'))return false;
- return true;
-}
+inline bool id(std::string_view s) { return core::validWireId(s); }
 inline void put(Bytes& b,std::uint64_t n,unsigned count){for(unsigned i=count;i>0;--i)b.push_back(static_cast<std::uint8_t>(n>>((i-1)*8)));}
 inline std::uint64_t get(std::span<const std::uint8_t> b,std::size_t p,unsigned count){std::uint64_t n=0;for(unsigned i=0;i<count;++i)n=(n<<8)|b[p+i];return n;}
 inline void field(Bytes& b,std::string_view s){b.push_back(static_cast<std::uint8_t>(s.size()));b.insert(b.end(),s.begin(),s.end());}
 inline bool field(std::span<const std::uint8_t> b,std::size_t& p,std::string& s){if(p>=b.size())return false;auto n=b[p++];if(n>b.size()-p)return false;s.assign(reinterpret_cast<const char*>(b.data()+p),n);p+=n;return id(s);}
-inline bool validText(std::span<const std::uint8_t> b){
- if(b.size()<4||b.size()>maxText||b.size()%2||b[b.size()-1]||b[b.size()-2])return false;
- for(std::size_t i=0;i+2<b.size();i+=2){unsigned u=b[i]|(unsigned(b[i+1])<<8);if(!u)return false;if(u>=0xd800&&u<=0xdbff){if(i+4>=b.size())return false;unsigned v=b[i+2]|(unsigned(b[i+3])<<8);if(v<0xdc00||v>0xdfff)return false;i+=2;}else if(u>=0xdc00&&u<=0xdfff)return false;}
- return true;
-}
+inline bool validText(std::span<const std::uint8_t> b) { return core::validText(b); }
 inline std::optional<Bytes> encode(const Message& m){
  if(!id(m.event)||!id(m.origin)||!id(m.object)||!m.seq||m.seq>INT64_MAX)return {};
  Bytes meta;field(meta,m.event);field(meta,m.origin);field(meta,m.object);put(meta,m.seq,8);

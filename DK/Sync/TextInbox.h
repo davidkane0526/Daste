@@ -1,28 +1,16 @@
 #pragma once
 #include <sqlite3.h>
+#include "../Core/TextModel.h"
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 namespace dk::sync {
-using Bytes=std::vector<std::uint8_t>;
-inline constexpr std::size_t textLimit=1024*1024;
-inline bool validUnicode(const Bytes& b) {
-    if(b.size()<4 || b.size()>textLimit || b.size()%2 || b[b.size()-1] || b[b.size()-2]) return false;
-    for(std::size_t i=0;i+2<b.size();i+=2) {
-        unsigned u=b[i]|(unsigned(b[i+1])<<8);
-        if(!u) return false;
-        if(u>=0xd800 && u<=0xdbff) {
-            if(i+4>=b.size()) return false;
-            unsigned v=b[i+2]|(unsigned(b[i+3])<<8);
-            if(v<0xdc00 || v>0xdfff) return false;
-            i+=2;
-        } else if(u>=0xdc00 && u<=0xdfff) return false;
-    }
-    return true;
-}
-struct TextEvent { std::string id, origin, object; std::int64_t seq; Bytes bytes; };
+using core::Bytes;
+using core::TextEvent;
+using core::textLimit;
+inline bool validUnicode(const Bytes& b) { return core::validText(b); }
 enum class Receipt { Rejected, Stored, Duplicate };
 // Worker-owned SQLite handle; no socket, no automatic forwarding or clipboard writes.
 class TextInbox {

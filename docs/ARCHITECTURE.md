@@ -96,3 +96,7 @@ Daste/
 ```
 
 构建：Visual Studio/MSVC + MSBuild，沿用现有解决方案和依赖，新增模块可独立测试；先确认原版支持的工具集/SDK、NuGet 与 MFC 组件再固定。Release x64；最终按需生成安装版与便携版，不创建常驻 Web 服务。保留上游版权和 GPL-3.0 义务。文档中的性能及阶段估算仅为目标。
+
+## Beta 3: incremental portable boundary
+
+`DK/Core/TextModel.h` is a C++20 standard-library-only DTO and validation boundary, consumed by the existing SQLite inbox and wire codec. It does not own storage, network, UI or OS clipboard access. Preserve v1 wire compatibility and existing Ditto tables. Future storage, authenticated transport, identity and clipboard adapters must remain outside the portable core; macOS/Android frontends and platform permissions require separate implementations. No cross-platform app or network feature is implied by this extraction.

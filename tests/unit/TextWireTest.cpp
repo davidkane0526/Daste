@@ -1,6 +1,13 @@
 #include "TextWire.h"
 #include <cassert>
 int main(){using namespace dk::sync::wire;
+ // Shared model is independent of SQLite and native wchar_t.
+ dk::core::TextEvent event{"event-1","pc-a","clip-1",42,{0x2d,0x4e,0x3d,0xd8,0x00,0xde,0,0}};
+ assert(dk::core::validTextEvent(event)&&validText(event.bytes));
+ auto badEvent=event;badEvent.bytes={0x3d,0xd8,0,0};assert(!dk::core::validTextEvent(badEvent)&&!validText(badEvent.bytes));
+ badEvent=event;badEvent.origin="pc/a";assert(!dk::core::validTextEvent(badEvent));
+ badEvent=event;badEvent.seq=-1;assert(!dk::core::validTextEvent(badEvent));
+ assert(dk::core::validWireId(std::string(128,'a'))&&!dk::core::validWireId(std::string(129,'a')));
  Message m{Kind::Create,"event-1","pc-a","clip-1",42,{65,0,0,0}};
  auto b=encode(m);assert(b);auto d=decode(*b);assert(d&&d->event==m.event&&d->seq==42&&d->data==m.data);
  assert(bodyLength(std::span(*b).first(header))==b->size()-header);
