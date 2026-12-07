@@ -10,3 +10,6 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range
 - https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_sdr_white_level
 - https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig
+
+### Alpha 96 UI regression investigation
+Run 47761653076: native tests and Windows builds passed, existing live numeric popup visual test failed at adjacent material change before reaching HDR settings coverage. First recorded reference 0xEFCD66 and margin 0xB868F0 are inconsistent with the newly requested uniform red fixture, suggesting stale compositor sampling; not proof of a renderer defect or confirmed cause. The fixture now verifies actual source color, requires all original change/neighbor thresholds on every transition (including the first), requires three consecutive coherent observations, and logs old/new values. No production renderer changes, no forced app repaint or skipped acceptance. Rerun pending.
