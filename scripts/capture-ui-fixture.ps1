@@ -1649,20 +1649,55 @@ try {
    $report=[ordered]@{backend='not verified';focusedPixel=-1;inactivePixel=-1;refocusedPixel=-1;popup='not verified'}
    function Measure-PersistentPixel([IntPtr]$window,[bool]$modal=$false){
      $bitmap=$script:glassBackdropBitmap
-     $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235))
-     $pixels=@()
+     $bounds=$script:glassBackdropBounds
+     $colors=@([System.Drawing.Color]::FromArgb(245,20,145),[System.Drawing.Color]::FromArgb(20,185,235),[System.Drawing.Color]::FromArgb(245,20,145))
+     $generation=[DasteCapture]::GetProp($window,'Daste.LiveGlassGeneration')
+     $hostWindow=[DasteCapture]::GetProp($window,'Daste.LiveGlassHost')
+     if($generation -eq [IntPtr]::Zero -or -not [DasteCapture]::Visible($hostWindow)){throw 'Missing visible live host before color measurement'}
+     $foreground=[DasteCapture]::GetForegroundWindow()
+     $previous=[uint32]::MaxValue
+     $minDistance=[int]::MaxValue
      foreach($color in $colors){
        $g=[System.Drawing.Graphics]::FromImage($bitmap)
        try{$g.Clear($color)}finally{$g.Dispose()}
        $script:glassBackdrop.Invalidate();$script:glassBackdrop.Update()
        [System.Windows.Forms.Application]::DoEvents()
-       Start-Sleep -Milliseconds 400
-       $pixels+= $(if($modal){[DasteCapture]::DialogMarginPixel($window)}else{[DasteCapture]::PanelPixel($window)})
+       $expected=([uint32]$color.R) -bor (([uint32]$color.G) -shl 8) -bor (([uint32]$color.B) -shl 16)
+       # The external test window covers the upper left; the dialog can cover
+       # the middle. Sample several upper/right exposed source locations.
+       $points=@(
+         @(($bounds.Right-12),($bounds.Top+12)),
+         @(($bounds.Right-12),($bounds.Top+[int]($bounds.Height/4))),
+         @(($bounds.Left+[int]($bounds.Width*.75)),($bounds.Top+12))
+       )
+       $stable=0;$deadline=[DateTime]::UtcNow.AddSeconds(15)
+       $sample=[uint32]::MaxValue;$last=[uint32]::MaxValue;$distance=-1;$sourceDistance=999
+       while([DateTime]::UtcNow -lt $deadline){
+         [System.Windows.Forms.Application]::DoEvents()
+         [DasteCapture]::FlushDesktop()
+         $script:proc.Refresh();if($script:proc.HasExited){throw 'Process exited during persistent material measurement'}
+         if([DasteCapture]::GetForegroundWindow() -ne $foreground){throw 'Foreground changed during persistent material measurement'}
+         if([DasteCapture]::GetProp($window,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($window,'Daste.LiveGlassHost') -ne $hostWindow -or -not [DasteCapture]::Visible($hostWindow)){throw 'Persistent material host disappeared or was rebuilt during measurement'}
+         $sourceDistance=999
+         foreach($point in $points){
+           $d=[DasteCapture]::ColorDistance($expected,[DasteCapture]::ScreenPixel([int]$point[0],[int]$point[1]))
+           if($d -ge 0){$sourceDistance=[math]::Min($sourceDistance,$d)}
+         }
+         $sample=if($modal){[DasteCapture]::DialogMarginPixel($window)}else{[DasteCapture]::PanelPixel($window)}
+         $distance=if($previous -eq [uint32]::MaxValue){0}else{[DasteCapture]::ColorDistance($previous,$sample)}
+         $settled=[DasteCapture]::ColorDistance($last,$sample)
+         $valid=$sourceDistance -le 8 -and $sample -ne [uint32]::MaxValue -and ($previous -eq [uint32]::MaxValue -or $distance -ge 18)
+         if($valid){if($settled -ge 0 -and $settled -le 8){$stable++}else{$stable=1}}else{$stable=0}
+         $last=$sample
+         if($stable -ge 3){break}
+         Start-Sleep -Milliseconds 100
+       }
+       Write-Host ("Persistent color sample hwnd={0} modal={1} foreground={2} host={3} sourceDistance={4} old=0x{5:X8} new=0x{6:X8} change={7} consecutive={8}" -f $window,$modal,$foreground,$hostWindow,$sourceDistance,$previous,$sample,$distance,$stable)
+       if($stable -lt 3){throw 'Persistent material failed coherent live desktop color response (unchanged threshold 18)'}
+       if($previous -ne [uint32]::MaxValue){$minDistance=[math]::Min($minDistance,$distance)}
+       $previous=$sample
      }
-     if($pixels[0] -eq [uint32]::MaxValue -or $pixels[1] -eq [uint32]::MaxValue){return -1}
-     $distance=0
-     foreach($shift in @(0,8,16)){$distance+=[math]::Abs([int](($pixels[0] -shr $shift)-band 255)-[int](($pixels[1] -shr $shift)-band 255))}
-     return $distance
+     return $minDistance
    }
    try{
      Set-Content $profile $trial -Encoding Unicode -NoNewline
@@ -1731,7 +1766,10 @@ try {
        [void][DasteCapture]::ActivateForeground($external.Handle)
        [System.Windows.Forms.Application]::DoEvents()
        Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } 'External app owns foreground'
-       if((Measure-PersistentPixel $hwnd) -lt 18){throw 'Parent loses desktop response when external app gets focus'}
+       $report.parentExternalPixel=Measure-PersistentPixel $hwnd
+       if($report.parentExternalPixel -lt 18){throw 'Parent loses desktop response when external app gets focus'}
+       if([DasteCapture]::GetProp($hwnd,'Daste.LiveGlassGeneration') -ne $generation -or [DasteCapture]::GetProp($hwnd,'Daste.LiveGlassHost') -ne $hostWindow){throw 'External activation recreated parent glass'}
+       if([DasteCapture]::GetForegroundWindow() -ne $external.Handle){throw 'External foreground lost during parent measurement'}
        $report.popupInactivePixel=Measure-PersistentPixel $dialog $true
        if($report.popupInactivePixel -lt 18){throw 'Unfocused popup background is not real live glass'}
        Assert-PromptInk $dialog
