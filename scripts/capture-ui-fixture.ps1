@@ -1451,6 +1451,28 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.PreviewBackupId').ToInt64() -gt 0 -and [DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit') -eq [IntPtr]::Zero } 'Overwrite and recovery copy commit atomically'
    if([DasteCapture]::GetProp($hwnd,'Daste.PreviewSavedId').ToInt64() -ne $editedId){throw 'Overwrite changed original record identity'}
    $backupId=[DasteCapture]::GetProp($hwnd,'Daste.PreviewBackupId').ToInt64()
+   # Real copy after parking: prove the persisted commit does not arm a
+   # refresh or paint, then prove the new record is available on wake.
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -gt 0 } 'Preview save result settles before parked capture'
+   Send-Key $hwnd 0x1B
+   Await-State { [DasteCapture]::IsWindow($hwnd) -and -not [DasteCapture]::Visible($hwnd) } 'Live clipboard panel parked'
+   $beforeCommit=[DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64()
+   $beforeArms=[DasteCapture]::GetProp($hwnd,'Daste.HistoryRefreshArms').ToInt64()
+   $beforeGeneration=[DasteCapture]::GetProp($hwnd,'Daste.PageGeneration').ToInt64()
+   $beforePaint=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+   $hiddenToken=$token+'-hidden'
+   Set-Clipboard -Value $hiddenToken
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HistoryCommit').ToInt64() -gt $beforeCommit } 'Real clipboard commit while native panel hidden'
+   Start-Sleep -Milliseconds 500
+   if([DasteCapture]::Visible($hwnd) -or [DasteCapture]::GetProp($hwnd,'Daste.HistoryRefreshArms').ToInt64() -ne $beforeArms -or [DasteCapture]::GetProp($hwnd,'Daste.PageGeneration').ToInt64() -ne $beforeGeneration -or [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -ne $beforePaint){throw 'Hidden capture unexpectedly scheduled history work or rendered'}
+   Write-Host 'PASS: hidden clipboard commit schedules zero history timers, queries or frames'
+   [DasteCapture]::OpenHotkey()
+   Await-State { [DasteCapture]::Find([uint32]$script:proc.Id) -eq $hwnd -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PageGeneration').ToInt64() -gt $beforeGeneration -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -gt 0 } 'Same HWND reloads history after hidden capture'
+   $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
+   if(-not [DasteCapture]::SetText($search,$hiddenToken)){throw 'Cannot search hidden capture'}
+   Rows $hwnd 1 'Hidden capture is available after wake'
+   Send-Key $hwnd 0x20
+   Await-State { $e=[DasteCapture]::GetProp($hwnd,'Daste.PreviewEdit');$e -ne [IntPtr]::Zero -and [DasteCapture]::GetText($e) -eq $hiddenToken } 'Original hidden capture payload verified'
    Stop-Panel
    & python "$PSScriptRoot/seed-ui-fixture.py" $dir --cleanup-preview-edit $editedId $token $backupId
    if($LASTEXITCODE -ne 0){throw 'Cannot verify and clean up isolated preview edit fixture'}

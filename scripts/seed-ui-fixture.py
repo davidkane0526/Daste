@@ -140,7 +140,12 @@ def cleanup_preview_edit(folder,ident,token,backup):
         for clip_id,value in ((original[0][0],token),(ident,token+"-overwritten"),(backup,token+"-edited")):
             rows=db.execute("SELECT ooData FROM Data WHERE lParentID=? AND strClipBoardFormat='CF_UNICODETEXT'",(clip_id,)).fetchall()
             if len(rows)!=1 or rows[0][0].decode("utf-16-le").rstrip("\x00")!=value:raise ValueError("Saved Unicode payload does not match expected text")
-        for clip_id,desc in ((ident,token+"-overwritten"),(backup,"[Daste backup] "+token+"-edited")):
+        hidden=db.execute("SELECT lID FROM Main WHERE bIsGroup=0 AND mText=?",(token+"-hidden",)).fetchall()
+        if len(hidden)!=1 or hidden[0][0] in {original[0][0],ident,backup}:raise ValueError("Hidden capture identity mismatch")
+        hidden_id=hidden[0][0]
+        rows=db.execute("SELECT ooData FROM Data WHERE lParentID=? AND strClipBoardFormat='CF_UNICODETEXT'",(hidden_id,)).fetchall()
+        if len(rows)!=1 or rows[0][0].decode("utf-16-le").rstrip("\x00")!=token+"-hidden":raise ValueError("Hidden capture payload mismatch")
+        for clip_id,desc in ((ident,token+"-overwritten"),(backup,"[Daste backup] "+token+"-edited"),(hidden_id,token+"-hidden")):
             db.execute("DELETE FROM Data WHERE lParentID=?",(clip_id,))
             if db.execute("DELETE FROM Main WHERE lID=? AND mText=?",(clip_id,desc)).rowcount!=1:raise ValueError("Could not remove isolated test record")
     print("PASS: original, overwritten and protected recovery Unicode payloads verified; only synthetic new records removed")
