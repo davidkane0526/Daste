@@ -1,5 +1,6 @@
 #pragma once
 #include "TextInbox.h"
+#include "../Core/PairingSession.h"
 namespace dk::sync {
 // Experimental worker-only trust registry and explicit, single-peer text queue.
 class PeerStore {
@@ -13,7 +14,7 @@ class PeerStore {
     static void bind(Stmt& s,int i,std::int64_t v) { check(sqlite3_bind_int64(s.get(),i,v)); }
     static bool row(Stmt& s) { int rc=sqlite3_step(s.get());if(rc==SQLITE_ROW)return true;if(rc!=SQLITE_DONE)throw std::runtime_error("Peer store step failed");return false; }
     static bool id(const std::string& v) { return !v.empty()&&v.size()<=128&&v.find('\0')==std::string::npos; }
-    static bool pin(const std::string& v) { if(v.size()!=64)return false;for(char c:v)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;return true; }
+    static bool pin(const std::string& v) { return core::validPin(v); }
     struct Tx {
         PeerStore& owner;bool committed=false;
         explicit Tx(PeerStore& o):owner(o){owner.exec("BEGIN IMMEDIATE");}
@@ -22,11 +23,12 @@ class PeerStore {
     };
 public:
     explicit PeerStore(sqlite3* db):db_(db){if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle DB");exec("PRAGMA foreign_keys=ON");}
-    // Caller must independently confirm the presented SHA-256 certificate pin with the user.
-    bool approve(const std::string& peer,const std::string& name,const std::string& fingerprint,bool confirmed) {
-        if(!confirmed||!id(peer)||!id(name)||!pin(fingerprint))return false;
+    // Only the explicit local confirmation path may register trust. Never call from a wire handler.
+    bool approve(core::PairingSession& pairing,const core::DeviceIdentity& verified,bool confirmed) {
+        auto candidate=pairing.confirm(verified,confirmed,core::PairingSession::Clock::now());
+        if(!candidate)return false;
         auto q=prepare("INSERT INTO dk_devices(device_uuid,display_name,public_key_fingerprint,trust_state) VALUES(?1,?2,?3,1) ON CONFLICT DO NOTHING");
-        bind(q,1,peer);bind(q,2,name);bind(q,3,fingerprint);row(q);return sqlite3_changes(db_)==1;
+        bind(q,1,candidate->device.id);bind(q,2,candidate->name);bind(q,3,candidate->device.pin);row(q);return sqlite3_changes(db_)==1;
     }
     bool trusted(const std::string& peer,const std::string& fingerprint) {
         if(!id(peer)||!pin(fingerprint))return false;

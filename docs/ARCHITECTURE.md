@@ -100,3 +100,5 @@ Daste/
 ## Beta 3: incremental portable boundary
 
 `DK/Core/TextModel.h` is a C++20 standard-library-only DTO and validation boundary, consumed by the existing SQLite inbox and wire codec. It does not own storage, network, UI or OS clipboard access. Preserve v1 wire compatibility and existing Ditto tables. Future storage, authenticated transport, identity and clipboard adapters must remain outside the portable core; macOS/Android frontends and platform permissions require separate implementations. No cross-platform app or network feature is implied by this extraction.
+
+The portable `DK/Core/PairingSession.h` defines device identity and the one-shot local confirmation state machine. Persistent trust enrollment remains in the worker SQLite PeerStore; native identity provisioning, certificate possession proof and UI stay outside the portable core. The first pairing approach uses independent full-fingerprint verification, not an unauthenticated short numeric code.
