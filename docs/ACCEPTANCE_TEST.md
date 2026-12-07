@@ -335,3 +335,10 @@ Alpha 104 run 47816223001 passed all required jobs. Ten hotkey cycles: GDI 37 th
 
 ### Alpha 106 — hidden capture and paint audit
 Alpha 105 RC1 published via passing run 47818857034. Hidden clipboard commits previously armed a 90ms history refresh timer even though the handler refused hidden work; completed in-flight requests could also schedule reveal animations while hidden. Route refresh scheduling through visible/non-iconic/non-closing guard, retain dirty flag, suppress hidden reveal and paint, keep core clipboard persistence, hotkey, network preferences, renderer/material ownership unchanged. The actual disposable capture fixture checks a unique synthetic clip committed while parked, zero new refresh arms/page generations/paint counts over 500ms, same-HWND reload on hotkey, exact payload preview and guarded cleanup. This is not a measured idle CPU/GPU percentage or 72-hour pass. CI pending.
+
+
+### Alpha 106 — verified build result
+Windows Actions run 47824195987 passed native-tests, upstream Release x64 build and integrated Daste Release x64 build. This confirms compile/unit gates for Alpha 106, not a physical-machine idle CPU/GPU target or 72-hour endurance result.
+
+### Alpha 107 — cancellable search and 100k history scale
+Implementation committed in 1cead5ae08614a1aa8e79e9cf49f4bd3833b424c; CI pending. LatestQuery cancellation is propagated to SQLite's progress handler and thumbnail decode boundaries. Empty browse short-circuits literal substring matching. A 100,000-row synthetic DB fixture checks three-page substring search, ordering, no-match scans, pre-cancel interruption and reader reuse. Timings are reported without a hardware-specific threshold. Actual 10k/100k user database P95 and Windows machine benchmark remain NOT RUN.

@@ -12,6 +12,7 @@
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #endif
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -33,12 +34,16 @@ class HistoryReader {
     struct Close { void operator()(sqlite3* p) const { sqlite3_close(p); } };
     struct Finalize { void operator()(sqlite3_stmt* p) const { sqlite3_finalize(p); } };
     std::unique_ptr<sqlite3,Close> db_;
+    const std::atomic<bool>* cancelled_=nullptr;
+    void checkCancelled() const { if(cancelled_&&cancelled_->load(std::memory_order_relaxed))throw std::runtime_error("History query cancelled"); }
+    static int progress(void* context) noexcept { const auto* flag=static_cast<const std::atomic<bool>*>(context);return flag&&flag->load(std::memory_order_relaxed)?1:0; }
     static void check(int rc) { if(rc!=SQLITE_OK) throw std::runtime_error("History SQLite operation failed"); }
     Thumbnail preview(std::int64_t id,unsigned edge=160) {
         sqlite3_stmt* raw=nullptr;
         auto rc=sqlite3_prepare_v2(db_.get(),"SELECT ooData,strClipBoardFormat FROM Data WHERE lParentID=?1 AND strClipBoardFormat IN ('CF_DIB','CF_DIBV5','PNG') AND typeof(ooData)='blob' AND length(ooData) BETWEEN 33 AND 8388608 ORDER BY CASE strClipBoardFormat WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 ELSE 2 END LIMIT 3",-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            checkCancelled();
             const auto n=sqlite3_column_bytes(raw,0);
             const auto* b=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0));
             if(n>0){
@@ -91,10 +96,11 @@ class HistoryReader {
         return ownerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(raw,0)),static_cast<std::size_t>(sqlite3_column_bytes(raw,0)));
     }
 public:
-    explicit HistoryReader(const std::string& path) {
+    explicit HistoryReader(const std::string& path,const std::atomic<bool>* cancelled=nullptr):cancelled_(cancelled) {
         sqlite3* raw=nullptr;
         int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READONLY,nullptr);
         db_.reset(raw); check(rc); check(sqlite3_busy_timeout(raw,250));
+        if(cancelled_)sqlite3_progress_handler(raw,1000,&HistoryReader::progress,const_cast<std::atomic<bool>*>(cancelled_));
     }
     std::vector<Board> boards(){
         sqlite3_stmt* raw=nullptr;auto rc=sqlite3_prepare_v2(db_.get(),"SELECT lID,substr(coalesce(mText,''),1,128) FROM Main WHERE bIsGroup=1 AND lID>0 ORDER BY mText COLLATE NOCASE,lID LIMIT 100",-1,&raw,nullptr);
@@ -120,6 +126,7 @@ public:
         rc=sqlite3_prepare_v2(db_.get(),"SELECT strClipBoardFormat,substr(ooData,1,65536),length(ooData),typeof(ooData) FROM Data WHERE lParentID=?1 ORDER BY lID LIMIT 4",-1,&raw,nullptr);
         stmt.reset(raw);check(rc);check(sqlite3_bind_int64(raw,1,id));bool complete=true;
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            checkCancelled();
             const auto* name=reinterpret_cast<const char*>(sqlite3_column_text(raw,0));
             const auto* type=reinterpret_cast<const char*>(sqlite3_column_text(raw,3));
             const auto n=sqlite3_column_bytes(raw,1);
@@ -154,7 +161,7 @@ public:
             if(rc==SQLITE_ROW){auto b=static_cast<const char*>(sqlite3_column_blob(raw,0));auto n=sqlite3_column_bytes(raw,0);if(b&&n>0){out.markup.assign(b,n);auto zero=out.markup.find('\0');if(zero!=std::string::npos)out.markup.resize(zero);out.markupTruncated=sqlite3_column_int64(raw,1)>n;if(out.text.empty())out.truncated=out.markupTruncated;auto fmt=reinterpret_cast<const char*>(sqlite3_column_text(raw,2));out.htmlMarkup=fmt&&std::string_view(fmt)=="HTML Format";}}
             else if(rc!=SQLITE_DONE)throw std::runtime_error("Rich text preview read failed");
         }
-        stmt.reset();out.image=preview(id,640);return out;
+        stmt.reset();checkCancelled();out.image=preview(id,640);checkCancelled();return out;
     }
     // Classification uses real stored formats; text/link is a summary-only heuristic.
     PanelPage queryPanel(std::string_view text, std::int64_t before, std::size_t limit,int kind,std::int64_t board=0,bool favorites=false,HistoryLayer layer=HistoryLayer::combined,bool includeBoards=true){
@@ -176,7 +183,7 @@ SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
  lower(ltrim(m.mText)) LIKE 'def %' OR lower(ltrim(m.mText)) LIKE 'class %' OR lower(ltrim(m.mText)) LIKE '#include %' OR lower(ltrim(m.mText)) LIKE 'function %' OR lower(ltrim(m.mText)) LIKE 'import %' OR lower(ltrim(m.mText)) LIKE 'select %' OR lower(ltrim(m.mText)) LIKE 'const %'
  ) THEN 6
  ELSE 1 END AS kind
-FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND instr(coalesce(m.mText,''),?2)>0 AND (?5=0 OR m.lParentID=?5) AND (?6=0 OR coalesce(m.lDontAutoDelete,0)>0))
+FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?2='' OR instr(coalesce(m.mText,''),?2)>0) AND (?5=0 OR m.lParentID=?5) AND (?6=0 OR coalesce(m.lDontAutoDelete,0)>0))
 SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,sticky,
  coalesce((SELECT sum(length(d.ooData)) FROM Data d WHERE d.lParentID=clips.lID),0),length(coalesce(mText,''))
  FROM clips WHERE (?4=0 OR kind=?4) AND (?7=0 OR (?7=1 AND sticky<>-2147483647) OR (?7=2 AND sticky=-2147483647)) AND (?7=1 OR ?1=0 OR (sticky,ord,lID)<(
@@ -210,10 +217,11 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         std::size_t previewBytes=0;
         std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons;
         while((rc=sqlite3_step(raw))==SQLITE_ROW){
+            checkCancelled();
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
             PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8)};
-            if(item.kind==2){item.preview=preview(item.id,previewBytes<8*1024*1024?448:224);previewBytes+=item.preview.bgra.size();}
+            if(item.kind==2){checkCancelled();item.preview=preview(item.id,previewBytes<8*1024*1024?448:224);previewBytes+=item.preview.bgra.size();}
             if(hasOwner){
                 item.ownerExe=ownerExe(item.id);
                 if(!item.ownerExe.empty()){
@@ -246,7 +254,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
     HistoryPage query(std::string_view text={},std::int64_t before=0,std::size_t limit=50) {
         if(text.size()>4096 || before<0 || !limit || limit>200) throw std::invalid_argument("Invalid history query");
         sqlite3_stmt* raw=nullptr;
-        const char* sql="SELECT lID,substr(coalesce(mText,''),1,512) FROM Main WHERE bIsGroup=0 AND lID>0 AND (?1=0 OR lID<?1) AND instr(coalesce(mText,''),?2)>0 ORDER BY lID DESC LIMIT ?3";
+        const char* sql="SELECT lID,substr(coalesce(mText,''),1,512) FROM Main WHERE bIsGroup=0 AND lID>0 AND (?1=0 OR lID<?1) AND (?2='' OR instr(coalesce(mText,''),?2)>0) ORDER BY lID DESC LIMIT ?3";
         int rc=sqlite3_prepare_v2(db_.get(),sql,-1,&raw,nullptr);
         std::unique_ptr<sqlite3_stmt,Finalize> stmt(raw); check(rc);
         check(sqlite3_bind_int64(raw,1,before));
@@ -254,6 +262,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
         check(sqlite3_bind_int(raw,3,static_cast<int>(limit+1)));
         HistoryPage page;
         while((rc=sqlite3_step(raw))==SQLITE_ROW) {
+            checkCancelled();
             if(page.rows.size()==limit) { page.more=true; return page; }
             const auto* value=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));
             if(!value) throw std::runtime_error("History summary unavailable");
