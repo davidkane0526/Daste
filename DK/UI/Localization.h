@@ -3,6 +3,10 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Experimental HDR (Alpha Transparency)",L"\u5b9e\u9a8c HDR\uff08Alpha \u900f\u660e\u6750\u8d28\uff09"},
+ {L"FP16 scRGB active",L"FP16 scRGB \u5df2\u542f\u7528"},
+ {L"Requested / SDR fallback",L"\u5df2\u8bf7\u6c42 / SDR \u56de\u9000"},
+ {L"Off / SDR BGRA8",L"\u5173\u95ed / SDR BGRA8"},
  {L"Display and HDR",L"\u663e\u793a\u4e0e HDR"},
  {L"Active display",L"\u5f53\u524d\u663e\u793a\u5668"},
  {L"Advanced color support",L"\u9ad8\u7ea7\u8272\u5f69\u652f\u6301"},

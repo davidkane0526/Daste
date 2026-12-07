@@ -1586,7 +1586,11 @@ try {
    Send-Key $hwnd 0x23
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 19 -and [DasteCapture]::GetProp($hwnd,'Daste.DisplayProbe').ToInt64() -eq 1 } 'Display diagnostics page opens'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HdrRequested').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.HdrOutput').ToInt64() -eq 1 } 'HDR experiment off by default'
    Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HdrRequested').ToInt64() -eq 2 -and [DasteCapture]::GetProp($hwnd,'Daste.HdrOutput').ToInt64() -eq 1 } 'HDR request preserves SDR on existing glass mode'
+   Click-Setting $hwnd 6
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.HdrRequested').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.HdrOutput').ToInt64() -eq 1 } 'HDR opt out restores default'
    Send-Key $hwnd 0x75
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Category index after display diagnostics'
    Send-Key $hwnd 0x23

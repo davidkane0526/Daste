@@ -10,6 +10,7 @@
 #include "LiveGlassAlpha.h"
 #include "NativeAcrylicBridge.h"
 #include "CompositionSurface.h"
+#include "HdrFrame.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,9 @@ class AcrylicLayer {
  Ptr<ID2D1Device> device_;
  Ptr<ID2D1DeviceContext> context_;
  Ptr<ID2D1Bitmap1> surface_;
+ display::HdrFrame hdrFrame_;
+ display::SurfaceEncoding encoding_=display::SurfaceEncoding::Bgra8;
+ std::uint32_t whiteLevel_=0;
  Ptr<IDXGISwapChain1> swap_;
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
@@ -77,7 +81,7 @@ public:
   if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
-  surface_.Reset();context_.Reset();
+  hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
   if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
   if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
@@ -91,6 +95,7 @@ public:
   hwnd_=nullptr;accent_=false;mainPanel_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
+ bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
   if(mode!=6&&mode!=8)lens_.reset();
@@ -141,9 +146,14 @@ public:
   if(mode==3&&accent_)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
   return accent_;
  }
- bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false){
+ bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false,std::uint32_t hdrWhiteLevel=0){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
   hwnd_=hwnd;mainPanel_=mainPanel;
+  // Restrict the first production experiment to plain Alpha Transparency.
+  // Existing system glass and persistent glass retain their tested BGRA8 path.
+  if(hdrWhiteLevel){if(!mainPanel||mode!=7||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
+   encoding_=display::SurfaceEncoding::ScRgbFloat16;whiteLevel_=hdrWhiteLevel;
+  }
   // Desktop Acrylic extends the DWM frame into the redirection surface.
   // Liquid Glass also needs that surface for its per-pixel alpha policy.
   redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
@@ -154,13 +164,12 @@ public:
   // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
-  // Keep production UI SDR until all palette, image and white-level conversions
-  // are ready. The same helpers also construct the isolated scRGB fixture.
-  if(FAILED(display::createCompositionSwapChain(dxFactory.Get(),d3d_.Get(),width,height,display::SurfaceEncoding::Bgra8,swap_)))return fail();
+  if(FAILED(display::createCompositionSwapChain(dxFactory.Get(),d3d_.Get(),width,height,encoding_,swap_)))return fail();
   if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory_.GetAddressOf()))||
      FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||
      FAILED(device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,context_.GetAddressOf())))return fail();
-  if(FAILED(display::bindCompositionTarget(context_.Get(),swap_.Get(),display::SurfaceEncoding::Bgra8,dpi,surface_)))return fail();
+  if(FAILED(display::bindCompositionTarget(context_.Get(),swap_.Get(),encoding_,dpi,surface_)))return fail();
+  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),width,height,dpi,whiteLevel_)))return fail();
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
      FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
@@ -170,7 +179,9 @@ public:
  }
  bool resize(UINT width,UINT height,float dpi){
   if(!context_||!swap_||!width||!height)return false;
-  if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,display::SurfaceEncoding::Bgra8,dpi,surface_)))return false;
+  context_->SetTarget(nullptr);hdrFrame_.reset();
+  if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,encoding_,dpi,surface_)))return false;
+  if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),width,height,dpi,whiteLevel_)))return false;
   lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
  void probeGlassBackbufferAlpha() noexcept {
@@ -221,6 +232,6 @@ public:
    SetPropW(hwnd_,L"Daste.LensBackbufferAlpha",reinterpret_cast<HANDLE>(UINT_PTR(alpha)));
   }
  }
- HRESULT present(){if(!swap_)return E_FAIL;probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
+ HRESULT present(){if(!swap_)return E_FAIL;if(whiteLevel_){auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;}else probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
 };
 }

@@ -1,4 +1,5 @@
 #include "CompositionSurface.h"
+#include "HdrFrame.h"
 #include <dcomp.h>
 #include <cassert>
 #include <iostream>
@@ -61,7 +62,27 @@ int main(){
   ctx->SetTarget(nullptr);
   sample(d3d.Get(),source,2.f,.5f,.25f,.5f);
  };
- ctx->SetTarget(target.Get());paint(floatTexture.Get());target.Reset();
+ ctx->SetTarget(target.Get());paint(floatTexture.Get());
+ // Exercise the identical production color pass against a real GPU FP16
+ // texture, including >1 white, a midtone and unchanged fractional alpha.
+ HdrFrame pass;
+ assert(!validWhiteLevel(0)&&!validWhiteLevel(10001)&&validWhiteLevel(2500));
+ assert(FAILED(pass.start(ctx.Get(),16,16,96,0)));
+ assert(SUCCEEDED(pass.start(ctx.Get(),16,16,96,2500)));
+ auto checkColor=[&](D2D1_COLOR_F color,float r,float g,float b,float a){
+  ctx->BeginDraw();ctx->Clear(color);assert(SUCCEEDED(ctx->EndDraw()));
+  assert(SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
+  ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),r,g,b,a);
+  // Rebind the same source via compose restoration on the next trial.
+  // Start recreates the intermediate to guarantee no stale data.
+  assert(SUCCEEDED(pass.start(ctx.Get(),16,16,96,2500)));
+ };
+ auto srgb=[](float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);};
+ checkColor(D2D1::ColorF(1.f,1.f,1.f,1.f),2.5f,2.5f,2.5f,1.f);
+ checkColor(D2D1::ColorF(.5f,.25f,1.f,.5f),srgb(.5f)*2.5f*(128.f/255),srgb(.25f)*2.5f*(128.f/255),2.5f*(128.f/255),128.f/255);
+ checkColor(D2D1::ColorF(0,0.f),0,0,0,0);
+ ctx->SetTarget(nullptr);pass.reset();target.Reset();
+ std::cout<<"SDR to linear scRGB white compensation and alpha readback passed\n";
  // Only actual reported scRGB support may activate the swap chain. If the
  // runner lacks it, report HRESULT explicitly; the float test above still ran.
  hr=createCompositionSwapChain(factory.Get(),d3d.Get(),64,32,SurfaceEncoding::ScRgbFloat16,swap);
