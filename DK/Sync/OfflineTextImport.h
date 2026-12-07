@@ -46,6 +46,13 @@ public:
   auto meta=prepare("INSERT INTO dk_clip_metadata(clip_uuid,local_clip_id,origin_device_id,sync_policy) VALUES(?1,?2,?3,0)");bind(meta,1,e.object);bind(meta,2,id);bind(meta,3,e.origin);row(meta);
   auto applied=prepare("INSERT INTO dk_text_applied(event_uuid,local_clip_id) VALUES(?1,?2)");bind(applied,1,e.id);bind(applied,2,id);row(applied);tx.commit();return ApplyResult::Applied;
  }
+ // A committed exact receipt can be acknowledged again after lost ACK,
+ // without reimporting or asking the user to approve the same event again.
+ bool alreadyApplied(const TextEvent& e,const core::DeviceIdentity& peer,bool enabled){
+  if(!enabled||!core::validIdentity(peer)||!core::validTextEvent(e)||e.origin!=peer.id)return false;
+  auto q=prepare("SELECT 1 FROM dk_text_applied a JOIN dk_text_inbox i ON i.event_uuid=a.event_uuid JOIN dk_devices d ON d.device_uuid=i.origin_device_id WHERE i.event_uuid=?1 AND i.origin_device_id=?2 AND i.origin_seq=?3 AND i.object_uuid=?4 AND i.payload=?5 AND d.public_key_fingerprint=?6 AND d.trust_state=1");
+  bind(q,1,e.id);bind(q,2,e.origin);bind(q,3,e.seq);bind(q,4,e.object);check(sqlite3_bind_blob(q.get(),5,e.bytes.data(),static_cast<int>(e.bytes.size()),SQLITE_TRANSIENT));bind(q,6,peer.pin);return row(q);
+ }
  // Record suppression only after a local, explicitly approved deletion has
  // actually removed the imported clip and its data. Never deletes a clip itself.
  // This is an offline local marker, not a remote delete event or wire message.

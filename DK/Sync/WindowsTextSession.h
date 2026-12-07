@@ -31,6 +31,9 @@ public:
  WindowsTextSession& operator=(const WindowsTextSession&)=delete;
  void close()noexcept{channel_.close();if(!pending_.empty())SecureZeroMemory(pending_.data(),pending_.size());pending_.clear();stream_=wire::TextStream{};}
  ~WindowsTextSession(){close();}
+ const core::DeviceIdentity& localIdentity()const noexcept{return local_;}
+ const core::DeviceIdentity& peerIdentity()const noexcept{return peer_;}
+ bool ready(){return identityValid_&&channel_.ready();}
  bool start(Deadline deadline){if(!identityValid_){close();return false;}return channel_.start(deadline);}
  bool send(const wire::Message& msg,Deadline deadline){
   try{

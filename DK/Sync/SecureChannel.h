@@ -38,6 +38,8 @@ public:
  ~SecureChannel(){close();}
  void close()noexcept{if(!closed_){closed_=true;ready_=false;socket_.close();tls_.reset();encrypted_.clear();}}
  bool authorized(){if(closed_)return false;try{if(gate_&&gate_())return true;}catch(...){}close();return false;}
+ // Authenticated application readiness, distinct from a pre-handshake trust gate.
+ bool ready(){return ready_&&authorized();}
  bool start(Deadline deadline){
   if(!tls_||ready_||!authorized()){close();return false;}
   try{
