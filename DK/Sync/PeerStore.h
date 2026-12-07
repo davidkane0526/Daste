@@ -44,7 +44,7 @@ public:
     // Caller supplies stable local identity, new event/object UUIDs and explicit per-peer consent.
     // Snapshot bytes, allocate sequence and enqueue atomically. No network or auto-forwarding.
     bool queueText(std::int64_t clip,const std::string& origin,const std::string& peer,const std::string& fingerprint,const std::string& event,const std::string& object,bool approved) {
-        if(!approved||!id(origin)||origin==peer||!id(event)||!id(object)||!id(peer)||!pin(fingerprint))return false;
+        if(!approved||!core::validWireId(origin)||origin==peer||!core::validWireId(event)||!core::validWireId(object)||!core::validWireId(peer)||!pin(fingerprint))return false;
         TextInbox reader(db_);Tx tx(*this);
         if(!trusted(peer,fingerprint))return false;
         auto remote=prepare("SELECT 1 FROM dk_clip_metadata WHERE local_clip_id=?1 AND origin_device_id<>?2");bind(remote,1,clip);bind(remote,2,origin);if(row(remote))return false;remote.reset();

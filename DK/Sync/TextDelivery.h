@@ -1,9 +1,10 @@
 #pragma once
 #include "PeerStore.h"
+#include "TextWire.h"
 #include <optional>
 namespace dk::sync {
 // A transport must establish a mutually authenticated, pinned TLS session first.
-// This module does not create a session, send packets or validate an ACK on the wire.
+// No socket ownership. Caller must supply ACK from the authenticated session, never arbitrary wire input.
 class TextDelivery {
     sqlite3* db_;
     struct Finalize { void operator()(sqlite3_stmt* s) const { sqlite3_finalize(s); } };
@@ -24,15 +25,30 @@ public:
         PeerStore trust(db_);Tx tx(*this);if(!trust.trusted(peer,pin))return {};
         auto q=prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,p.payload FROM dk_sync_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_text_payloads p USING(event_uuid) WHERE o.peer_id=?1 AND o.retry_at<=?2 AND e.event_type=4 ORDER BY o.retry_at,e.origin_seq LIMIT 1");bind(q,1,peer);bind(q,2,now);if(!row(q))return {};
         int n=sqlite3_column_bytes(q.get(),4);auto p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));if(!p||n<=0||static_cast<std::size_t>(n)>textLimit)return {};
-        TextEvent e{str(q,0),str(q,1),str(q,2),sqlite3_column_int64(q.get(),3),{p,p+n}};q.reset();if(!validUnicode(e.bytes))return {};
+        TextEvent e{str(q,0),str(q,1),str(q,2),sqlite3_column_int64(q.get(),3),{p,p+n}};q.reset();if(!core::validTextEvent(e))return {};
         auto u=prepare("UPDATE dk_sync_outbox SET retry_at=?3+min(300000,1000*(1 << min(attempts,9))),attempts=min(attempts+1,10) WHERE peer_id=?1 AND event_uuid=?2 AND retry_at<=?3");bind(u,1,peer);bind(u,2,e.id);bind(u,3,now);row(u);if(sqlite3_changes(db_)!=1)return {};tx.commit();return e;
     }
-    // Only invoke after a verified final-application ACK, not an inbox receipt.
-    bool finish(const std::string& peer,const std::string& pin,const std::string& event,bool applied){
-        if(!applied||event.empty()||event.size()>128||event.find('\0')!=std::string::npos)return false;
-        PeerStore trust(db_);Tx tx(*this);if(!trust.trusted(peer,pin))return false;
-        auto d=prepare("DELETE FROM dk_sync_outbox WHERE peer_id=?1 AND event_uuid=?2 AND attempts>0 AND EXISTS(SELECT 1 FROM dk_text_payloads WHERE event_uuid=?2)");bind(d,1,peer);bind(d,2,event);row(d);if(sqlite3_changes(db_)!=1)return false;
-        auto p=prepare("DELETE FROM dk_text_payloads WHERE event_uuid=?1 AND NOT EXISTS(SELECT 1 FROM dk_sync_outbox WHERE event_uuid=?1)");bind(p,1,event);row(p);tx.commit();return true;
+    // Recover after restart or a backward wall-clock jump. Keep normal backoff;
+    // only clamp implausibly distant retry timestamps to the maximum delay.
+    // No blanket reset of attempts or already scheduled retries on reconnect.
+    bool recover(const core::DeviceIdentity& peer,std::int64_t now,bool enabled){
+        if(!enabled||!core::validIdentity(peer)||now<0||now>INT64_MAX-300000)return false;
+        PeerStore trust(db_);Tx tx(*this);if(!trust.trusted(peer.id,peer.pin))return false;
+        auto u=prepare("UPDATE dk_sync_outbox SET retry_at=?2+300000 WHERE peer_id=?1 AND retry_at>?2+300000");
+        bind(u,1,peer.id);bind(u,2,now);row(u);tx.commit();return true;
+    }
+    // Only authenticated, final application ACKs can release snapshots.
+    // Match all persisted identity fields in the same transaction as deletion.
+    bool finish(const core::DeviceIdentity& peer,const wire::Message& ack,bool enabled){
+        if(!enabled||!core::validIdentity(peer)||ack.kind!=wire::Kind::Ack||
+           ack.stage!=wire::AckStage::Applied||!ack.data.empty()||!wire::id(ack.event)||
+           !wire::id(ack.origin)||!wire::id(ack.object)||!ack.seq||ack.seq>INT64_MAX||
+           ack.origin==peer.id)return false;
+        PeerStore trust(db_);Tx tx(*this);if(!trust.trusted(peer.id,peer.pin))return false;
+        auto d=prepare("DELETE FROM dk_sync_outbox WHERE peer_id=?1 AND event_uuid=?2 AND attempts>0 AND EXISTS(SELECT 1 FROM dk_text_payloads WHERE event_uuid=?2) AND EXISTS(SELECT 1 FROM dk_sync_events WHERE event_uuid=?2 AND origin_device_id=?3 AND object_uuid=?4 AND origin_seq=?5 AND event_type=4)");
+        bind(d,1,peer.id);bind(d,2,ack.event);bind(d,3,ack.origin);bind(d,4,ack.object);bind(d,5,static_cast<std::int64_t>(ack.seq));row(d);
+        if(sqlite3_changes(db_)!=1)return false;
+        auto p=prepare("DELETE FROM dk_text_payloads WHERE event_uuid=?1 AND NOT EXISTS(SELECT 1 FROM dk_sync_outbox WHERE event_uuid=?1)");bind(p,1,ack.event);row(p);tx.commit();return true;
     }
     // After explicit revoke: remove orphan text snapshots, preserve event history/sequence.
     void cleanup(){Tx tx(*this);exec("DELETE FROM dk_text_payloads WHERE NOT EXISTS(SELECT 1 FROM dk_sync_outbox WHERE event_uuid=dk_text_payloads.event_uuid)");tx.commit();}
