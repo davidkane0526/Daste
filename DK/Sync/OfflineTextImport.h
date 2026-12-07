@@ -32,8 +32,8 @@ class OfflineTextImport {
 public:
  explicit OfflineTextImport(sqlite3* db):db_(db){if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle database");exec("PRAGMA foreign_keys=ON");}
  ApplyResult apply(const TextEvent& e,const std::string& peer,const std::string& pin,std::int64_t now,bool approved){
-  if(!approved||e.origin!=peer||!validUnicode(e.bytes)||e.seq<=0||now<=0||e.id.empty()||e.id.size()>128||e.object.empty()||e.object.size()>128)return ApplyResult::Rejected;
-  if(pin.size()!=64||pin.find_first_not_of("0123456789abcdef")!=std::string::npos)return ApplyResult::Rejected;
+  if(!approved||e.origin!=peer||!core::validTextEvent(e)||now<=0)return ApplyResult::Rejected;
+  if(!core::validIdentity({peer,pin}))return ApplyResult::Rejected;
   Tx tx(*this);
   auto trust=prepare("SELECT 1 FROM dk_devices WHERE device_uuid=?1 AND public_key_fingerprint=?2 AND trust_state=1");bind(trust,1,peer);bind(trust,2,pin);if(!row(trust))return ApplyResult::Rejected;trust.reset();
   auto q=prepare("SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 AND origin_device_id=?2 AND origin_seq=?3 AND object_uuid=?4 AND payload=?5");
@@ -46,5 +46,24 @@ public:
   auto meta=prepare("INSERT INTO dk_clip_metadata(clip_uuid,local_clip_id,origin_device_id,sync_policy) VALUES(?1,?2,?3,0)");bind(meta,1,e.object);bind(meta,2,id);bind(meta,3,e.origin);row(meta);
   auto applied=prepare("INSERT INTO dk_text_applied(event_uuid,local_clip_id) VALUES(?1,?2)");bind(applied,1,e.id);bind(applied,2,id);row(applied);tx.commit();return ApplyResult::Applied;
  }
+ // Record suppression only after a local, explicitly approved deletion has
+ // actually removed the imported clip and its data. Never deletes a clip itself.
+ // This is an offline local marker, not a remote delete event or wire message.
+ bool recordLocalDeletion(const std::string& object,const std::string& deletion,
+                          const std::string& local,std::int64_t clock,bool approved){
+  if(!approved||!core::validWireId(object)||!core::validWireId(deletion)||
+     !core::validWireId(local)||clock<=0)return false;
+  Tx tx(*this);
+  auto existing=prepare("SELECT 1 FROM dk_tombstones WHERE object_uuid=?1 AND delete_event_uuid=?2 AND origin_id=?3 AND logical_clock=?4");
+  bind(existing,1,object);bind(existing,2,deletion);bind(existing,3,local);bind(existing,4,clock);
+  if(row(existing)){existing.reset();tx.commit();return true;}existing.reset();
+  auto removed=prepare("SELECT 1 FROM dk_clip_metadata m JOIN dk_text_applied a ON a.local_clip_id=m.local_clip_id JOIN dk_text_inbox i ON i.event_uuid=a.event_uuid AND i.object_uuid=m.clip_uuid AND i.origin_device_id=m.origin_device_id WHERE m.clip_uuid=?1 AND m.origin_device_id<>?2 AND NOT EXISTS(SELECT 1 FROM Main WHERE lID=m.local_clip_id) AND NOT EXISTS(SELECT 1 FROM Data WHERE lParentID=m.local_clip_id)");
+  bind(removed,1,object);bind(removed,2,local);if(!row(removed))return false;removed.reset();
+  auto collision=prepare("SELECT 1 FROM dk_tombstones WHERE object_uuid=?1 OR delete_event_uuid=?2 UNION ALL SELECT 1 FROM dk_sync_events WHERE event_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?2 LIMIT 1");
+  bind(collision,1,object);bind(collision,2,deletion);if(row(collision))return false;collision.reset();
+  auto marker=prepare("INSERT INTO dk_tombstones(object_uuid,delete_event_uuid,logical_clock,origin_id) VALUES(?1,?2,?3,?4)");
+  bind(marker,1,object);bind(marker,2,deletion);bind(marker,3,clock);bind(marker,4,local);row(marker);tx.commit();return true;
+ }
+
 };
 }

@@ -47,10 +47,12 @@ public:
         if(!approved||!core::validWireId(origin)||origin==peer||!core::validWireId(event)||!core::validWireId(object)||!core::validWireId(peer)||!pin(fingerprint))return false;
         TextInbox reader(db_);Tx tx(*this);
         if(!trusted(peer,fingerprint))return false;
+        auto conflict=prepare("SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 UNION ALL SELECT 1 FROM dk_tombstones WHERE object_uuid=?2 OR delete_event_uuid=?1 LIMIT 1");
+        bind(conflict,1,event);bind(conflict,2,object);if(row(conflict))return false;conflict.reset();
         auto remote=prepare("SELECT 1 FROM dk_clip_metadata WHERE local_clip_id=?1 AND origin_device_id<>?2");bind(remote,1,clip);bind(remote,2,origin);if(row(remote))return false;remote.reset();
         auto bytes=reader.readApprovedText(clip,true);if(bytes.empty())return false;
         auto quota=prepare("SELECT coalesce(sum(length(payload)),0) FROM dk_text_payloads");if(!row(quota)||sqlite3_column_int64(quota.get(),0)>67108864-static_cast<std::int64_t>(bytes.size()))return false;quota.reset();
-        auto seq=prepare("SELECT coalesce(max(origin_seq),0) FROM dk_sync_events WHERE origin_device_id=?1");bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");auto last=sqlite3_column_int64(seq.get(),0);seq.reset();if(last==INT64_MAX)throw std::runtime_error("Sequence exhausted");
+        auto seq=prepare("SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");auto last=sqlite3_column_int64(seq.get(),0);seq.reset();if(last==INT64_MAX)throw std::runtime_error("Sequence exhausted");
         auto e=prepare("INSERT INTO dk_sync_events(event_uuid,origin_device_id,origin_seq,object_uuid,event_type,logical_clock) VALUES(?1,?2,?3,?4,4,?3)");bind(e,1,event);bind(e,2,origin);bind(e,3,last+1);bind(e,4,object);row(e);
         auto b=prepare("INSERT INTO dk_text_payloads(event_uuid,payload) VALUES(?1,?2)");bind(b,1,event);check(sqlite3_bind_blob(b.get(),2,bytes.data(),static_cast<int>(bytes.size()),SQLITE_TRANSIENT));row(b);
         auto o=prepare("INSERT INTO dk_sync_outbox(peer_id,event_uuid) VALUES(?1,?2)");bind(o,1,peer);bind(o,2,event);row(o);

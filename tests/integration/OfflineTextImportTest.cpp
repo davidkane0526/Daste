@@ -17,7 +17,20 @@ int main(int argc,char** argv){
  exec("CREATE TRIGGER fail_meta BEFORE INSERT ON dk_clip_metadata BEGIN SELECT RAISE(ABORT,'fixture'); END");bool failed=false;try{a.apply(e,"peer",pin,100,true);}catch(const std::runtime_error&){failed=true;}assert(failed&&count("SELECT count(*) FROM Main")==1&&count("SELECT count(*) FROM Data")==0);exec("DROP TRIGGER fail_meta");
  assert(a.apply(e,"peer",pin,100,true)==ApplyResult::Applied);assert(a.apply(e,"peer",pin,100,true)==ApplyResult::Duplicate);
  assert(count("SELECT count(*) FROM Main WHERE mText=CAST(X'E4B8ADF09F9880' AS TEXT) AND clipOrder=9 AND bIsGroup=0 AND lParentID=-1")==1);assert(count("SELECT count(*) FROM Data WHERE ooData=X'2D4E3DD800DE0000' AND strClipBoardFormat='CF_UNICODETEXT'")==1);assert(count("SELECT count(*) FROM dk_clip_metadata WHERE origin_device_id='peer' AND sync_policy=0")==1);assert(count("SELECT count(*) FROM dk_text_applied")==1);
- exec("DELETE FROM Main WHERE lID=2; INSERT INTO dk_tombstones VALUES('obj2','delete',3,'peer')");assert(a.apply(e,"peer",pin,100,true)==ApplyResult::Duplicate);assert(count("SELECT count(*) FROM Main")==1);
+ assert(!a.recordLocalDeletion("obj","local-delete","local",3,true));
+ exec("DELETE FROM Main WHERE lID=2");
+ assert(!a.recordLocalDeletion("obj","local-delete","local",3,true)); // payload still exists
+ exec("DELETE FROM Data WHERE lParentID=2; INSERT INTO dk_tombstones VALUES('obj2','delete',3,'peer')");
+ assert(!a.recordLocalDeletion("obj","local-delete","local",3,false));
+ assert(!a.recordLocalDeletion("obj","e","local",3,true));
+ assert(a.recordLocalDeletion("obj","local-delete","local",3,true));
+ assert(a.recordLocalDeletion("obj","local-delete","local",3,true));
+ assert(!a.recordLocalDeletion("obj","changed-delete","local",4,true));
+ assert(count("SELECT count(*) FROM dk_tombstones")==2);
+ assert(inbox.receive(e,"peer",pin,true)==Receipt::Duplicate);
+ TextEvent resurrection{"resurrect","peer","obj",9,e.bytes};
+ assert(inbox.receive(resurrection,"peer",pin,true)==Receipt::Tombstoned);
+ assert(a.apply(e,"peer",pin,100,true)==ApplyResult::Duplicate);assert(count("SELECT count(*) FROM Main")==1);
  assert(a.apply(e2,"peer",pin,100,true)==ApplyResult::Rejected);exec("UPDATE dk_devices SET trust_state=2");assert(a.apply(e,"peer",pin,100,true)==ApplyResult::Rejected);
  assert(sqlite3_close(db)==SQLITE_OK);
 }

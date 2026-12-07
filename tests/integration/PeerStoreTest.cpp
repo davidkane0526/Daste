@@ -44,6 +44,11 @@ int main(int argc,char** argv){
  }
  {PeerStore s(db);assert(!approveFixture(s,"p","PC",pin,false));assert(!approveFixture(s,"p","PC","bad",true));assert(approveFixture(s,"p","PC",pin,true));assert(approveFixture(s,"q","PC2",other,true));assert(!approveFixture(s,"p","changed",other,true));assert(!approveFixture(s,"r","duplicate pin",pin,true));assert(s.trusted("p",pin));assert(!s.trusted("p",other));
  assert(!s.queueText(1,"local","p",pin,"e1","o1",false));assert(!s.queueText(1,"local","p",other,"e1","o1",true));assert(s.queueText(1,"local","p",pin,"e1","o1",true));
+ assert(!s.queueText(1,"local","p",pin,"e1","another-object",true));
+ assert(!s.queueText(1,"local","p",pin,"another-event","o1",true));
+ TextInbox incoming(db);assert(incoming.receive({"incoming","p","incoming-object",1,{65,0,0,0}},"p",pin,true)==Receipt::Stored);
+ assert(!s.queueText(1,"local","p",pin,"incoming","new-object",true));
+ assert(!s.queueText(1,"local","p",pin,"new-event","incoming-object",true));
  exec("INSERT INTO dk_clip_metadata(clip_uuid,local_clip_id,origin_device_id) VALUES('remote',2,'q')");assert(!s.queueText(2,"local","p",pin,"remote-e","remote-o",true));assert(count("SELECT count(*) FROM dk_sync_outbox WHERE peer_id='q'")==0);
  exec("CREATE TRIGGER fail_queue BEFORE INSERT ON dk_sync_outbox BEGIN SELECT RAISE(ABORT,'fixture'); END");bool failed=false;try{s.queueText(1,"local","p",pin,"e2","o2",true);}catch(const std::runtime_error&){failed=true;}assert(failed);assert(count("SELECT count(*) FROM dk_text_payloads")==1);assert(count("SELECT count(*) FROM dk_sync_events")==1);exec("DROP TRIGGER fail_queue");}
  assert(sqlite3_close(db)==SQLITE_OK);assert(sqlite3_open(argv[4],&db)==SQLITE_OK);
