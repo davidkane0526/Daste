@@ -51,6 +51,8 @@
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/DittoOperations.h"
 #include "../Services/LatestQuery.h"
+#include "../Services/BackgroundTask.h"
+#include "../Adapters/DatabaseMergeJob.h"
 #include "../Services/HistoryCommitted.h"
 #include "../Services/DasteHotkeyManager.h"
 #include <shellapi.h>
@@ -1515,20 +1517,14 @@ std::wstring pickDittoDatabase(HWND hwnd,bool active=false){
  busy=true;auto accepted=GetOpenFileNameW(&dialog);busy=false;
  return accepted?std::wstring(path):std::wstring{};
 }
-struct ProtectedImportResult {
- std::wstring source,current,destination;
- long long count=-1;
-};
+using ProtectedImportResult=dk::DatabaseMergeResult;
 std::future<ProtectedImportResult> protectedImport;
 template<class Task> bool startProtectedImport(HWND hwnd,Task task){
- if(!SetTimer(hwnd,protectedImportTimer,100,nullptr))return false;
- try{
-   std::packaged_task<ProtectedImportResult()> work(std::move(task));
-   auto result=work.get_future();
-   std::thread(std::move(work)).detach();
-   protectedImport=std::move(result);
-   busy=true;InvalidateRect(hwnd,nullptr,FALSE);return true;
- }catch(...){KillTimer(hwnd,protectedImportTimer);return false;}
+ if(protectedImport.valid()||!SetTimer(hwnd,protectedImportTimer,100,nullptr))return false;
+ if(!dk::launchBackgroundTask(protectedImport,std::move(task))){
+   KillTimer(hwnd,protectedImportTimer);return false;
+ }
+ busy=true;InvalidateRect(hwnd,nullptr,FALSE);return true;
 }
 void protectedImportError(HWND hwnd){
  prompt(hwnd,tr(L"Could not import the Ditto database. The source was left untouched."),L"Daste",MB_OK|MB_ICONWARNING);
@@ -1562,16 +1558,21 @@ void completeProtectedImport(HWND hwnd){
    busy=true;const auto answer=prompt(hwnd,info.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3);busy=false;
    if(answer==IDNO){importProtectedClips(hwnd,true);return;}
    if(answer!=IDYES||!result.count)return;
-   if(!startProtectedImport(hwnd,[result]() mutable {
-     result.destination=dk::importedDatabasePath(result.current);
-     if(result.destination.empty()||!dk::mergeDittoDb(result.current.c_str(),result.source.c_str(),result.destination.c_str(),true))result.count=-1;
-     return result;
+   if(!startProtectedImport(hwnd,[result]() {
+     return dk::runDatabaseMerge(result.current,result.source,false);
    }))protectedImportError(hwnd);
    return;
  }
- CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),CString(result.current.c_str()));
  if(!CGetSetOptions::SetDBPath(CString(result.destination.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
- auto info=std::wstring(tr(L"Your previous Daste database remains at:"))+L"\n"+result.current+L"\n\n"+tr(L"Daste will reopen using the imported database.");
+ CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),CString(result.current.c_str()));
+ std::wstring info;
+ if(result.full){
+   CGetSetOptions::SetProfileString(_T("DasteImportedDittoSource"),CString(result.source.c_str()));
+   CGetSetOptions::SetCheckForMaxEntries(FALSE);CGetSetOptions::SetCheckForExpiredEntries(FALSE);
+   info=language==1?L"\u5408\u5e76\u540e\u5386\u53f2\u6761\u76ee\u603b\u6570\uff1a":L"Total clips after merge: ";
+   info+=std::to_wstring(result.count)+L"\n\n";
+ }
+ info+=std::wstring(tr(L"Your previous Daste database remains at:"))+L"\n"+result.current+L"\n\n"+tr(L"Daste will reopen using the imported database.");
  busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
 }
@@ -1617,21 +1618,10 @@ void databaseInfo(HWND hwnd){
    info+=L"\r\n\r\n";info+=language==1?L"\u5c06 Ditto \u5386\u53f2\u5408\u5e76\u5230\u65b0\u7684 Daste \u6570\u636e\u5e93\uff1f\u4e24\u4e2a\u539f\u59cb\u6570\u636e\u5e93\u5747\u4fdd\u6301\u4e0d\u53d8\u3002\u4fdd\u7559\u5206\u7ec4\u3001\u6536\u85cf\u4e0e\u7f6e\u9876\uff1b\u5b8c\u5168\u76f8\u540c\u7684\u6839\u76ee\u5f55\u6761\u76ee\u4f1a\u53bb\u91cd\u3002\u4e0d\u540c\u6536\u85cf\u3001\u7f6e\u9876\u6216\u5feb\u6377\u952e\u7684\u6761\u76ee\u4f1a\u4fdd\u7559\u3002\u81ea\u52a8\u6e05\u7406\u5c06\u5173\u95ed\u3002":L"Merge Ditto history into a new Daste database? Both original databases remain unchanged. Groups, favorites and pins are retained; exact root duplicates are collapsed. Entries with different favorite, pin or shortcut metadata are retained. Automatic cleanup will be disabled.";
    busy=true;auto result=prompt(hwnd,info.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2);busy=false;
    if(result==IDYES){
-     auto destination=dk::importedDatabasePath(current);
-     if(destination.empty()||!dk::mergeDittoDb(current.c_str(),source.c_str(),destination.c_str())){
-       busy=true;prompt(hwnd,tr(L"Could not import the Ditto database. The source was left untouched."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
-     }
-     const auto count=dk::dittoClipCount(destination.c_str());
-     CGetSetOptions::SetProfileString(_T("DastePreviousDBPath"),db);
-     CGetSetOptions::SetProfileString(_T("DasteImportedDittoSource"),CString(source.c_str()));
-     CGetSetOptions::SetDBPath(CString(destination.c_str()));
-     CGetSetOptions::SetCheckForMaxEntries(FALSE);
-     CGetSetOptions::SetCheckForExpiredEntries(FALSE);
-     std::wstring done=language==1?L"\u5408\u5e76\u540e\u5386\u53f2\u6761\u76ee\u603b\u6570\uff1a":L"Total clips after merge: ";done+=std::to_wstring(count);
-     done+=L"\r\n\r\n";done+=tr(L"Your previous Daste database remains at:");done+=L"\r\n";done+=current;
-     done+=L"\r\n\r\n";done+=tr(L"Daste will reopen using the imported database.");
-     busy=true;prompt(hwnd,done.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
-     requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);return;
+     if(!startProtectedImport(hwnd,[current,source]() {
+       return dk::runDatabaseMerge(current,source,true);
+     }))protectedImportError(hwnd);
+     return;
    }
    if(result==IDNO)switchActiveDatabase(hwnd);
    return;
@@ -2320,7 +2310,7 @@ std::wstring settingValue(int i){
  }else if(settingsPage==systemPage){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.bound()&&!key.registered())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
    case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
-   case 3:return tr(L"View / switch / import database");
+   case 3:return protectedImport.valid()? (language==1?L"\u6b63\u5728\u5904\u7406\u6570\u636e\u5e93...":L"Working on database..."):tr(L"View / switch / import database");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");}

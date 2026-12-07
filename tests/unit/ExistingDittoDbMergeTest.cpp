@@ -1,5 +1,7 @@
 #include <sqlite3.h>
 #include "ExistingDittoDb.h"
+#include "DatabaseMergeJob.h"
+#include "../../DK/Services/BackgroundTask.h"
 #include <cassert>
 #include <string>
 
@@ -56,7 +58,14 @@ int wmain(int argc,wchar_t** argv){
  INSERT INTO CopyBuffers VALUES(1,2,1),(2,4,2);
  )SQL");
  sqlite3_close(db);
- assert(dk::mergeDittoDb(current.c_str(),source.c_str(),merged.c_str()));
+ // Exercise the production background service against real SQLite files.
+ std::future<dk::DatabaseMergeResult> task;
+ assert(dk::launchBackgroundTask(task,[current,source]{return dk::runDatabaseMerge(current,source,true);}));
+ assert(task.wait_for(std::chrono::seconds(30))==std::future_status::ready);
+ auto result=task.get();
+ assert(result.full&&result.current==current&&result.source==source&&result.count>=0);
+ assert(!result.destination.empty()&&dk::compatibleDittoDb(result.destination.c_str()));
+ merged=result.destination;
  db=open(merged,SQLITE_OPEN_READONLY);
  assert(query(db,"SELECT count(*) FROM Main")==5);
  assert(query(db,"SELECT count(*) FROM Data")==4);
