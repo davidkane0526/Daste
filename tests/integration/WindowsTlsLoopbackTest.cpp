@@ -4,6 +4,7 @@
 #include <thread>
 #include <atomic>
 #include <iostream>
+#include <cstdio>
 int main(int argc,char** argv){
  using namespace dk::sync::win;
  using namespace dk::sync::wire;
@@ -12,6 +13,41 @@ int main(int argc,char** argv){
  // Explicit disposable identities, synthetic data, no production clipboard or database.
  assert(argc==3);DeviceIdentity A{"A",argv[1]},B{"B",argv[2]};assert(A.pin!=B.pin);
  auto a=findLocalCertificate(A.pin),b=findLocalCertificate(B.pin);assert(a&&b);
+ // First ClientHello must be generated before involving TCP or the peer.
+ {
+  SchannelHandshake hello(false,a.get(),B.pin);
+  const auto first=hello.advance({});
+  if(first.state!=SchannelHandshake::State::Continue||first.token.empty()){
+   // Test-only differential diagnosis: no sockets, no credential contents logged,
+   // no fallback in the actual session. Fresh handles for each experiment.
+   for(bool withCert:{false,true})for(bool withName:{false,true})for(bool manualRequest:{false,true}){
+    CredHandle cred{};CtxtHandle ctx{};SecInvalidateHandle(&cred);SecInvalidateHandle(&ctx);
+    PCCERT_CONTEXT cert=a.get();
+    SCHANNEL_CRED settings{};settings.dwVersion=SCHANNEL_CRED_VERSION;
+    settings.grbitEnabledProtocols=SP_PROT_TLS1_2_CLIENT;
+    settings.dwFlags=SCH_CRED_MANUAL_CRED_VALIDATION|SCH_CRED_NO_DEFAULT_CREDS;
+    if(withCert){settings.cCreds=1;settings.paCred=&cert;}
+    TimeStamp expiry{};
+    auto rc=AcquireCredentialsHandleW(nullptr,const_cast<wchar_t*>(UNISP_NAME_W),SECPKG_CRED_OUTBOUND,nullptr,&settings,nullptr,nullptr,&cred,&expiry);
+    std::fprintf(stderr,"ClientHello diagnostic cert=%d target=%d manual-request=%d acquire=0x%08lx",withCert,withName,manualRequest,static_cast<unsigned long>(rc));
+    if(rc==SEC_E_OK){
+     SecBuffer outputs[2]{{0,SECBUFFER_TOKEN,nullptr},{0,SECBUFFER_ALERT,nullptr}};
+     SecBufferDesc desc{SECBUFFER_VERSION,2,outputs};ULONG attrs=0;
+     ULONG flags=ISC_REQ_SEQUENCE_DETECT|ISC_REQ_REPLAY_DETECT|ISC_REQ_CONFIDENTIALITY|ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_USE_SUPPLIED_CREDS;
+     if(manualRequest)flags|=ISC_REQ_MANUAL_CRED_VALIDATION;
+     wchar_t target[]=L"daste-peer.invalid";
+     rc=InitializeSecurityContextW(&cred,nullptr,withName?target:nullptr,flags,0,0,nullptr,0,&ctx,&desc,&attrs,nullptr);
+     std::fprintf(stderr," initial=0x%08lx token-size=%lu",static_cast<unsigned long>(rc),static_cast<unsigned long>(outputs[0].cbBuffer));
+     if(outputs[1].pvBuffer&&outputs[1].pvBuffer!=outputs[0].pvBuffer)FreeContextBuffer(outputs[1].pvBuffer);
+     if(outputs[0].pvBuffer)FreeContextBuffer(outputs[0].pvBuffer);
+    }
+    if(SecIsValidHandle(&ctx))DeleteSecurityContext(&ctx);
+    if(SecIsValidHandle(&cred))FreeCredentialsHandle(&cred);
+    std::fprintf(stderr,"\n");std::fflush(stderr);
+   }
+  }
+  assert(first.state==SchannelHandshake::State::Continue&&!first.token.empty());
+ }
  WinsockRuntime runtime;assert(runtime.ok());
  auto listener=TcpSocket::listenLoopback();assert(listener&&listener->localPort());
  auto deadline=std::chrono::steady_clock::now()+20s;

@@ -60,7 +60,7 @@ public:
   // Device certificates identify Daste peers, not Windows/domain accounts.
   c.dwFlags=server_?SCH_CRED_NO_SYSTEM_MAPPER:(SCH_CRED_NO_DEFAULT_CREDS|SCH_CRED_MANUAL_CRED_VALIDATION);
 #ifdef SCH_CRED_DISABLE_RECONNECTS
-  c.dwFlags|=SCH_CRED_DISABLE_RECONNECTS;
+  if(server_)c.dwFlags|=SCH_CRED_DISABLE_RECONNECTS;
 #endif
   TimeStamp expiry{};
   auto rc=AcquireCredentialsHandleW(nullptr,const_cast<wchar_t*>(UNISP_NAME_W),server_?SECPKG_CRED_INBOUND:SECPKG_CRED_OUTBOUND,nullptr,&c,nullptr,nullptr,&cred_,&expiry);
@@ -90,7 +90,16 @@ public:
   ULONG attrs=0;TimeStamp expiry{};SECURITY_STATUS rc;
   auto old=started_?&ctx_:nullptr;
   if(server_)rc=AcceptSecurityContext(&cred_,old,&ib,ASC_REQ_ALLOCATE_MEMORY|ASC_REQ_STREAM|ASC_REQ_CONFIDENTIALITY|ASC_REQ_MUTUAL_AUTH,0,&ctx_,&ob,&attrs,&expiry);
-  else rc=InitializeSecurityContextW(&cred_,old,nullptr,ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_CONFIDENTIALITY|ISC_REQ_MUTUAL_AUTH|ISC_REQ_MANUAL_CRED_VALIDATION|ISC_REQ_USE_SUPPLIED_CREDS,0,0,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,&expiry);
+  else {
+   // The server's ASC_REQ_MUTUAL_AUTH requests the client certificate.
+   // Client ISC_REQ_MUTUAL_AUTH is not required for TLS certificate exchange.
+   // Manual validation is configured on SCHANNEL_CRED and verify() is mandatory.
+   // The fixed SNI label is not an identity or routing address; trust is the DER pin.
+   constexpr ULONG flags=ISC_REQ_SEQUENCE_DETECT|ISC_REQ_REPLAY_DETECT|
+     ISC_REQ_CONFIDENTIALITY|ISC_REQ_ALLOCATE_MEMORY|ISC_REQ_STREAM|ISC_REQ_USE_SUPPLIED_CREDS;
+   wchar_t target[]=L"daste-peer.invalid";
+   rc=InitializeSecurityContextW(&cred_,old,target,flags,0,0,started_?&ib:nullptr,0,&ctx_,&ob,&attrs,nullptr);
+  }
   diagnostic(started_?"handshake-continue":"handshake-initial",rc,attrs);
   if(rc==SEC_E_INCOMPLETE_MESSAGE)return {State::NeedInput,0,{}};
   if(rc!=SEC_E_OK&&rc!=SEC_I_CONTINUE_NEEDED){failed_=true;return {State::Failed,0,{}};}
