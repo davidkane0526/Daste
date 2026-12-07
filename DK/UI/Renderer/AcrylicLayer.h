@@ -78,7 +78,7 @@ public:
  void reset(){
   lens_.reset();
   native_.reset();
-  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");}
+  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
@@ -96,6 +96,8 @@ public:
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
+ std::uint32_t hdrWhiteLevel()const noexcept{return hdrActive()?whiteLevel_:0;}
+ void syncBackdrop(){lens_.sync();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
   if(mode!=6&&mode!=8)lens_.reset();
@@ -149,9 +151,8 @@ public:
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false,std::uint32_t hdrWhiteLevel=0){
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
   hwnd_=hwnd;mainPanel_=mainPanel;
-  // Restrict the first production experiment to plain Alpha Transparency.
-  // Existing system glass and persistent glass retain their tested BGRA8 path.
-  if(hdrWhiteLevel){if(!mainPanel||mode!=7||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
+  // Opt-in only for alpha transparency or persistent live glass main panel.
+  if(hdrWhiteLevel){if(!mainPanel||!display::hdrMaterial(mode)||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
    encoding_=display::SurfaceEncoding::ScRgbFloat16;whiteLevel_=hdrWhiteLevel;
   }
   // Desktop Acrylic extends the DWM frame into the redirection surface.
@@ -182,18 +183,21 @@ public:
   context_->SetTarget(nullptr);hdrFrame_.reset();
   if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,encoding_,dpi,surface_)))return false;
   if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return false;
+  if(whiteLevel_)alphaProbeDone_=false;
   lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
  }
  void probeGlassBackbufferAlpha() noexcept {
   if(alphaProbeDone_||!lens_.refracting()||!swap_||!d3d_||!context_||!surface_||!hwnd_)return;
   alphaProbeDone_=true;
+  Ptr<ID2D1Image> previousTarget;context_->GetTarget(previousTarget.GetAddressOf());
   context_->SetTarget(nullptr);
-  UINT32 packed=0;UINT alpha=0;
+  UINT32 packed=0;UINT alpha=0;bool fp16=false;
   do {
    Ptr<ID3D11Texture2D> source;
    if(FAILED(swap_->GetBuffer(0,IID_PPV_ARGS(source.GetAddressOf()))))break;
    D3D11_TEXTURE2D_DESC desc{};source->GetDesc(&desc);
-   if(desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.Width<=30||desc.Height<=64||desc.SampleDesc.Count!=1)break;
+   fp16=desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
+   if((!fp16&&desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)||desc.Width<=30||desc.Height<=64||desc.SampleDesc.Count!=1)break;
    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.MiscFlags=0;
    Ptr<ID3D11Texture2D> staging;
    if(FAILED(d3d_->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))break;
@@ -202,11 +206,19 @@ public:
    immediate->CopyResource(staging.Get(),source.Get());
    D3D11_MAPPED_SUBRESOURCE mapped{};
    if(FAILED(immediate->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))break;
-   const auto* pixel=static_cast<const BYTE*>(mapped.pData)+UINT64(64)*mapped.RowPitch+UINT64(30)*4;
-   packed=UINT32(pixel[0])|(UINT32(pixel[1])<<8)|(UINT32(pixel[2])<<16)|(UINT32(pixel[3])<<24);
-   alpha=pixel[3];
+   auto at=[&](UINT x,UINT y){
+    const auto* pixel=static_cast<const BYTE*>(mapped.pData)+UINT64(y)*mapped.RowPitch+UINT64(x)*(fp16?8:4);
+    if(!fp16)return UINT(pixel[3]);
+    const UINT half=UINT(pixel[6])|(UINT(pixel[7])<<8),exp=(half>>10)&31,mantissa=half&1023;
+    if((half&0x8000u)||exp==31)return 0u;
+    const float value=exp?std::ldexp(1.f+mantissa/1024.f,int(exp)-15):std::ldexp(mantissa/1024.f,-14);
+    return UINT((std::min)(1.f,value)*255.f+.5f);
+   };
+   alpha=at(30,64);
+   if(!fp16){const auto* pixel=static_cast<const BYTE*>(mapped.pData)+UINT64(64)*mapped.RowPitch+UINT64(30)*4;
+    packed=UINT32(pixel[0])|(UINT32(pixel[1])<<8)|(UINT32(pixel[2])<<16)|(UINT32(pixel[3])<<24);
+   }
    if(panelContour()){
-    auto at=[&](UINT x,UINT y){return UINT(static_cast<const BYTE*>(mapped.pData)[UINT64(y)*mapped.RowPitch+UINT64(x)*4+3]);};
     const UINT r=(std::min)({UINT(panelRadiusPx()),desc.Width/2,desc.Height/2});
     UINT partial=0,tip=0;
     if(r>=2){
@@ -226,12 +238,13 @@ public:
    }
    immediate->Unmap(staging.Get(),0);
   } while(false);
-  context_->SetTarget(surface_.Get());
+  context_->SetTarget(previousTarget.Get());
   if(alpha){
-   SetPropW(hwnd_,L"Daste.LensBackbufferBGRA",reinterpret_cast<HANDLE>(UINT_PTR(packed)));
+   if(fp16){RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");SetPropW(hwnd_,L"Daste.LensBackbufferFP16",reinterpret_cast<HANDLE>(UINT_PTR(1)));}
+   else{RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");SetPropW(hwnd_,L"Daste.LensBackbufferBGRA",reinterpret_cast<HANDLE>(UINT_PTR(packed)));}
    SetPropW(hwnd_,L"Daste.LensBackbufferAlpha",reinterpret_cast<HANDLE>(UINT_PTR(alpha)));
   }
  }
- HRESULT present(){if(!swap_)return E_FAIL;if(whiteLevel_){auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;}else probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
+ HRESULT present(){if(!swap_)return E_FAIL;if(whiteLevel_){auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;}probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
 };
 }

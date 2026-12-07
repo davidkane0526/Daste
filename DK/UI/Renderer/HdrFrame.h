@@ -1,5 +1,6 @@
 #pragma once
 #include "CompositionSurface.h"
+#include "HdrPolicy.h"
 #include <d3dcompiler.h>
 #include <cstdint>
 #include <string>
@@ -8,9 +9,6 @@ namespace dk::display {
 // Existing SDR palette/text/gradient/image drawing remains on BGRA8.
 // One explicit D3D11 pass converts that premultiplied frame to linear scRGB.
 // No ICC profile/driver-dependent color-management effect or CPU readback.
-inline constexpr bool validWhiteLevel(std::uint32_t level) noexcept {
- return level>=1000&&level<=10000; // conservative experimental 80-800 nit limit
-}
 class HdrFrame {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
  Ptr<ID2D1Bitmap1> scene_;

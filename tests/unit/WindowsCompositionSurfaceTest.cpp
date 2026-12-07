@@ -87,7 +87,13 @@ int main(){
  checkColor("half-alpha midtone",D2D1::ColorF(.5f,.25f,1.f,.5f),srgb(.5f)*2.5f*(128.f/255),srgb(.25f)*2.5f*(128.f/255),2.5f*(128.f/255),128.f/255);
  checkColor("sRGB near-black branch",D2D1::ColorF(5.f/255,10.f/255,11.f/255,1.f),srgb(5.f/255)*2.5f,srgb(10.f/255)*2.5f,srgb(11.f/255)*2.5f,1.f);
  checkColor("transparent black",D2D1::ColorF(0,0.f),0,0,0,0);
- ctx->SetTarget(nullptr);pass.reset();target.Reset();
+ ctx->SetTarget(nullptr);pass.reset();
+ assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,3000)));
+ ctx->BeginDraw();ctx->Clear(D2D1::ColorF(0,0.f));
+ {ComPtr<ID2D1SolidColorBrush> tint;assert(SUCCEEDED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.f,1.f,1.f,.2f),tint.GetAddressOf())));ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0,0,16,16),7,7),tint.Get());}
+ assert(SUCCEEDED(ctx->EndDraw())&&SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
+ ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),.6f,.6f,.6f,.2f,"rounded glass center",8,8);sample(d3d.Get(),floatTexture.Get(),0,0,0,0,"rounded glass corner",0,0);
+ pass.reset();target.Reset();
  std::cout<<"SDR to linear scRGB white compensation and alpha readback passed\n";
  // Only actual reported scRGB support may activate the swap chain. If the
  // runner lacks it, report HRESULT explicitly; the float test above still ran.
@@ -105,6 +111,16 @@ int main(){
  {ComPtr<ID3D11Texture2D> buffer;assert(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))));paint(buffer.Get());}
  assert(SUCCEEDED(resizeCompositionTarget(ctx.Get(),swap.Get(),96,48,SurfaceEncoding::ScRgbFloat16,96,target)));
  assert(target->GetPixelSize().width==96&&target->GetPixelFormat().format==DXGI_FORMAT_R16G16B16A16_FLOAT);
+ assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),96,48,96,3000)));
+ ctx->BeginDraw();ctx->Clear(D2D1::ColorF(0,0.f));
+ {ComPtr<ID2D1SolidColorBrush> tint;assert(SUCCEEDED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.f,1.f,1.f,.2f),tint.GetAddressOf())));
+ ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0,0,96,48),10,10),tint.Get());}
+ assert(SUCCEEDED(ctx->EndDraw())&&SUCCEEDED(pass.compose(ctx.Get(),target.Get())));
+ ctx->SetTarget(nullptr);
+ {ComPtr<ID3D11Texture2D> buffer;assert(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))));
+ sample(d3d.Get(),buffer.Get(),.6f,.6f,.6f,.2f,"resized glass center",48,24);
+ sample(d3d.Get(),buffer.Get(),0,0,0,0,"resized glass corner",0,0);}
+ pass.reset();ctx->SetTarget(target.Get());
  // Actual DirectComposition attachment on an isolated test window, never the
  // user's panel or a display-settings change.
  HWND hwnd=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,L"STATIC",L"Daste FP16 fixture",WS_POPUP,0,0,96,48,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);

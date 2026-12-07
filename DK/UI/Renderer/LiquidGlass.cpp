@@ -156,8 +156,8 @@ struct LiquidGlass::Scene {
             self->setVisible(false);
         }else if(msg==WM_SHOWWINDOW&&!wp){
             self->setVisible(false);
-        }else if(msg==WM_WINDOWPOSCHANGED){
-            // The new outer rectangle is already committed at this point.
+        }else if(msg==WM_WINDOWPOSCHANGED||msg==WM_ACTIVATE||msg==WM_ACTIVATEAPP){
+            // Reconcile the same companion HWND after z-order/focus changes.
             self->sync();
         }
         return DefSubclassProc(window,msg,wp,lp);

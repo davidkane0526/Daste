@@ -24,8 +24,8 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> glassLight_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     float tint_=0.42f;int materialMode_=3;
-    bool hdrRequested_=false,hdrDirty_=true,hdrBlocked_=false;
-    HMONITOR hdrMonitor_=nullptr;std::uint32_t hdrWhite_=0;
+    display::HdrPolicy hdrPolicy_;
+    bool hdrDirty_=true,creatingTarget_=false;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_,caption_;
     struct ActionIcon {
@@ -91,6 +91,7 @@ public:
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;
+        if(!sameMode||wantsAcrylic_!=enabled)hdrDirty_=true;
         wantsAcrylic_=enabled;dark_=dark;materialMode_=mode;acrylicFailed_=false;
         // Each surface needs the window styles and DWM state configured for its material.
         if(enabled&&sameMode&&acrylicActive()&&acrylic_.backdrop(dark,mode))return;
@@ -100,39 +101,44 @@ public:
     void retryMaterialIfNeeded(){if(wantsAcrylic_&&acrylicFailed_){discard();acrylicFailed_=false;}}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
     bool hdrActive()const noexcept{return acrylic_.hdrActive();}
-    bool hdrRequested()const noexcept{return hdrRequested_;}
+    bool hdrRequested()const noexcept{return hdrPolicy_.requested();}
+    std::uint32_t hdrWhiteLevel()const noexcept{return acrylic_.hdrWhiteLevel();}
     void invalidateHdrDisplay()noexcept{hdrDirty_=true;}
+    void syncBackdrop(){acrylic_.syncBackdrop();}
     void requestHdr(bool enabled){
-        if(hdrRequested_==enabled)return;
-        hdrRequested_=enabled;hdrDirty_=true;hdrBlocked_=false;hdrWhite_=0;hdrMonitor_=nullptr;
-        if(hdrActive()||(enabled&&wantsAcrylic_&&materialMode_==7)){discard();acrylicFailed_=false;}
+        if(!hdrPolicy_.request(enabled))return;
+        hdrDirty_=true;
+        if(hdrActive()||(enabled&&wantsAcrylic_&&display::hdrMaterial(materialMode_))){discard();acrylicFailed_=false;}
     }
     bool nativeAcrylicActive()const{return acrylic_.nativeAcrylicActive();}
     void acrylicParameters(UINT32 rgb,int tint,int luminosity){if(!acrylic_.nativeParameters(rgb,tint,luminosity))resetMaterial();}
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
     void visible(bool value){acrylic_.visible(value);}
     bool ensure(HWND hwnd) {
-        // Read actual display data only after opt-in and on a monitor/config change.
-        if(hdrRequested_&&wantsAcrylic_&&materialMode_==7){
+        if(creatingTarget_)return false;
+        struct BuildGuard{bool& flag;BuildGuard(bool& f):flag(f){flag=true;}~BuildGuard(){flag=false;}} guard(creatingTarget_);
+        if(hdrPolicy_.requested()&&wantsAcrylic_&&display::hdrMaterial(materialMode_)){
           auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
-          if(hdrDirty_||monitor!=hdrMonitor_){
-            const bool changed=monitor!=hdrMonitor_;hdrMonitor_=monitor;hdrDirty_=false;
-            auto info=display::query(monitor).capability;
-            auto white=info.eligibleForHdr()&&display::validWhiteLevel(info.whiteLevel)?info.whiteLevel:0u;
-            if(changed||white!=hdrWhite_){hdrBlocked_=false;}
-            if(target_&&(changed||white!=hdrWhite_)&&(hdrActive()||white)){discard();acrylicFailed_=false;}
-            hdrWhite_=white;
+          const auto key=reinterpret_cast<std::uintptr_t>(monitor);
+          if(hdrDirty_||key!=hdrPolicy_.monitor()){
+            hdrDirty_=false;
+            const auto changed=hdrPolicy_.update(key,display::query(monitor).capability);
+            const auto white=hdrPolicy_.desired(wantsAcrylic_,materialMode_);
+            if(target_&&(white!=hdrWhiteLevel()||(changed&&white))){discard();acrylicFailed_=false;}
           }
         }else if(hdrActive()){discard();acrylicFailed_=false;}
+        if(target_&&acrylicActive()&&hdrPolicy_.desired(wantsAcrylic_,materialMode_)!=hdrWhiteLevel()){
+          discard();acrylicFailed_=false;
+        }
         if(target_) return true;
         RECT rc{}; GetClientRect(hwnd,&rc);
         if(rc.right<=0 || rc.bottom<=0) return false;
         const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
         if(wantsAcrylic_&&!acrylicFailed_){
-          const auto white=hdrRequested_&&materialMode_==7&&!hdrBlocked_?hdrWhite_:0u;
+          const auto white=hdrPolicy_.desired(wantsAcrylic_,materialMode_);
           if(white){
             if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false,true,white))target_=acrylic_.context();
-            else hdrBlocked_=true;
+            else hdrPolicy_.fail();
           }
           if(!target_){
             if(acrylic_.start(hwnd,rc.right,rc.bottom,dpi,dark_,materialMode_,false,true))target_=acrylic_.context();
@@ -146,12 +152,14 @@ public:
         }
         target_->SetDpi(dpi,dpi);
         if(FAILED(target_->CreateSolidColorBrush(D2D1::ColorF(0xffffff),brush_.ReleaseAndGetAddressOf()))) {
+            if(hdrActive())hdrPolicy_.fail();
             discard(); return false;
         }
         return true;
     }
     void resize(UINT width,UINT height) {
-        if(acrylicActive()){if(!width||!height)return;float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);const bool wasHdr=hdrActive();if(!acrylic_.resize(width,height,dx)){discard();if(wasHdr){hdrBlocked_=true;acrylicFailed_=false;}else acrylicFailed_=true;}return;}
+        if(creatingTarget_)return;
+        if(acrylicActive()){if(!width||!height)return;float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);const bool wasHdr=hdrActive();if(!acrylic_.resize(width,height,dx)){discard();if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;}return;}
         if(hwndTarget_ && width && height && FAILED(hwndTarget_->Resize(D2D1::SizeU(width,height)))) discard();
     }
     void dpi(float dpi) { if(target_) target_->SetDpi(dpi,dpi); }
@@ -220,7 +228,7 @@ public:
       brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));
       target_->DrawRoundedRectangle(bounds,brush_.Get(),1.f);
     }
-    HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive(),wasHdr=hdrActive();discard();if(was){if(wasHdr){hdrBlocked_=true;acrylicFailed_=false;}else acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
+    HRESULT end() { auto hr=target_->EndDraw();if(SUCCEEDED(hr)&&acrylicActive())hr=acrylic_.present();if(FAILED(hr)){bool was=acrylicActive(),wasHdr=hdrActive();discard();if(was){if(wasHdr){hdrPolicy_.fail();acrylicFailed_=false;}else acrylicFailed_=true;return D2DERR_RECREATE_TARGET;}}return hr; }
     void card(float x,float y,float w,float h,bool selected) {
         auto r=D2D1::RoundedRect(D2D1::RectF(x,y,x+w,y+h),10,10);
         brush_->SetColor(D2D1::ColorF(selected?0x354a65:0x292c34));
