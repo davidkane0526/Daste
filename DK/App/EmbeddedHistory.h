@@ -205,7 +205,7 @@ int readingMode=0; // 0 original, 11 Markdown, 12 code
 dk::AiConfig aiConfig;
 std::shared_ptr<dk::AiJob> aiJob;
 std::int64_t aiSource=0;
-constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=519;
+constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521;
 std::future<dk::PreviewOverwriteResult> previewSave;
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
