@@ -2026,6 +2026,42 @@ try {
      do{[System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}while($input.Text -notlike 'SECOND|Hello from Daste*TAIL' -and [DateTime]::UtcNow -lt $end)
      if($input.Text -notlike 'SECOND|Hello from Daste*Clipboard history, organized at a glance.TAIL'){throw 'Real hotkey original caret paste failed'}
      Write-Host 'PASS: running Daste opens from real global hotkey and pastes into original caret'
+     Await-State { -not [DasteCapture]::Visible($hwnd) } 'Panel parked after second paste'
+     # Real repeated hotkey/escape cycles against the same foreign target.
+     # No forced window destruction or test-only rendering path.
+     $baselineGdi=0;$baselineUser=0;$baselineHandles=0;$baselinePrivate=0L
+     for($cycle=0;$cycle -lt 10;$cycle++){
+       $external.Activate();$input.Focus();[void][DasteCapture]::ActivateForeground($external.Handle)
+       [System.Windows.Forms.Application]::DoEvents()
+       Await-State { [DasteCapture]::GetForegroundWindow() -eq $external.Handle } "Endurance external foreground $cycle"
+       $beforePaint=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+       [DasteCapture]::OpenHotkey()
+       Await-State { [DasteCapture]::Find([uint32]$script:proc.Id) -eq $hwnd -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $beforePaint -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq 50 } "Endurance reused panel with real history $cycle"
+       if([DasteCapture]::GetProp($hwnd,'Daste.ActivationSearchFocus').ToInt64() -ne 0){throw 'Endurance hotkey unexpectedly focuses search'}
+       $script:proc.Refresh()
+       $gdi=[DasteCapture]::GetProp($hwnd,'Daste.GdiObjects').ToInt64()-1
+       $user=[DasteCapture]::GetProp($hwnd,'Daste.UserObjects').ToInt64()-1
+       $handles=$script:proc.HandleCount;$private=$script:proc.PrivateMemorySize64
+       if($gdi -le 0 -or $user -le 0 -or $handles -le 0){throw 'Missing resource measurements'}
+       if($cycle -eq 2){$baselineGdi=$gdi;$baselineUser=$user;$baselineHandles=$handles;$baselinePrivate=$private}
+       if($cycle -gt 2 -and ($gdi -gt $baselineGdi+16 -or $user -gt $baselineUser+16 -or $handles -gt $baselineHandles+64)){throw "Endurance resource growth: GDI=$gdi USER=$user handles=$handles"}
+       Write-Host ("Endurance cycle {0}: GDI={1} USER={2} handles={3} privateBytes={4} baselinePrivate={5}" -f $cycle,$gdi,$user,$handles,$private,$baselinePrivate)
+       Send-Key $hwnd 0x1B
+       Await-State { [DasteCapture]::IsWindow($hwnd) -and -not [DasteCapture]::Visible($hwnd) } "Endurance parked same HWND $cycle"
+     }
+     $beforeTrim=[DasteCapture]::GetProp($hwnd,'Daste.IdleCacheTrims').ToInt64()
+     $beforeSearch=[DasteCapture]::GetProp($hwnd,'Daste.SearchSubmissions').ToInt64()
+     $search=[DasteCapture]::GetProp($hwnd,'Daste.SearchEdit')
+     if(-not [DasteCapture]::SetText($search,'hidden search must not submit')){throw 'Cannot set hidden fixture edit'}
+     Await-State { [DasteCapture]::GetProp($hwnd,'Daste.IdleCacheTrims').ToInt64() -gt $beforeTrim -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.BodyLayoutCount').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.BitmapCacheBytes').ToInt64() -eq 1 } 'Hidden idle releases actual disposable render caches'
+     if([DasteCapture]::GetProp($hwnd,'Daste.SearchSubmissions').ToInt64() -ne $beforeSearch){throw 'Hidden editor submitted a background search'}
+     $external.Activate();$input.Focus();[void][DasteCapture]::ActivateForeground($external.Handle)
+     [System.Windows.Forms.Application]::DoEvents()
+     $beforePaint=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+     [DasteCapture]::OpenHotkey()
+     Await-State { [DasteCapture]::Find([uint32]$script:proc.Id) -eq $hwnd -and [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $beforePaint -and [DasteCapture]::GetProp($hwnd,'Daste.RenderRows').ToInt64() -eq 50 -and [DasteCapture]::GetProp($hwnd,'Daste.HeaderLayoutCount').ToInt64() -gt 1 } 'Same panel restores default history and rebuilds caches after idle trim'
+     Send-Key $hwnd 0x1B
+     Await-State { -not [DasteCapture]::Visible($hwnd) } 'Endurance final park'
    }finally{[void][DasteCapture]::UnregisterHotKey($external.Handle,73);$script:pumpEditor=$false;$external.Dispose()}
  }
  if($VerifyPinned){
