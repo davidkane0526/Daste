@@ -3,6 +3,18 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Display and HDR",L"\u663e\u793a\u4e0e HDR"},
+ {L"Active display",L"\u5f53\u524d\u663e\u793a\u5668"},
+ {L"Advanced color support",L"\u9ad8\u7ea7\u8272\u5f69\u652f\u6301"},
+ {L"Advanced color state",L"\u9ad8\u7ea7\u8272\u5f69\u72b6\u6001"},
+ {L"Display color space",L"\u663e\u793a\u5668\u8272\u5f69\u7a7a\u95f4"},
+ {L"Display bit depth",L"\u663e\u793a\u5668\u8272\u6df1"},
+ {L"SDR reference white",L"SDR \u53c2\u8003\u767d\u4eae\u5ea6"},
+ {L"Refresh display diagnostics",L"\u5237\u65b0\u663e\u793a\u8bca\u65ad"},
+ {L"Other color space",L"\u5176\u4ed6\u8272\u5f69\u7a7a\u95f4"},
+ {L"SDR BGRA8 output / Refresh",L"SDR BGRA8 \u8f93\u51fa / \u5237\u65b0"},
+ {L"Not supported",L"\u4e0d\u652f\u6301"},
+ {L"Supported",L"\u652f\u6301"},
  {L"Back to secure sync",L"\u8fd4\u56de\u5b89\u5168\u540c\u6b65"},
  {L"Secure sync",L"\u5b89\u5168\u540c\u6b65"},
  {L"Pairing preparation",L"\u914d\u5bf9\u51c6\u5907"},

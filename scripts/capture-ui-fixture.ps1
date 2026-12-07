@@ -1556,6 +1556,13 @@ try {
    Send-Key $hwnd 0x75
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Open category index for secure sync'
    Send-Key $hwnd 0x23
+   Send-Key $hwnd 0x0D
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 19 -and [DasteCapture]::GetProp($hwnd,'Daste.DisplayProbe').ToInt64() -eq 1 } 'Display diagnostics page opens'
+   Click-Setting $hwnd 6
+   Send-Key $hwnd 0x75
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsIndex').ToInt64() -eq 1 } 'Category index after display diagnostics'
+   Send-Key $hwnd 0x23
+   Send-Key $hwnd 0x25
    Send-Key $hwnd 0x25
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 17 } 'Secure sync setup page opens'

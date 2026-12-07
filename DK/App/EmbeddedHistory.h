@@ -39,6 +39,7 @@
 #include "../UI/Layout/BoardGrid.h"
 #include "../UI/Localization.h"
 #include "../Core/SyncSetup.h"
+#include "../UI/Renderer/WindowsDisplayCapability.h"
 #include "../UI/Accessibility/PanelAccessible.h"
 #include <windowsx.h>
 #define DASTE_EMBEDDED_SQLITE 1
@@ -111,11 +112,20 @@ bool animationPreference=true,materialPreference=true,settingsOpen=false;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage, scriptsPage, networkDetailsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage };
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools",L"Scripts",L"Network details",L"Shortcut behavior",L"Panel behavior",L"Secure sync",L"Pairing preparation"};
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, networkPage, filtersPage, toolsPage, scriptsPage, networkDetailsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, displayPage };
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Network",L"Filters",L"Tools",L"Scripts",L"Network details",L"Shortcut behavior",L"Panel behavior",L"Secure sync",L"Pairing preparation",L"Display and HDR"};
 dk::core::SyncSetup syncSetup;
 std::wstring syncLocalName;
 int settingsSelection=0,settingsPage=appearancePage;
+dk::display::Snapshot displayInfo;
+void refreshDisplayInfo(HWND hwnd,bool force){
+ if(!settingsOpen||settingsPage!=displayPage)return;
+ auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+ if(!force&&monitor==displayInfo.monitor)return;
+ displayInfo=dk::display::query(monitor);
+ SetPropW(hwnd,L"Daste.DisplayProbe",reinterpret_cast<HANDLE>(INT_PTR(1)));
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 bool settingsIndexOpen=false;int settingsIndexSelection=0;
 dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
@@ -1319,7 +1329,8 @@ const wchar_t* settingName(int i){
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
  {L"Secure sync service",L"Local device name",L"Device preparation",L"Supported sync content",L"Approval policy",L"Pending transfers",L"Application capture rules",L"Back to basic settings"},
- {L"Device drafts",L"Add device draft",L"Review device fingerprint",L"Rename device draft",L"Remove device draft",L"Clear device drafts",L"Pairing status",L"Back to secure sync"}};
+ {L"Device drafts",L"Add device draft",L"Review device fingerprint",L"Rename device draft",L"Remove device draft",L"Clear device drafts",L"Pairing status",L"Back to secure sync"},
+ {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Refresh display diagnostics",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
 }
 std::wstring startupCommand(){
@@ -2078,11 +2089,25 @@ std::wstring advancedValue(int i){
 }
 // Native setup-only UI. Do not connect to legacy network friends or mutate live history.
 bool syncReadOnly(int i){
+ if(settingsPage==displayPage)return i<6;
  if(settingsPage==syncPage)return i==0||i==3||i==4||i==5;
  if(settingsPage==syncDevicesPage)return i==0||i==6;
  return false;
 }
 std::wstring syncSettingValue(int i){
+ if(settingsPage==displayPage){
+  const auto& d=displayInfo.capability;
+  switch(i){
+   case 0:return displayInfo.name[0]?std::wstring(displayInfo.name):tr(L"Unknown");
+   case 1:return tr(!d.advancedKnown?L"Unknown":d.advancedSupported?L"Supported":L"Not supported");
+   case 2:return tr(!d.advancedKnown?L"Unknown":d.advancedEnabled?L"On":L"Off");
+   case 3:return d.color==dk::display::OutputColor::HDR10?L"HDR10 / PQ":d.color==dk::display::OutputColor::SDR?L"SDR / Rec.709":tr(d.color==dk::display::OutputColor::Other?L"Other color space":L"Unknown");
+   case 4:return d.bitsPerColor?std::to_wstring(d.bitsPerColor)+L" bit":tr(L"Unknown");
+   case 5:return d.whiteKnown?std::to_wstring(static_cast<unsigned long long>(d.whiteNits()+.5f))+L" nit":tr(L"Unknown");
+   case 6:return tr(L"SDR BGRA8 output / Refresh");
+   case 7:return tr(L"Open");
+  }
+ }
  if(settingsPage==syncPage){
   switch(i){
    case 0:return tr(L"Not available yet");
@@ -2167,7 +2192,8 @@ void syncSetupSetting(HWND hwnd,int choice){
 
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy)return;
- if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
+ if(settingsPage==displayPage){if(choice==6)refreshDisplayInfo(hwnd,true);else if(choice==7)goSettingsPage(hwnd,systemPage);}
+ else if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
  else if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
  else if(settingsPage==appearancePage){
    switch(choice){
@@ -2210,7 +2236,7 @@ void changeSetting(HWND hwnd,int choice){
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
-void animateSettings(HWND hwnd){settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+void animateSettings(HWND hwnd){refreshDisplayInfo(hwnd,true);settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
  auto savedName=CGetSetOptions::GetProfileString(_T("DasteSyncDisplayName"),_T(""));syncLocalName=savedName.GetString();
@@ -2854,7 +2880,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      }
    }
    return 0;
- case WM_DWMCOMPOSITIONCHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: renderer.resetMaterial();applyTheme(hwnd);if(!animationsAllowed()){resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.closing()){parkPanel(hwnd);return 0;}if(transition.active())settleTransition(hwnd);}return 0;
+ case WM_DISPLAYCHANGE: refreshDisplayInfo(hwnd,true);refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);break;
+ case WM_DWMCOMPOSITIONCHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: refreshDisplayInfo(hwnd,true);renderer.resetMaterial();applyTheme(hwnd);if(!animationsAllowed()){resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.closing()){parkPanel(hwnd);return 0;}if(transition.active())settleTransition(hwnd);}return 0;
  case WM_ERASEBKGND:
    if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){
      RECT erase{};GetClientRect(hwnd,&erase);
@@ -2862,6 +2889,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    return 1;
  case WM_MOVE:
+   refreshDisplayInfo(hwnd,false);
    if(searchHost&&searchBox&&!transition.closing())placeSearch(hwnd);if(previewEdit)placePreview(hwnd);break;
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
@@ -3350,7 +3378,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    EndPaint(hwnd,&ps); return 0;
  }
  case WM_CLOSE: if(!busy) requestClose(hwnd); return 0;
- case WM_DESTROY: aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+ case WM_DESTROY: displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);protectedImport={};busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::historyPanel.store(nullptr);dk::historyPosted.store(false);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
