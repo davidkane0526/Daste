@@ -1,0 +1,93 @@
+#include <sqlite3.h>
+#include "WindowsPeerConnectionJob.h"
+#include "WindowsSyncSettingsJob.h"
+#include "BackgroundTask.h"
+#include <cassert>
+#include <thread>
+
+using namespace dk::sync;
+using namespace dk::sync::win;
+using namespace std::chrono_literals;
+namespace {
+std::wstring tempPath(){
+ wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};const auto n=GetTempPathW(MAX_PATH,dir);
+ assert(n&&n<MAX_PATH&&GetTempFileNameW(dir,L"dpc",0,file));
+ assert(DeleteFileW(file));return std::wstring(file)+L".db";
+}
+void cleanup(const std::wstring& path,const dk::core::DeviceIdentity& id){
+ auto cert=findLocalCertificate(id.pin);assert(cert);
+ HCERTSTORE store=CertOpenStore(CERT_STORE_PROV_SYSTEM_W,0,0,
+         CERT_SYSTEM_STORE_CURRENT_USER|CERT_STORE_OPEN_EXISTING_FLAG,L"MY");
+ assert(store);
+ PCCERT_CONTEXT match=CertFindCertificateInStore(store,X509_ASN_ENCODING,0,
+         CERT_FIND_EXISTING,cert.get(),nullptr);
+ assert(match&&certificatePin(match)==std::optional<std::string>(id.pin));
+ cert.reset();assert(CertDeleteCertificateFromStore(match));assert(CertCloseStore(store,0));
+ NCRYPT_PROV_HANDLE provider=0;NCRYPT_KEY_HANDLE key=0;
+ const auto name=L"Daste-Sync-"+std::wstring(id.id.begin(),id.id.end());
+ assert(NCryptOpenStorageProvider(&provider,MS_KEY_STORAGE_PROVIDER,0)==ERROR_SUCCESS);
+ assert(NCryptOpenKey(provider,&key,name.c_str(),0,0)==ERROR_SUCCESS);
+ assert(NCryptDeleteKey(key,0)==ERROR_SUCCESS);NCryptFreeObject(provider);
+ DeleteFileW(path.c_str());DeleteFileW((path+L"-wal").c_str());DeleteFileW((path+L"-shm").c_str());
+}
+void approve(const std::wstring& history,const std::wstring& path,
+             const dk::core::DeviceIdentity& own,const dk::core::DeviceIdentity& peer){
+ WindowsSyncSettingsRequest r{history,path,"Fixture",{}};
+ r.candidate=dk::core::PairCandidate{peer,"Peer"};
+ r.expectedLocal=own;r.independentlyVerified=peer;
+ r.pairingStarted=dk::core::PairingSession::Clock::now();r.explicitlyConfirmed=true;
+ const auto s=runWindowsSyncSettingsJob(r);assert(s.ready&&s.trustChangeSucceeded&&!s.preferences.enabled);
+}
+}
+int main(){
+ using Phase=PeerConnectionPhase;
+ const auto history=tempPath(),aPath=tempPath(),bPath=tempPath();
+ const auto a=runWindowsSyncSettingsJob({history,aPath,"Fixture A",{}});
+ const auto b=runWindowsSyncSettingsJob({history,bPath,"Fixture B",{}});
+ assert(a.ready&&b.ready);
+ const dk::core::DeviceIdentity A{a.deviceId,a.certificatePin},B{b.deviceId,b.certificatePin};
+ PeerConnectionRequest server{history,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true};
+ PeerConnectionRequest client{history,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true};
+ auto denied=runWindowsPeerConnectionJob(server,std::make_shared<PeerConnectionControl>());
+ assert(denied.phase==Phase::denied&&denied.boundPort==0);
+ approve(history,aPath,A,B);approve(history,bPath,B,A);
+ auto unconfirmed=server;unconfirmed.explicitlyConfirmed=false;
+ assert(runWindowsPeerConnectionJob(unconfirmed,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+ auto forged=server;forged.local.pin[0]=forged.local.pin[0]=='a'?'b':'a';
+ assert(runWindowsPeerConnectionJob(forged,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+ auto cancelled=std::make_shared<PeerConnectionControl>();cancelled->cancel();
+ assert(runWindowsPeerConnectionJob(server,cancelled).phase==Phase::cancelled);
+ dk::BackgroundTaskGate taskGate;dk::BackgroundTaskSlot<PeerConnectionResult> task(taskGate);
+ auto start=[&](){
+  auto control=std::make_shared<PeerConnectionControl>();
+  assert(task.start([server,control]{return runWindowsPeerConnectionJob(server,control);}));
+  const auto end=std::chrono::steady_clock::now()+10s;
+  while(control->phase.load()!=Phase::listening&&std::chrono::steady_clock::now()<end){
+   if(task.wait_for(0ms)==std::future_status::ready)break;
+   std::this_thread::sleep_for(10ms);
+  }
+  assert(control->phase.load()==Phase::listening&&control->boundPort.load()!=0);
+  return control;
+ };
+ {
+  auto control=start();client.port=control->boundPort.load();
+  auto result=runWindowsPeerConnectionJob(client,std::make_shared<PeerConnectionControl>());
+  assert(result.phase==Phase::authenticated);
+  assert(task.wait_for(10s)==std::future_status::ready);
+  assert(task.get().phase==Phase::authenticated);
+ }
+ {
+  auto control=start();control->cancel();
+  assert(task.wait_for(3s)==std::future_status::ready);
+  assert(task.get().phase==Phase::cancelled);
+ }
+ {
+  auto control=start();
+  WindowsSyncSettingsRequest r{history,bPath,"Fixture",{}};
+  r.revokePeer=A;r.expectedLocal=B;r.explicitlyConfirmed=true;
+  const auto s=runWindowsSyncSettingsJob(r);assert(s.ready&&s.trustChangeSucceeded);
+  assert(task.wait_for(5s)==std::future_status::ready);
+  assert(task.get().phase==Phase::denied);
+ }
+ cleanup(aPath,A);cleanup(bPath,B);DeleteFileW(history.c_str());
+}
