@@ -181,6 +181,48 @@ int main(){
   assert(scalar(raw,"SELECT count(*) FROM daste_received_text_v1")==1);
   assert(ReceivedTextHistory(raw,protector).apply(conflicting,A,100,true)==HistoryApplyResult::rejected);
  }
+ // Real public host entry point, two existing history files, exact selected
+ // item, receiver history commit and imported-item forwarding denial.
+ {
+  const auto source=tempPath(),destination=tempPath();
+  auto setup=[&](const std::wstring& path,bool seed){
+   sqlite3* raw=nullptr;assert(sqlite3_open16(path.c_str(),&raw)==SQLITE_OK);
+   assert(sqlite3_exec(raw,"CREATE TABLE Main(lID INTEGER PRIMARY KEY AUTOINCREMENT,lDate INTEGER,mText TEXT,lShortCut INTEGER,lDontAutoDelete INTEGER,CRC INTEGER,bIsGroup INTEGER,lParentID INTEGER,QuickPasteText TEXT,clipOrder REAL,clipGroupOrder REAL,globalShortCut INTEGER,lastPasteDate INTEGER,stickyClipOrder REAL,stickyClipGroupOrder REAL,MoveToGroupShortCut INTEGER,GlobalMoveToGroupShortCut INTEGER);CREATE TABLE Data(lID INTEGER PRIMARY KEY AUTOINCREMENT,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);CREATE TABLE Types(lID INTEGER,TypeText TEXT);CREATE TABLE CopyBuffers(lID INTEGER,lClipID INTEGER,lCopyBuffer INTEGER);CREATE TABLE MainDeletes(clipID INTEGER,modifiedDate INTEGER);",nullptr,nullptr,nullptr)==SQLITE_OK);
+   if(seed)assert(sqlite3_exec(raw,"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(2,'selected',0,123,1),(3,'other',0,456,2);INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(2,'CF_UNICODETEXT',X'41000000'),(3,'CF_UNICODETEXT',X'42000000');",nullptr,nullptr,nullptr)==SQLITE_OK);
+   assert(sqlite3_close(raw)==SQLITE_OK);
+  };
+  setup(source,true);setup(destination,false);
+  auto send=client;send.historyDatabasePath=source;send.mode=PeerConnectionMode::sendText;send.selectedClipId=2;send.expectedCrc=123;
+  auto receive=server;receive.historyDatabasePath=destination;receive.mode=PeerConnectionMode::receiveText;
+  auto stale=send;stale.expectedCrc=999;
+  assert(runPeerConnection(stale,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+  auto control=std::make_shared<PeerConnectionControl>();
+  assert(task.start([receive,control]{return runPeerConnection(receive,control);}));
+  const auto end=std::chrono::steady_clock::now()+10s;
+  while(control->phase.load()!=Phase::listening&&std::chrono::steady_clock::now()<end){
+   if(task.wait_for(0ms)==std::future_status::ready)break;
+   std::this_thread::sleep_for(10ms);
+  }
+  assert(control->phase.load()==Phase::listening&&control->boundPort.load());
+  send.port=control->boundPort.load();
+  const auto sent=runPeerConnection(send,std::make_shared<PeerConnectionControl>());
+  assert(task.wait_for(35s)==std::future_status::ready);
+  const auto received=task.get();
+  assert(sent.phase==Phase::applied&&received.phase==Phase::applied);
+  {
+   HistoryFile file(destination);auto db=openTextHistory(file);assert(db);
+   auto q=dk::sqlite_write::prepare(db.get(),"SELECT count(*) FROM Data WHERE ooData=X'41000000'");
+   assert(sqlite3_step(q.get())==SQLITE_ROW&&sqlite3_column_int(q.get(),0)==1);q.reset();
+   auto count=dk::sqlite_write::prepare(db.get(),"SELECT count(*) FROM Main");
+   assert(sqlite3_step(count.get())==SQLITE_ROW&&sqlite3_column_int(count.get(),0)==1);count.reset();
+   auto crc=dk::sqlite_write::prepare(db.get(),"SELECT CRC FROM Main WHERE lID=1");
+   assert(sqlite3_step(crc.get())==SQLITE_ROW);const auto importedCrc=sqlite3_column_int64(crc.get(),0);crc.reset();
+   assert(!selectedText(db.get(),1,importedCrc));
+  }
+  auto other=send;other.historyDatabasePath=destination;
+  assert(runPeerConnection(other,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+  DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
+ }
  {
   auto control=start();control->cancel();
   assert(task.wait_for(3s)==std::future_status::ready);

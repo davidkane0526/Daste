@@ -10,8 +10,9 @@ namespace dk::sync {
 enum class PeerConnectionRole { connect, listen };
 enum class PeerConnectionPhase {
  idle, starting, listening, connecting, authenticating,
- authenticated, denied, cancelled, failed
+ authenticated, denied, cancelled, failed, transferring, applied, quarantined, noPendingText
 };
+enum class PeerConnectionMode { probe, sendText, receiveText };
 struct PeerConnectionRequest {
  std::wstring historyDatabasePath,sidecarDatabasePath,address;
  std::uint16_t port=0;
@@ -19,6 +20,9 @@ struct PeerConnectionRequest {
  core::DeviceIdentity local,peer;
  // Explicit one-shot connectivity consent, NOT consent to clipboard transfer.
  bool explicitlyConfirmed=false;
+ PeerConnectionMode mode=PeerConnectionMode::probe;
+ std::int64_t selectedClipId=0;
+ std::int64_t expectedCrc=0;
 };
 struct PeerConnectionControl {
  std::atomic_bool stop{false};

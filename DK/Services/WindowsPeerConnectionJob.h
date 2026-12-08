@@ -8,6 +8,10 @@
 #include "../Sync/WindowsPeerProbe.h"
 #include "../Sync/WindowsPayloadStore.h"
 #include "../Sync/WindowsCertificateStore.h"
+#include "../Sync/WindowsTextSession.h"
+#include "../Sync/WindowsPayloadProtector.h"
+#include "../Sync/ProtectedTextExchange.h"
+#include "../Adapters/WindowsTextHistory.h"
 #include <memory>
 #include <chrono>
 
@@ -35,8 +39,8 @@ inline bool currentProbeTrust(sqlite3* db,const core::DeviceIdentity& local,
         sqlite3_step(q.get())==SQLITE_ROW;
 }
 
-// Run on an owning background task, never the UI thread. No clipboard access,
-// automatic connection on startup, persistent enabled switch or firewall edits.
+// Worker-owned one-shot probe or explicitly approved single text transfer.
+// No automatic clipboard access, persistent listener or firewall edits.
 inline PeerConnectionResult runWindowsPeerConnectionJob(
     const PeerConnectionRequest& request,const std::shared_ptr<PeerConnectionControl>& control) noexcept {
  using Phase=PeerConnectionPhase;
@@ -55,7 +59,10 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
     (request.role!=PeerConnectionRole::connect&&request.role!=PeerConnectionRole::listen)||
     (request.role==PeerConnectionRole::connect&&!request.port)||
     !core::validIdentity(request.local)||!core::validIdentity(request.peer)||
-    request.local.id==request.peer.id||request.local.pin==request.peer.pin)
+    request.local.id==request.peer.id||request.local.pin==request.peer.pin||
+    (request.mode!=PeerConnectionMode::probe&&request.mode!=PeerConnectionMode::sendText&&request.mode!=PeerConnectionMode::receiveText)||
+    (request.mode==PeerConnectionMode::sendText&&(request.role!=PeerConnectionRole::connect||request.selectedClipId<=0))||
+    (request.mode==PeerConnectionMode::receiveText&&request.role!=PeerConnectionRole::listen))
   return finish(Phase::denied);
  try {
   auto path=request.sidecarDatabasePath;
@@ -65,6 +72,14 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   }
   // Enrollment must already exist; a connectivity probe never provisions trust.
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
+  std::unique_ptr<HistoryFile> historyFile;
+  HistoryDb history(nullptr,sqlite3_close);
+  if(request.mode!=PeerConnectionMode::probe){
+   historyFile=std::make_unique<HistoryFile>(request.historyDatabasePath);
+   HistoryFile sidecarFile(path);
+   if(!*historyFile||!sidecarFile||historyFile->identity()==sidecarFile.identity())return finish(Phase::denied);
+   history=openTextHistory(*historyFile);if(!history)return finish(Phase::denied);
+  }
   PayloadStore store(path,request.historyDatabasePath);
   sqlite3_busy_timeout(store.database(),200);
   auto gate=[&](const core::DeviceIdentity& peer){
@@ -72,6 +87,17 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
           currentProbeTrust(store.database(),request.local,peer);
   };
   if(!gate(request.peer))return finish(Phase::denied);
+  WindowsPayloadProtector protector;
+  std::optional<std::string> event;
+  if(history){
+   if(!bindTextHistory(store.database(),*historyFile))return finish(Phase::denied);
+   if(request.mode==PeerConnectionMode::sendText){
+    auto payload=selectedText(history.get(),request.selectedClipId,request.expectedCrc);
+    if(!payload||!gate(request.peer))return finish(Phase::denied);
+    event=queueSelectedText(store.database(),protector,*payload,request.selectedClipId,request.local,request.peer);
+    if(!event)return finish(Phase::denied);
+   }
+  }
   auto certificate=findLocalCertificate(request.local.pin);
   if(!certificate)return finish(Phase::denied);
   WinsockRuntime runtime;if(!runtime.ok())return finish(Phase::failed);
@@ -97,6 +123,29 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   if(!gate(request.peer))return finish(Phase::denied);
   if(!socket)return finish(Phase::failed);
   control->phase.store(Phase::authenticating);
+  if(request.mode!=PeerConnectionMode::probe){
+   WindowsTextSession session(std::move(*socket),server,certificate.get(),request.local,request.peer,gate);
+   const auto transferEnd=(std::min)(end,Clock::now()+std::chrono::seconds(15));
+   if(!session.start(transferEnd))return finish(Phase::failed);
+   control->phase.store(Phase::transferring);
+   ProtectedTextExchange<WindowsTextSession> exchange(store.database(),protector,session);
+   using R=ProtectedExchangeResult;
+   R result=R::rejected;
+   if(request.mode==PeerConnectionMode::sendText&&event){
+    const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    result=exchange.sendNext(now,transferEnd,true,*event);
+   }else if(request.mode==PeerConnectionMode::receiveText){
+    result=exchange.receiveOne(transferEnd,true,[&](const wire::Message& m,const core::DeviceIdentity& peer){
+     if(control->stop.load())return false;
+     const auto applied=ReceivedTextHistory(history.get(),protector).apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true);
+     return applied!=HistoryApplyResult::rejected;
+    });
+   }
+   if(result==R::applied)return finish(Phase::applied);
+   if(result==R::quarantined)return finish(Phase::quarantined);
+   if(result==R::idle)return finish(Phase::noPendingText);
+   return finish(result==R::rejected?Phase::denied:Phase::failed);
+  }
   const auto result=probePeer(std::move(*socket),server,certificate.get(),
                               request.local,request.peer,gate,end);
   if(!gate(request.peer)||result==PeerProbeResult::denied)return finish(Phase::denied);

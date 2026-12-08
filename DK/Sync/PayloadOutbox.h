@@ -2,7 +2,11 @@
 #include "ClipPayload.h"
 #include "PayloadProtector.h"
 #include "../Core/DeviceIdentity.h"
+#if __has_include("../../src/sqlite/sqlite3mc_amalgamation.h")
+#include "../../src/sqlite/sqlite3mc_amalgamation.h"
+#else
 #include <sqlite3.h>
+#endif
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -142,11 +146,11 @@ public:
         tx.commit();return true;
     }
 
-    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled) {
-        if(!enabled||!core::validIdentity(peer)||!validTime(now))return {};
+    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled,const std::string& onlyEvent={}) {
+        if(!enabled||!core::validIdentity(peer)||!validTime(now)||(!onlyEvent.empty()&&!core::validWireId(onlyEvent)))return {};
         Tx tx(*this);if(!trusted(peer))return {};
-        auto q=prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1");
-        bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);if(!row(q))return {};
+        auto q=prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 AND (?4='' OR e.event_uuid=?4) ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1");
+        bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);bind(q,4,onlyEvent);if(!row(q))return {};
         const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
         const int n=sqlite3_column_bytes(q.get(),4);
         if(!bytes||n<1||static_cast<std::size_t>(n)>storedPayloadLimit)

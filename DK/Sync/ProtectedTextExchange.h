@@ -15,13 +15,13 @@ template<class Session> class ProtectedTextExchange {
  R stop(R result){session_.close();return result;}
 public:
  ProtectedTextExchange(sqlite3* db,const PayloadProtector& p,Session& session):db_(db),protector_(p),session_(session){}
- R sendNext(std::int64_t now,Deadline deadline,bool approved){
+ R sendNext(std::int64_t now,Deadline deadline,bool approved,const std::string& onlyEvent={}){
   try{
    if(!approved||!session_.ready())return stop(R::rejected);
    const auto peer=session_.peerIdentity();
    PayloadOutbox queue(db_,protector_);
    if(!queue.recover(peer,now,true))return stop(R::rejected);
-   auto item=queue.claim(peer,now,true);if(!item)return R::idle;
+   auto item=queue.claim(peer,now,true,onlyEvent);if(!item)return R::idle;
    if(item->origin!=session_.localIdentity().id)return stop(R::rejected);
    auto payload=decodeClip(item->envelope);
    if(!payload||payload->formatCount()!=1)return stop(R::rejected);
