@@ -44,7 +44,7 @@ int main() {
     assert(unicode->encoding == ClipboardDataEncoding::utf16LittleEndian);
     auto ansi = mapClipboardFormat(CF_TEXT);
     assert(ansi && ansi->format == ClipboardFormatId::ansiText);
-    assert(ansi->encoding == ClipboardDataEncoding::legacyCodePage && ansi->codePage == ::GetACP());
+    assert(ansi->encoding == ClipboardDataEncoding::legacyCodePage && ansi->codePage == 0);
     auto dib = mapClipboardFormat(CF_DIB);
     assert(dib && dib->format == ClipboardFormatId::dib);
     auto dibv5 = mapClipboardFormat(static_cast<CLIPFORMAT>(17));

@@ -62,7 +62,11 @@ int main() {
     auto success = ClipboardCaptureCoordinator::capture(port, reader);
     assert(success.captured());
     assert(success.payload.contains(ClipboardFormatId::unicodeText));
-    assert(port.observeCalls == 1 && port.validateCalls == 1);
+    assert(port.observeCalls == 1 && port.validateCalls == 2);
+
+    const int beforeReuse = port.observeCalls;
+    auto reused = ClipboardCaptureCoordinator::captureObserved(port, reader, port.observation.token);
+    assert(reused.captured() && port.observeCalls == beforeReuse);
 
     reader.mutateClipboard = true;
     auto stale = ClipboardCaptureCoordinator::capture(port, reader);

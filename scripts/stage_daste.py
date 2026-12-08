@@ -187,7 +187,8 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/ExternalWindowTracker.cpp',"//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));","if(expectedTarget && pasteAsAdmin) return;\n\t//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));")
     edit('src/ExternalWindowTracker.cpp','send.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);','if(!stillFocused()) return;\n\t\tsend.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);')
     # Source labels are optional local UI metadata. No executable path/title or clipboard format added.
-    edit('src/Clip.h','\tint m_id;','\tint m_id;\n    CString m_dasteOwnerExe;')
+    edit('src/Clip.h','#include "Misc.h"','#include "Misc.h"\n#include "../DK/Core/ClipboardPayload.h"')
+    edit('src/Clip.h','\tint m_id;','\tint m_id;\n    CString m_dasteOwnerExe;\n    dk::ClipboardPayload m_dastePayload;')
     edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;','    dk::win32::Win32ClipboardCapturePort dkCapturePort;\n    const auto dkCaptureObservation = dkCapturePort.observe();\n    if(!dkCaptureObservation.ready()) return;\n    const DWORD dkSequence = static_cast<DWORD>(dkCaptureObservation.token.generation);\n    HWND dkOwner = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(dkCaptureObservation.token.owner));\n    DWORD dkPid = 0;\n    if(dkOwner) ::GetWindowThreadProcessId(dkOwner,&dkPid);\n    CString dkExe;\n    if(dkSequence && dkPid && dkPid != ::GetCurrentProcessId()) {\n        HANDLE proc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,dkPid);\n        if(proc) {\n            wchar_t image[MAX_PATH] = {}; DWORD len = MAX_PATH;\n            if(::QueryFullProcessImageNameW(proc,0,image,&len)) {\n                const wchar_t* tail = wcsrchr(image,L\'\\\\\');\n                if(tail && tail[1]) dkExe = tail+1;\n            }\n            ::CloseHandle(proc);\n        }\n    }\n\tCClip* pClip = new CClip;')
     edit('src/CopyThread.cpp','\tif(m_LocalConfig.m_bAsyncCopy)','    DWORD dkAfterPid=0;\n    if(dkOwner && ::GetClipboardOwner()==dkOwner) ::GetWindowThreadProcessId(dkOwner,&dkAfterPid);\n    if(dkSequence && dkSequence==::GetClipboardSequenceNumber() && dkAfterPid==dkPid && dkExe.GetLength()>0 && dkExe.GetLength()<=128)\n        pClip->m_dasteOwnerExe=dkExe;\n\tif(m_LocalConfig.m_bAsyncCopy)')
     edit('src/Clip.cpp','\tif(bResult)\n\t{\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)','\tif(bResult)\n\t{\n        if(!m_dasteOwnerExe.IsEmpty() && m_id>0 && !m_bIsGroup) {\n            try {\n                theApp.m_db.execDML(_T("CREATE TABLE IF NOT EXISTS daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128))"));\n                theApp.m_db.execDML(_T("CREATE TRIGGER IF NOT EXISTS daste_ui_source_delete AFTER DELETE ON Main BEGIN DELETE FROM daste_ui_source WHERE clip_id=OLD.lID; END"));\n                auto st=theApp.m_db.compileStatement(_T("INSERT OR IGNORE INTO daste_ui_source(clip_id,owner_exe) VALUES(?,?)"));\n                st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();\n            } catch(CException* ex) {if(ex)ex->Delete();} catch(...) {}\n        }\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)')
@@ -195,6 +196,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit("src/CopyThread.cpp","#include \"CopyThread.h\"","#include \"CopyThread.h\"\n#include \"../DK/UI/Renderer/WindowsOwnerIcon.h\"")
     edit("src/CopyThread.cpp","        pClip->m_dasteOwnerExe=dkExe;","    {\n        auto icon=dk::cachedOwnerIcon(dkOwner,dkPid,dkExe.GetString());\n        DWORD iconPid=0;\n        if(::GetClipboardOwner()==dkOwner) ::GetWindowThreadProcessId(dkOwner,&iconPid);\n        if(dkSequence==::GetClipboardSequenceNumber() && iconPid==dkPid) {\n            pClip->m_dasteOwnerExe=dkExe;\n            pClip->m_dasteOwnerIcon=std::move(icon);\n        }\n    }")
     edit("src/Clip.cpp","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();","st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();\n                if(m_dasteOwnerIcon.size()==16384) {\n                    theApp.m_db.execDML(_T(\"CREATE TABLE IF NOT EXISTS daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128),pixels BLOB NOT NULL CHECK(typeof(pixels)='blob' AND length(pixels)=16384)) WITHOUT ROWID\"));\n                    auto ic=theApp.m_db.compileStatement(_T(\"INSERT OR IGNORE INTO daste_ui_app_icon(owner_exe,pixels) SELECT ?,? WHERE (SELECT count(*) FROM daste_ui_app_icon)<1024\"));\n                    ic.bind(1,static_cast<LPCTSTR>(m_dasteOwnerExe)); ic.bind(2,m_dasteOwnerIcon.data(),16384); ic.execDML();\n                }")
+    edit('src/CopyThread.cpp','#include "../DK/Adapters/Win32ClipboardCapturePort.h"','#include "../DK/Adapters/Win32ClipboardCapturePort.h"\n#include "../DK/Adapters/Win32LoadedClipFormatsReader.h"\n#include "../DK/Services/ClipboardCaptureCoordinator.h"')
     # The foreground application rules run in ClipboardViewer. Recheck the
     # actual clipboard owner here as well; the foreground can be different
     # (e.g. a password manager copying while another application is active).
@@ -220,6 +222,19 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
             pClip=new CClip;
             pClip->m_copyReason=theApp.GetCopyReason();
             bResult = pClip->LoadFromClipboard(pSupportedTypes, true, activeWindow, activeWindowTitle);''')
+    edit('src/CopyThread.cpp','\tif(pClip != NULL &&\n\t\tgroupId > -1)','''    // Snapshot Ditto's already-loaded formats; preserve the original CClip.
+    dk::win32::Win32LoadedClipFormatsReader<CClipFormats> dkPayloadReader(pClip->m_Formats);
+    auto dkPayloadResult = dk::ClipboardCaptureCoordinator::captureObserved(
+        dkCapturePort, dkPayloadReader, dkCaptureObservation.token);
+    if(dkPayloadResult.captured())
+        pClip->m_dastePayload = std::move(dkPayloadResult.payload);
+    else
+        pClip->m_dastePayload.clear(); // Optional snapshot failure must not drop the legacy clip.
+    if(pClip != NULL &&
+        groupId > -1)''')
+    edit('src/Clip.cpp','void CClip::Clear()\n{','void CClip::Clear()\n{\n    m_dastePayload.clear();')
+    edit('src/Clip.cpp','void CClip::EmptyFormats()\n{','void CClip::EmptyFormats()\n{\n    m_dastePayload.clear();')
+    edit('src/Clip.cpp','m_globalMoveToGroupShortCut = clip.m_globalMoveToGroupShortCut;','m_globalMoveToGroupShortCut = clip.m_globalMoveToGroupShortCut;\n    m_dastePayload = clip.m_dastePayload;')
     edit('src/CopyThread.cpp','\tif(m_LocalConfig.m_bAsyncCopy)','    // Never queue bytes attributed to an earlier clipboard generation.\n    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)')
     # The existing opt-out format policy is user-configurable. Reject invalid
     # or inaccessible explicit opt-out payloads when the policy is enabled,

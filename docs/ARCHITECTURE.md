@@ -155,3 +155,8 @@ The prototype sync codec now consumes `dk::ClipboardPayload` directly. The `DCP1
 ## Alpha 122: IDataObject reader
 
 Win32ClipboardPayloadReader accepts an injectable IDataObject opener (production candidate: OleGetClipboard on an OLE-initialized capture thread after privacy checks). It bounds enumeration to 256 entries, filters supported content media, deduplicates, owns COM interface references and releases each successful STGMEDIUM, rewinds streams and rejects incomplete payloads. ANSI uses CF_LOCALE when available, otherwise code page 0 (unknown). This adapter is not yet wired to CopyThread or live sync; no local clipboard size limit or privacy behavior is changed. Cancellation is cooperative between COM calls, not an interruption of a blocked provider. The fixture uses a synthetic IDataObject, not the user's clipboard.
+
+
+## Alpha 122: production capture bridge
+
+Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboard` once. After a successful load, `Win32LoadedClipFormatsReader` builds an optional portable snapshot from the HGLOBAL formats already owned by `CClipFormats`, using the same previously observed clipboard token through `ClipboardCaptureCoordinator::captureObserved`. This avoids a second OLE read and does not replace or filter original CClip formats: custom formats, large payloads and legacy paste data remain in the original Ditto object. The snapshot is owned by the in-memory CClip and is not yet persisted or transmitted. CF_TEXT uses CF_LOCALE when available; otherwise its code page is explicitly unknown (0), never guessed from the host ACP.
