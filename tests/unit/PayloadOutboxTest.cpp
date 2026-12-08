@@ -82,7 +82,7 @@ int main(int argc,char** argv){
   assert(!q.enqueue(request,payload)); // event/object are never resurrected
   request.event="event2";request.object="object2";
   assert(q.enqueue(request,payload));
-  auto retry=q.claim(peer,0,true);assert(retry&&retry->sequence==2);
+  auto retry=q.claim(peer,1000000,true);assert(retry&&retry->sequence==2);
   assert(q.recover(peer,0,true));assert(!q.claim(peer,299999,true));
   auto recovered=q.claim(peer,300000,true);assert(recovered&&recovered->envelope==*wire);
   exec(db.p,"UPDATE dk_devices SET trust_state=2 WHERE device_uuid='peer'");
