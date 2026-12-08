@@ -45,3 +45,7 @@ target_link_libraries(preview_overwrite_job PRIVATE SQLite::SQLite3)
 if(MSVC)
   target_compile_options(preview_overwrite_job PRIVATE /utf-8)
 endif()
+
+core_test(payload_outbox_fixture PayloadOutboxTest "${ROOT}/DK/Storage/migrations" "${CMAKE_CURRENT_BINARY_DIR}/portable-payload-outbox.db")
+target_link_libraries(payload_outbox_fixture PRIVATE SQLite::SQLite3)
+set_tests_properties(payload_outbox_fixture PROPERTIES TIMEOUT 90)

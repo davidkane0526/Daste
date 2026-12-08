@@ -379,3 +379,8 @@ Run `windows_clipboard_payload_reader` on Windows. Verify the seven supported na
 ### Alpha 122 — bridge from Ditto's loaded CClip formats (seventh increment)
 
 Verify CopyThread calls Ditto's existing CClip::LoadFromClipboard once. The portable snapshot must be copied only from the resulting CClipFormats and tied to the same clipboard sequence token captured before loading. Verify Unicode, ANSI with CF_LOCALE, RTF, HTML, PNG, DIB and DIBV5 snapshot bytes; unknown ANSI locale must be code page 0, never assumed host ACP. Verify snapshot owns bytes after source HGLOBAL changes/releases. A stale token, cancellation, unsupported-only payload, or 16 MiB overflow must leave the portable snapshot empty without dropping or altering the original CClip. Verify custom formats remain in CClip, original DB persistence and paste remain unchanged, and no second OleGetClipboard/GetData enumeration occurs.
+
+
+### Alpha 123 — offline persistent multi-format outbox
+
+CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a dedicated on-disk fixture, closing and reopening the connection between claims. It checks denied consent/privacy/remote origin, untrusted peer pin, invalid and duplicate payload/event, event rollback on forced insert failure, legacy queue isolation, retry and recovery, exact envelope bytes after restart, final-receipt matching, no resurrection, monotonic origin sequence, revocation cleanup and aggregate byte quota. Register in root and standalone portable CMake; CI pending. Fixture does not certify an actual user DB, authenticated remote ACK, production handoff, byte-level resume or power-loss durability.
