@@ -24,7 +24,7 @@
 #include <unordered_map>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; PreviewSnapshot revision; };
 enum class HistoryLayer { combined=0, pinned=1, ordinary=2 };
@@ -176,7 +176,7 @@ public:
         PanelPage p;if(includeBoards)p.boards=boards();
         if(advanced.active&&(!advanced.valid||(!advanced.app.empty()&&!hasOwner)))return p;
         std::string sql=R"SQL(WITH clips AS (
-SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
+SELECT m.lID,m.mText,m.lDate,coalesce(m.CRC,0) AS crc,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
  CASE WHEN ?5=0 THEN coalesce(m.clipOrder,0) ELSE coalesce(m.clipGroupOrder,0) END AS ord,
  CASE WHEN ?5=0 THEN coalesce(m.stickyClipOrder,-2147483647) ELSE coalesce(m.stickyClipGroupOrder,-2147483647) END AS sticky,
  CASE
@@ -190,7 +190,7 @@ SELECT m.lID,m.mText,m.lDate,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
  ELSE 1 END AS kind
 FROM Main m WHERE m.bIsGroup=0 AND m.lID>0 AND (?2='' OR instr(coalesce(m.mText,''),?2)>0) AND (?5=0 OR m.lParentID=?5) AND (?6=0 OR coalesce(m.lDontAutoDelete,0)>0))
 SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,sticky,
- coalesce((SELECT sum(length(d.ooData)) FROM Data d WHERE d.lParentID=clips.lID),0),length(coalesce(mText,''))
+ coalesce((SELECT sum(length(d.ooData)) FROM Data d WHERE d.lParentID=clips.lID),0),length(coalesce(mText,'')),crc
  FROM clips WHERE (?4=0 OR kind=?4) AND (?7=0 OR (?7=1 AND sticky<>-2147483647) OR (?7=2 AND sticky=-2147483647)) AND (?7=1 OR ?1=0 OR (sticky,ord,lID)<(
  SELECT CASE WHEN ?5=0 THEN coalesce(stickyClipOrder,-2147483647) ELSE coalesce(stickyClipGroupOrder,-2147483647) END,
  CASE WHEN ?5=0 THEN coalesce(clipOrder,0) ELSE coalesce(clipGroupOrder,0) END,lID FROM Main WHERE lID=?1))
@@ -225,7 +225,7 @@ SELECT lID,substr(coalesce(mText,''),1,512),coalesce(lDate,0),kind,favorite,ord,
             checkCancelled();
             if(p.rows.size()==limit){p.more=true;return p;}
             auto v=reinterpret_cast<const char*>(sqlite3_column_text(raw,1));if(!v)throw std::runtime_error("Panel summary unavailable");
-            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8)};
+            PanelRow item{sqlite3_column_int64(raw,0),std::string(v,sqlite3_column_bytes(raw,1)),sqlite3_column_int64(raw,2),sqlite3_column_int(raw,3),{},sqlite3_column_int(raw,4)!=0,{},{},sqlite3_column_double(raw,5),sqlite3_column_double(raw,6),sqlite3_column_int64(raw,7),sqlite3_column_int(raw,8),sqlite3_column_int64(raw,9)};
             if(item.kind==2){checkCancelled();item.preview=preview(item.id,previewBytes<8*1024*1024?448:224);previewBytes+=item.preview.bgra.size();}
             if(hasOwner){
                 item.ownerExe=ownerExe(item.id);
