@@ -138,7 +138,9 @@ private:
                 return ClipboardMediumReadStatus::allocationFailure;
             }
             if (hr == S_FALSE || read == 0) break;
-            if (read < request) return ClipboardMediumReadStatus::failed;
+            // Some valid IStream implementations return S_OK with a short read.
+            // Continue from the current position; a zero-byte read ends the stream.
+            if (read < request) continue;
         }
         return bytes.empty() ? ClipboardMediumReadStatus::emptyData : ClipboardMediumReadStatus::ok;
     }
