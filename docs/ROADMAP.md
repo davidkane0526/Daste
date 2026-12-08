@@ -367,3 +367,13 @@
 - [x] Ensured all non-success paths return an empty payload; stale or partial data cannot be committed by the coordinator.
 - [x] Registered C++17 coordinator tests in root and standalone portable-core CMake matrices.
 - [ ] Implement Win32 native format mapping and bounded/cancellable HGLOBAL/IStream reads behind the reader interface; then connect the result to the existing Ditto capture/persistence path.
+
+
+### Alpha 122 — Win32 format map and bounded medium reader (fifth increment)
+
+- [x] Map Unicode text, legacy ANSI text with GetACP metadata, RTF, HTML Format, PNG, DIB and DIBV5 to stable shared format IDs.
+- [x] Copy HGLOBAL media into owned byte vectors with aggregate-size checks.
+- [x] Read IStream media in bounded 64 KiB chunks; stop on cancellation, stale clipboard generation, read failure or the 16 MiB payload limit.
+- [x] Preserve caller ownership of STGMEDIUM; the helper does not release the caller's COM medium.
+- [x] Add Windows tests for format mapping, HGLOBAL, multi-chunk IStream, cancellation, denial, stale token, unsupported medium and oversize rejection.
+- [ ] Enumerate IDataObject formats and implement the full IClipboardPayloadReader adapter; integrate it into the existing CopyThread path without changing CClip persistence or paste behavior.

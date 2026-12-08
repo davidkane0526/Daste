@@ -369,3 +369,8 @@ Run the existing `clip_payload` test against the shared `ClipboardPayload` type.
 ### Alpha 122 — atomic capture coordinator (fourth increment)
 
 Run `clipboard_capture_coordinator` in both the root C++17 test suite and standalone Linux/macOS portable-core suite. Verify successful capture returns owned formats; cancellation before observation avoids calling the port; cancellation during reading discards the payload; stale token changes during reading are rejected by final validation; permission denial, unavailable, unsupported/no formats, too-large and invalid-token states map to the correct typed outcome; and a reader that reports success with an empty/invalid payload cannot commit. Every non-captured result must contain an empty payload. The Win32 reader must additionally revalidate during each long HGLOBAL/IStream operation.
+
+
+### Alpha 122 — Win32 clipboard medium reader (fifth increment)
+
+Run `windows_clipboard_payload_reader` on Windows. Verify the seven supported native formats map to stable IDs and correct encodings; CF_TEXT carries GetACP metadata. Verify HGLOBAL copy ownership, IStream reads across multiple 64 KiB chunks, and rejection of null/unsupported media, permission denial, cancellation, stale generation, duplicate formats and data exceeding the remaining 16 MiB budget. The helper must not release the caller-owned STGMEDIUM. Subsequent IDataObject integration must verify format enumeration, delayed rendering, per-chunk revalidation, and release of each returned medium exactly once.

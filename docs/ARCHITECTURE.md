@@ -146,3 +146,8 @@ The prototype sync codec now consumes `dk::ClipboardPayload` directly. The `DCP1
 ## Alpha 122: atomic clipboard capture coordinator
 
 `DK/Services/ClipboardCaptureCoordinator.h` combines the observation port, an injectable payload reader and a cancellation flag. The reader receives the capture port and opaque token so a long-running native reader can revalidate while streaming. The coordinator validates the token again after the read and publishes the owned payload only if the entire operation succeeds. Cancellation, stale generation, permission denial, unsupported/no-format, oversized payload and invalid requests produce typed outcomes with no partial payload returned. The coordinator is platform-neutral; it does not itself enumerate OLE formats or replace Ditto persistence.
+
+
+## Alpha 122: Win32 clipboard format and medium adapter
+
+`Win32ClipboardFormatMap.h` maps CF_UNICODETEXT, CF_TEXT, CF_DIB, DIBV5 and the registered RTF, HTML and PNG formats to stable payload IDs, recording UTF-16LE, the active ANSI code page or the corresponding binary encoding. `Win32ClipboardMediumReader.h` copies HGLOBAL data and streams IStream data in 64 KiB chunks into the owned portable payload. Each stream chunk is bounded by the remaining aggregate budget and guarded by cancellation plus capture-token revalidation. The caller retains and releases the original STGMEDIUM. Windows tests exercise format mapping, both medium types, multi-chunk streams, stale/cancelled/denied outcomes, unsupported media and size limits. This helper does not yet enumerate IDataObject formats or replace Ditto's CopyThread/CClip path.
