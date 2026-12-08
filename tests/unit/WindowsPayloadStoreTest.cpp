@@ -99,8 +99,23 @@ int main(){
   assert(scalar(stored.database(),"SELECT count(*) FROM dk_payload_outbox")==0);
   assert(scalar(stored.database(),"SELECT count(*) FROM dk_payload_blobs")==0);
  }
- auto fixtureCert=dk::sync::win::findLocalCertificate(own.pin);assert(fixtureCert);
- assert(CertDeleteCertificateFromStore(fixtureCert.release()));
+ // Production lookup is intentionally read-only. Delete only the exact fixture
+ // certificate through a separately opened writable CurrentUser/My store.
+ {
+  auto fixtureCert=dk::sync::win::findLocalCertificate(own.pin);assert(fixtureCert);
+  HCERTSTORE writable=CertOpenStore(CERT_STORE_PROV_SYSTEM_W,0,0,
+      CERT_SYSTEM_STORE_CURRENT_USER|CERT_STORE_OPEN_EXISTING_FLAG,L"MY");
+  assert(writable);
+  PCCERT_CONTEXT match=CertFindCertificateInStore(writable,X509_ASN_ENCODING,0,
+      CERT_FIND_EXISTING,fixtureCert.get(),nullptr);
+  assert(match);
+  const auto pin=dk::sync::win::certificatePin(match);
+  assert(pin&&*pin==own.pin);
+  fixtureCert.reset();
+  assert(CertDeleteCertificateFromStore(match)); // Consumes match even on failure.
+  assert(CertCloseStore(writable,0));
+ }
+ assert(!dk::sync::win::findLocalCertificate(own.pin));
  auto missing=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"Fallback Name",{}});assert(!missing.ready);
  NCRYPT_PROV_HANDLE provider=0;NCRYPT_KEY_HANDLE key=0;
  assert(NCryptOpenStorageProvider(&provider,MS_KEY_STORAGE_PROVIDER,0)==ERROR_SUCCESS);
