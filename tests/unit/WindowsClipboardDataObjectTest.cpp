@@ -1,0 +1,136 @@
+#include "Win32ClipboardPayloadReader.h"
+#include <shlobj.h>
+#include <cassert>
+#include <cstring>
+#include <vector>
+
+using namespace dk;
+using namespace dk::win32;
+
+namespace {
+class Port final : public IClipboardCapturePort {
+public:
+    ClipboardCaptureToken token{1,2};
+    ClipboardCaptureObservation observe() noexcept override {
+        return {ClipboardCaptureStatus::observed, token, 0};
+    }
+    ClipboardCaptureStatus validate(const ClipboardCaptureToken& t) noexcept override {
+        return token.matches(t) ? ClipboardCaptureStatus::observed : ClipboardCaptureStatus::stale;
+    }
+};
+class Object final : public IDataObject {
+public:
+    ULONG refs = 1;
+    CLIPFORMAT png = static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG"));
+    std::vector<FORMATETC> entries;
+    Port* mutate = nullptr;
+    std::atomic_bool* cancel = nullptr;
+    bool failPng = false;
+    int reads = 0;
+    Object() {
+        entries = {{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                   {CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                   {CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                   {png,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTREAM}};
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid == IID_IUnknown || iid == IID_IDataObject) {
+            *out = static_cast<IDataObject*>(this); AddRef(); return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC* f, STGMEDIUM* m) override {
+        *m = {};
+        if (f->cfFormat == CF_UNICODETEXT) {
+            ++reads;
+            const unsigned char bytes[]{65,0,0,0};
+            HGLOBAL h = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(bytes));
+            if (!h) return E_OUTOFMEMORY;
+            void* p = ::GlobalLock(h);
+            if (!p) { ::GlobalFree(h); return E_FAIL; }
+            std::memcpy(p,bytes,sizeof(bytes)); ::GlobalUnlock(h);
+            m->tymed = TYMED_HGLOBAL; m->hGlobal = h; return S_OK;
+        }
+        if (f->cfFormat == png) {
+            ++reads;
+            if (failPng) return E_ACCESSDENIED;
+            IStream* stream = nullptr;
+            HRESULT hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+            if (FAILED(hr)) return hr;
+            const unsigned char bytes[]{1,2,3,4,5};
+            ULONG written = 0;
+            hr = stream->Write(bytes,sizeof(bytes),&written);
+            if (FAILED(hr) || written != sizeof(bytes)) { stream->Release(); return E_FAIL; }
+            // The returned stream is deliberately at its end.
+            m->tymed = TYMED_ISTREAM; m->pstm = stream;
+            if (mutate) ++mutate->token.generation;
+            if (cancel) cancel->store(true);
+            return S_OK;
+        }
+        return DV_E_FORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC* out) override {
+        if (out) out->ptd = nullptr; return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction, IEnumFORMATETC** out) override {
+        if (direction != DATADIR_GET) return E_NOTIMPL;
+        return ::SHCreateStdEnumFmtEtc(static_cast<UINT>(entries.size()), entries.data(), out);
+    }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
+};
+Object* current = nullptr;
+HRESULT WINAPI openMock(IDataObject** out) {
+    *out = current;
+    if (!current) return CLIPBRD_E_CANT_OPEN;
+    current->AddRef();
+    return S_OK;
+}
+}
+
+int main() {
+    const HRESULT initialized = ::OleInitialize(nullptr);
+    assert(SUCCEEDED(initialized));
+    Object object;
+    Port port;
+    current = &object;
+    Win32ClipboardPayloadReader reader(openMock);
+    const auto good = ClipboardCaptureCoordinator::capture(port, reader);
+    assert(good.captured() && good.payload.valid() && good.payload.formatCount() == 2);
+    assert(good.payload.find(ClipboardFormatId::unicodeText)->bytes == (std::vector<std::uint8_t>{65,0,0,0}));
+    assert(good.payload.find(ClipboardFormatId::png)->bytes == (std::vector<std::uint8_t>{1,2,3,4,5}));
+    assert(object.reads == 2 && object.refs == 1);
+
+    object.failPng = true;
+    auto result = ClipboardCaptureCoordinator::capture(port, reader);
+    assert(result.outcome == ClipboardCaptureOutcome::permissionDenied && result.payload.empty());
+    object.failPng = false;
+
+    object.mutate = &port;
+    result = ClipboardCaptureCoordinator::capture(port, reader);
+    assert(result.outcome == ClipboardCaptureOutcome::stale && result.payload.empty());
+    object.mutate = nullptr;
+    std::atomic_bool cancelled{false};
+    object.cancel = &cancelled;
+    result = ClipboardCaptureCoordinator::capture(port, reader, &cancelled);
+    assert(result.outcome == ClipboardCaptureOutcome::cancelled && result.payload.empty());
+    object.cancel = nullptr;
+
+    object.entries.resize(1);
+    result = ClipboardCaptureCoordinator::capture(port, reader);
+    assert(result.outcome == ClipboardCaptureOutcome::unsupported && result.payload.empty());
+
+    current = nullptr;
+    result = ClipboardCaptureCoordinator::capture(port, reader);
+    assert(result.outcome == ClipboardCaptureOutcome::unavailable && result.payload.empty());
+    assert(object.refs == 1);
+    ::OleUninitialize();
+}

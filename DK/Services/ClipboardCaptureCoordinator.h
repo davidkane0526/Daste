@@ -78,6 +78,7 @@ public:
         if (finalStatus != ClipboardCaptureStatus::observed)
             return {mapPortStatus(finalStatus, observation.token.valid()), {}};
 
+        if (isCancelled(cancellation)) return {ClipboardCaptureOutcome::cancelled, {}};
         return {ClipboardCaptureOutcome::captured, std::move(read.payload)};
     }
 

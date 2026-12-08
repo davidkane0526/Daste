@@ -101,6 +101,22 @@ struct ClipboardFormatData {
 // preserve the source encoding until an explicit conversion is requested.
 class ClipboardPayload {
 public:
+    ClipboardPayload() = default;
+    ClipboardPayload(const ClipboardPayload&) = default;
+    ClipboardPayload& operator=(const ClipboardPayload&) = default;
+    ClipboardPayload(ClipboardPayload&& other) noexcept
+        : formats_(std::move(other.formats_)), totalBytes_(other.totalBytes_) {
+        other.clear();
+    }
+    ClipboardPayload& operator=(ClipboardPayload&& other) noexcept {
+        if (this != &other) {
+            formats_ = std::move(other.formats_);
+            totalBytes_ = other.totalBytes_;
+            other.clear();
+        }
+        return *this;
+    }
+
     static constexpr std::size_t maxFormats = 16;
     static constexpr std::size_t maxBytes = 16u * 1024u * 1024u;
 

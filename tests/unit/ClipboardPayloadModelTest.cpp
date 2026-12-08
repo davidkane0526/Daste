@@ -72,4 +72,10 @@ int main() {
     for (const auto id : ids)
         assert(allFormats.add(id, std::vector<std::uint8_t>{1, 2}) == ClipboardPayloadStatus::ok);
     assert(allFormats.formatCount() == ids.size() && allFormats.valid());
+    ClipboardPayload moved(std::move(allFormats));
+    assert(moved.valid() && moved.formatCount() == ids.size());
+    assert(allFormats.valid() && allFormats.empty() && allFormats.totalBytes() == 0);
+    allFormats = std::move(moved);
+    assert(allFormats.valid() && allFormats.formatCount() == ids.size());
+    assert(moved.valid() && moved.empty() && moved.totalBytes() == 0);
 }
