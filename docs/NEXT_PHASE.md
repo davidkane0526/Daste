@@ -27,3 +27,8 @@ Record actual UI paint CPU wall time (including draw/present; not display scan-o
 Keep main branch, existing immutable release pipeline, no test bypass. Report every stage transition, failure, release and acceptance requirement. Treat Alpha 76–80 allocations as an execution proposal; adjust with measured results. No background development implied by monitoring reminders.
 
 - Version 87 initial CI: build, native tests, visual filters and styled reading checks passed; later RTF preview timed out. Correct same-count query generation synchronization and guard stale-result actions; repeat all release gates.
+
+
+## Alpha 120 — public history repository service
+
+Code is committed on main at `ebe483979f2814423c4c225278266c2d3e137b6f` with a follow-up result-bridge and fixture correction in the commit history. `IHistoryRepository` is platform-neutral; the Ditto adapter owns read-only query sessions and isolated write transactions. The embedded panel routes paged query/detail reads and favorites, pins, clip delete, pinboard create/rename/move/empty-delete, and ordering through the facade. Query/transaction fixture covers literal search, pagination, board and clip mutations, empty-board guard, delete queue and invalid requests. CI run 47971462447 is still running; do not treat Alpha 120 as verified until native tests and both Windows builds complete. Preview overwrite remains on its dedicated revision-checked job; raw clipboard/OLE, sync metadata and schema migration are unchanged. No live user database migration occurs in this stage.

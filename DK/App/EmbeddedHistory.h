@@ -2683,7 +2683,7 @@ void selectFilter(HWND hwnd){
 }
 void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  if(!id||busy||loading||!sameDatabase())return;
- busy=true;bool ok=false;
+ busy=true;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
      const bool protectedBoard=id==theApp.m_GroupID||id==theApp.m_GroupDefaultID||id==theApp.GetActiveGroupId();
