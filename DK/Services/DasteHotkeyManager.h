@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <commctrl.h>
+#include "ShortcutPolicy.h"
 namespace dk {
 // Register directly on the Daste main-frame HWND so its existing WM_HOTKEY
 // message map owns the activation event. A message-only window is used only
@@ -76,6 +77,13 @@ public:
  DWORD key()const{return desired_;}
  DWORD error()const{return error_;}
  bool registered()const{return registered_;}
+ static ShortcutFailure classifyFailure(DWORD code)noexcept{
+   if(code==ERROR_HOTKEY_ALREADY_REGISTERED)return ShortcutFailure::conflict;
+   if(code==ERROR_ACCESS_DENIED||code==ERROR_PRIVILEGE_NOT_HELD)return ShortcutFailure::denied;
+   if(code==ERROR_INVALID_WINDOW_HANDLE)return ShortcutFailure::unavailable;
+   return ShortcutFailure::other;
+ }
+ ShortcutReport report()const noexcept{return shortcutReport(desired_!=0,registered_,graveHook_!=nullptr,classifyFailure(error_),static_cast<std::uint32_t>(error_));}
  bool active()const{return timerWindow_!=nullptr;}
  HWND window()const{return timerWindow_;}
  HWND host()const{return host_;}
@@ -123,13 +131,8 @@ public:
    publish();
  }
  bool change(DWORD proposed,DWORD& failure){
-   failure=0;
-   if(proposed==desired_){if(!proposed){publish();return true;}if(retry())return true;failure=error_;publish();return false;}
-   DWORD old=desired_;
-   if(!release()){failure=error_;publish();return false;}
-   desired_=proposed;error_=0;
-   if(!desired_||retry()){publish();return true;}
-   failure=error_;desired_=old;error_=0;retry();publish();return false;
+   const auto result=rebindShortcut(proposed,desired_,error_,[this]{return release();},[this]{return retry();});
+   failure=result.failure;publish();return result.applied;
  }
  void stop(){
    if(timerWindow_){KillTimer(timerWindow_,timer_);release();DestroyWindow(timerWindow_);}

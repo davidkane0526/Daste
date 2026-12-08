@@ -1637,7 +1637,9 @@ void changePrimaryHotkey(HWND hwnd){
  }else{
    std::wstring message=language?L"\u65e0\u6cd5\u6ce8\u518c\u70ed\u952e\uff0c\u4fdd\u7559\u539f\u8bbe\u7f6e\u3002 Windows \u9519\u8bef\u7801\uff1a":L"Shortcut unavailable; previous setting retained. Windows error: ";
    message+=std::to_wstring(failure);
-   if(failure==ERROR_HOTKEY_ALREADY_REGISTERED)message+=language?L"\n\u70ed\u952e\u5df2\u88ab\u5360\u7528\u3002":L"\nShortcut is already owned by another registration.";
+   if(dk::DasteHotkeyManager::classifyFailure(failure)==dk::ShortcutFailure::conflict)message+=language?L"\n\u70ed\u952e\u5df2\u88ab\u5360\u7528\u3002":L"\nShortcut is already owned by another registration.";
+   if(dk::DasteHotkeyManager::classifyFailure(failure)==dk::ShortcutFailure::denied)message+=language?L"\n\u7cfb\u7edf\u62d2\u7edd\u5feb\u6377\u952e\u6743\u9650\u3002":L"\nThe system denied shortcut permission.";
+   if(key.key()&&!key.bound())message+=language?L"\n\u539f\u70ed\u952e\u6682\u65f6\u65e0\u6cd5\u6062\u590d\uff0c\u5c06\u81ea\u52a8\u91cd\u8bd5\u3002":L"\nThe previous shortcut is temporarily unavailable; retry is scheduled.";
    busy=true;prompt(hwnd,message.c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;
  }
  InvalidateRect(hwnd,nullptr,FALSE);
@@ -3686,8 +3688,9 @@ bool showGlobalHotkeys(HWND owner){
  // Always show Daste's primary activation, even when disabled or
  // when the legacy hotkey list has not yet populated its primary object.
  const DWORD primaryKey=dk::primaryHotkey.active()?dk::primaryHotkey.key():(theApp.m_pDittoHotKey?theApp.m_pDittoHotKey->GetKey():0);
- const bool primaryRegistered=primaryKey&&(dk::primaryHotkey.active()?dk::primaryHotkey.registered():(theApp.m_pDittoHotKey&&theApp.m_pDittoHotKey->IsRegistered()));
- const bool physical=primaryKey&&dk::primaryHotkey.active()&&dk::primaryHotkey.bound()&&!primaryRegistered;
+ const auto nativeReport=dk::primaryHotkey.report();
+ const bool primaryRegistered=primaryKey&&(dk::primaryHotkey.active()?nativeReport.state==dk::ShortcutState::registered:(theApp.m_pDittoHotKey&&theApp.m_pDittoHotKey->IsRegistered()));
+ const bool physical=primaryKey&&dk::primaryHotkey.active()&&nativeReport.state==dk::ShortcutState::physicalFallback;
  const wchar_t* disabled=d.chinese?L"\u5df2\u7981\u7528":L"Disabled";
  auto primaryChord=primaryKey?CHotKey::GetHotKeyDisplayStatic(LOWORD(primaryKey)):CString(disabled);
  d.rows.push_back({L"Daste",primaryChord.GetString(),!primaryKey?disabled:physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):primaryRegistered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),primaryRegistered||physical,!primaryKey});
