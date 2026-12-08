@@ -49,6 +49,15 @@ int main(int argc,char** argv){
   bool failed=false;try{q.enqueue(request,payload);}catch(const std::runtime_error&){failed=true;}
   assert(failed&&sqlite3_get_autocommit(db.p));assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==0);
   exec(db.p,"DROP TRIGGER reject_payload");
+  exec(db.p,"CREATE TRIGGER reject_second_peer BEFORE INSERT ON dk_payload_outbox WHEN NEW.peer_id='other' BEGIN SELECT RAISE(ABORT,'second peer fixture'); END");
+  failed=false;
+  try { q.enqueueToPeers("event1","local","object1",1,{peer,other},payload,true,true,true); } catch(const std::runtime_error&) { failed=true; }
+  assert(failed&&sqlite3_get_autocommit(db.p));
+  assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==0);
+  assert(scalar(db.p,"SELECT count(*) FROM dk_clip_metadata")==0);
+  assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==0);
+  assert(scalar(db.p,"SELECT count(*) FROM dk_payload_outbox")==0);
+  exec(db.p,"DROP TRIGGER reject_second_peer");
   assert(q.enqueueToPeers("event1","local","object1",1,{peer,other},payload,true,true,true));
   assert(!q.enqueue(request,payload));
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==1);
