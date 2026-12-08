@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 namespace dk {
-enum class HistoryMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder };
+enum class HistoryMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder, removeBoard };
 enum class RepositoryStatus { committed, invalidRequest, failed };
 struct HistoryQueryRequest { std::string text; std::int64_t before=0; std::size_t limit=50; };
 struct HistoryRecord { std::int64_t id=0; std::string summary; };
@@ -29,13 +29,13 @@ inline bool validHistoryQuery(const HistoryQueryRequest& r)noexcept{
 }
 inline bool validHistoryMutation(const HistoryMutationRequest& r)noexcept{
  using K=HistoryMutationKind;
- switch(r.kind){case K::favorite:case K::pin:case K::remove:case K::createBoard:case K::renameBoard:case K::moveBoard:case K::insertOrder:case K::swapOrder:break;default:return false;}
- const bool create=r.kind==K::createBoard,rename=r.kind==K::renameBoard;
+ switch(r.kind){case K::favorite:case K::pin:case K::remove:case K::createBoard:case K::renameBoard:case K::moveBoard:case K::insertOrder:case K::swapOrder:case K::removeBoard:break;default:return false;}
+ const bool create=r.kind==K::createBoard,rename=r.kind==K::renameBoard,removeBoard=r.kind==K::removeBoard;
  const bool move=r.kind==K::moveBoard,reorder=r.kind==K::insertOrder||r.kind==K::swapOrder;
  if(r.ids.size()>48||r.group<(move?-1:0))return false;
  if(create?!r.ids.empty():r.ids.empty())return false;
  if(reorder&&r.ids.size()!=2)return false;
- if((r.kind==K::pin||r.kind==K::remove||rename)&&r.ids.size()!=1)return false;
+ if((r.kind==K::pin||r.kind==K::remove||rename||removeBoard)&&r.ids.size()!=1)return false;
  if(move&&r.group==0)return false;
  if((create||rename)&&(r.name.empty()||r.name.size()>128||r.name.find(u'\0')!=std::u16string::npos))return false;
  if(!create&&!rename&&!r.name.empty())return false;

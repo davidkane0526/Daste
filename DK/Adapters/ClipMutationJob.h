@@ -9,7 +9,7 @@
 #include <set>
 #include <vector>
 namespace dk {
-enum class ClipMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder };
+enum class ClipMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder, removeBoard };
 struct ClipMutationRequest {
  std::string path;
  ClipMutationKind kind=ClipMutationKind::favorite;
@@ -23,7 +23,7 @@ struct ClipMutationResult { bool committed=false; std::size_t count=0; std::int6
 inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
  using namespace sqlite_write;
  using K=ClipMutationKind;
- const bool creating=r.kind==K::createBoard,renaming=r.kind==K::renameBoard;
+ const bool creating=r.kind==K::createBoard,renaming=r.kind==K::renameBoard,removingBoard=r.kind==K::removeBoard;
  const bool moving=r.kind==K::moveBoard,reordering=r.kind==K::insertOrder||r.kind==K::swapOrder;
  if(r.path.empty()||r.ids.size()>48||r.group>INT_MAX||r.group<(moving?-1:0)||
     (moving&&r.group==0)||(creating?!r.ids.empty():r.ids.empty())||
@@ -42,7 +42,7 @@ inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
   // Validate every target while the writer reservation is held.
   std::int64_t createdId=0;
   for(auto id:r.ids){
-   auto q=prepare(raw,renaming?"SELECT lParentID FROM Main WHERE lID=? AND bIsGroup=1":"SELECT lParentID FROM Main WHERE lID=? AND bIsGroup=0");
+   auto q=prepare(raw,(renaming||removingBoard)?"SELECT lParentID FROM Main WHERE lID=? AND bIsGroup=1":"SELECT lParentID FROM Main WHERE lID=? AND bIsGroup=0");
    integer(q.get(),1,id);require(sqlite3_step(q.get())==SQLITE_ROW);
    if(r.kind==ClipMutationKind::pin&&r.group)require(sqlite3_column_int64(q.get(),0)==r.group);
   }
@@ -94,6 +94,12 @@ inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
     integer(s.get(),1,r.ids.front());changed(raw,s.get(),1);
     auto q=prepare(raw,"SELECT 1 FROM MainDeletes WHERE clipID=? LIMIT 1");
     integer(q.get(),1,r.ids.front());require(sqlite3_step(q.get())==SQLITE_ROW);
+    break;
+   }
+   case ClipMutationKind::removeBoard:{
+    // Empty-only guard is evaluated in the same writer transaction.
+    auto s=prepare(raw,"DELETE FROM Main WHERE lID=? AND bIsGroup=1 AND NOT EXISTS(SELECT 1 FROM Main AS child WHERE child.lParentID=?)");
+    integer(s.get(),1,r.ids.front());integer(s.get(),2,r.ids.front());changed(raw,s.get(),1);
     break;
    }
    case K::createBoard:{

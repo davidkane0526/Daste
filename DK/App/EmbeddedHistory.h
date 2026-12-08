@@ -737,15 +737,16 @@ void completeClipMutation(HWND hwnd){
   if(request.kind==K::insertOrder||request.kind==K::swapOrder){
    pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");cursors.assign(1,0);requestPage(hwnd);return;
   }
-  status=tr(request.kind==K::pin?L"Pin change failed":request.kind==K::remove?L"Delete failed":request.kind==K::renameBoard?L"Rename failed":request.kind==K::createBoard?L"Create pinboard failed":request.kind==K::moveBoard?L"Move failed":L"Favorites update failed");
+  status=tr(request.kind==K::pin?L"Pin change failed":request.kind==K::remove?L"Delete failed":request.kind==K::removeBoard?L"Delete pinboard failed":request.kind==K::renameBoard?L"Rename failed":request.kind==K::createBoard?L"Create pinboard failed":request.kind==K::moveBoard?L"Move failed":L"Favorites update failed");
   if(request.kind==K::renameBoard){operationNotice=status;cursors.assign(1,0);requestPage(hwnd);}
   else InvalidateRect(hwnd,nullptr,FALSE);
   return;
  }
  const auto id=request.ids.empty()?result.createdId:request.ids.front();
- if(request.kind==dk::ClipMutationKind::remove)theApp.OnDeleteID(static_cast<long>(id));
+ if(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard)theApp.OnDeleteID(static_cast<long>(id));
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
+ if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::renameBoard){operationNotice=tr(L"Pinboard renamed");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::moveBoard){operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size())+tr(L" clips");requestPage(hwnd);return;}
  if(request.kind==K::insertOrder||request.kind==K::swapOrder){pickedOrder={};operationNotice=tr(L"Card inserted");cursors.assign(1,0);requestPage(hwnd);return;}
@@ -2685,8 +2686,10 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  busy=true;bool ok=false;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     ok=sameDatabase()&&dk::ditto::removeEmptyBoard(id);operationNotice=ok?tr(L"Empty pinboard removed"):tr(L"Pinboard is not empty, in use, or unavailable");
-     if(ok&&board==id){board=0;filter=0;favorites=false;}
+     const bool protectedBoard=id==theApp.m_GroupID||id==theApp.m_GroupDefaultID||id==theApp.GetActiveGroupId();
+     if(protectedBoard)operationNotice=tr(L"Pinboard is in use and cannot be removed");
+     else if(startClipMutation(hwnd,dk::ClipMutationKind::removeBoard,{id}))return;
+     else operationNotice=tr(L"Pinboard is not empty, in use, or unavailable");
    }
  }else{
    try{std::wstring value;for(const auto& item:page.boards)if(item.id==id){value=wide(item.title);break;}

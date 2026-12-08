@@ -52,6 +52,9 @@ int main(int argc,char** argv){
   assert(api.mutate({dk::HistoryMutationKind::pin,{2},created.createdId,true}).committed());
   auto pinned=repository.queryLayers({},0,10,0,created.createdId);
   assert(pinned.first.rows.size()==1&&pinned.first.rows[0].id==2);
+  assert(api.mutate({dk::HistoryMutationKind::removeBoard,{created.createdId}}).status==dk::RepositoryStatus::failed);
+  auto empty=api.mutate({dk::HistoryMutationKind::createBoard,{},0,false,u"Disposable"});
+  assert(empty.committed()&&api.mutate({dk::HistoryMutationKind::removeBoard,{empty.createdId}}).committed());
   assert(api.mutate({dk::HistoryMutationKind::remove,{1}}).committed());
   assert(api.query({{},0,10}).records.size()==1);
   dk::HistoryMutationRequest duplicate{dk::HistoryMutationKind::favorite,{2,2},0,true};
