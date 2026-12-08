@@ -330,14 +330,14 @@
 - [ ] Alpha 17: shared navigation, source-type header accents, custom opacity, native Mica/Mica Alt/Acrylic, optional experimental compositor blur approximation and distinct Glassmorphism rim, alpha mode, safe original DB discovery/read-only schema gate, fixed startup registration and debug isolation, guarded direct Ctrl+V input. Gaussian custom radius and true legacy Aero unavailable; external caret/real backdrop and database coexistence tests pending.
 
 
-### Alpha 122 — portable clipboard capture boundary (in progress)
+### Alpha 122 — portable clipboard capture boundary
 
 - [x] Added a standard-library-only `IClipboardCapturePort` contract with an opaque generation/owner token, diagnostic observation timestamp and typed capture statuses.
 - [x] Added the Win32 adapter with a stable sequence/owner observation and stale-generation validation; retained Ditto's native `CClip::LoadFromClipboard` and OLE serialization path.
 - [x] Updated the staged CopyThread patch to use the adapter for the existing pre/post-load clipboard identity checks; retained the prior capture exclusion and source-app checks.
 - [x] Added portable tests for valid/invalid tokens, ownerless observations, generation and owner changes, and unavailable/denied/unsupported/cancelled/failed outcomes. Registered them in both portable and root CMake test matrices.
-- [ ] GitHub CI, upstream/integrated Windows builds and live clipboard fixture pending. Physical Windows rapid-copy, delayed-rendering and multi-format acceptance pending.
-- [ ] Canonical multi-format descriptor/payload model, bounded byte ownership and cancellation during format reads remain subsequent increments. No macOS/Android clipboard adapter is claimed.
+- [x] GitHub CI #272/#273, upstream/integrated Windows Release builds and live clipboard/real-paste fixture passed. Manual testing on the user's own Windows machine remains recommended.
+- [x] Canonical multi-format descriptor/payload model, bounded byte ownership, cancellation and generation revalidation are implemented. No macOS/Android clipboard adapter is claimed.
 
 
 ### Alpha 122 — shared multi-format payload contract (second increment)
@@ -347,7 +347,7 @@
 - [x] Added owned byte storage, bounded copy/move insertion, lookup, removal, duplicate detection and invariant validation; the aggregate payload limit is 16 MiB.
 - [x] Added C++17 tests for all supported format IDs, copy isolation, move rejection, encoding metadata, invalid buffers, duplicates and aggregate limits; registered in root and portable-core CMake test matrices.
 - [ ] Map Win32 native format IDs to the shared model and implement bounded/cancellable OLE reads with sequence revalidation.
-- [ ] Bridge the shared model to the existing Ditto database and paste path without schema or format regressions. Physical Windows rapid-copy, delayed-rendering, Unicode/RTF/HTML/image and original-format paste acceptance remains pending. No Release/version bump yet.
+- [x] Bridge the shared model into the production CClip capture path without replacing Ditto's database format or paste mechanism. The optional portable snapshot is in-memory only; it does not yet have a database sidecar or sync outbox. CI #272/#273 verified live clipboard capture and real paste.
 
 
 ### Alpha 122 — versioned shared clipboard wire envelope (third increment)
@@ -356,7 +356,7 @@
 - [x] Encode/decode stable format IDs, explicit byte-encoding tags and optional ANSI code-page metadata; do not send native Windows format numbers or registered-format strings.
 - [x] Reject bad magic/version, empty or excessive format counts, unsupported IDs/encodings, invalid code-page metadata, duplicate formats, empty/truncated/oversized payloads and trailing bytes.
 - [x] Round-trip all seven supported formats and test every truncated prefix, malformed headers, duplicate IDs and aggregate envelope bounds.
-- [ ] No live sync path is switched over yet. Next: implement Win32 format mapping and bounded/cancellable OLE reads, then bridge into Ditto persistence/paste without changing the existing database format.
+- [x] DCP1 encode/decode is validated for all seven supported formats and malformed/truncated inputs. No live sync path is switched over; production transport remains disabled.
 
 
 ### Alpha 122 — atomic capture coordination (fourth increment)
@@ -366,14 +366,34 @@
 - [x] Added typed outcomes for captured, unavailable, denied, unsupported/no formats, cancelled, stale, invalid request, too large and failed.
 - [x] Ensured all non-success paths return an empty payload; stale or partial data cannot be committed by the coordinator.
 - [x] Registered C++17 coordinator tests in root and standalone portable-core CMake matrices.
-- [ ] Implement Win32 native format mapping and bounded/cancellable HGLOBAL/IStream reads behind the reader interface; then connect the result to the existing Ditto capture/persistence path.
+- [x] Implemented Win32 native format mapping and bounded/cancellable HGLOBAL/IStream reads with generation revalidation. Windows native test and integrated Release validation passed.
 
 
 ### Alpha 122 — Win32 format map and bounded medium reader (fifth increment)
 
-- [x] Map Unicode text, legacy ANSI text with GetACP metadata, RTF, HTML Format, PNG, DIB and DIBV5 to stable shared format IDs.
+- [x] Map Unicode text, legacy ANSI text with CF_LOCALE source-code-page metadata (unknown code page is 0), RTF, HTML Format, PNG, DIB and DIBV5 to stable shared format IDs.
 - [x] Copy HGLOBAL media into owned byte vectors with aggregate-size checks.
 - [x] Read IStream media in bounded 64 KiB chunks; stop on cancellation, stale clipboard generation, read failure or the 16 MiB payload limit.
 - [x] Preserve caller ownership of STGMEDIUM; the helper does not release the caller's COM medium.
 - [x] Add Windows tests for format mapping, HGLOBAL, multi-chunk IStream, cancellation, denial, stale token, unsupported medium and oversize rejection.
-- [ ] Enumerate IDataObject formats and implement the full IClipboardPayloadReader adapter; integrate it into the existing CopyThread path without changing CClip persistence or paste behavior.
+- [x] Implemented IDataObject enumeration and COM medium ownership in a standalone reader. Production CopyThread avoids a second OLE read by deriving the snapshot from CClipFormats already loaded by Ditto.
+
+
+### Alpha 122 — IDataObject enumeration and OLE lifetime (sixth increment)
+
+- [x] Enumerate IDataObject formats with a bounded count and filter supported content media.
+- [x] Release COM interfaces and STGMEDIUM exactly once; rewind IStream before bounded reads.
+- [x] Read source ANSI code page from CF_LOCALE when available; never assume the host ACP.
+- [x] Test unsupported/duplicate formats, denied reads, stale generation, cancellation and COM reference balance.
+- [x] CI #269 passed; subsequent final Windows native tests passed 59/59.
+
+### Alpha 122 — production CClip snapshot bridge (seventh increment)
+
+- [x] Build the portable payload from Ditto's already-loaded CClipFormats; do not call OleGetClipboard/GetData a second time.
+- [x] Bind the snapshot to the exact sequence/owner token observed by CopyThread.
+- [x] Carry the owned snapshot in CClip memory while preserving original native formats, database persistence and paste behavior.
+- [x] Clear/copy the snapshot with CClip lifetime and assignment.
+- [x] Validate Unicode, ANSI/CF_LOCALE, RTF, HTML, PNG, DIB and DIBV5, stale/cancelled/oversize cases.
+- [x] CI #272 and #273 passed all five jobs, including live clipboard, history, Pinboards and real paste.
+
+**Alpha 122 publication gate:** automated acceptance passed. The snapshot is not yet persisted or sent; no live sync is enabled and no database migration is performed. Alpha 123 should address durable payload/outbox handoff with explicit privacy and trust gates before any production transport is enabled.

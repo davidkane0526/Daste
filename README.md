@@ -27,13 +27,15 @@ Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪
 
 ## 当前状态
 
-已固定 Ditto Git 子模块并提交原版构建脚本、原生 UI 探针、卡片布局、服务契约和协议头解析。第二轮新增只读历史检索、实验性 SQLite 扩展表及 fixture 测试。已有四项独立测试通过记录；本轮新增两项实际通过且测试文件哈希已核对。Windows 原版及探针构建、真实剪贴板与双设备同步未验证；没有可发布产品。基于 GPL-3.0，保留上游许可证、版权与历史，不复制 Paste 的专有代码、品牌或素材。
+Alpha 122（剪贴板捕获边界）已完成集成候选，GitHub Actions #273 全部通过。
 
-- [逐项开发状态与结果](docs/ROADMAP.md)
-- [Ditto 锁定及原版构建](docs/UPSTREAM.md)
-- [原生 UI 探针](docs/UI_PROBE.md)
+- Windows 原生测试 59/59；Linux/macOS portable-core 测试通过。
+- Ditto 上游及 Daste Windows Release x64 编译通过。
+- 原生面板启动、真实剪贴板捕获、历史记录、Pinboards 和真实粘贴验收通过。
+- 统一多格式 payload 目前只作为内存快照附加到 CClip；原有 Ditto 数据库、原始格式及粘贴链路仍是权威路径。
+- 尚未将 DCP1 payload 持久化或接入生产同步传输；没有数据库迁移，也没有启用同步网络。
 
-Windows 构建须先初始化子模块：`git submodule update --init --recursive`。
+[Alpha 122 发布说明](docs/RELEASE_ALPHA122.md) · [版本下载索引](docs/RELEASES.md)
 
 ## Upstream / reference
 
