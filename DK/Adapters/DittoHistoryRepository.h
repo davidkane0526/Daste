@@ -4,6 +4,7 @@
 #include "ClipMutationJob.h"
 #include <climits>
 #include <stdexcept>
+#include <utility>
 namespace dk {
 // Ditto storage adapter. Reads use worker-owned read-only connections;
 // writes use a short-lived connection and one BEGIN IMMEDIATE transaction.

@@ -718,7 +718,8 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
  if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{dk::DittoHistoryRepository repository(request.path);
-   return repository.mutate(dk::historyMutation(request));})){
+   const auto result=repository.mutate(dk::historyMutation(request));
+   return dk::ClipMutationResult{result.committed(),result.count,result.createdId};})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
  }
  busy=true;SetPropW(hwnd,L"Daste.ClipMutationPending",reinterpret_cast<HANDLE>(1));
