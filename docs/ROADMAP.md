@@ -338,3 +338,13 @@
 - [x] Added portable tests for valid/invalid tokens, ownerless observations, generation and owner changes, and unavailable/denied/unsupported/cancelled/failed outcomes. Registered them in both portable and root CMake test matrices.
 - [ ] GitHub CI, upstream/integrated Windows builds and live clipboard fixture pending. Physical Windows rapid-copy, delayed-rendering and multi-format acceptance pending.
 - [ ] Canonical multi-format descriptor/payload model, bounded byte ownership and cancellation during format reads remain subsequent increments. No macOS/Android clipboard adapter is claimed.
+
+
+### Alpha 122 — shared multi-format payload contract (second increment)
+
+- [x] Added stable platform-neutral IDs and descriptors for Unicode text, legacy ANSI text, RTF, HTML, PNG, DIB and DIBV5.
+- [x] Added per-format encoding metadata and optional ANSI code-page metadata; UTF-8 and UTF-16LE text representations are expressible without exposing Windows handles.
+- [x] Added owned byte storage, bounded copy/move insertion, lookup, removal, duplicate detection and invariant validation; the aggregate payload limit is 16 MiB.
+- [x] Added C++17 tests for all supported format IDs, copy isolation, move rejection, encoding metadata, invalid buffers, duplicates and aggregate limits; registered in root and portable-core CMake test matrices.
+- [ ] Map Win32 native format IDs to the shared model and implement bounded/cancellable OLE reads with sequence revalidation.
+- [ ] Bridge the shared model to the existing Ditto database and paste path without schema or format regressions. Physical Windows rapid-copy, delayed-rendering, Unicode/RTF/HTML/image and original-format paste acceptance remains pending. No Release/version bump yet.

@@ -127,3 +127,12 @@ Alpha 120 follow-up: empty pinboard deletion is also routed through the reposito
 ## Alpha 121: independent portable build
 
 Configure `cmake -S DK/Core -B build/portable-core -DCMAKE_BUILD_TYPE=Release`, build and run CTest. The interface target exposes standard-library-only API/worker and protocol headers; two separate fixture targets use system SQLite for transaction adapters. Neither the vendor submodule nor MFC/Win32 is required on Linux or macOS. Existing Windows tests remain in the root build. The CI matrix is a compilation/fixture gate, not evidence of macOS/Android UI, native clipboard access or real network security on those platforms.
+
+
+## Alpha 122: owned multi-format clipboard payload model
+
+`DK/Core/ClipboardPayload.h` defines stable format IDs and media-type descriptors for Unicode text, legacy ANSI text, RTF, HTML, PNG, DIB and DIBV5. Each owned item records its byte encoding; ANSI data can retain a known Windows code page, while UTF-8 and UTF-16LE text representations are both expressible. The payload owns byte vectors by value and exposes no HGLOBAL, COM/OLE object, raw OS handle or source file path.
+
+Insertion rejects unsupported IDs, empty buffers, incompatible encoding metadata, duplicate formats and payloads above 16 MiB. It supports bounded copy-in and move-in, removal, lookup, and invariant validation. The C++17 unit test covers ownership isolation, move rejection behavior, code-page metadata, format descriptors, all supported format IDs, duplicate/invalid inputs and aggregate-size limits.
+
+This increment is a platform-neutral data contract only. It does not yet replace Ditto's `CClipFormat`, enumerate or read OLE formats, change the existing sync wire codec, or claim a macOS/Android capture implementation. The next increment maps native Windows format IDs into this contract and adds bounded, cancellation-aware format reads while retaining Ditto's original database and paste path.
