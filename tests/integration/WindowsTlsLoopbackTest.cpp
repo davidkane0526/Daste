@@ -1,4 +1,5 @@
 #include "WindowsTextSession.h"
+#include "WindowsPeerProbe.h"
 #include "WindowsCertificate.h"
 #include <cassert>
 #include <thread>
@@ -92,4 +93,21 @@ int main(int argc,char** argv){
  {WindowsTextSession denied(TcpSocket{},false,a.get(),A,B,[](const DeviceIdentity&){return false;});
   assert(!denied.start(std::chrono::steady_clock::now()+1s));}
  std::cout<<"Wrong peer pins, local identity mismatch and denied gate rejected\n";
+ // The production-candidate probe uses explicit interface binding and a separate
+ // authenticated control protocol, not synthetic clipboard messages.
+ for(int mode=0;mode<3;++mode){
+  auto l=TcpSocket::listenNumeric(L"127.0.0.1",0);assert(l&&l->localPort());
+  auto end=std::chrono::steady_clock::now()+10s;
+  DeviceIdentity serverPeer=A;if(mode==1)serverPeer.pin=badPin(A.pin);
+  PeerProbeResult sr=PeerProbeResult::failed;
+  std::jthread worker([&]{auto s=l->acceptOne(end);assert(s);
+   sr=probePeer(std::move(*s),true,b.get(),B,serverPeer,[&](const DeviceIdentity& p){return p==serverPeer&&mode!=2;},end);
+  });
+  auto s=TcpSocket::connectNumeric(L"127.0.0.1",l->localPort(),end);assert(s);
+  auto cr=probePeer(std::move(*s),false,a.get(),A,B,[&](const DeviceIdentity& p){return p==B;},end);
+  worker.join();
+  if(mode==0){assert(cr==PeerProbeResult::authenticated&&sr==PeerProbeResult::authenticated);}
+  else{assert(cr!=PeerProbeResult::authenticated&&sr!=PeerProbeResult::authenticated);}
+ }
+ std::cout<<"Explicit interface probe, wrong pin and denied peer passed\n";
 }

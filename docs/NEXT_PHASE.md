@@ -119,3 +119,8 @@ CI #290 (48047126956) passed all 63 Windows tests, both Windows builds and integ
 - Alpha 127: multi-peer and physical endurance, revocation/disconnect, failure recovery, manual sync/privacy controls and release acceptance. Actual two-PC tests require user machines.
 
 Do not advance main past the Alpha 123 publication candidate while its immutable packaging workflow runs. Alpha 124 implementation follows verified publication; this roadmap is not implementation evidence.
+
+
+## Alpha 124 increment 1 — explicit-interface authenticated connectivity probe
+
+Alpha 123 was published successfully in CI #291 (48050648052). Add a numeric IPv4 interface listener (no wildcard or multicast), optional shared cancellation for TCP waits and an authenticated one-shot peer probe with a distinct DASTE-PROBE/1 control exchange. Both sides select the expected exact trusted device identity and certificate before TLS; the live gate is checked by SecureChannel. No clipboard or history data is sent by the probe. Existing Windows TCP and real Schannel loopback tests are extended for explicit bind, cancellation, successful probe, wrong pin and denied peer. CI pending. This is a C++20 transport adapter increment, not yet a UI listener or persistent background service; actual physical LAN connection, current sidecar-backed gate and C++17 host integration are subsequent increments. No version change or publication requested by this commit.

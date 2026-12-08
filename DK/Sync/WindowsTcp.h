@@ -11,6 +11,8 @@
 #include <string>
 #include <utility>
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #pragma comment(lib,"ws2_32.lib")
 namespace dk::sync::win {
 // Experimental raw transport for TLS tokens/records only. No clipboard caller.
@@ -25,20 +27,23 @@ public:
 };
 class TcpSocket {
  SOCKET s_=INVALID_SOCKET;
- explicit TcpSocket(SOCKET s):s_(s){}
+ std::shared_ptr<const std::atomic_bool> stop_;
+ explicit TcpSocket(SOCKET s,std::shared_ptr<const std::atomic_bool> stop={}):s_(s),stop_(std::move(stop)){}
+ bool cancelled()const noexcept{return stop_&&stop_->load();}
  using Clock=std::chrono::steady_clock;
  bool nonblocking(){u_long on=1;return ioctlsocket(s_,FIONBIO,&on)==0;}
  bool wait(bool writing,Clock::time_point deadline){
-  if(s_==INVALID_SOCKET)return false;
+  if(s_==INVALID_SOCKET||cancelled())return false;
   for(;;){
+   if(cancelled())return false;
    auto left=std::chrono::duration_cast<std::chrono::microseconds>(deadline-Clock::now()).count();
    if(left<=0)return false;
-   left=(std::min)(left,static_cast<decltype(left)>(1000000));
+   left=(std::min)(left,static_cast<decltype(left)>(stop_?100000:1000000));
    timeval tv{static_cast<long>(left/1000000),static_cast<long>(left%1000000)};
    fd_set ready,errors;FD_ZERO(&ready);FD_ZERO(&errors);FD_SET(s_,&ready);FD_SET(s_,&errors);
    int n=select(0,writing?nullptr:&ready,writing?&ready:nullptr,&errors,&tv);
    if(n==SOCKET_ERROR||FD_ISSET(s_,&errors))return false;
-   if(n>0&&FD_ISSET(s_,&ready))return true;
+   if(n>0&&FD_ISSET(s_,&ready))return !cancelled();
   }
  }
 public:
@@ -47,39 +52,45 @@ public:
  ~TcpSocket(){close();}
  TcpSocket(const TcpSocket&)=delete;
  TcpSocket& operator=(const TcpSocket&)=delete;
- TcpSocket(TcpSocket&& o)noexcept:s_(std::exchange(o.s_,INVALID_SOCKET)){}
- TcpSocket& operator=(TcpSocket&& o)noexcept{if(this!=&o){close();s_=std::exchange(o.s_,INVALID_SOCKET);}return *this;}
+ TcpSocket(TcpSocket&& o)noexcept:s_(std::exchange(o.s_,INVALID_SOCKET)),stop_(std::move(o.stop_)){}
+ TcpSocket& operator=(TcpSocket&& o)noexcept{if(this!=&o){close();s_=std::exchange(o.s_,INVALID_SOCKET);stop_=std::move(o.stop_);}return *this;}
  void close()noexcept{if(s_!=INVALID_SOCKET){closesocket(s_);s_=INVALID_SOCKET;}}
- static std::optional<TcpSocket> connectNumeric(const std::wstring& address,std::uint16_t port,Deadline deadline){
-  if(!port||address.empty()||Clock::now()>=deadline)return {};
+ static std::optional<TcpSocket> connectNumeric(const std::wstring& address,std::uint16_t port,Deadline deadline,std::shared_ptr<const std::atomic_bool> stop={}){
+  if(!port||address.empty()||Clock::now()>=deadline||(stop&&stop->load()))return {};
   sockaddr_storage storage{};int length=0;
   auto* a=reinterpret_cast<sockaddr_in*>(&storage);auto* b=reinterpret_cast<sockaddr_in6*>(&storage);
   if(InetPtonW(AF_INET,address.c_str(),&a->sin_addr)==1){a->sin_family=AF_INET;a->sin_port=htons(port);length=sizeof(*a);}
   else if(InetPtonW(AF_INET6,address.c_str(),&b->sin6_addr)==1){b->sin6_family=AF_INET6;b->sin6_port=htons(port);length=sizeof(*b);}
   else return {};
-  TcpSocket out(socket(storage.ss_family,SOCK_STREAM,IPPROTO_TCP));
+  TcpSocket out(socket(storage.ss_family,SOCK_STREAM,IPPROTO_TCP),std::move(stop));
   if(out.s_==INVALID_SOCKET||!out.nonblocking())return {};
   if(::connect(out.s_,reinterpret_cast<sockaddr*>(&storage),length)==SOCKET_ERROR){
    if(WSAGetLastError()!=WSAEWOULDBLOCK||!out.wait(true,deadline))return {};
    int err=0,n=sizeof(err);if(getsockopt(out.s_,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&err),&n)!=0||err)return {};
   }
+  if(out.cancelled())return {};
   return out;
  }
- // Only loopback listener for synthetic transport tests. No LAN listener in this revision.
- static std::optional<TcpSocket> listenLoopback(std::uint16_t port=0){
-  TcpSocket out(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));if(out.s_==INVALID_SOCKET||!out.nonblocking())return {};
+ // Explicit IPv4 interface only: never bind to all adapters. Port zero is for fixtures.
+ static std::optional<TcpSocket> listenNumeric(const std::wstring& address,std::uint16_t port,std::shared_ptr<const std::atomic_bool> stop={}){
+  sockaddr_in a{};a.sin_family=AF_INET;a.sin_port=htons(port);
+  if(InetPtonW(AF_INET,address.c_str(),&a.sin_addr)!=1||(stop&&stop->load()))return {};
+  const auto host=ntohl(a.sin_addr.s_addr);
+  if((host>>24)==0||(host>>24)>=224)return {}; // No wildcard, broadcast or multicast.
+  TcpSocket out(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP),std::move(stop));if(out.s_==INVALID_SOCKET||!out.nonblocking())return {};
   BOOL exclusive=TRUE;if(setsockopt(out.s_,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<const char*>(&exclusive),sizeof(exclusive))!=0)return {};
-  sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);a.sin_port=htons(port);
   if(bind(out.s_,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0||listen(out.s_,4)!=0)return {};
+  if(out.cancelled())return {};
   return out;
  }
+ static std::optional<TcpSocket> listenLoopback(std::uint16_t port=0){return listenNumeric(L"127.0.0.1",port);}
  std::uint16_t localPort()const{
   sockaddr_in a{};int n=sizeof(a);return getsockname(s_,reinterpret_cast<sockaddr*>(&a),&n)==0&&a.sin_family==AF_INET?ntohs(a.sin_port):0;
  }
  std::optional<TcpSocket> acceptOne(Deadline deadline){
   while(wait(false,deadline)){
-   TcpSocket out(accept(s_,nullptr,nullptr));
-   if(out.s_!=INVALID_SOCKET){if(!out.nonblocking())return {};return out;}
+   TcpSocket out(accept(s_,nullptr,nullptr),stop_);
+   if(out.s_!=INVALID_SOCKET){if(!out.nonblocking()||out.cancelled())return {};return out;}
    if(WSAGetLastError()!=WSAEWOULDBLOCK)return {};
   }
   return {};
