@@ -1,4 +1,5 @@
 #include "PayloadCaptureCoordinator.h"
+#include "TestPayloadProtector.h"
 #include <cassert>
 #include <fstream>
 #include <iterator>
@@ -25,7 +26,7 @@ int main(int argc,char** argv){
  const core::DeviceIdentity a{"peer-a",std::string(64,'a')},b{"peer-b",std::string(64,'b')};
  exec(db,"INSERT INTO dk_devices(device_uuid,display_name,public_key_fingerprint,trust_state) VALUES('peer-a','A','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1),('peer-b','B','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)");
  ClipboardPayload payload;assert(payload.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
- PayloadOutbox outbox(db);PayloadCaptureCoordinator coordinator(outbox);
+ dk::sync::test::TestPayloadProtector protector;PayloadOutbox outbox(db,protector);PayloadCaptureCoordinator coordinator(outbox);
  PayloadCaptureRequest r;r.localClipId=17;r.event="event-17";r.origin="local";r.object="object-17";r.payload=&payload;
  r.peers={{a,true},{b,true}};r.localCommitSucceeded=false;r.syncEnabled=true;r.privacyAllowed=true;r.locallyOriginated=true;
  assert(coordinator.enqueueCommitted(r)==PayloadCaptureResult::notCommitted);

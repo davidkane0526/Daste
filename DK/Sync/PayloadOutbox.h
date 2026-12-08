@@ -1,5 +1,6 @@
 #pragma once
 #include "ClipPayload.h"
+#include "PayloadProtector.h"
 #include "../Core/DeviceIdentity.h"
 #include <sqlite3.h>
 #include <cstdint>
@@ -31,6 +32,7 @@ struct PayloadReceipt {
 };
 class PayloadOutbox {
     sqlite3* db_;
+    const PayloadProtector& protector_;
     struct Finalize { void operator()(sqlite3_stmt* s) const noexcept { sqlite3_finalize(s); } };
     using Stmt = std::unique_ptr<sqlite3_stmt, Finalize>;
     static void check(int rc) { if (rc != SQLITE_OK) throw std::runtime_error("Payload outbox SQLite error"); }
@@ -70,10 +72,11 @@ class PayloadOutbox {
         return now>=0&&now<=(std::numeric_limits<std::int64_t>::max)()-300000;
     }
 public:
+    static constexpr std::size_t storedPayloadLimit=payloadLimit+4096;
     static constexpr std::int64_t quotaBytes=64*1024*1024;
     static constexpr std::int64_t quotaItems=1024;
     static constexpr std::size_t peerLimit=8;
-    explicit PayloadOutbox(sqlite3* db):db_(db) {
+    explicit PayloadOutbox(sqlite3* db,const PayloadProtector& protector):db_(db),protector_(protector) {
         if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle database");
         exec("PRAGMA foreign_keys=ON");
         auto q=prepare("SELECT 1 FROM dk_schema_version WHERE version=5");if(!row(q))throw std::invalid_argument("Offline payload schema v5 required");
@@ -103,13 +106,15 @@ public:
                 if(peers[i].id==peers[j].id||peers[i].pin==peers[j].pin)return false;
         }
         auto encoded=encodeClip(payload);if(!encoded)return false;
+        auto protectedEnvelope=protector_.protect(*encoded);
+        if(!protectedEnvelope||protectedEnvelope->empty()||protectedEnvelope->size()>storedPayloadLimit)return false;
         Tx tx(*this);
         for(const auto& peer:peers)if(!trusted(peer))return false;
         auto conflict=prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 OR local_clip_id=?3 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
         bind(conflict,1,eventId);bind(conflict,2,object);bind(conflict,3,localClipId);if(row(conflict))return false;conflict.reset();
         auto quota=prepare("SELECT count(*),coalesce(sum(length(envelope)),0) FROM dk_payload_blobs");
         if(!row(quota)||sqlite3_column_int64(quota.get(),0)>=quotaItems||
-           sqlite3_column_int64(quota.get(),1)>quotaBytes-static_cast<std::int64_t>(encoded->size()))return false;
+           sqlite3_column_int64(quota.get(),1)>quotaBytes-static_cast<std::int64_t>(protectedEnvelope->size()))return false;
         quota.reset();
         auto seq=prepare("SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");
         bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");
@@ -120,7 +125,7 @@ public:
         auto event=prepare("INSERT INTO dk_sync_events(event_uuid,origin_device_id,origin_seq,object_uuid,event_type,logical_clock) VALUES(?1,?2,?3,?4,4,?3)");
         bind(event,1,eventId);bind(event,2,origin);bind(event,3,previous+1);bind(event,4,object);row(event);
         auto blob=prepare("INSERT INTO dk_payload_blobs(event_uuid,envelope) VALUES(?1,?2)");
-        bind(blob,1,eventId);check(sqlite3_bind_blob(blob.get(),2,encoded->data(),static_cast<int>(encoded->size()),SQLITE_TRANSIENT));row(blob);
+        bind(blob,1,eventId);check(sqlite3_bind_blob(blob.get(),2,protectedEnvelope->data(),static_cast<int>(protectedEnvelope->size()),SQLITE_TRANSIENT));row(blob);
         auto out=prepare("INSERT INTO dk_payload_outbox(event_uuid,peer_id,peer_pin) VALUES(?1,?2,?3)");
         for(const auto& peer:peers) {
             sqlite3_reset(out.get());sqlite3_clear_bindings(out.get());
@@ -136,10 +141,17 @@ public:
         bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);if(!row(q))return {};
         const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
         const int n=sqlite3_column_bytes(q.get(),4);
-        if(!bytes||n<1||static_cast<std::size_t>(n)>payloadLimit||
-           !decodeClip(bytes,static_cast<std::size_t>(n)))throw std::runtime_error("Invalid stored payload envelope");
-        QueuedPayload result{id(q,0),id(q,1),id(q,2),sqlite3_column_int64(q.get(),3),{bytes,bytes+n}};
-        q.reset();if(result.sequence<=0||result.origin==peer.id)throw std::runtime_error("Invalid stored event");
+        if(!bytes||n<1||static_cast<std::size_t>(n)>storedPayloadLimit)
+            throw std::runtime_error("Invalid protected payload envelope");
+        std::vector<std::uint8_t> protectedBytes(bytes,bytes+n);
+        const auto event=id(q,0),origin=id(q,1),object=id(q,2);
+        const auto sequence=sqlite3_column_int64(q.get(),3);
+        q.reset();
+        auto plaintext=protector_.unprotect(protectedBytes);
+        if(!plaintext||plaintext->empty()||plaintext->size()>payloadLimit||!decodeClip(*plaintext))
+            throw std::runtime_error("Payload protection or DCP1 validation failed");
+        QueuedPayload result{event,origin,object,sequence,std::move(*plaintext)};
+        if(result.sequence<=0||result.origin==peer.id)throw std::runtime_error("Invalid stored event");
         auto update=prepare("UPDATE dk_payload_outbox SET retry_at=?4+min(300000,1000*(1 << min(attempts,9))),attempts=min(attempts+1,10) WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND retry_at<=?4");
         bind(update,1,result.event);bind(update,2,peer.id);bind(update,3,peer.pin);bind(update,4,now);row(update);
         if(sqlite3_changes(db_)!=1)return {};

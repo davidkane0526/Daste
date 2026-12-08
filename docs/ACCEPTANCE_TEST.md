@@ -409,3 +409,14 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] Reject a second create event for the same local clip ID/object ID.
 - [ ] C++17 compile in the root Windows test target.
 - [ ] Production MainFrmThread caller, persistent sidecar, trusted-peer enrollment and live network remain NOT RUN / disabled.
+
+
+### Alpha 123 increment 4 — DPAPI payload protection
+
+- [ ] PayloadOutbox construction requires a PayloadProtector; no implicit plaintext path.
+- [ ] DCP1 is protected before storage and unprotected/validated before claim.
+- [ ] Protected size bounded to 16 MiB + 4 KiB; quota counts ciphertext bytes.
+- [ ] Portable fixtures use a test-only deterministic protector and verify restart round-trip.
+- [ ] Windows DPAPI test verifies protect/unprotect, tamper rejection, empty and oversize rejection.
+- [ ] Production store uses WindowsPayloadProtector; no plaintext production fallback.
+- [ ] This does not encrypt original Ditto history DB or provide E2E transport security.

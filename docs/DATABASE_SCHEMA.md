@@ -74,3 +74,8 @@ The experimental v5 schema uses dk_payload_blobs(event_uuid PRIMARY KEY, envelop
 ### Alpha 123 — local history identity mapping
 
 The durable payload enqueue transaction now inserts dk_clip_metadata(clip_uuid, local_clip_id, origin_device_id, revision=1, sync_policy=1) for the successfully committed local Ditto record. local_clip_id is unique and positive; an existing clip ID or object UUID cannot be re-enqueued as a new create event. The mapping, event sequence, DCP1 blob and all per-peer outbox rows share one transaction, so a partial enqueue cannot leave an orphan identity. This API is C++17-compatible. It is not yet wired to the production capture worker or a user database.
+
+
+### Alpha 123 — DPAPI-protected payload blobs
+
+`dk_payload_blobs.envelope` stores a protected envelope, not plaintext DCP1. PayloadOutbox requires a PayloadProtector dependency and rejects missing/failed protection or unprotection. The Windows implementation uses current-user DPAPI with UI forbidden; protected size is bounded to 16 MiB + 4 KiB and the global quota counts protected bytes. The SQL length constraint is 20..16,781,312 bytes. DPAPI is local at-rest protection only: it is not an application-level E2E protocol, does not encrypt metadata or the original Ditto Main/Data tables, and another Windows account cannot decrypt it. A test-only deterministic protector is used in portable fixtures; Windows native test verifies actual DPAPI round-trip and tamper rejection. No production sidecar is initialized yet.

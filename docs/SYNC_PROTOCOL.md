@@ -177,3 +177,8 @@ The current experimental v5 schema separates immutable payload bytes from peer d
 ## Alpha 123 — post-commit capture handoff contract
 
 `PayloadCaptureCoordinator` is the explicit boundary a future Ditto persistence worker calls after AddToDB succeeds. It requires localCommitSucceeded, an explicit global syncEnabled opt-in, privacyAllowed, locallyOriginated, a positive local clip ID, a valid DCP1 snapshot, and explicit approval for each of up to eight trusted peers. In one transaction it records the local clip UUID mapping, event/sequence, shared envelope and peer-specific delivery rows. It does not inspect the OS clipboard, determine consent by itself, provision trust, or open a socket. It is not yet called by MainFrmThread; production handoff remains disabled until a durable private sync store and persistent enrollment/opt-in UI exist.
+
+
+## Alpha 123 — local payload protection boundary
+
+PayloadOutbox has no implicit plaintext storage mode: callers must inject a PayloadProtector. WindowsPayloadProtector uses CryptProtectData/CryptUnprotectData under the current Windows user profile, rejects empty/oversize data, and zeroes DPAPI temporary buffers. DCP1 is encoded first, then protected before SQLite insertion; claim decrypts and validates DCP1 before returning a sendable snapshot. The 64 MiB quota counts stored ciphertext and schema allows up to 4 KiB DPAPI overhead per 16 MiB envelope. This is at-rest protection for the outbox only, not end-to-end network encryption or encryption of Ditto's original history DB. The actual production caller must use WindowsPayloadProtector; deterministic protector exists only in test fixtures.

@@ -1,4 +1,5 @@
 #include "PayloadOutbox.h"
+#include "TestPayloadProtector.h"
 #include "Outbox.h"
 #include <cassert>
 #include <filesystem>
@@ -38,7 +39,7 @@ int main(int argc,char** argv){
  {
   Db db(argv[2]);migrate(db.p,argv[1]);
   exec(db.p,"INSERT INTO dk_devices(device_uuid,display_name,public_key_fingerprint,trust_state) VALUES('peer','Peer','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1),('other','Other','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)");
-  PayloadOutbox q(db.p);
+  dk::sync::test::TestPayloadProtector protector;PayloadOutbox q(db.p,protector);
   auto denied=request;denied.explicitlyApproved=false;assert(!q.enqueue(denied,payload));
   denied=request;denied.privacyAllowed=false;assert(!q.enqueue(denied,payload));
   denied=request;denied.locallyOriginated=false;assert(!q.enqueue(denied,payload));
@@ -61,6 +62,7 @@ int main(int argc,char** argv){
   assert(q.enqueueToPeers("event1","local","object1",1,{peer,other},payload,true,true,true));
   assert(!q.enqueue(request,payload));
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==1);
+  assert(scalar(db.p,"SELECT substr(envelope,1,1)=x'D5' FROM dk_payload_blobs")==1);
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_outbox")==2);
   assert(!q.enqueueToPeers("bad","local","badobj",3,{peer,wrong},payload,true,true,true));
   assert(!q.enqueueToPeers("bad","local","badobj",3,{peer,peer},payload,true,true,true));
@@ -74,7 +76,7 @@ int main(int argc,char** argv){
  }
  // Both peer deliveries and their retry clocks survive a database restart.
  {
-  Db db(argv[2]);PayloadOutbox q(db.p);
+  Db db(argv[2]);dk::sync::test::TestPayloadProtector protector;PayloadOutbox q(db.p,protector);
   assert(q.recover(peer,0,true));assert(!q.claim(peer,999,true));
   auto again=q.claim(peer,1000,true);assert(again&&again->event=="event1"&&again->envelope==*wire);
   assert(!q.finish(peer,{"event1","local","wrong",1,true},true));
@@ -100,7 +102,7 @@ int main(int argc,char** argv){
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==0);
   assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==2);
   // Four unique 16 MiB envelopes fill the 64 MiB quota, irrespective of peer fan-out.
-  ClipboardPayload large;assert(large.add(ClipboardFormatId::png,std::vector<std::uint8_t>(payloadLimit-18,7))==ClipboardPayloadStatus::ok);
+  ClipboardPayload large;assert(large.add(ClipboardFormatId::png,std::vector<std::uint8_t>(payloadLimit-19,7))==ClipboardPayloadStatus::ok);
   for(int i=0;i<4;++i){
    auto id="large"+std::to_string(i),obj="largeobj"+std::to_string(i);
    assert(q.enqueueToPeers(id,"local",obj,100+i,{other},large,true,true,true));

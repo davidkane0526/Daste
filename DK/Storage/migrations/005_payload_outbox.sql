@@ -3,7 +3,7 @@
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS dk_payload_blobs(
     event_uuid TEXT PRIMARY KEY NOT NULL REFERENCES dk_sync_events(event_uuid),
-    envelope BLOB NOT NULL CHECK(typeof(envelope)='blob' AND length(envelope) BETWEEN 19 AND 16777216)
+    envelope BLOB NOT NULL CHECK(typeof(envelope)='blob' AND length(envelope) BETWEEN 20 AND 16781312)
 );
 CREATE TABLE IF NOT EXISTS dk_payload_outbox(
     event_uuid TEXT NOT NULL REFERENCES dk_payload_blobs(event_uuid) ON DELETE CASCADE,
