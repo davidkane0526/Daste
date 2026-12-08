@@ -84,3 +84,13 @@ The durable payload enqueue transaction now inserts dk_clip_metadata(clip_uuid, 
 ### Alpha 123 — isolated Windows sync sidecar
 
 `Windows PayloadStore` stores sync metadata/outbox in %LOCALAPPDATA%\Daste\Sync\sync.db, separate from Ditto Main/Data. It refuses an identical history DB path, remote/removable volumes, reparse-point directories/files, unknown unversioned DBs, future versions and the obsolete single-peer v5 table shape. Schema v5 is created/upgraded only in this new sidecar, with WAL + synchronous FULL, foreign keys, secure_delete, trusted_schema OFF, quick_check and foreign_key_check. The connection uses SQLITE_OPEN_FULLMUTEX and is intended to remain owned by one worker. The default LocalAppData ACL is inherited; no custom ACL rewrite is performed. Payload bytes are DPAPI protected; metadata is not. The sidecar is not yet connected to the capture thread or enabled in UI.
+
+
+### Alpha 123 — sidecar schema v6
+
+The dedicated sync sidecar adds two singleton tables:
+
+- `dk_local_identity`: a random 128-bit installation ID and editable display name. The ID is stable across launches. It is not a certificate key or TLS pin.
+- `dk_sync_preferences`: `sync_enabled` and `receive_to_clipboard`, both initialized to 0. Enabling requires an explicit confirmation from the caller; disabling sync also disables receive-to-clipboard.
+
+A valid multi-peer v5 sidecar is migrated to v6 in the same schema transaction without deleting queued events or delivery rows. The Ditto Main/Data database is not altered. No production UI or automatic network/capture startup is implied by these tables.

@@ -431,3 +431,16 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] Use WAL, synchronous FULL, foreign_keys, secure_delete and trusted_schema OFF.
 - [ ] Round-trip DPAPI-protected payload across close/reopen.
 - [ ] MainFrmThread capture hook and user-visible opt-in remain NOT RUN / disabled.
+
+
+### Alpha 123 increment 6 — persistent identity and consent (Windows native)
+
+- [ ] New sidecar starts at schema v6 and has exactly one default preference row.
+- [ ] Both sync and receive-to-clipboard default to disabled.
+- [ ] Local ID is generated once and remains identical after closing/reopening the sidecar.
+- [ ] Device display name can be changed and survives reopening.
+- [ ] Enabling sync or receive-to-clipboard without explicit confirmation is rejected.
+- [ ] Disabling sync also clears receive-to-clipboard.
+- [ ] Valid multi-peer v5 sidecar migration preserves existing payload and peer delivery rows.
+- [ ] Experimental single-peer v5 sidecar and unknown databases fail closed.
+- [ ] No change to Ditto Main/Data schema and no network/capture startup.

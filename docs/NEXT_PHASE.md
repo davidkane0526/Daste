@@ -81,3 +81,10 @@ PayloadOutbox now requires an injected PayloadProtector; it no longer has an imp
 ## Alpha 123 — increment 5: isolated Windows sync sidecar
 
 Windows PayloadStore opens a dedicated per-user LocalAppData\Daste\Sync\sync.db, never the Ditto history database. It refuses the same path as the supplied history DB, non-local volumes, reparse-point directories/files, unknown unversioned databases, future schema versions and the obsolete single-peer v5 layout. New/older v1–v4 sidecars are brought to schema v5 in a transaction; quick_check, foreign_key_check and composite peer/event key shape are validated. SQLite uses FULLMUTEX, worker-owned connection, WAL, synchronous FULL, foreign_keys, secure_delete and trusted_schema=OFF. The queue still requires WindowsPayloadProtector at construction. This sidecar is not yet opened by MainFrmThread or UI, and no user clipboard content is captured into it. CI pending.
+
+
+## Alpha 123 — increment 6: persistent local identity and default-off consent
+
+The sidecar schema advances transactionally from v5 to v6. A singleton local device identity stores a random 128-bit installation ID and editable display name; the ID is generated with the Windows system-preferred CNG RNG and remains stable across process restarts. It is not a certificate identity or a substitute for the exact TLS certificate pin.
+
+A singleton preference row is created with both `sync_enabled=0` and `receive_to_clipboard=0`. Enabling either behavior requires an explicit confirmation argument; disabling sync also clears receive-to-clipboard. No network listener, automatic capture, or OS clipboard replacement is started by this store. A valid multi-peer v5 sidecar migrates without dropping queued delivery rows; the experimental single-peer v5 layout remains rejected. Native Windows test coverage includes identity persistence/rename, default-off consent, explicit enable, disable reset and v5 migration. CI pending; production UI and worker integration remain the next increment.

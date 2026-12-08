@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS dk_payload_outbox(event_uuid TEXT NOT NULL REFERENCES
 CREATE INDEX IF NOT EXISTS dk_payload_outbox_due ON dk_payload_outbox(peer_id,retry_at,event_uuid);
 CREATE TRIGGER IF NOT EXISTS dk_payload_outbox_revoke AFTER UPDATE OF trust_state,public_key_fingerprint ON dk_devices WHEN NEW.trust_state<>1 OR NEW.public_key_fingerprint<>OLD.public_key_fingerprint BEGIN DELETE FROM dk_payload_outbox WHERE peer_id=OLD.device_uuid;DELETE FROM dk_payload_blobs WHERE event_uuid NOT IN(SELECT event_uuid FROM dk_payload_outbox);END;
 INSERT OR IGNORE INTO dk_schema_version VALUES(5,CAST(strftime('%s','now') AS INTEGER));
+CREATE TABLE IF NOT EXISTS dk_local_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1),device_uuid TEXT NOT NULL UNIQUE CHECK(length(device_uuid) BETWEEN 1 AND 128),display_name TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 128),created_at INTEGER NOT NULL CHECK(created_at>0));
+CREATE TABLE IF NOT EXISTS dk_sync_preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sync_enabled INTEGER NOT NULL DEFAULT 0 CHECK(sync_enabled IN(0,1)),receive_to_clipboard INTEGER NOT NULL DEFAULT 0 CHECK(receive_to_clipboard IN(0,1)),updated_at INTEGER NOT NULL CHECK(updated_at>=0));
+INSERT OR IGNORE INTO dk_sync_preferences VALUES(1,0,0,CAST(strftime('%s','now') AS INTEGER));
+INSERT OR IGNORE INTO dk_schema_version VALUES(6,CAST(strftime('%s','now') AS INTEGER));
 COMMIT;
 )SQL";
         if(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)!=SQLITE_OK){
@@ -91,8 +95,8 @@ COMMIT;
             throw std::runtime_error("Payload store schema migration failed");
         }
     }
-    void validate() {
-        if(scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version")!=5)
+    void validateSchema(std::int64_t expectedVersion,bool requireIdentity) {
+        if(scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version")!=expectedVersion)
             throw std::runtime_error("Unsupported payload store schema version");
         sqlite3_stmt* raw=nullptr;
         const char* shape="SELECT b.envelope,o.event_uuid,o.peer_id,o.peer_pin,o.attempts,o.retry_at FROM dk_payload_blobs b LEFT JOIN dk_payload_outbox o ON o.event_uuid=b.event_uuid LIMIT 0";
@@ -115,6 +119,16 @@ COMMIT;
         sqlite3_finalize(raw);
         if(eventPk!=1||peerPk!=2||legacyEnvelopeColumn)
             throw std::runtime_error("Unsupported single-peer payload schema");
+        if(requireIdentity){
+            if(sqlite3_prepare_v2(db_,"SELECT device_uuid,display_name FROM dk_local_identity LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
+                throw std::runtime_error("Unsupported local identity schema");
+            sqlite3_finalize(raw);raw=nullptr;
+            if(sqlite3_prepare_v2(db_,"SELECT sync_enabled,receive_to_clipboard FROM dk_sync_preferences LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
+                throw std::runtime_error("Unsupported sync preference schema");
+            sqlite3_finalize(raw);raw=nullptr;
+            if(scalar(db_,"SELECT count(*) FROM dk_sync_preferences WHERE singleton=1")!=1)
+                throw std::runtime_error("Missing sync preferences");
+        }
         if(sqlite3_prepare_v2(db_,"PRAGMA quick_check",-1,&raw,nullptr)!=SQLITE_OK)
             throw std::runtime_error("Payload store integrity check failed");
         bool ok=false;
@@ -126,6 +140,7 @@ COMMIT;
         if(!ok||scalar(db_,"SELECT count(*) FROM pragma_foreign_key_check")!=0)
             throw std::runtime_error("Payload store integrity check failed");
     }
+    void validate() {validateSchema(6,true);}
 public:
     static std::optional<std::wstring> defaultPath() {
         PWSTR raw=nullptr;
@@ -167,15 +182,16 @@ public:
             if(!schemaExists(db_)){
                 if(scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")!=0)
                     throw std::runtime_error("Refusing to initialize an unknown database");
+                applySchema(db_);
             }else{
                 const auto version=scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-                if(version>5)throw std::runtime_error("Newer payload store schema is unsupported");
+                if(version>6)throw std::runtime_error("Newer payload store schema is unsupported");
                 if(version==0&&scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")>1)
                     throw std::runtime_error("Refusing to migrate an unversioned database");
-                if(version==5)validate();
+                if(version==5)validateSchema(5,false);
+                else if(version==6)validate();
+                if(version<6)applySchema(db_);
             }
-            if(!schemaExists(db_)||scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version")<5)
-                applySchema(db_);
             validate();
         }catch(...){sqlite3_close_v2(db_);db_=nullptr;throw;}
     }
