@@ -198,7 +198,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     # The foreground application rules run in ClipboardViewer. Recheck the
     # actual clipboard owner here as well; the foreground can be different
     # (e.g. a password manager copying while another application is active).
-    edit('src/CopyThread.cpp','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"\n#include "../Shared/Tokenizer.h"\n#include "WildCardMatch.h"')
+    edit('src/CopyThread.cpp','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"\n#include "../Shared/Tokenizer.h"\n#include "WildCardMatch.h"\n#include "../DK/Services/CaptureStamp.h"')
     edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;', '''    if(!dkExe.IsEmpty()) {
         CString name=dkExe;name.MakeLower();
         CString excluded=CGetSetOptions::GetCopyAppExclude();excluded.MakeLower();
@@ -210,8 +210,9 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
                 return;
         }
     }
+    const dk::CaptureStamp dkStamp{dkSequence,reinterpret_cast<std::uintptr_t>(dkOwner)};
     auto dkSameClipboard=[&]() {
-        return dkSequence!=0 && dkSequence==::GetClipboardSequenceNumber() && dkOwner==::GetClipboardOwner();
+        return dkStamp.matches({::GetClipboardSequenceNumber(),reinterpret_cast<std::uintptr_t>(::GetClipboardOwner())});
     };
     if(!dkSameClipboard())return;
 	CClip* pClip = new CClip;''')

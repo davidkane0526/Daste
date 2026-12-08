@@ -1,16 +1,19 @@
 #pragma once
 #include <windows.h>
-#include <atomic>
+#include "HistoryCommitSignal.h"
 namespace dk {
 inline constexpr UINT historyCommittedMessage=WM_APP+44;
-inline std::atomic<HWND> historyPanel{nullptr};
-// Called only after Ditto has persisted a batch, including reordered duplicates.
-// No cross-thread UI access, DB reads, clipboard payload or unbounded queues.
-inline std::atomic<bool> historyPosted{false};
+inline HistoryCommitSignal<HWND> historySignal;
+inline void bindHistoryPanel(HWND hwnd){historySignal.bind(hwnd);}
+inline void unbindHistoryPanel(HWND hwnd){historySignal.unbind(hwnd);}
+inline bool consumeHistoryCommit(HWND hwnd,WPARAM epoch){return historySignal.consume(hwnd,static_cast<std::uintptr_t>(epoch));}
+// Ditto's persistence worker calls this only after a saved batch. No DB
+// reads, clipboard payload, or cross-thread synchronous UI messages.
 inline void historyCommitted() noexcept{
- HWND hwnd=historyPanel.load(std::memory_order_acquire);
- if(hwnd&&!historyPosted.exchange(true,std::memory_order_acq_rel)){
-   if(!PostMessageW(hwnd,historyCommittedMessage,0,0))historyPosted.store(false,std::memory_order_release);
- }
+ try{
+  historySignal.notify([](HWND hwnd,std::uintptr_t epoch)noexcept{
+   return PostMessageW(hwnd,historyCommittedMessage,static_cast<WPARAM>(epoch),0)!=FALSE;
+  });
+ }catch(...){}
 }
 }
