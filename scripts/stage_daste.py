@@ -188,7 +188,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/ExternalWindowTracker.cpp','send.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);','if(!stillFocused()) return;\n\t\tsend.SetKeyDownDelay(sendKeysDelay);\n\t\tsend.SendKeys(csPasteString, true);')
     # Source labels are optional local UI metadata. No executable path/title or clipboard format added.
     edit('src/Clip.h','\tint m_id;','\tint m_id;\n    CString m_dasteOwnerExe;')
-    edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;','    const DWORD dkSequence = ::GetClipboardSequenceNumber();\n    HWND dkOwner = ::GetClipboardOwner();\n    DWORD dkPid = 0;\n    if(dkOwner) ::GetWindowThreadProcessId(dkOwner,&dkPid);\n    CString dkExe;\n    if(dkSequence && dkPid && dkPid != ::GetCurrentProcessId()) {\n        HANDLE proc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,dkPid);\n        if(proc) {\n            wchar_t image[MAX_PATH] = {}; DWORD len = MAX_PATH;\n            if(::QueryFullProcessImageNameW(proc,0,image,&len)) {\n                const wchar_t* tail = wcsrchr(image,L\'\\\\\');\n                if(tail && tail[1]) dkExe = tail+1;\n            }\n            ::CloseHandle(proc);\n        }\n    }\n\tCClip* pClip = new CClip;')
+    edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;','    dk::win32::Win32ClipboardCapturePort dkCapturePort;\n    const auto dkCaptureObservation = dkCapturePort.observe();\n    if(!dkCaptureObservation.ready()) return;\n    const DWORD dkSequence = static_cast<DWORD>(dkCaptureObservation.token.generation);\n    HWND dkOwner = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(dkCaptureObservation.token.owner));\n    DWORD dkPid = 0;\n    if(dkOwner) ::GetWindowThreadProcessId(dkOwner,&dkPid);\n    CString dkExe;\n    if(dkSequence && dkPid && dkPid != ::GetCurrentProcessId()) {\n        HANDLE proc = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,dkPid);\n        if(proc) {\n            wchar_t image[MAX_PATH] = {}; DWORD len = MAX_PATH;\n            if(::QueryFullProcessImageNameW(proc,0,image,&len)) {\n                const wchar_t* tail = wcsrchr(image,L\'\\\\\');\n                if(tail && tail[1]) dkExe = tail+1;\n            }\n            ::CloseHandle(proc);\n        }\n    }\n\tCClip* pClip = new CClip;')
     edit('src/CopyThread.cpp','\tif(m_LocalConfig.m_bAsyncCopy)','    DWORD dkAfterPid=0;\n    if(dkOwner && ::GetClipboardOwner()==dkOwner) ::GetWindowThreadProcessId(dkOwner,&dkAfterPid);\n    if(dkSequence && dkSequence==::GetClipboardSequenceNumber() && dkAfterPid==dkPid && dkExe.GetLength()>0 && dkExe.GetLength()<=128)\n        pClip->m_dasteOwnerExe=dkExe;\n\tif(m_LocalConfig.m_bAsyncCopy)')
     edit('src/Clip.cpp','\tif(bResult)\n\t{\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)','\tif(bResult)\n\t{\n        if(!m_dasteOwnerExe.IsEmpty() && m_id>0 && !m_bIsGroup) {\n            try {\n                theApp.m_db.execDML(_T("CREATE TABLE IF NOT EXISTS daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL CHECK(length(owner_exe) BETWEEN 1 AND 128))"));\n                theApp.m_db.execDML(_T("CREATE TRIGGER IF NOT EXISTS daste_ui_source_delete AFTER DELETE ON Main BEGIN DELETE FROM daste_ui_source WHERE clip_id=OLD.lID; END"));\n                auto st=theApp.m_db.compileStatement(_T("INSERT OR IGNORE INTO daste_ui_source(clip_id,owner_exe) VALUES(?,?)"));\n                st.bind(1,m_id); st.bind(2,static_cast<LPCTSTR>(m_dasteOwnerExe)); st.execDML();\n            } catch(CException* ex) {if(ex)ex->Delete();} catch(...) {}\n        }\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)')
     edit("src/Clip.h","    CString m_dasteOwnerExe;","    CString m_dasteOwnerExe;\n    std::vector<BYTE> m_dasteOwnerIcon;")
@@ -198,7 +198,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     # The foreground application rules run in ClipboardViewer. Recheck the
     # actual clipboard owner here as well; the foreground can be different
     # (e.g. a password manager copying while another application is active).
-    edit('src/CopyThread.cpp','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"\n#include "../Shared/Tokenizer.h"\n#include "WildCardMatch.h"\n#include "../DK/Services/CaptureStamp.h"')
+    edit('src/CopyThread.cpp','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"','#include "../DK/UI/Renderer/WindowsOwnerIcon.h"\n#include "../Shared/Tokenizer.h"\n#include "WildCardMatch.h"\n#include "../DK/Adapters/Win32ClipboardCapturePort.h"')
     edit('src/CopyThread.cpp','\tCClip* pClip = new CClip;', '''    if(!dkExe.IsEmpty()) {
         CString name=dkExe;name.MakeLower();
         CString excluded=CGetSetOptions::GetCopyAppExclude();excluded.MakeLower();
@@ -210,9 +210,8 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
                 return;
         }
     }
-    const dk::CaptureStamp dkStamp{dkSequence,reinterpret_cast<std::uintptr_t>(dkOwner)};
     auto dkSameClipboard=[&]() {
-        return dkStamp.matches({::GetClipboardSequenceNumber(),reinterpret_cast<std::uintptr_t>(::GetClipboardOwner())});
+        return dkCapturePort.validate(dkCaptureObservation.token)==dk::ClipboardCaptureStatus::observed;
     };
     if(!dkSameClipboard())return;
 	CClip* pClip = new CClip;''')

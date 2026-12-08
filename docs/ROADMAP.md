@@ -328,3 +328,13 @@
 - [ ] Alpha 15 UI polish and final acceptance: real commit-triggered live clipboard capture gate, fallback local App Paths icons, aligned toolbar/footer/board labels, responsive settings, popup real Acrylic or solid fallback. Dedicated Alpha 15 UI update channel; Windows build and actual external paste/Chrome visual verification pending.
 
 - [ ] Alpha 17: shared navigation, source-type header accents, custom opacity, native Mica/Mica Alt/Acrylic, optional experimental compositor blur approximation and distinct Glassmorphism rim, alpha mode, safe original DB discovery/read-only schema gate, fixed startup registration and debug isolation, guarded direct Ctrl+V input. Gaussian custom radius and true legacy Aero unavailable; external caret/real backdrop and database coexistence tests pending.
+
+
+### Alpha 122 — portable clipboard capture boundary (in progress)
+
+- [x] Added a standard-library-only `IClipboardCapturePort` contract with an opaque generation/owner token, diagnostic observation timestamp and typed capture statuses.
+- [x] Added the Win32 adapter with a stable sequence/owner observation and stale-generation validation; retained Ditto's native `CClip::LoadFromClipboard` and OLE serialization path.
+- [x] Updated the staged CopyThread patch to use the adapter for the existing pre/post-load clipboard identity checks; retained the prior capture exclusion and source-app checks.
+- [x] Added portable tests for valid/invalid tokens, ownerless observations, generation and owner changes, and unavailable/denied/unsupported/cancelled/failed outcomes. Registered them in both portable and root CMake test matrices.
+- [ ] GitHub CI, upstream/integrated Windows builds and live clipboard fixture pending. Physical Windows rapid-copy, delayed-rendering and multi-format acceptance pending.
+- [ ] Canonical multi-format descriptor/payload model, bounded byte ownership and cancellation during format reads remain subsequent increments. No macOS/Android clipboard adapter is claimed.

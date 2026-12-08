@@ -345,3 +345,10 @@ Implementation committed in 7a97f8cd713d2c4a586e8d7d09fbf488139b109a. Windows Ac
 
 ### Alpha 108 — redundant target work
 Compare the actual live Direct2D target pixel dimensions before calling HWND Resize or AcrylicLayer::resize (DXGI ResizeBuffers and HDR intermediate reconstruction). Compare current target DPI before SetDpi. Preserve existing target transition, actual resize, device-loss, material, HDR and theme paths. New integrated fixture posts five WM_SIZE messages with actual client dimensions in solid and material-enabled profiles; requires unchanged target generation/resize and DPI calls, increased skip counters and successful history paint. Existing real height drag additionally proves resize is not disabled. Counters are operation counts, not GPU time; actual frame-time/VRAM/GPU measurements and physical HDR acceptance remain open. CI pending.
+
+
+### Alpha 122 — clipboard capture boundary (first increment)
+
+Portable `clipboard_capture_port` tests must pass under C++17 on the root test target and the independent Linux/macOS portable-core target. Cover a valid generation, zero-generation rejection, ownerless but valid observations, stale generation, stale owner, unavailable, explicit permission denial, unsupported, cancellation and unexpected failure. The diagnostic timestamp must not participate in identity comparisons.
+
+The integrated Windows build must compile the staged `Win32ClipboardCapturePort` through Ditto `CopyThread.cpp`. Preserve the existing `CClip::LoadFromClipboard` and OLE path. Existing live clipboard fixture remains mandatory. Manual acceptance still required on a physical Windows machine: repeated rapid copies, clipboard replacement during a delayed-rendering read, empty/unavailable clipboard, configured excluded applications, source-app metadata, Unicode/RTF/HTML/image clipboard content, original-format paste and plain-text paste. Confirm no duplicate, stale or partially captured entry is committed. CI completion is not physical-device acceptance.
