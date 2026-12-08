@@ -348,3 +348,12 @@
 - [x] Added C++17 tests for all supported format IDs, copy isolation, move rejection, encoding metadata, invalid buffers, duplicates and aggregate limits; registered in root and portable-core CMake test matrices.
 - [ ] Map Win32 native format IDs to the shared model and implement bounded/cancellable OLE reads with sequence revalidation.
 - [ ] Bridge the shared model to the existing Ditto database and paste path without schema or format regressions. Physical Windows rapid-copy, delayed-rendering, Unicode/RTF/HTML/image and original-format paste acceptance remains pending. No Release/version bump yet.
+
+
+### Alpha 122 — versioned shared clipboard wire envelope (third increment)
+
+- [x] Replaced the isolated string-name prototype codec with a versioned `DCP1` envelope over the shared `ClipboardPayload` model.
+- [x] Encode/decode stable format IDs, explicit byte-encoding tags and optional ANSI code-page metadata; do not send native Windows format numbers or registered-format strings.
+- [x] Reject bad magic/version, empty or excessive format counts, unsupported IDs/encodings, invalid code-page metadata, duplicate formats, empty/truncated/oversized payloads and trailing bytes.
+- [x] Round-trip all seven supported formats and test every truncated prefix, malformed headers, duplicate IDs and aggregate envelope bounds.
+- [ ] No live sync path is switched over yet. Next: implement Win32 format mapping and bounded/cancellable OLE reads, then bridge into Ditto persistence/paste without changing the existing database format.

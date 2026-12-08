@@ -181,6 +181,10 @@ public:
     std::size_t totalBytes() const noexcept { return totalBytes_; }
     bool empty() const noexcept { return formats_.empty(); }
 
+    bool operator==(const ClipboardPayload& other) const noexcept {
+        return totalBytes_ == other.totalBytes_ && formats_ == other.formats_;
+    }
+
     bool valid() const noexcept {
         if (formats_.size() > maxFormats || totalBytes_ > maxBytes) return false;
         std::size_t measured = 0;

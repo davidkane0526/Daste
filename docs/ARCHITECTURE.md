@@ -136,3 +136,8 @@ Configure `cmake -S DK/Core -B build/portable-core -DCMAKE_BUILD_TYPE=Release`, 
 Insertion rejects unsupported IDs, empty buffers, incompatible encoding metadata, duplicate formats and payloads above 16 MiB. It supports bounded copy-in and move-in, removal, lookup, and invariant validation. The C++17 unit test covers ownership isolation, move rejection behavior, code-page metadata, format descriptors, all supported format IDs, duplicate/invalid inputs and aggregate-size limits.
 
 This increment is a platform-neutral data contract only. It does not yet replace Ditto's `CClipFormat`, enumerate or read OLE formats, change the existing sync wire codec, or claim a macOS/Android capture implementation. The next increment maps native Windows format IDs into this contract and adds bounded, cancellation-aware format reads while retaining Ditto's original database and paste path.
+
+
+## Alpha 122: versioned portable clipboard wire envelope
+
+The prototype sync codec now consumes `dk::ClipboardPayload` directly. The `DCP1` envelope carries a stable format ID, explicit data-encoding tag, optional ANSI code page and bounded byte length for each item. It does not transmit Windows `CLIPFORMAT` values or registered-format names. The decoder validates the magic/version, format count, supported ID/encoding pairs, code-page metadata, per-item and aggregate lengths, duplicates, truncation and trailing bytes before returning an owned payload. The former string-name-only codec existed only in its isolated fixture; no live synchronization path has been switched or released. The next step is the native Win32/OLE adapter, not a claim of cross-platform clipboard capture.
