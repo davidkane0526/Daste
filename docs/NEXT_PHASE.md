@@ -95,3 +95,8 @@ A singleton preference row is created with both `sync_enabled=0` and `receive_to
 The existing Secure Sync settings page now reads and updates the v6 local identity through a dedicated background task. The SQLite connection is opened, used and closed entirely on the worker thread; the UI receives only a value snapshot. The task verifies that the active Ditto/Daste history path has not changed before publishing the result. The local device ID and editable display name are shown from the sidecar, while the existing profile name is retained only as a first-run fallback.
 
 This increment does not enable capture, pairing, listeners or transfer. Automatic sending and receive-to-clipboard remain read-only status rows and remain off by default. The Windows UI fixture now checks identity initialization, a 32-character device ID, default-off consent and a persisted device-name change. CI #284 passed increment 6; increment 7 CI pending.
+
+
+### Increment 7 build correction
+
+CI #285 passed the Windows native tests and both portable-core jobs, but the Daste application build exposed an include-boundary issue: the Ditto project supplies SQLite declarations through its precompiled header and does not expose `sqlite3.h` as a normal include path. The sidecar headers now rely on the existing PCH contract; standalone tests include `sqlite3.h` explicitly. The UI rename fixture also uses a different-length name so it cannot pass before the background save completes. CI #286 pending.

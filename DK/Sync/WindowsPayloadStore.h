@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <knownfolders.h>
-#include <sqlite3.h>
+// SQLite API is provided by Ditto's PCH in the application; standalone tests include sqlite3.h first.
 #include <string>
 #include <cstdint>
 #include <stdexcept>

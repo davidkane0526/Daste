@@ -5,7 +5,7 @@
 #include "../Core/DeviceIdentity.h"
 #include <windows.h>
 #include <bcrypt.h>
-#include <sqlite3.h>
+// SQLite API is provided by Ditto's PCH in the application; standalone tests include sqlite3.h first.
 #include <array>
 #include <cstdint>
 #include <optional>

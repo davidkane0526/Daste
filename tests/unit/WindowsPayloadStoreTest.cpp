@@ -1,3 +1,4 @@
+#include <sqlite3.h>
 #include "WindowsPayloadStore.h"
 #include "WindowsPayloadProtector.h"
 #include "WindowsLocalIdentityStore.h"
