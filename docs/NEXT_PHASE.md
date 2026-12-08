@@ -105,3 +105,17 @@ CI #285 passed the Windows native tests and both portable-core jobs, but the Das
 ## Alpha 123 increment 8 — local certificate and manual trust
 
 CI #286 passed. Sidecar v7 persists the exact DER SHA-256 pin; the first Secure Sync visit provisions a non-exportable RSA CNG key and a self-signed certificate in CurrentUser/My, never Root. Missing/expired keys fail closed without rotation. The UI displays the full local pin and supports independent remote ID/pin re-entry, five-minute approval, persisted trust and explicit revocation with pending-delivery cleanup. No network listener or capture handoff is enabled. CI pending; explicit certificate repair and two-PC TLS are outstanding.
+
+
+### Alpha 123 validation and release gate
+
+CI #290 (48047126956) passed all 63 Windows tests, both Windows builds and integrated UI, plus independent Linux and macOS core jobs. Three corrections removed an unnecessary C++20 dependency from PairingSession, made TextInbox include its actual text model and deleted the disposable fixture certificate using a writable user store without weakening production read-only lookup. Native protocol 123 is staged for publication; package/install/updater gates remain mandatory.
+
+## Alpha 124–127 proposed acceptance sequence
+
+- Alpha 124: opt-in worker-owned LAN connection and listener lifecycle, explicit peer endpoint, current pinned mutual TLS identity, bounded cancellation/reconnect, authenticated status; no clipboard transfer before trust and consent gates. Reuse existing Schannel loopback and add actual two-PC connection acceptance.
+- Alpha 125: explicit approved text capture and receive/import through real Windows history, durable acknowledgement, replay and echo suppression; first physical two-PC text sync acceptance. Default off; no silent clipboard overwrite.
+- Alpha 126: DCP1 multi-format receiver and durable acknowledgements, HTML/RTF/images, disconnected replay, privacy and quota checks. Do not send DCP1 via the legacy text codec without a versioned bounded transport.
+- Alpha 127: multi-peer and physical endurance, revocation/disconnect, failure recovery, manual sync/privacy controls and release acceptance. Actual two-PC tests require user machines.
+
+Do not advance main past the Alpha 123 publication candidate while its immutable packaging workflow runs. Alpha 124 implementation follows verified publication; this roadmap is not implementation evidence.

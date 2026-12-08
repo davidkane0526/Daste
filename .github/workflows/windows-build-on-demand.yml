@@ -1,10 +1,10 @@
 name: Windows build validation
-# Explicit Alpha 122 publication uses the tested current main commit.
+# Explicit Alpha 123 publication uses the tested current main commit.
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha122:
-        description: 'Publish v0.1.0-alpha.122 after successful build and tests (never overwrite)'
+      publish_alpha123:
+        description: 'Publish v0.1.0-alpha.123 after successful build and tests (never overwrite)'
         type: boolean
         default: false
   push:
@@ -205,23 +205,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
       - uses: actions/upload-artifact@v4
-        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha122]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha122))
+        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha123]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha123))
         with:
           name: ${{ matrix.variant }}-release-x64-build-output
           path: build/artifact/
           if-no-files-found: error
           retention-days: 1
 
-  publish-alpha122:
+  publish-alpha123:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha122]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha122))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha123]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha123))
     needs: [portable-core, native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha122-publication
+      group: daste-alpha123-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -245,17 +245,17 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           if ((Get-Content (Join-Path $payload 'exe-sha256.txt') -Raw) -notmatch [regex]::Escape($hash)) { throw 'Artifact executable hash mismatch' }
           if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
-          Copy-Item 'docs/RELEASE_ALPHA122.md' (Join-Path $payload 'READ-FIRST.md')
+          Copy-Item 'docs/RELEASE_ALPHA123.md' (Join-Path $payload 'READ-FIRST.md')
           Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
           $programVersion = [regex]::Match((Get-Content 'DK/UI/Layout/UiRemoteContract.h' -Raw), 'constexpr int programVersion=(\d+);').Groups[1].Value
-          if ($programVersion -ne '122') { throw 'Program version does not match the release tag' }
+          if ($programVersion -ne '123') { throw 'Program version does not match the release tag' }
           Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value "DASTE-NATIVE $programVersion" -Encoding ascii
           New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
           @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
           New-Item -ItemType Directory -Force build/release | Out-Null
           $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.122-win-x64.zip'
+          $zip = Join-Path $out 'Daste-v0.1.0-alpha.123-win-x64.zip'
           # Alpha 49 shipped 677 files / 539908825 expanded bytes. Guard the actual payload, not ZIP compression.
           $portableFiles = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force)
           $portableBytes = ($portableFiles | Measure-Object Length -Sum).Sum
@@ -269,8 +269,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
           & 7z t $zip
           if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          .\scripts\package-daste.ps1 -Payload $payload -Output $out -Version 122
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.122-source.zip" HEAD
+          .\scripts\package-daste.ps1 -Payload $payload -Output $out -Version 123
+          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.123-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
           & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
@@ -284,8 +284,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $out = (Resolve-Path 'build/release').Path
           $dir = Join-Path $env:RUNNER_TEMP 'daste-install-smoke'
-          $online = Join-Path $out 'Daste-v0.1.0-alpha.122-setup-x64.exe'
-          $offline = Join-Path $out 'Daste-v0.1.0-alpha.122-setup-offline-x64.exe'
+          $online = Join-Path $out 'Daste-v0.1.0-alpha.123-setup-x64.exe'
+          $offline = Join-Path $out 'Daste-v0.1.0-alpha.123-setup-offline-x64.exe'
           if ((Get-Item $online).Length -ge 12000000) { throw 'Online setup unexpectedly embeds a large runtime' }
           foreach ($setup in @($online,$offline)) {
             $log = Join-Path $env:RUNNER_TEMP ((Split-Path $setup -Leaf) + '.log')
@@ -302,14 +302,14 @@ jobs:
         run: |
           $out=(Resolve-Path 'build/release').Path
           foreach($kind in @('win-x64','installed-update-x64')){
-            $package=Join-Path $out "Daste-v0.1.0-alpha.122-$kind.zip"
-            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 122 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
+            $package=Join-Path $out "Daste-v0.1.0-alpha.123-$kind.zip"
+            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 123 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
             if($LASTEXITCODE -ne 0){throw "Real updater package check failed: $kind"}
           }
-      - name: Preserve verified Alpha 122 acceptance packages
+      - name: Preserve verified Alpha 123 acceptance packages
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-Alpha122-verified-release-packages
+          name: Daste-Alpha123-verified-release-packages
           path: build/release/
           if-no-files-found: error
           retention-days: 7
@@ -319,7 +319,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v0.1.0-alpha.122'
+          $tag = 'v0.1.0-alpha.123'
           $expected = $env:GITHUB_SHA
           if ((& git rev-parse HEAD).Trim() -ne $expected) { throw 'Release source mismatch' }
           # Do not request historical tag creation with a workflow-scoped token.
@@ -333,7 +333,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 7) { throw 'Expected portable ZIP, installed update ZIP, online and offline setup EXEs, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 122 (Windows x64; architecture acceptance)' --notes-file 'docs/RELEASE_ALPHA122.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 123 (Windows x64; architecture acceptance)' --notes-file 'docs/RELEASE_ALPHA123.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
