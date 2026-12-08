@@ -60,6 +60,6 @@ int main(int argc,char** argv){
  assert(sqlite3_open(path.c_str(),&db)==SQLITE_OK);
  assert(scalar(db,"SELECT count(*) FROM Data WHERE lParentID=1")==1);
  assert(scalar(db,"SELECT count(*) FROM MainDeletes WHERE clipID=1")==1);
- assert(scalar(db,"SELECT lDontAutoDelete>0 FROM Main WHERE lID=1")==0);
+ assert(scalar(db,"SELECT count(*) FROM Main WHERE lID=1")==0);
  assert(sqlite3_close(db)==SQLITE_OK);std::remove(path.c_str());
 }
