@@ -1,5 +1,4 @@
 #pragma once
-#include "TextModel.h"
 #include "DeviceIdentity.h"
 #include <chrono>
 #include <optional>
