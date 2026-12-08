@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <new>
 #include <optional>
-#include <span>
 #include <vector>
 
 namespace dk::sync {
@@ -16,16 +15,13 @@ inline void put32(std::vector<std::uint8_t>& out, std::uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8)
         out.push_back(static_cast<std::uint8_t>(value >> shift));
 }
-
-inline bool get32(std::span<const std::uint8_t> input, std::size_t& position, std::uint32_t& value) {
-    if (position > input.size() || input.size() - position < 4) return false;
+inline bool get32(const std::uint8_t* data, std::size_t size,
+                  std::size_t& position, std::uint32_t& value) {
+    if (!data || position > size || size - position < 4) return false;
     value = 0;
-    for (int i = 0; i < 4; ++i) value = (value << 8) | input[position++];
+    for (int i = 0; i < 4; ++i) value = (value << 8) | data[position++];
     return true;
 }
-
-// Versioned portable wire form. Format IDs and encodings are stable Daste
-// values, never Windows CLIPFORMAT numbers or registered-format strings.
 inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPayload& payload) {
     if (!payload.valid() || payload.empty() || payload.formatCount() > formatLimit) return {};
     std::size_t encodedSize = 8;
@@ -35,7 +31,6 @@ inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPa
             return {};
         encodedSize += 10 + item.bytes.size();
     }
-
     try {
         std::vector<std::uint8_t> out;
         out.reserve(encodedSize);
@@ -49,38 +44,33 @@ inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPa
             out.insert(out.end(), item.bytes.begin(), item.bytes.end());
         }
         return out;
-    } catch (const std::bad_alloc&) {
-        return {};
-    }
+    } catch (const std::bad_alloc&) { return {}; }
 }
-
-inline std::optional<dk::ClipboardPayload> decodeClip(std::span<const std::uint8_t> input) {
-    if (input.size() < 8 || input.size() > payloadLimit) return {};
-    for (std::size_t i = 0; i < 4; ++i) if (input[i] != wireMagic[i]) return {};
-
+inline std::optional<dk::ClipboardPayload> decodeClip(const std::uint8_t* data, std::size_t size) {
+    if (!data || size < 8 || size > payloadLimit) return {};
+    for (std::size_t i = 0; i < 4; ++i) if (data[i] != wireMagic[i]) return {};
     std::size_t position = 4;
     std::uint32_t count = 0;
-    if (!get32(input, position, count) || count == 0 || count > formatLimit) return {};
-
+    if (!get32(data, size, position, count) || count == 0 || count > formatLimit) return {};
     dk::ClipboardPayload payload;
     try {
         for (std::uint32_t i = 0; i < count; ++i) {
-            if (position > input.size() || input.size() - position < 10) return {};
-            const auto format = static_cast<dk::ClipboardFormatId>(input[position++]);
-            const auto encoding = static_cast<dk::ClipboardDataEncoding>(input[position++]);
+            if (position > size || size - position < 10) return {};
+            const auto format = static_cast<dk::ClipboardFormatId>(data[position++]);
+            const auto encoding = static_cast<dk::ClipboardDataEncoding>(data[position++]);
             std::uint32_t codePage = 0, length = 0;
-            if (!get32(input, position, codePage) || !get32(input, position, length)) return {};
-            if (length == 0 || position > input.size() || length > input.size() - position) return {};
-            std::vector<std::uint8_t> bytes(input.begin() + static_cast<std::ptrdiff_t>(position),
-                                            input.begin() + static_cast<std::ptrdiff_t>(position + length));
+            if (!get32(data, size, position, codePage) || !get32(data, size, position, length)) return {};
+            if (length == 0 || position > size || length > size - position) return {};
+            std::vector<std::uint8_t> bytes(data + position, data + position + length);
             position += length;
             if (payload.add(format, std::move(bytes), encoding, codePage) != dk::ClipboardPayloadStatus::ok)
                 return {};
         }
-    } catch (const std::bad_alloc&) {
-        return {};
-    }
-    if (position != input.size() || !payload.valid()) return {};
+    } catch (const std::bad_alloc&) { return {}; }
+    if (position != size || !payload.valid()) return {};
     return payload;
+}
+inline std::optional<dk::ClipboardPayload> decodeClip(const std::vector<std::uint8_t>& input) {
+    return decodeClip(input.data(), input.size());
 }
 }

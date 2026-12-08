@@ -8,14 +8,12 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace dk::sync {
-// Offline, worker-owned queue. No OS clipboard access, transport, automatic
-// capture hook, or production migration. Consent/identity are caller inputs;
-// a future production caller must establish their provenance independently.
 struct PayloadQueueRequest {
     std::string event, origin, object;
-    core::DeviceIdentity peer;
+    core::DeviceIdentity peer; // compatibility wrapper for one-peer callers
     bool explicitlyApproved = false;
     bool privacyAllowed = false;
     bool locallyOriginated = false;
@@ -30,163 +28,146 @@ struct PayloadReceipt {
     std::int64_t sequence = 0;
     bool applied = false;
 };
-
 class PayloadOutbox {
     sqlite3* db_;
     struct Finalize { void operator()(sqlite3_stmt* s) const noexcept { sqlite3_finalize(s); } };
     using Stmt = std::unique_ptr<sqlite3_stmt, Finalize>;
-    static void check(int rc) {
-        if (rc != SQLITE_OK) throw std::runtime_error("Payload outbox SQLite error");
-    }
-    void exec(const char* sql) { check(sqlite3_exec(db_, sql, nullptr, nullptr, nullptr)); }
+    static void check(int rc) { if (rc != SQLITE_OK) throw std::runtime_error("Payload outbox SQLite error"); }
+    void exec(const char* sql) { check(sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)); }
     Stmt prepare(const char* sql) {
-        sqlite3_stmt* raw = nullptr;
-        const int rc = sqlite3_prepare_v2(db_, sql, -1, &raw, nullptr);
-        Stmt s(raw);
-        check(rc);
-        return s;
+        sqlite3_stmt* raw=nullptr; const int rc=sqlite3_prepare_v2(db_,sql,-1,&raw,nullptr);
+        Stmt s(raw); check(rc); return s;
     }
-    static void bind(Stmt& s, int index, const std::string& v) {
-        check(sqlite3_bind_text(s.get(), index, v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT));
+    static void bind(Stmt& s,int i,const std::string& v) {
+        check(sqlite3_bind_text(s.get(),i,v.data(),static_cast<int>(v.size()),SQLITE_TRANSIENT));
     }
-    static void bind(Stmt& s, int index, std::int64_t v) {
-        check(sqlite3_bind_int64(s.get(), index, v));
-    }
+    static void bind(Stmt& s,int i,std::int64_t v) { check(sqlite3_bind_int64(s.get(),i,v)); }
     static bool row(Stmt& s) {
-        const int rc = sqlite3_step(s.get());
-        if (rc == SQLITE_ROW) return true;
-        if (rc == SQLITE_DONE) return false;
+        const int rc=sqlite3_step(s.get());
+        if(rc==SQLITE_ROW)return true;
+        if(rc==SQLITE_DONE)return false;
         throw std::runtime_error("Payload outbox step failed");
     }
-    static std::string id(Stmt& s, int col) {
-        const auto* p = sqlite3_column_text(s.get(), col);
-        const int n = sqlite3_column_bytes(s.get(), col);
-        if (!p || n < 1 || n > 128) throw std::runtime_error("Invalid stored identity");
-        std::string v(reinterpret_cast<const char*>(p), static_cast<std::size_t>(n));
-        if (!core::validWireId(v)) throw std::runtime_error("Invalid stored identity");
+    static std::string id(Stmt& s,int col) {
+        const auto* p=sqlite3_column_text(s.get(),col);const int n=sqlite3_column_bytes(s.get(),col);
+        if(!p||n<1||n>128)throw std::runtime_error("Invalid stored identity");
+        std::string v(reinterpret_cast<const char*>(p),static_cast<std::size_t>(n));
+        if(!core::validWireId(v))throw std::runtime_error("Invalid stored identity");
         return v;
     }
     struct Tx {
-        PayloadOutbox& o;
-        bool done = false;
-        explicit Tx(PayloadOutbox& v) : o(v) { o.exec("BEGIN IMMEDIATE"); }
-        ~Tx() { if (!done) sqlite3_exec(o.db_, "ROLLBACK", nullptr, nullptr, nullptr); }
-        void commit() { o.exec("COMMIT"); done = true; }
+        PayloadOutbox& o;bool done=false;
+        explicit Tx(PayloadOutbox& v):o(v){o.exec("BEGIN IMMEDIATE");}
+        ~Tx(){if(!done)sqlite3_exec(o.db_,"ROLLBACK",nullptr,nullptr,nullptr);}
+        void commit(){o.exec("COMMIT");done=true;}
     };
     bool trusted(const core::DeviceIdentity& peer) {
-        auto q = prepare("SELECT 1 FROM dk_devices WHERE device_uuid=?1 AND public_key_fingerprint=?2 AND trust_state=1");
-        bind(q, 1, peer.id); bind(q, 2, peer.pin);
-        return row(q);
-    }
-    static bool validRequest(const PayloadQueueRequest& r) noexcept {
-        return r.explicitlyApproved && r.privacyAllowed && r.locallyOriginated &&
-            core::validIdentity(r.peer) && core::validWireId(r.event) &&
-            core::validWireId(r.origin) && core::validWireId(r.object) && r.origin != r.peer.id;
+        auto q=prepare("SELECT 1 FROM dk_devices WHERE device_uuid=?1 AND public_key_fingerprint=?2 AND trust_state=1");
+        bind(q,1,peer.id);bind(q,2,peer.pin);return row(q);
     }
     static bool validTime(std::int64_t now) noexcept {
-        return now >= 0 && now <= (std::numeric_limits<std::int64_t>::max)() - 300000;
+        return now>=0&&now<=(std::numeric_limits<std::int64_t>::max)()-300000;
     }
 public:
-    static constexpr std::int64_t quotaBytes = 64 * 1024 * 1024;
-    static constexpr std::int64_t quotaItems = 1024;
-    explicit PayloadOutbox(sqlite3* db) : db_(db) {
-        if (!db_ || !sqlite3_get_autocommit(db_)) throw std::invalid_argument("Expected idle database");
+    static constexpr std::int64_t quotaBytes=64*1024*1024;
+    static constexpr std::int64_t quotaItems=1024;
+    static constexpr std::size_t peerLimit=8;
+    explicit PayloadOutbox(sqlite3* db):db_(db) {
+        if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle database");
         exec("PRAGMA foreign_keys=ON");
-        auto q = prepare("SELECT 1 FROM dk_schema_version WHERE version=5");
-        if (!row(q)) throw std::invalid_argument("Offline payload schema v5 required");
+        auto q=prepare("SELECT 1 FROM dk_schema_version WHERE version=5");if(!row(q))throw std::invalid_argument("Offline payload schema v5 required");
     }
-    PayloadOutbox(const PayloadOutbox&) = delete;
-    PayloadOutbox& operator=(const PayloadOutbox&) = delete;
+    PayloadOutbox(const PayloadOutbox&)=delete;
+    PayloadOutbox& operator=(const PayloadOutbox&)=delete;
 
-    // Separate from the legacy text outbox: old text ACKs cannot delete these
-    // snapshots. Event IDs and origin sequence allocation remain shared.
-    bool enqueue(const PayloadQueueRequest& r, const ClipboardPayload& payload) {
-        if (!validRequest(r)) return false;
-        auto encoded = encodeClip(payload);
-        if (!encoded) return false;
+    bool enqueue(const PayloadQueueRequest& r,const ClipboardPayload& payload) {
+        if(!r.explicitlyApproved||!r.privacyAllowed||!r.locallyOriginated||
+           !core::validIdentity(r.peer)||!core::validWireId(r.event)||
+           !core::validWireId(r.origin)||!core::validWireId(r.object)||r.origin==r.peer.id)return false;
+        return enqueueToPeers(r.event,r.origin,r.object,{r.peer},payload,true,true,true);
+    }
+
+    // One event and one immutable envelope are committed once, then fanned out
+    // to up to eight independently trusted/approved peers in the same transaction.
+    bool enqueueToPeers(const std::string& eventId,const std::string& origin,
+                        const std::string& object,const std::vector<core::DeviceIdentity>& peers,
+                        const ClipboardPayload& payload,bool explicitlyApproved,
+                        bool privacyAllowed,bool locallyOriginated) {
+        if(!explicitlyApproved||!privacyAllowed||!locallyOriginated||
+           !core::validWireId(eventId)||!core::validWireId(origin)||!core::validWireId(object)||
+           peers.empty()||peers.size()>peerLimit)return false;
+        for(std::size_t i=0;i<peers.size();++i) {
+            if(!core::validIdentity(peers[i])||peers[i].id==origin)return false;
+            for(std::size_t j=0;j<i;++j)
+                if(peers[i].id==peers[j].id||peers[i].pin==peers[j].pin)return false;
+        }
+        auto encoded=encodeClip(payload);if(!encoded)return false;
         Tx tx(*this);
-        if (!trusted(r.peer)) return false;
-        auto conflict = prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
-        bind(conflict, 1, r.event); bind(conflict, 2, r.object);
-        if (row(conflict)) return false;
-        conflict.reset();
-        auto quota = prepare("SELECT count(*),coalesce(sum(length(envelope)),0) FROM dk_payload_outbox");
-        if (!row(quota) || sqlite3_column_int64(quota.get(),0) >= quotaItems ||
-            sqlite3_column_int64(quota.get(),1) > quotaBytes-static_cast<std::int64_t>(encoded->size())) return false;
+        for(const auto& peer:peers)if(!trusted(peer))return false;
+        auto conflict=prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
+        bind(conflict,1,eventId);bind(conflict,2,object);if(row(conflict))return false;conflict.reset();
+        auto quota=prepare("SELECT count(*),coalesce(sum(length(envelope)),0) FROM dk_payload_blobs");
+        if(!row(quota)||sqlite3_column_int64(quota.get(),0)>=quotaItems||
+           sqlite3_column_int64(quota.get(),1)>quotaBytes-static_cast<std::int64_t>(encoded->size()))return false;
         quota.reset();
-        auto seq = prepare("SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");
-        bind(seq, 1, r.origin);
-        if (!row(seq)) throw std::runtime_error("Missing sequence");
-        const auto previous = sqlite3_column_int64(seq.get(),0);
-        seq.reset();
-        if (previous == (std::numeric_limits<std::int64_t>::max)()) return false;
-        auto event = prepare("INSERT INTO dk_sync_events(event_uuid,origin_device_id,origin_seq,object_uuid,event_type,logical_clock) VALUES(?1,?2,?3,?4,4,?3)");
-        bind(event,1,r.event); bind(event,2,r.origin); bind(event,3,previous+1); bind(event,4,r.object); row(event);
-        auto q = prepare("INSERT INTO dk_payload_outbox(event_uuid,peer_id,peer_pin,envelope) VALUES(?1,?2,?3,?4)");
-        bind(q,1,r.event); bind(q,2,r.peer.id); bind(q,3,r.peer.pin);
-        check(sqlite3_bind_blob(q.get(),4,encoded->data(),static_cast<int>(encoded->size()),SQLITE_TRANSIENT));
-        row(q);
-        tx.commit();
-        return true;
+        auto seq=prepare("SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");
+        bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");
+        const auto previous=sqlite3_column_int64(seq.get(),0);seq.reset();
+        if(previous==(std::numeric_limits<std::int64_t>::max)())return false;
+        auto event=prepare("INSERT INTO dk_sync_events(event_uuid,origin_device_id,origin_seq,object_uuid,event_type,logical_clock) VALUES(?1,?2,?3,?4,4,?3)");
+        bind(event,1,eventId);bind(event,2,origin);bind(event,3,previous+1);bind(event,4,object);row(event);
+        auto blob=prepare("INSERT INTO dk_payload_blobs(event_uuid,envelope) VALUES(?1,?2)");
+        bind(blob,1,eventId);check(sqlite3_bind_blob(blob.get(),2,encoded->data(),static_cast<int>(encoded->size()),SQLITE_TRANSIENT));row(blob);
+        auto out=prepare("INSERT INTO dk_payload_outbox(event_uuid,peer_id,peer_pin) VALUES(?1,?2,?3)");
+        for(const auto& peer:peers) {
+            sqlite3_reset(out.get());sqlite3_clear_bindings(out.get());
+            bind(out,1,eventId);bind(out,2,peer.id);bind(out,3,peer.pin);row(out);
+        }
+        tx.commit();return true;
     }
 
-    // Persist the next retry BEFORE handing a snapshot to a future transport.
-    // The caller must still check consent and the authenticated session before send.
-    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer, std::int64_t now, bool enabled) {
-        if (!enabled || !core::validIdentity(peer) || !validTime(now)) return {};
-        Tx tx(*this);
-        if (!trusted(peer)) return {};
-        auto q = prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,p.envelope FROM dk_payload_outbox p JOIN dk_sync_events e USING(event_uuid) WHERE p.peer_id=?1 AND p.peer_pin=?2 AND p.retry_at<=?3 AND e.event_type=4 ORDER BY p.retry_at,e.origin_seq,e.event_uuid LIMIT 1");
-        bind(q,1,peer.id); bind(q,2,peer.pin); bind(q,3,now);
-        if (!row(q)) return {};
-        const auto* bytes = static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
-        const int n = sqlite3_column_bytes(q.get(),4);
-        if (!bytes || n<1 || static_cast<std::size_t>(n)>payloadLimit ||
-            !decodeClip(std::span<const std::uint8_t>(bytes,static_cast<std::size_t>(n))))
-            throw std::runtime_error("Invalid stored payload envelope");
+    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled) {
+        if(!enabled||!core::validIdentity(peer)||!validTime(now))return {};
+        Tx tx(*this);if(!trusted(peer))return {};
+        auto q=prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1");
+        bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);if(!row(q))return {};
+        const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
+        const int n=sqlite3_column_bytes(q.get(),4);
+        if(!bytes||n<1||static_cast<std::size_t>(n)>payloadLimit||
+           !decodeClip(bytes,static_cast<std::size_t>(n)))throw std::runtime_error("Invalid stored payload envelope");
         QueuedPayload result{id(q,0),id(q,1),id(q,2),sqlite3_column_int64(q.get(),3),{bytes,bytes+n}};
-        q.reset();
-        if (result.sequence<=0 || result.origin==peer.id) throw std::runtime_error("Invalid stored event");
-        auto update=prepare("UPDATE dk_payload_outbox SET retry_at=?2+min(300000,1000*(1 << min(attempts,9))),attempts=min(attempts+1,10) WHERE event_uuid=?1 AND retry_at<=?2");
-        bind(update,1,result.event); bind(update,2,now); row(update);
-        if (sqlite3_changes(db_)!=1) return {};
-        tx.commit();
-        return result;
+        q.reset();if(result.sequence<=0||result.origin==peer.id)throw std::runtime_error("Invalid stored event");
+        auto update=prepare("UPDATE dk_payload_outbox SET retry_at=?4+min(300000,1000*(1 << min(attempts,9))),attempts=min(attempts+1,10) WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND retry_at<=?4");
+        bind(update,1,result.event);bind(update,2,peer.id);bind(update,3,peer.pin);bind(update,4,now);row(update);
+        if(sqlite3_changes(db_)!=1)return {};
+        tx.commit();return result;
     }
 
-    // Preserve ordinary backoff across restart. Clamp only retry times beyond
-    // the maximum delay after a backwards wall-clock adjustment.
-    bool recover(const core::DeviceIdentity& peer, std::int64_t now, bool enabled) {
-        if (!enabled || !core::validIdentity(peer) || !validTime(now)) return false;
-        Tx tx(*this);
-        if (!trusted(peer)) return false;
+    bool recover(const core::DeviceIdentity& peer,std::int64_t now,bool enabled) {
+        if(!enabled||!core::validIdentity(peer)||!validTime(now))return false;
+        Tx tx(*this);if(!trusted(peer))return false;
         auto q=prepare("UPDATE dk_payload_outbox SET retry_at=?3+300000 WHERE peer_id=?1 AND peer_pin=?2 AND retry_at>?3+300000");
-        bind(q,1,peer.id); bind(q,2,peer.pin); bind(q,3,now); row(q);
-        tx.commit();
-        return true;
+        bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);row(q);tx.commit();return true;
     }
 
-    // Caller must verify this is the final applied receipt from an authenticated
-    // pinned session; the boolean alone is not proof of remote application.
-    bool finish(const core::DeviceIdentity& peer, const PayloadReceipt& receipt, bool enabled) {
-        if (!enabled || !receipt.applied || !core::validIdentity(peer) ||
-            !core::validWireId(receipt.event) || !core::validWireId(receipt.origin) ||
-            !core::validWireId(receipt.object) || receipt.sequence<=0 || receipt.origin==peer.id) return false;
-        Tx tx(*this);
-        if (!trusted(peer)) return false;
+    bool finish(const core::DeviceIdentity& peer,const PayloadReceipt& receipt,bool enabled) {
+        if(!enabled||!receipt.applied||!core::validIdentity(peer)||
+           !core::validWireId(receipt.event)||!core::validWireId(receipt.origin)||
+           !core::validWireId(receipt.object)||receipt.sequence<=0||receipt.origin==peer.id)return false;
+        Tx tx(*this);if(!trusted(peer))return false;
         auto q=prepare("DELETE FROM dk_payload_outbox WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND attempts>0 AND EXISTS(SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 AND origin_device_id=?4 AND object_uuid=?5 AND origin_seq=?6 AND event_type=4)");
-        bind(q,1,receipt.event); bind(q,2,peer.id); bind(q,3,peer.pin);
-        bind(q,4,receipt.origin); bind(q,5,receipt.object); bind(q,6,receipt.sequence); row(q);
-        if (sqlite3_changes(db_)!=1) return false;
-        tx.commit();
-        return true;
+        bind(q,1,receipt.event);bind(q,2,peer.id);bind(q,3,peer.pin);
+        bind(q,4,receipt.origin);bind(q,5,receipt.object);bind(q,6,receipt.sequence);row(q);
+        if(sqlite3_changes(db_)!=1)return false;
+        auto blob=prepare("DELETE FROM dk_payload_blobs WHERE event_uuid=?1 AND NOT EXISTS(SELECT 1 FROM dk_payload_outbox WHERE event_uuid=?1)");
+        bind(blob,1,receipt.event);row(blob);
+        tx.commit();return true;
     }
 
-    // Explicit cleanup after revocation or pin replacement. Not secure erasure.
-    // Shared event metadata stays to prevent reuse of event IDs and sequences.
     void cleanupUntrusted() {
         Tx tx(*this);
         exec("DELETE FROM dk_payload_outbox WHERE NOT EXISTS(SELECT 1 FROM dk_devices d WHERE d.device_uuid=dk_payload_outbox.peer_id AND d.public_key_fingerprint=dk_payload_outbox.peer_pin AND d.trust_state=1)");
+        exec("DELETE FROM dk_payload_blobs WHERE NOT EXISTS(SELECT 1 FROM dk_payload_outbox WHERE event_uuid=dk_payload_blobs.event_uuid)");
         tx.commit();
     }
 };

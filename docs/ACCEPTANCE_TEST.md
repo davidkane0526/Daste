@@ -384,3 +384,16 @@ Verify CopyThread calls Ditto's existing CClip::LoadFromClipboard once. The port
 ### Alpha 123 — offline persistent multi-format outbox
 
 CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a dedicated on-disk fixture, closing and reopening the connection between claims. It checks denied consent/privacy/remote origin, untrusted peer pin, invalid and duplicate payload/event, event rollback on forced insert failure, legacy queue isolation, retry and recovery, exact envelope bytes after restart, final-receipt matching, no resurrection, monotonic origin sequence, revocation cleanup and aggregate byte quota. Register in root and standalone portable CMake; CI pending. Fixture does not certify an actual user DB, authenticated remote ACK, production handoff, byte-level resume or power-loss durability.
+
+
+### Alpha 123 increment 2 — multi-peer fan-out
+
+- [ ] C++17 compile of DCP1 codec and payload outbox in the root Windows test target.
+- [ ] One event/envelope fans out to two or more independently trusted peers atomically.
+- [ ] Per-peer ACK isolation; first ACK retains blob, final ACK removes it.
+- [ ] Revoking one peer retains other peers' pending delivery; final revoke clears orphan blob.
+- [ ] Unique-envelope byte/item quota does not multiply by peer count.
+- [ ] All-or-nothing rollback when one peer is untrusted or one outbox insert fails.
+- [ ] Retry and recovery clocks are independent per peer across DB reopen.
+- [ ] Legacy text outbox cannot claim or acknowledge DCP1 events.
+- [ ] Real user DB migration, capture-thread handoff and network remain NOT RUN / disabled.
