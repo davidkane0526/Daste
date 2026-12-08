@@ -133,7 +133,7 @@ public:
         std::wstring base(raw);CoTaskMemFree(raw);
         if(base.empty()||base.size()>30000)return {};
         const DWORD baseAttr=GetFileAttributesW(base.c_str());
-        if(baseAttr==INVALID_FILE_ATTRIBUTES||(baseAttr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
+        if(baseAttr==INVALID_FILE_ATTRIBUTES||!(baseAttr&FILE_ATTRIBUTE_DIRECTORY)||(baseAttr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
         const auto app=base+L"\\Daste",dir=app+L"\\Sync";
         if(!CreateDirectoryW(app.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return {};
         if(!directorySafe(app))return {};
@@ -145,14 +145,17 @@ public:
         if(drive!=DRIVE_FIXED&&drive!=DRIVE_RAMDISK)return {};
         return dir+L"\\sync.db";
     }
-    explicit PayloadStore(const std::wstring& path,const std::wstring& historyDatabasePath):path_(path) {
+    explicit PayloadStore(const std::wstring& path,const std::wstring& historyDatabasePath):path_(fullPath(path)) {
         if(path_.empty()||historyDatabasePath.empty()||samePath(path_,historyDatabasePath))
             throw std::invalid_argument("Payload store must be separate from history database");
         const DWORD attr=GetFileAttributesW(path_.c_str());
         if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
             throw std::invalid_argument("Unsafe payload store path");
+        const auto separator=path_.find_last_of(L"\\/");
+        if(separator==std::wstring::npos||!directorySafe(path_.substr(0,separator)))
+            throw std::invalid_argument("Payload store parent directory is unsafe");
         wchar_t volume[MAX_PATH]{};
-        if(!GetVolumePathNameW(path_.c_str(),volume,MAX_PATH))throw std::runtime_error("Payload store volume unavailable");
+        if(!GetVolumePathNameW(path_.substr(0,separator).c_str(),volume,MAX_PATH))throw std::runtime_error("Payload store volume unavailable");
         const UINT drive=GetDriveTypeW(volume);
         if(drive!=DRIVE_FIXED&&drive!=DRIVE_RAMDISK)throw std::runtime_error("Payload store requires a local fixed volume");
         const auto encoded=utf8(path_);

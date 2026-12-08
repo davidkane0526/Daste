@@ -43,6 +43,14 @@ int main(){
  // The history database path must never be accepted as the sidecar.
  bool sameRejected=false;try{dk::sync::win::PayloadStore invalid(history,history);}catch(const std::invalid_argument&){sameRejected=true;}
  assert(sameRejected);
+ // The initial single-peer v5 experiment is rejected; it cannot be silently upgraded.
+ const auto legacy=tempPath(L".legacy.db");
+ sqlite3* old=nullptr;assert(sqlite3_open16(legacy.c_str(),&old)==SQLITE_OK);
+ assert(sqlite3_exec(old,"CREATE TABLE dk_schema_version(version INTEGER PRIMARY KEY,applied_at INTEGER NOT NULL);INSERT INTO dk_schema_version VALUES(5,0);CREATE TABLE dk_payload_blobs(event_uuid TEXT PRIMARY KEY,envelope BLOB);CREATE TABLE dk_payload_outbox(event_uuid TEXT PRIMARY KEY,peer_id TEXT,peer_pin TEXT,attempts INTEGER,retry_at INTEGER,envelope BLOB)",nullptr,nullptr,nullptr)==SQLITE_OK);
+ sqlite3_close(old);
+ bool legacyRejected=false;try{dk::sync::win::PayloadStore invalid(legacy,history);}catch(const std::runtime_error&){legacyRejected=true;}
+ assert(legacyRejected);
+ DeleteFileW(legacy.c_str());DeleteFileW((legacy+L"-wal").c_str());DeleteFileW((legacy+L"-shm").c_str());
  // Unknown non-empty SQLite files fail closed rather than being overwritten.
  const auto unknown=tempPath(L".unknown.db");
  sqlite3* raw=nullptr;assert(sqlite3_open16(unknown.c_str(),&raw)==SQLITE_OK);
