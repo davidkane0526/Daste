@@ -1,6 +1,6 @@
 #pragma once
 #include <sqlite3.h>
-#include "../Core/PairingSession.h"
+#include "../Core/TextModel.h"
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
