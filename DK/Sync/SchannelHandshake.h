@@ -3,6 +3,7 @@
 #define SECURITY_WIN32
 #endif
 #include "WindowsIdentity.h"
+#include "WindowsCertificateStore.h"
 #include "../Core/PairingSession.h"
 #include <security.h>
 #include <schannel.h>
@@ -54,7 +55,8 @@ public:
  SchannelHandshake(bool server,PCCERT_CONTEXT cert,std::string expectedPin):server_(server),pin_(std::move(expectedPin)){
   SecInvalidateHandle(&cred_);SecInvalidateHandle(&ctx_);
   if(!cert||!cert->pCertInfo||CertVerifyTimeValidity(nullptr,cert->pCertInfo)!=0||!core::validPin(pin_)){failed_=true;return;}
-  cert_=CertDuplicateCertificateContext(cert);if(!cert_){failed_=true;return;}
+  auto credential=credentialContext(cert);if(!credential){diagnostic("credential-context");failed_=true;return;}
+  cert_=credential.release();
   SCHANNEL_CRED c{};c.dwVersion=SCHANNEL_CRED_VERSION;c.cCreds=1;c.paCred=&cert_;
   c.grbitEnabledProtocols=server_?SP_PROT_TLS1_2_SERVER:SP_PROT_TLS1_2_CLIENT;
   // Device certificates identify Daste peers, not Windows/domain accounts.

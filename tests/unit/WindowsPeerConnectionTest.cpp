@@ -60,6 +60,24 @@ int main(){
   assert(CertGetIntendedKeyUsage(X509_ASN_ENCODING,cert->pCertInfo,&usage,1));
   assert((usage&(CERT_DIGITAL_SIGNATURE_KEY_USAGE|CERT_KEY_ENCIPHERMENT_KEY_USAGE))==
          (CERT_DIGITAL_SIGNATURE_KEY_USAGE|CERT_KEY_ENCIPHERMENT_KEY_USAGE));
+  DWORD size=0;assert(CertGetCertificateContextProperty(cert.get(),CERT_KEY_PROV_INFO_PROP_ID,nullptr,&size));
+  std::vector<BYTE> data(size);
+  assert(CertGetCertificateContextProperty(cert.get(),CERT_KEY_PROV_INFO_PROP_ID,data.data(),&size));
+  auto* info=reinterpret_cast<CRYPT_KEY_PROV_INFO*>(data.data());
+  assert(info->dwProvType==0&&info->dwKeySpec==0);
+  // Exercise the old Alpha 123 provider metadata without changing the store
+  // or the certificate bytes. The detached credential must still authenticate.
+  Certificate legacy(CertCreateCertificateContext(X509_ASN_ENCODING,cert->pbCertEncoded,cert->cbCertEncoded));
+  assert(legacy);info->dwKeySpec=CERT_NCRYPT_KEY_SPEC;
+  assert(CertSetCertificateContextProperty(legacy.get(),CERT_KEY_PROV_INFO_PROP_ID,0,info));
+  auto normalized=credentialContext(legacy.get());assert(normalized&&certificatePin(normalized.get())==certificatePin(cert.get()));
+  DWORD normalizedSize=0;assert(CertGetCertificateContextProperty(normalized.get(),CERT_KEY_PROV_INFO_PROP_ID,nullptr,&normalizedSize));
+  std::vector<BYTE> normalizedData(normalizedSize);
+  assert(CertGetCertificateContextProperty(normalized.get(),CERT_KEY_PROV_INFO_PROP_ID,normalizedData.data(),&normalizedSize));
+  assert(reinterpret_cast<CRYPT_KEY_PROV_INFO*>(normalizedData.data())->dwKeySpec==0);
+  SchannelHandshake legacyHello(false,legacy.get(),B.pin);
+  const auto legacyFirst=legacyHello.advance({});
+  assert(legacyFirst.state==SchannelHandshake::State::Continue&&!legacyFirst.token.empty());
   SchannelHandshake hello(false,cert.get(),B.pin);
   const auto first=hello.advance({});
   std::fprintf(stderr,"Production CNG ClientHello state=%d bytes=%zu\n",static_cast<int>(first.state),first.token.size());

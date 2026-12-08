@@ -27,7 +27,7 @@ class LocalCertificateStore {
   DWORD n=0;if(!CertGetCertificateContextProperty(cert,CERT_KEY_PROV_INFO_PROP_ID,nullptr,&n)||!n||n>65536)return false;
   std::vector<BYTE> bytes(n);if(!CertGetCertificateContextProperty(cert,CERT_KEY_PROV_INFO_PROP_ID,bytes.data(),&n))return false;
   const auto* p=reinterpret_cast<const CRYPT_KEY_PROV_INFO*>(bytes.data());
-  return p->pwszContainerName&&p->pwszProvName&&name==p->pwszContainerName&&std::wstring(MS_KEY_STORAGE_PROVIDER)==p->pwszProvName&&p->dwKeySpec==CERT_NCRYPT_KEY_SPEC&&!(p->dwFlags&CRYPT_MACHINE_KEYSET);
+  return p->pwszContainerName&&p->pwszProvName&&name==p->pwszContainerName&&std::wstring(MS_KEY_STORAGE_PROVIDER)==p->pwszProvName&&p->dwProvType==0&&(p->dwKeySpec==0||p->dwKeySpec==CERT_NCRYPT_KEY_SPEC)&&!(p->dwFlags&CRYPT_MACHINE_KEYSET);
  }
 public:
  explicit LocalCertificateStore(sqlite3* db):db_(db){if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle sync database");}
@@ -56,7 +56,8 @@ public:
   std::vector<BYTE> subjectBytes(n);
   if(!CertStrToNameW(X509_ASN_ENCODING,subject.c_str(),CERT_X500_NAME_STR,nullptr,subjectBytes.data(),&n,nullptr))throw std::runtime_error("Certificate subject invalid");
   CERT_NAME_BLOB subjectBlob{n,subjectBytes.data()};
-  CRYPT_KEY_PROV_INFO info{};info.pwszContainerName=const_cast<LPWSTR>(name.c_str());info.pwszProvName=const_cast<LPWSTR>(MS_KEY_STORAGE_PROVIDER);info.dwKeySpec=CERT_NCRYPT_KEY_SPEC;
+  CRYPT_KEY_PROV_INFO info{};info.pwszContainerName=const_cast<LPWSTR>(name.c_str());info.pwszProvName=const_cast<LPWSTR>(MS_KEY_STORAGE_PROVIDER);// NCryptOpenKey expects the legacy spec used when creating this CNG key (0).
+  info.dwKeySpec=0;
   CRYPT_ALGORITHM_IDENTIFIER algorithm{};algorithm.pszObjId=const_cast<LPSTR>(szOID_RSA_SHA256RSA);
   LPSTR usageOids[]={const_cast<LPSTR>(szOID_PKIX_KP_SERVER_AUTH),const_cast<LPSTR>(szOID_PKIX_KP_CLIENT_AUTH)};
   CERT_ENHKEY_USAGE eku{2,usageOids};
