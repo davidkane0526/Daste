@@ -5,7 +5,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <ole2.h>
 #include <cstdint>
 #include <optional>
 #include "../Core/ClipboardPayload.h"
