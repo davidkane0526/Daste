@@ -63,8 +63,21 @@ public:
   DWORD size=0;if(!CryptEncodeObjectEx(X509_ASN_ENCODING,X509_ENHANCED_KEY_USAGE,&eku,0,nullptr,nullptr,&size))throw std::runtime_error("Certificate usage encoding failed");
   std::vector<BYTE> usageBytes(size);
   if(!CryptEncodeObjectEx(X509_ASN_ENCODING,X509_ENHANCED_KEY_USAGE,&eku,0,nullptr,usageBytes.data(),&size))throw std::runtime_error("Certificate usage encoding failed");
-  CERT_EXTENSION ext{const_cast<LPSTR>(szOID_ENHANCED_KEY_USAGE),FALSE,{size,usageBytes.data()}};
-  CERT_EXTENSIONS exts{1,&ext};
+  // Schannel RSA credentials need an unambiguous signing/encipherment profile.
+  // Match the existing New-SelfSignedCertificate TLS fixture's key usage.
+  BYTE bits=CERT_DIGITAL_SIGNATURE_KEY_USAGE|CERT_KEY_ENCIPHERMENT_KEY_USAGE;
+  CRYPT_BIT_BLOB keyUsage{1,&bits,5};
+  DWORD keyUsageSize=0;
+  if(!CryptEncodeObjectEx(X509_ASN_ENCODING,X509_KEY_USAGE,&keyUsage,0,nullptr,nullptr,&keyUsageSize))
+   throw std::runtime_error("Certificate key usage encoding failed");
+  std::vector<BYTE> keyUsageBytes(keyUsageSize);
+  if(!CryptEncodeObjectEx(X509_ASN_ENCODING,X509_KEY_USAGE,&keyUsage,0,nullptr,keyUsageBytes.data(),&keyUsageSize))
+   throw std::runtime_error("Certificate key usage encoding failed");
+  CERT_EXTENSION extensions[]{
+   {const_cast<LPSTR>(szOID_ENHANCED_KEY_USAGE),FALSE,{size,usageBytes.data()}},
+   {const_cast<LPSTR>(szOID_KEY_USAGE),TRUE,{keyUsageSize,keyUsageBytes.data()}}
+  };
+  CERT_EXTENSIONS exts{2,extensions};
   SYSTEMTIME start{},end{};GetSystemTime(&start);end=start;end.wYear=static_cast<WORD>(end.wYear+2);if(end.wMonth==2&&end.wDay==29)end.wDay=28;
   Certificate cert(CertCreateSelfSignCertificate(key.h,&subjectBlob,0,&info,&algorithm,&start,&end,&exts));
   if(!cert||!CertSetCertificateContextProperty(cert.get(),CERT_KEY_PROV_INFO_PROP_ID,0,&info))throw std::runtime_error("Local certificate creation failed");

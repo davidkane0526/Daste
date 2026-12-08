@@ -5,6 +5,9 @@
 #include "../Core/DeviceIdentity.h"
 #include <functional>
 #include <string_view>
+#ifdef DASTE_TLS_TEST_DIAGNOSTICS
+#include <cstdio>
+#endif
 
 namespace dk::sync::win {
 // One-shot, worker-owned connectivity probe. Uses a distinct protocol, never
@@ -15,6 +18,14 @@ using PeerProbeGate=std::function<bool(const core::DeviceIdentity&)>;
 inline PeerProbeResult probePeer(TcpSocket socket,bool server,PCCERT_CONTEXT cert,
     const core::DeviceIdentity& local,const core::DeviceIdentity& peer,
     PeerProbeGate gate,TcpSocket::Deadline deadline) {
+ auto diagnostic=[server](const char* stage){
+#ifdef DASTE_TLS_TEST_DIAGNOSTICS
+  std::fprintf(stderr,"Peer probe %s: %s\n",server?"server":"client",stage);
+  std::fflush(stderr);
+#else
+  (void)server;(void)stage;
+#endif
+ };
  try {
   if(!core::validIdentity(local)||!core::validIdentity(peer)||local.id==peer.id||
      local.pin==peer.pin||certificatePin(cert)!=std::optional<std::string>(local.pin)||
@@ -22,7 +33,8 @@ inline PeerProbeResult probePeer(TcpSocket socket,bool server,PCCERT_CONTEXT cer
   const auto end=(std::min)(deadline,std::chrono::steady_clock::now()+std::chrono::seconds(15));
   SecureChannel<TcpSocket,SchannelHandshake> channel(std::move(socket),
       std::make_unique<SchannelHandshake>(server,cert,peer.pin),server,[&]{return gate(peer);});
-  if(!channel.start(end))return PeerProbeResult::failed;
+  if(!channel.start(end)){diagnostic("TLS handshake failed");return PeerProbeResult::failed;}
+  diagnostic("TLS handshake verified");
   // Each message includes both identities in role order, bound to the pinned
   // certificate handshake. No untrusted ID is used for trust lookup.
   const auto& initiator=server?peer:local;
@@ -41,9 +53,15 @@ inline PeerProbeResult probePeer(TcpSocket socket,bool server,PCCERT_CONTEXT cer
    }
    return true;
   };
-  const bool success=server?(receive(hello)&&send(reply)&&receive(ack)):
-                            (send(hello)&&receive(reply)&&send(ack));
-  if(!success||!channel.ready())return PeerProbeResult::failed;
+  auto check=[&](bool ok,const char* stage){if(!ok)diagnostic(stage);return ok;};
+  const bool success=server?(check(receive(hello),"hello receive failed")&&
+                             check(send(reply),"reply send failed")&&
+                             check(receive(ack),"ack receive failed")):
+                            (check(send(hello),"hello send failed")&&
+                             check(receive(reply),"reply receive failed")&&
+                             check(send(ack),"ack send failed"));
+  if(!success||!channel.ready()){diagnostic("probe failed");return PeerProbeResult::failed;}
+  diagnostic("probe authenticated");
   return PeerProbeResult::authenticated;
  }catch(...){return PeerProbeResult::failed;}
 }

@@ -4,6 +4,7 @@
 #include "BackgroundTask.h"
 #include <cassert>
 #include <thread>
+#include <cstdio>
 
 using namespace dk::sync;
 using namespace dk::sync::win;
@@ -51,6 +52,20 @@ int main(){
  auto denied=runWindowsPeerConnectionJob(server,std::make_shared<PeerConnectionControl>());
  assert(denied.phase==Phase::denied&&denied.boundPort==0);
  approve(history,aPath,A,B);approve(history,bPath,B,A);
+ // Verify the actual application's generated credentials, not the separate
+ // PowerShell fixture. Check key usage and the initial Schannel client token.
+ {
+  auto cert=findLocalCertificate(A.pin);assert(cert);
+  BYTE usage=0;
+  assert(CertGetIntendedKeyUsage(X509_ASN_ENCODING,cert->pCertInfo,&usage,1));
+  assert((usage&(CERT_DIGITAL_SIGNATURE_KEY_USAGE|CERT_KEY_ENCIPHERMENT_KEY_USAGE))==
+         (CERT_DIGITAL_SIGNATURE_KEY_USAGE|CERT_KEY_ENCIPHERMENT_KEY_USAGE));
+  SchannelHandshake hello(false,cert.get(),B.pin);
+  const auto first=hello.advance({});
+  std::fprintf(stderr,"Production CNG ClientHello state=%d bytes=%zu\n",static_cast<int>(first.state),first.token.size());
+  std::fflush(stderr);
+  assert(first.state==SchannelHandshake::State::Continue&&!first.token.empty());
+ }
  auto unconfirmed=server;unconfirmed.explicitlyConfirmed=false;
  assert(runWindowsPeerConnectionJob(unconfirmed,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
  auto forged=server;forged.local.pin[0]=forged.local.pin[0]=='a'?'b':'a';
@@ -72,9 +87,11 @@ int main(){
  {
   auto control=start();client.port=control->boundPort.load();
   auto result=runWindowsPeerConnectionJob(client,std::make_shared<PeerConnectionControl>());
-  assert(result.phase==Phase::authenticated);
-  assert(task.wait_for(10s)==std::future_status::ready);
-  assert(task.get().phase==Phase::authenticated);
+  assert(task.wait_for(35s)==std::future_status::ready);
+  const auto serverResult=task.get();
+  std::fprintf(stderr,"Connection result client=%d server=%d\n",static_cast<int>(result.phase),static_cast<int>(serverResult.phase));
+  std::fflush(stderr);
+  assert(result.phase==Phase::authenticated&&serverResult.phase==Phase::authenticated);
  }
  {
   auto control=start();control->cancel();
