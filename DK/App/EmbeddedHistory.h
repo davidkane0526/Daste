@@ -54,6 +54,7 @@
 #include "../Adapters/DittoOperations.h"
 #include "../Adapters/DittoClipboardLoadPort.h"
 #include "../Services/LatestQuery.h"
+#include "../Services/FocusPastePolicy.h"
 #include "../Services/BackgroundTask.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
@@ -255,8 +256,8 @@ constexpr UINT searchImeStart=0x0713,searchImeEnd=0x0714;
 HWND panel=nullptr;
 dk::ditto::PasteTarget pasteTarget;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
-ULONGLONG pasteFocusSince=0;
-std::int64_t refreshSelection=0;unsigned commitEvents=0;ULONGLONG pasteDeadline=0;DWORD pasteSequence=0;
+dk::FocusPastePolicy focusPastePolicy;
+std::int64_t refreshSelection=0;unsigned commitEvents=0;DWORD pasteSequence=0;
 bool busy=false, legacy=false;
 UINT uiDpi(HWND hwnd){auto dpi=GetDpiForWindow(hwnd);return static_cast<UINT>((std::max)(1,MulDiv(dpi?dpi:96,uiScalePercent,100)));}
 int panelPixels(RECT work,RECT monitor,UINT dpi){return dk::panelHeightPixels(static_cast<int>(work.bottom-work.top),static_cast<int>(monitor.bottom-monitor.top),dpi,panelHeightDip);}
@@ -674,34 +675,38 @@ void showProperties(HWND hwnd){
 }
 void finishFocusPaste(HWND hwnd){
  if(!pastePending)return;
- // Never send to a different foreground window or to a replaced clipboard.
+ using Decision=dk::PasteDecision;using Outcome=dk::PasteOutcome;
+ // Native target and clipboard identity are checked again on each timer tick.
  const bool targetValid=pasteTarget.validTarget();
  const bool intact=GetClipboardSequenceNumber()==pasteSequence;
  const bool released=!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
- if(targetValid&&intact&&released&&IsWindowVisible(hwnd)){
-   // Keep the second mouse-up in the panel. Hiding on the second down can
-   // deliver the release to the editor underneath and move its caret.
+ if(dk::FocusPastePolicy::mayHidePanel(targetValid,intact,released)&&IsWindowVisible(hwnd)){
+   // Keep the second mouse-up in the panel.
    if(foregroundBelongsToPanel(hwnd)||GetForegroundWindow()==host)pasteTarget.activateBoundTarget();
    ShowWindow(hwnd,SW_HIDE);
  }
- if(targetValid&&intact&&released&&pasteTarget.focusedTarget()){
-   auto now=GetTickCount64();if(!pasteFocusSince){pasteFocusSince=now;return;}if(now-pasteFocusSince<45)return;
-   KillTimer(hwnd,pasteFocusTimer);pastePending=false;
-   if(pasteTarget.sendBoundPaste(pasteSequence)){
-     CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),1);busy=false;historyDirty=true;parkPanel(hwnd);return;
-   }
-   CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),5);busy=false;status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);return;
- }
- pasteFocusSince=0;
- if(targetValid&&intact&&GetTickCount64()<pasteDeadline){
-   if(!released)return;
+ const auto decision=focusPastePolicy.observe({targetValid&&pasteTarget.validTarget(),
+   intact&&GetClipboardSequenceNumber()==pasteSequence,
+   released&&!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000),
+   pasteTarget.focusedTarget(),GetTickCount64()});
+ if(decision==Decision::wait)return;
+ if(decision==Decision::restoreTarget){
    auto foreground=GetForegroundWindow();if(foreground==pasteTarget.hwnd)pasteTarget.restoreFocus();
    else if(!foreground||foreground==hwnd||foreground==host)pasteTarget.activateBoundTarget();
    return;
  }
  KillTimer(hwnd,pasteFocusTimer);pastePending=false;busy=false;
- CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),!targetValid?2:!intact?3:4);
- // Do not steal focus from a newly chosen application.
+ Outcome outcome=Outcome::timedOut;
+ if(decision==Decision::send){
+   // Adapter revalidates sequence, focus and modifiers immediately before input.
+   if(pasteTarget.sendBoundPaste(pasteSequence)){
+     CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),static_cast<int>(Outcome::sent));
+     historyDirty=true;parkPanel(hwnd);return;
+   }
+   outcome=Outcome::sendFailed;
+ }else if(decision==Decision::targetInvalid)outcome=Outcome::targetInvalid;
+ else if(decision==Decision::clipboardChanged)outcome=Outcome::clipboardChanged;
+ CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),static_cast<int>(outcome));
  status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }
 bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int64_t> ids,
@@ -791,7 +796,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
    else if(!pasteTarget.validTarget()){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
-     pasteSequence=GetClipboardSequenceNumber();pasteDeadline=GetTickCount64()+2500;pasteFocusSince=0;pastePending=true;
+     pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
      if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){
        pastePending=false;busy=false;status=tr(L"Target focus not restored; clip copied only");
        InvalidateRect(hwnd,nullptr,FALSE);return;

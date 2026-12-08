@@ -276,30 +276,36 @@ jobs:
             powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 115 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
             if($LASTEXITCODE -ne 0){throw "Real updater package check failed: $kind"}
           }
+      - name: Preserve verified Alpha 115 acceptance packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daste-Alpha115-verified-release-packages
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
       - name: Publish immutable GitHub prerelease
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          # Use the authenticated GitHub API instead of parsing git ls-remote output.
-          # The latter can fail under checkout's credential isolation and falsely reject the exact current commit.
-          $remoteSha = (& gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteSha)) {
-            throw 'Unable to verify current main SHA through GitHub API; refusing publication'
-          }
-          $remoteSha = $remoteSha.Trim()
-          if ($remoteSha -ne $env:GITHUB_SHA) {
-            throw "Refusing to publish superseded commit: workflow=$env:GITHUB_SHA main=$remoteSha"
-          }
+          # This is an explicitly pinned historical source, not current main.
+          # Do not ask GITHUB_TOKEN to create a tag on an old workflow tree.
           $tag = 'v0.1.0-alpha.115'
+          $expected = '311d7b24aab15744d9b784409569fa6c88cae244'
+          if ((& git rev-parse HEAD).Trim() -ne $expected) { throw 'Pinned source mismatch' }
+          $tagSha = (& gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>$null)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tagSha)) {
+            throw "Owner must create tag $tag at $expected. Verified packages are available in the run artifacts."
+          }
+          if ($tagSha.Trim() -ne $expected) { throw 'Existing tag points to the wrong source; refusing publication' }
           python scripts/refresh_release_index.py --check-new $tag
           if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
           & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
           $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
           if ($files.Count -ne 7) { throw 'Expected portable ZIP, installed update ZIP, online and offline setup EXEs, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target 311d7b24aab15744d9b784409569fa6c88cae244 --prerelease --latest=false --title 'Daste Alpha 115 (Windows x64; architecture acceptance)' --notes-file 'docs/RELEASE_ALPHA115.md'
+          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --latest=false --title 'Daste Alpha 115 (Windows x64; architecture acceptance)' --notes-file 'docs/RELEASE_ALPHA115.md'
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
