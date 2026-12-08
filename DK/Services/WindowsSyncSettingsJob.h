@@ -4,6 +4,8 @@
 #endif
 #include "../Sync/WindowsPayloadStore.h"
 #include "../Sync/WindowsLocalIdentityStore.h"
+#include "../Sync/WindowsLocalCertificateStore.h"
+#include "../Sync/DeviceTrustStore.h"
 #include <string>
 #include <exception>
 #include <utility>
@@ -14,6 +16,11 @@ struct WindowsSyncSettingsRequest {
     std::wstring sidecarDatabasePath;
     std::string defaultDisplayName="Windows PC";
     std::string renameDisplayName;
+    std::optional<core::PairCandidate> candidate;
+    core::DeviceIdentity independentlyVerified,expectedLocal;
+    core::PairingSession::Clock::time_point pairingStarted{};
+    bool explicitlyConfirmed=false;
+    std::optional<core::DeviceIdentity> revokePeer;
 };
 struct WindowsSyncSettingsResult {
     bool ready=false;
@@ -21,7 +28,9 @@ struct WindowsSyncSettingsResult {
     std::string deviceId;
     std::string displayName;
     SyncPreferences preferences;
-    std::string error;
+    std::string error,certificatePin;
+    std::vector<core::PairCandidate> trustedPeers;
+    bool trustChangeRequested=false,trustChangeSucceeded=false;
 };
 
 // This function is intended to run entirely inside a BackgroundTaskSlot.
@@ -55,6 +64,22 @@ inline WindowsSyncSettingsResult runWindowsSyncSettingsJob(const WindowsSyncSett
             local.displayName=request.renameDisplayName;
         }
         result.preferences=identity.preferences();
+        LocalCertificateStore certificates(store.database());
+        result.certificatePin=certificates.loadOrCreate(local.id);
+        DeviceTrustStore trust(store.database());
+        const core::DeviceIdentity own{local.id,result.certificatePin};
+        if(request.candidate||request.revokePeer){
+            result.trustChangeRequested=true;
+            if(request.expectedLocal==own&&request.explicitlyConfirmed){
+                if(request.candidate&&!request.revokePeer){
+                    core::PairingSession session;
+                    if(session.begin(own,*request.candidate,request.pairingStarted))
+                        result.trustChangeSucceeded=trust.approve(own,session,request.independentlyVerified,true);
+                }else if(request.revokePeer&&!request.candidate)
+                    result.trustChangeSucceeded=trust.revoke(*request.revokePeer);
+            }
+        }
+        result.trustedPeers=trust.trustedPeers();
         result.deviceId=std::move(local.id);
         result.displayName=std::move(local.displayName);
         result.ready=true;

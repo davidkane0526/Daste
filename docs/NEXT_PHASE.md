@@ -100,3 +100,8 @@ This increment does not enable capture, pairing, listeners or transfer. Automati
 ### Increment 7 build correction
 
 CI #285 passed the Windows native tests and both portable-core jobs, but the Daste application build exposed an include-boundary issue: the Ditto project supplies SQLite declarations through its precompiled header and does not expose `sqlite3.h` as a normal include path. The sidecar headers now rely on the existing PCH contract; standalone tests include `sqlite3.h` explicitly. The UI rename fixture also uses a different-length name so it cannot pass before the background save completes. CI #286 pending.
+
+
+## Alpha 123 increment 8 — local certificate and manual trust
+
+CI #286 passed. Sidecar v7 persists the exact DER SHA-256 pin; the first Secure Sync visit provisions a non-exportable RSA CNG key and a self-signed certificate in CurrentUser/My, never Root. Missing/expired keys fail closed without rotation. The UI displays the full local pin and supports independent remote ID/pin re-entry, five-minute approval, persisted trust and explicit revocation with pending-delivery cleanup. No network listener or capture handoff is enabled. CI pending; explicit certificate repair and two-PC TLS are outstanding.

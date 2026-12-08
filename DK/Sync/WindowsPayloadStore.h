@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS dk_local_identity(singleton INTEGER PRIMARY KEY CHECK
 CREATE TABLE IF NOT EXISTS dk_sync_preferences(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sync_enabled INTEGER NOT NULL DEFAULT 0 CHECK(sync_enabled IN(0,1)),receive_to_clipboard INTEGER NOT NULL DEFAULT 0 CHECK(receive_to_clipboard IN(0,1)),updated_at INTEGER NOT NULL CHECK(updated_at>=0));
 INSERT OR IGNORE INTO dk_sync_preferences VALUES(1,0,0,CAST(strftime('%s','now') AS INTEGER));
 INSERT OR IGNORE INTO dk_schema_version VALUES(6,CAST(strftime('%s','now') AS INTEGER));
+CREATE TABLE IF NOT EXISTS dk_local_certificate(singleton INTEGER PRIMARY KEY CHECK(singleton=1),device_uuid TEXT NOT NULL UNIQUE REFERENCES dk_local_identity(device_uuid),pin TEXT NOT NULL UNIQUE CHECK(length(pin)=64),created_at INTEGER NOT NULL CHECK(created_at>0));
+INSERT OR IGNORE INTO dk_schema_version VALUES(7,CAST(strftime('%s','now') AS INTEGER));
 COMMIT;
 )SQL";
         if(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)!=SQLITE_OK){
@@ -140,7 +142,13 @@ COMMIT;
         if(!ok||scalar(db_,"SELECT count(*) FROM pragma_foreign_key_check")!=0)
             throw std::runtime_error("Payload store integrity check failed");
     }
-    void validate() {validateSchema(6,true);}
+    void validate() {
+        validateSchema(7,true);
+        sqlite3_stmt* raw=nullptr;
+        if(sqlite3_prepare_v2(db_,"SELECT device_uuid,pin FROM dk_local_certificate LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
+            throw std::runtime_error("Unsupported local certificate schema");
+        sqlite3_finalize(raw);
+    }
 public:
     static std::optional<std::wstring> defaultPath() {
         PWSTR raw=nullptr;
@@ -185,12 +193,13 @@ public:
                 applySchema(db_);
             }else{
                 const auto version=scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-                if(version>6)throw std::runtime_error("Newer payload store schema is unsupported");
+                if(version>7)throw std::runtime_error("Newer payload store schema is unsupported");
                 if(version==0&&scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")>1)
                     throw std::runtime_error("Refusing to migrate an unversioned database");
                 if(version==5)validateSchema(5,false);
-                else if(version==6)validate();
-                if(version<6)applySchema(db_);
+                else if(version==6)validateSchema(6,true);
+                else if(version==7)validate();
+                if(version<7)applySchema(db_);
             }
             validate();
         }catch(...){sqlite3_close_v2(db_);db_=nullptr;throw;}

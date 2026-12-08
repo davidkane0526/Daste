@@ -1648,7 +1648,7 @@ try {
    Send-Key $hwnd 0x25
    Send-Key $hwnd 0x0D
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 17 } 'Secure sync setup page opens'
-   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SyncIdentityReady').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.SyncDeviceIdLength').ToInt64() -eq 32 } 'Persistent local device identity loaded from dedicated sidecar'
+   Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SyncIdentityReady').ToInt64() -eq 1 -and [DasteCapture]::GetProp($hwnd,'Daste.SyncDeviceIdLength').ToInt64() -eq 32 -and [DasteCapture]::GetProp($hwnd,'Daste.SyncCertificatePinLength').ToInt64() -eq 64 } 'Persistent local device identity loaded from dedicated sidecar'
    if([DasteCapture]::GetProp($hwnd,'Daste.SyncEnabledState').ToInt64() -ne 1 -or [DasteCapture]::GetProp($hwnd,'Daste.ReceiveClipboardState').ToInt64() -ne 1){throw 'Sync and receive-to-clipboard must default to off'}
    Click-Setting $hwnd 1
    Await-State { [DasteCapture]::FindNameDialog([uint32]$script:proc.Id,$hwnd) -ne [IntPtr]::Zero } 'Persistent local device name editor opens'

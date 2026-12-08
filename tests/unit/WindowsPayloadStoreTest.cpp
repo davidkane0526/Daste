@@ -27,7 +27,7 @@ int main(){
  std::string localId;
  {
   dk::sync::win::PayloadStore store(path,history);
-  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==6);
+  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==7);
   assert(scalar(store.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
   {
    dk::sync::win::LocalIdentityStore identity(store.database());
@@ -68,10 +68,47 @@ int main(){
  }
  const auto settingsPath=tempPath(L".settings-sync.db");
  auto firstSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"CI Desktop",{}});
- assert(firstSettings.ready&&firstSettings.displayName=="CI Desktop");
+ assert(firstSettings.ready&&firstSettings.displayName=="CI Desktop"&&dk::core::validPin(firstSettings.certificatePin));
  assert(dk::core::validWireId(firstSettings.deviceId)&&!firstSettings.preferences.enabled&&!firstSettings.preferences.receiveToClipboard);
  auto renamedSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"Fallback Name","CI Workstation"});
  assert(renamedSettings.ready&&renamedSettings.deviceId==firstSettings.deviceId&&renamedSettings.displayName=="CI Workstation");
+ assert(renamedSettings.certificatePin==firstSettings.certificatePin);
+ const dk::core::DeviceIdentity own{firstSettings.deviceId,firstSettings.certificatePin};
+ const dk::core::PairCandidate remote{{"remote-fixture",std::string(64,'b')},"Remote fixture"};
+ dk::sync::win::WindowsSyncSettingsRequest request{history,settingsPath,"Fallback Name",{}};
+ request.candidate=remote;request.expectedLocal=own;request.independentlyVerified=remote.device;
+ request.pairingStarted=dk::core::PairingSession::Clock::now();
+ auto denied=dk::sync::win::runWindowsSyncSettingsJob(request);assert(denied.ready&&!denied.trustChangeSucceeded&&denied.trustedPeers.empty());
+ request.explicitlyConfirmed=true;request.independentlyVerified.pin=std::string(64,'c');
+ auto mismatch=dk::sync::win::runWindowsSyncSettingsJob(request);assert(mismatch.ready&&!mismatch.trustChangeSucceeded);
+ request.independentlyVerified=remote.device;request.pairingStarted=dk::core::PairingSession::Clock::now()-std::chrono::minutes(6);
+ auto expired=dk::sync::win::runWindowsSyncSettingsJob(request);assert(expired.ready&&!expired.trustChangeSucceeded);
+ request.pairingStarted=dk::core::PairingSession::Clock::now();
+ auto approved=dk::sync::win::runWindowsSyncSettingsJob(request);assert(approved.ready&&approved.trustChangeSucceeded&&approved.trustedPeers.size()==1);
+ {
+  dk::sync::win::PayloadStore stored(settingsPath,history);
+  dk::sync::win::WindowsPayloadProtector protector;dk::sync::PayloadOutbox queue(stored.database(),protector);
+  assert(queue.enqueueToPeers("paired-event",own.id,"paired-object",42,{remote.device},payload,true,true,true));
+ }
+ auto reopened=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"Fallback Name",{}});
+ assert(reopened.ready&&reopened.trustedPeers.size()==1&&reopened.trustedPeers[0].device==remote.device);
+ request.candidate.reset();request.revokePeer=remote.device;
+ auto revoked=dk::sync::win::runWindowsSyncSettingsJob(request);assert(revoked.ready&&revoked.trustChangeSucceeded&&revoked.trustedPeers.empty());
+ {
+  dk::sync::win::PayloadStore stored(settingsPath,history);
+  assert(scalar(stored.database(),"SELECT count(*) FROM dk_payload_outbox")==0);
+  assert(scalar(stored.database(),"SELECT count(*) FROM dk_payload_blobs")==0);
+ }
+ auto fixtureCert=dk::sync::win::findLocalCertificate(own.pin);assert(fixtureCert);
+ assert(CertDeleteCertificateFromStore(fixtureCert.release()));
+ auto missing=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"Fallback Name",{}});assert(!missing.ready);
+ NCRYPT_PROV_HANDLE provider=0;NCRYPT_KEY_HANDLE key=0;
+ assert(NCryptOpenStorageProvider(&provider,MS_KEY_STORAGE_PROVIDER,0)==ERROR_SUCCESS);
+ auto keyName=L"Daste-Sync-"+std::wstring(own.id.begin(),own.id.end());
+ assert(NCryptOpenKey(provider,&key,keyName.c_str(),0,0)==ERROR_SUCCESS);
+ DWORD exportPolicy=1,n=0;
+ assert(NCryptGetProperty(key,NCRYPT_EXPORT_POLICY_PROPERTY,reinterpret_cast<PBYTE>(&exportPolicy),sizeof(exportPolicy),&n,0)==ERROR_SUCCESS&&exportPolicy==0);
+ assert(NCryptDeleteKey(key,0)==ERROR_SUCCESS);NCryptFreeObject(provider);
  DeleteFileW(settingsPath.c_str());DeleteFileW((settingsPath+L"-wal").c_str());DeleteFileW((settingsPath+L"-shm").c_str());
  bool sameRejected=false;try{dk::sync::win::PayloadStore invalid(history,history);}catch(const std::invalid_argument&){sameRejected=true;}
  assert(sameRejected);
@@ -82,7 +119,7 @@ int main(){
  sqlite3_close(v5);
  {
   dk::sync::win::PayloadStore migrated(previous,history);
-  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==6);
+  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==7);
   assert(scalar(migrated.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='kept-event'")==1);
   assert(scalar(migrated.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
  }

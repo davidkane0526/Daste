@@ -221,7 +221,8 @@ dk::BackgroundTaskSlot<dk::PreviewOverwriteResult> previewSave{databaseTaskGate}
 dk::BackgroundTaskGate syncSettingsGate;
 dk::BackgroundTaskSlot<dk::sync::win::WindowsSyncSettingsResult> syncSettingsTask{syncSettingsGate};
 bool syncSettingsLoading=false,syncSettingsReady=false,syncEnabled=false,syncReceiveToClipboard=false;
-std::string syncDeviceId;
+std::string syncDeviceId,syncCertificatePin;
+std::vector<dk::core::PairCandidate> syncTrustedPeers;
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
 bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
@@ -1533,7 +1534,7 @@ const wchar_t* settingName(int i){
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
  {L"Secure sync service",L"Local device name",L"Device preparation",L"Automatic sending",L"Apply received clips to clipboard",L"Local device ID",L"Application capture rules",L"Back to basic settings"},
- {L"Device drafts",L"Add device draft",L"Review device fingerprint",L"Rename device draft",L"Remove device draft",L"Clear device drafts",L"Pairing status",L"Back to secure sync"},
+ {L"Device drafts",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Pairing status",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
 }
@@ -1899,7 +1900,7 @@ void chooseAccent(HWND hwnd){
  accentIndex=static_cast<int>(id-5200);CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),accentIndex);applyTheme(hwnd);
 }
 void animateSettings(HWND hwnd);
-void loadSyncSettings(HWND hwnd,const std::string& renameTo={});
+void loadSyncSettings(HWND hwnd,const std::string& renameTo={},dk::sync::win::WindowsSyncSettingsRequest request={});
 void goSettingsPage(HWND hwnd,int pageIndex){
  if(pageIndex<0||pageIndex>=static_cast<int>(std::size(settingsTabs)))return;
  settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");RemovePropW(hwnd,L"Daste.SettingsIndexPainted");settingsPage=pageIndex;settingsSelection=0;settingHover=settingTabHover=-1;
@@ -2286,7 +2287,7 @@ std::wstring advancedValue(int i){
 // Native setup-only UI. Do not connect to legacy network friends or mutate live history.
 bool syncReadOnly(int i){
  if(settingsPage==displayPage)return i<6;
- if(settingsPage==syncPage)return i==0||i==3||i==4||i==5;
+ if(settingsPage==syncPage)return i==3||i==4||i==5;
  if(settingsPage==syncDevicesPage)return i==0||i==6;
  return false;
 }
@@ -2306,7 +2307,7 @@ std::wstring syncSettingValue(int i){
  }
  if(settingsPage==syncPage){
   switch(i){
-   case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?tr(L"Identity ready; transport not connected"):tr(L"Local storage unavailable");
+   case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?tr(L"Certificate ready / View fingerprint"):tr(L"Local storage unavailable");
    case 1:return syncLocalName.empty()?tr(L"Not configured"):syncLocalName;
    case 2:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
    case 3:return tr(syncEnabled?L"Enabled / service unavailable":L"Off");
@@ -2318,9 +2319,10 @@ std::wstring syncSettingValue(int i){
   switch(i){
    case 0:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
    case 1:return tr(L"Add");
-   case 2:case 3:case 4:return syncSetup.drafts().empty()?tr(L"No device drafts"):tr(L"Choose device");
+   case 2:case 3:return syncSetup.drafts().empty()?tr(L"No device drafts"):tr(L"Choose device");
+   case 4:return syncTrustedPeers.empty()?tr(L"No trusted devices"):tr(L"Choose device");
    case 5:return tr(L"Current session only");
-   case 6:return tr(L"Not paired");
+   case 6:return std::to_wstring(syncTrustedPeers.size())+L" / 8 "+tr(L"Trusted devices");
    case 7:return tr(L"Open");
   }
  }
@@ -2352,41 +2354,43 @@ void completeSyncSettings(HWND hwnd){
   CString active=CGetSetOptions::GetDBPath();
   std::wstring activePath(active.GetString(),active.GetLength());
   if(!result.ready||!dk::sameDatabasePath(result.historyDatabasePath,activePath)){
-   syncSettingsReady=false;syncDeviceId.clear();syncEnabled=false;syncReceiveToClipboard=false;
-   RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
+   syncSettingsReady=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncEnabled=false;syncReceiveToClipboard=false;
+   RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
    RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");
   }else{
-   syncSettingsReady=true;syncDeviceId=std::move(result.deviceId);syncLocalName=wide(result.displayName);
+   syncSettingsReady=true;syncDeviceId=std::move(result.deviceId);syncCertificatePin=std::move(result.certificatePin);syncTrustedPeers=std::move(result.trustedPeers);syncLocalName=wide(result.displayName);
    syncEnabled=result.preferences.enabled;syncReceiveToClipboard=result.preferences.receiveToClipboard;
    CGetSetOptions::SetProfileString(_T("DasteSyncDisplayName"),CString(syncLocalName.c_str()));
    SetPropW(hwnd,L"Daste.SyncIdentityReady",reinterpret_cast<HANDLE>(INT_PTR(1)));
    SetPropW(hwnd,L"Daste.SyncDeviceIdLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncDeviceId.size())));
+   SetPropW(hwnd,L"Daste.SyncCertificatePinLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncCertificatePin.size())));
    SetPropW(hwnd,L"Daste.SyncDisplayNameLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncLocalName.size())));
    SetPropW(hwnd,L"Daste.SyncEnabledState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncEnabled?2:1)));
    SetPropW(hwnd,L"Daste.ReceiveClipboardState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncReceiveToClipboard?2:1)));
+   if(result.trustChangeRequested)prompt(hwnd,tr(result.trustChangeSucceeded?L"Device trust updated. Transport remains disconnected.":L"Device trust change rejected."),L"Daste",MB_OK);
   }
  }catch(...){
-  syncSettingsReady=false;syncDeviceId.clear();syncEnabled=false;syncReceiveToClipboard=false;
-  RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
+  syncSettingsReady=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncEnabled=false;syncReceiveToClipboard=false;
+  RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
   RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");
  }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
-void loadSyncSettings(HWND hwnd,const std::string& renameTo){
+void loadSyncSettings(HWND hwnd,const std::string& renameTo,dk::sync::win::WindowsSyncSettingsRequest request){
  if(syncSettingsTask.valid()){
   if(syncSettingsTask.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)completeSyncSettings(hwnd);
   else{
-   if(!renameTo.empty())prompt(hwnd,tr(L"Sync storage is busy. Try again shortly."),L"Daste",MB_OK);
+   if(!renameTo.empty()||request.candidate||request.revokePeer)prompt(hwnd,tr(L"Sync storage is busy. Try again shortly."),L"Daste",MB_OK);
    else SetTimer(hwnd,syncSettingsTimer,100,nullptr);
    return;
   }
  }
  CString current=CGetSetOptions::GetDBPath();
- dk::sync::win::WindowsSyncSettingsRequest request;
  request.historyDatabasePath.assign(current.GetString(),current.GetLength());
  request.defaultDisplayName=syncLocalName.empty()?"Windows PC":utf8(syncLocalName);
  request.renameDisplayName=renameTo;
  syncSettingsLoading=true;syncSettingsReady=false;
+ RemovePropW(hwnd,L"Daste.SyncIdentityReady");
  if(!syncSettingsTask.start([request]() {return dk::sync::win::runWindowsSyncSettingsJob(request);})){
   syncSettingsLoading=false;syncSettingsReady=false;
   prompt(hwnd,tr(L"Could not start local sync storage."),L"Daste",MB_OK|MB_ICONWARNING);
@@ -2398,6 +2402,12 @@ void loadSyncSettings(HWND hwnd,const std::string& renameTo){
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
  if(settingsPage==syncPage){
+  if(choice==0){
+   if(!syncSettingsReady||syncSettingsLoading||!dk::core::validPin(syncCertificatePin)){prompt(hwnd,tr(L"Local certificate unavailable."),L"Daste",MB_OK);return;}
+   std::wstring info=std::wstring(tr(L"Local device ID"))+L": "+wide(syncDeviceId)+L"\n"+tr(L"Certificate fingerprint")+L":\n";
+   for(std::size_t n=0;n<syncCertificatePin.size();n+=16)info+=wide(syncCertificatePin.substr(n,16))+L"\n";
+   info+=tr(L"Transport not connected. Verify the full fingerprint on both devices.");prompt(hwnd,info.c_str(),L"Daste",MB_OK);return;
+  }
   if(choice==1){
    std::wstring name;
    if(syncInput(hwnd,L"Local device name",L"Choose a device label, not a credential.",syncLocalName,name)){
@@ -2425,17 +2435,44 @@ void syncSetupSetting(HWND hwnd,int choice){
   prompt(hwnd,tr(L"Device draft saved for this session. Pairing and transfer are not active."),L"Daste",MB_OK);return;
  }
  if(choice==5){if(!syncSetup.drafts().empty()&&confirmOption(hwnd,L"Clear all device drafts for this session?"))syncSetup.clear();return;}
- if(choice<2||choice>4)return;
+ if(choice==4){
+  if(!syncSettingsReady||syncSettingsLoading||syncTrustedPeers.empty())return;
+  HMENU menu=CreatePopupMenu();if(!menu)return;
+  for(std::size_t i=0;i<syncTrustedPeers.size();++i){
+   auto label=wide(syncTrustedPeers[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
+   label+=L" / "+wide(syncTrustedPeers[i].device.id);AppendMenuW(menu,MF_STRING,6900+i,label.c_str());
+  }
+  RECT r{};GetWindowRect(hwnd,&r);busy=true;
+  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
+  busy=false;DestroyMenu(menu);
+  if(selected<6900||selected-6900>=syncTrustedPeers.size())return;
+  const auto peer=syncTrustedPeers[selected-6900].device;
+  if(!confirmOption(hwnd,L"Revoke this trusted device and discard its pending transfers?"))return;
+  dk::sync::win::WindowsSyncSettingsRequest request;
+  request.revokePeer=peer;request.expectedLocal={syncDeviceId,syncCertificatePin};request.explicitlyConfirmed=true;
+  loadSyncSettings(hwnd,{},std::move(request));return;
+ }
+ if(choice<2||choice>3)return;
  int index=chooseSyncDraft(hwnd);if(index<0)return;
  const auto draft=syncSetup.drafts()[static_cast<std::size_t>(index)];
  if(choice==2){
   std::wstring info=std::wstring(tr(L"Remote device name"))+L": "+wide(draft.name)+L"\n"+tr(L"Remote device ID")+L": "+wide(draft.device.id)+L"\n"+tr(L"Certificate fingerprint")+L":\n";
   for(std::size_t n=0;n<draft.device.pin.size();n+=16){info+=wide(draft.device.pin.substr(n,16));info+=L"\n";}
-  info+=tr(L"Not paired. Verify the full fingerprint independently before future enrollment.");
-  prompt(hwnd,info.c_str(),tr(L"Review device fingerprint"),MB_OK);return;
+  if(!syncSettingsReady||syncSettingsLoading||!dk::core::validPin(syncCertificatePin)){prompt(hwnd,tr(L"Local certificate unavailable."),L"Daste",MB_OK);return;}
+  const auto started=dk::core::PairingSession::Clock::now();
+  info+=tr(L"Verify the ID and full fingerprint directly on the other device. Trust does not start transfer.");
+  if(prompt(hwnd,info.c_str(),tr(L"Verify and trust device"),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+  std::wstring verifiedId,verifiedPin;
+  if(!syncInput(hwnd,L"Remote device ID",L"Enter the ID from the other device.",L"",verifiedId)||
+     !syncInput(hwnd,L"Certificate fingerprint",L"Enter the full 64-character SHA-256 fingerprint.",L"",verifiedPin))return;
+  auto p=utf8(verifiedPin);for(char& ch:p)if(ch>='A'&&ch<='F')ch=char(ch-'A'+'a');
+  dk::sync::win::WindowsSyncSettingsRequest request;
+  request.candidate=draft;request.independentlyVerified={utf8(verifiedId),std::move(p)};
+  request.expectedLocal={syncDeviceId,syncCertificatePin};request.pairingStarted=started;request.explicitlyConfirmed=true;
+  loadSyncSettings(hwnd,{},std::move(request));return;
  }
  if(choice==3){std::wstring name;if(syncInput(hwnd,L"Rename device draft",L"Choose a device label, not a credential.",wide(draft.name),name)&&!syncSetup.rename(static_cast<std::size_t>(index),utf8(name)))prompt(hwnd,tr(L"Invalid device information."),L"Daste",MB_OK);}
- if(choice==4&&confirmOption(hwnd,L"Remove this device draft?"))syncSetup.remove(static_cast<std::size_t>(index));
+
 }
 
 void changeSetting(HWND hwnd,int choice){
@@ -3647,7 +3684,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
    KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
    clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
-   pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+   pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);
