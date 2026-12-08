@@ -52,3 +52,6 @@ set_tests_properties(payload_outbox_fixture PROPERTIES TIMEOUT 90)
 
 core_test(payload_capture_coordinator PayloadCaptureCoordinatorTest "${ROOT}/DK/Storage/migrations")
 target_link_libraries(payload_capture_coordinator PRIVATE SQLite::SQLite3)
+
+core_test(received_text_history ReceivedTextHistoryTest)
+target_link_libraries(received_text_history PRIVATE SQLite::SQLite3)

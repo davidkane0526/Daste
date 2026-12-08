@@ -3,6 +3,7 @@
 #include "WindowsTextSession.h"
 #include "WindowsPayloadProtector.h"
 #include "ProtectedTextExchange.h"
+#include "../../DK/Adapters/ReceivedTextHistory.h"
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include <cassert>
@@ -124,7 +125,10 @@ int main(){
   assert(out.enqueue({"protected-event",A.id,"protected-object",B,true,true,true,1},payload));
   auto ca=findLocalCertificate(A.pin),cb=findLocalCertificate(B.pin);assert(ca&&cb);
   WinsockRuntime runtime;assert(runtime.ok());
-  for(const auto now:{0LL,1000LL}){
+  {sqlite3* raw=nullptr;assert(sqlite3_open16(history.c_str(),&raw)==SQLITE_OK);
+   assert(sqlite3_exec(raw,"CREATE TABLE Main(lID INTEGER PRIMARY KEY AUTOINCREMENT,lDate INTEGER,mText TEXT,lShortCut INTEGER,lDontAutoDelete INTEGER,CRC INTEGER,bIsGroup INTEGER,lParentID INTEGER,QuickPasteText TEXT,clipOrder REAL,clipGroupOrder REAL,globalShortCut INTEGER,lastPasteDate INTEGER,stickyClipOrder REAL,stickyClipGroupOrder REAL,MoveToGroupShortCut INTEGER,GlobalMoveToGroupShortCut INTEGER); CREATE TABLE Data(lID INTEGER PRIMARY KEY AUTOINCREMENT,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);",nullptr,nullptr,nullptr)==SQLITE_OK);
+   assert(sqlite3_close(raw)==SQLITE_OK);}
+  for(const auto now:{0LL,1000LL,3000LL}){
    auto listener=TcpSocket::listenLoopback();assert(listener&&listener->localPort());
    const auto end=std::chrono::steady_clock::now()+15s;
    ProtectedExchangeResult received=ProtectedExchangeResult::rejected;
@@ -135,7 +139,20 @@ int main(){
     WindowsTextSession session(std::move(*socket),true,cb.get(),B,A,[&](const dk::core::DeviceIdentity& p){return currentProbeTrust(dest.database(),B,p)&&p==A;});
     assert(session.start(end));
     ProtectedTextExchange<WindowsTextSession> ex(dest.database(),protector,session);
-    received=ex.receiveOne(end,true);
+    sqlite3* raw=nullptr;assert(sqlite3_open16(history.c_str(),&raw)==SQLITE_OK);
+    std::unique_ptr<sqlite3,decltype(&sqlite3_close)> historyDb(raw,sqlite3_close);
+    auto apply=[&](const wire::Message& m,const dk::core::DeviceIdentity& peer){
+     return ReceivedTextHistory(raw,protector).apply(m,peer,100,true)!=HistoryApplyResult::rejected;
+    };
+    if(now==1000){
+     // History commit succeeds but the sender never sees a final ACK.
+     auto m=session.receive(end);assert(m&&m->kind==wire::Kind::Create);
+     ProtectedTextInbox inbox(dest.database(),protector);
+     assert(inbox.receive(*m,A,true)==ProtectedReceipt::duplicate);
+     assert(inbox.applyStored(*m,A,true,apply));
+     session.close();return;
+    }
+    received=now==0?ex.receiveOne(end,true):ex.receiveOne(end,true,apply);
     senderDone.wait(false);
    });
    auto socket=TcpSocket::connectNumeric(L"127.0.0.1",listener->localPort(),end);assert(socket);
@@ -144,18 +161,25 @@ int main(){
    ProtectedTextExchange<WindowsTextSession> ex(sender.database(),protector,session);
    const auto sent=ex.sendNext(now,end,true);
    senderDone.store(true);senderDone.notify_one();receiver.join();
-   assert(sent==ProtectedExchangeResult::quarantined&&received==ProtectedExchangeResult::quarantined);
+   if(now==0)assert(sent==ProtectedExchangeResult::quarantined&&received==ProtectedExchangeResult::quarantined);
+   else if(now==1000)assert(sent==ProtectedExchangeResult::disconnected);
+   else assert(sent==ProtectedExchangeResult::applied&&received==ProtectedExchangeResult::applied);
   }
   PayloadStore dest(bPath,history);
   auto scalar=[](sqlite3* db,const char* sql){
    sqlite3_stmt* q=nullptr;assert(sqlite3_prepare_v2(db,sql,-1,&q,nullptr)==SQLITE_OK);
    assert(sqlite3_step(q)==SQLITE_ROW);const auto result=sqlite3_column_int64(q,0);sqlite3_finalize(q);return result;
   };
-  assert(scalar(sender.database(),"SELECT count(*) FROM dk_payload_outbox")==1);
-  assert(scalar(dest.database(),"SELECT count(*) FROM dk_protected_text_inbox")==1);
+  assert(scalar(sender.database(),"SELECT count(*) FROM dk_payload_outbox")==0);
+  assert(scalar(dest.database(),"SELECT count(*) FROM dk_protected_text_inbox")==0);
   assert(scalar(dest.database(),"SELECT count(*) FROM dk_text_inbox")==0);
   wire::Message conflicting{wire::Kind::Create,"protected-event",A.id,"protected-object",1,{66,0,0,0}};
-  assert(ProtectedTextInbox(dest.database(),protector).receive(conflicting,A,true)==ProtectedReceipt::rejected);
+  sqlite3* raw=nullptr;assert(sqlite3_open16(history.c_str(),&raw)==SQLITE_OK);
+  std::unique_ptr<sqlite3,decltype(&sqlite3_close)> historyDb(raw,sqlite3_close);
+  assert(scalar(raw,"SELECT count(*) FROM Main")==1);
+  assert(scalar(raw,"SELECT count(*) FROM Data WHERE ooData=X'2D4E3DD800DE0000'")==1);
+  assert(scalar(raw,"SELECT count(*) FROM daste_received_text_v1")==1);
+  assert(ReceivedTextHistory(raw,protector).apply(conflicting,A,100,true)==HistoryApplyResult::rejected);
  }
  {
   auto control=start();control->cancel();

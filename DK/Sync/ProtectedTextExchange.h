@@ -4,8 +4,8 @@
 namespace dk::sync {
 // Alpha 125 text-only bridge from the protected DCP1 outbox to the existing
 // bounded text wire. A quarantine ACK must never release the sender snapshot.
-// This increment deliberately has no live history writer or final ACK path.
-enum class ProtectedExchangeResult { idle, quarantined, rejected, disconnected };
+// Only an explicitly approved durable history commit can generate Applied.
+enum class ProtectedExchangeResult { idle, quarantined, rejected, disconnected, applied };
 template<class Session> class ProtectedTextExchange {
  sqlite3* db_;
  const PayloadProtector& protector_;
@@ -30,20 +30,25 @@ public:
    wire::Message m{wire::Kind::Create,item->event,item->origin,item->object,static_cast<std::uint64_t>(item->sequence),text->bytes};
    if(!session_.send(m,deadline))return stop(R::disconnected);
    auto ack=session_.receive(deadline);if(!ack)return stop(R::disconnected);
-   if(!session_.ready()||ack->kind!=wire::Kind::Ack||!ack->data.empty()||ack->event!=m.event||ack->origin!=m.origin||ack->object!=m.object||ack->seq!=m.seq||ack->stage!=wire::AckStage::Quarantined)return stop(R::rejected);
-   return R::quarantined;
+   if(!session_.ready()||ack->kind!=wire::Kind::Ack||!ack->data.empty()||ack->event!=m.event||ack->origin!=m.origin||ack->object!=m.object||ack->seq!=m.seq )return stop(R::rejected);
+   if(ack->stage==wire::AckStage::Quarantined)return R::quarantined;
+   if(!wire::finalAck(*ack,m)||!queue.finish(peer,{m.event,m.origin,m.object,static_cast<std::int64_t>(m.seq),true},true))return stop(R::rejected);
+   return R::applied;
   }catch(...){return stop(R::rejected);}
  }
- R receiveOne(Deadline deadline,bool approved){
+ using Apply=std::function<bool(const wire::Message&,const core::DeviceIdentity&)>;
+ R receiveOne(Deadline deadline,bool approved,const Apply& apply={}){
   try{
    if(!approved||!session_.ready())return stop(R::rejected);
    auto m=session_.receive(deadline);if(!m)return stop(R::disconnected);
    if(!session_.ready()||m->kind!=wire::Kind::Create||m->origin!=session_.peerIdentity().id)return stop(R::rejected);
    const auto receipt=ProtectedTextInbox(db_,protector_).receive(*m,session_.peerIdentity(),true);
    if(receipt==ProtectedReceipt::rejected||!session_.ready())return stop(R::rejected);
-   wire::Message ack{wire::Kind::Ack,m->event,m->origin,m->object,m->seq,{},wire::AckStage::Quarantined};
+   const bool applied=apply&&ProtectedTextInbox(db_,protector_).applyStored(*m,session_.peerIdentity(),true,apply);
+   if(!session_.ready())return stop(R::rejected);
+   wire::Message ack{wire::Kind::Ack,m->event,m->origin,m->object,m->seq,{},applied?wire::AckStage::Applied:wire::AckStage::Quarantined};
    if(!session_.send(ack,deadline))return stop(R::disconnected);
-   return R::quarantined;
+   return applied?R::applied:R::quarantined;
   }catch(...){return stop(R::rejected);}
  }
 };

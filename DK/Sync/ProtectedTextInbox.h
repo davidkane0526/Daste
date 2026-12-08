@@ -2,9 +2,11 @@
 #include "PayloadOutbox.h"
 #include "TextWire.h"
 
+#include <functional>
+
 namespace dk::sync {
 // Durable encrypted quarantine only. The full validated wire event is
-// protected, including its identity fields. No history or OS clipboard write.
+// protected, including its identity fields. No OS clipboard write.
 enum class ProtectedReceipt { stored, duplicate, rejected };
 class ProtectedTextInbox {
  sqlite3* db_;
@@ -55,6 +57,29 @@ public:
   check(sqlite3_bind_blob(add.get(),6,encrypted->data(),static_cast<int>(encrypted->size()),SQLITE_TRANSIENT));row(add);
   if(sqlite3_changes(db_)!=1)return R::rejected;
   add.reset();tx.commit();return R::stored;
+ }
+ // Lock the sidecar writer during authorization and history commit, so a
+ // concurrent trust revocation cannot cross the commit boundary. The callback
+ // owns a DIFFERENT database and must never reenter this sidecar/session gate.
+ // If the process stops after history COMMIT but before this deletion, replay
+ // finds the durable history receipt. Never acknowledge on callback failure.
+ bool applyStored(const wire::Message& m,const core::DeviceIdentity& peer,bool approved,
+                  const std::function<bool(const wire::Message&,const core::DeviceIdentity&)>& apply){
+  if(!approved||!apply||!core::validIdentity(peer)||m.kind!=wire::Kind::Create||m.origin!=peer.id)return false;
+  const auto encoded=wire::encode(m);if(!encoded)return false;
+  Tx tx(*this);
+  auto q=prepare("SELECT i.envelope FROM dk_protected_text_inbox i JOIN dk_devices d ON d.device_uuid=i.origin_device_id WHERE i.event_uuid=?1 AND i.origin_device_id=?2 AND i.origin_seq=?3 AND i.object_uuid=?4 AND i.peer_pin=?5 AND d.public_key_fingerprint=?5 AND d.trust_state=1");
+  bind(q,1,m.event);bind(q,2,m.origin);bind(q,3,static_cast<std::int64_t>(m.seq));bind(q,4,m.object);bind(q,5,peer.pin);
+  if(!row(q))return false;
+  const auto n=sqlite3_column_bytes(q.get(),0);
+  const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0));
+  if(!p||n<=0||static_cast<std::size_t>(n)>maxProtected)return false;
+  const auto plain=protector_.unprotect(std::vector<std::uint8_t>(p,p+n));
+  q.reset();if(!plain||*plain!=*encoded||!apply(m,peer))return false;
+  auto del=prepare("DELETE FROM dk_protected_text_inbox WHERE event_uuid=?1 AND peer_pin=?2");
+  bind(del,1,m.event);bind(del,2,peer.pin);row(del);
+  if(sqlite3_changes(db_)!=1)return false;
+  del.reset();tx.commit();return true;
  }
 };
 }
