@@ -34,7 +34,7 @@ int main(int argc,char** argv){
  assert(payload.add(ClipboardFormatId::html,{60,112,62},ClipboardDataEncoding::utf8)==ClipboardPayloadStatus::ok);
  assert(payload.add(ClipboardFormatId::png,{1,2,3,4})==ClipboardPayloadStatus::ok);
  const auto wire=encodeClip(payload);assert(wire);
- PayloadQueueRequest request{"event1","local","object1",peer,true,true,true};
+ PayloadQueueRequest request{"event1","local","object1",peer,true,true,true,1};
  {
   Db db(argv[2]);migrate(db.p,argv[1]);
   exec(db.p,"INSERT INTO dk_devices(device_uuid,display_name,public_key_fingerprint,trust_state) VALUES('peer','Peer','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1),('other','Other','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',1)");
@@ -49,14 +49,14 @@ int main(int argc,char** argv){
   bool failed=false;try{q.enqueue(request,payload);}catch(const std::runtime_error&){failed=true;}
   assert(failed&&sqlite3_get_autocommit(db.p));assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==0);
   exec(db.p,"DROP TRIGGER reject_payload");
-  assert(q.enqueueToPeers("event1","local","object1",{peer,other},payload,true,true,true));
+  assert(q.enqueueToPeers("event1","local","object1",1,{peer,other},payload,true,true,true));
   assert(!q.enqueue(request,payload));
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==1);
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_outbox")==2);
-  assert(!q.enqueueToPeers("bad","local","badobj",{peer,wrong},payload,true,true,true));
-  assert(!q.enqueueToPeers("bad","local","badobj",{peer,peer},payload,true,true,true));
-  assert(!q.enqueueToPeers("bad","local","badobj",{},payload,true,true,true));
-  assert(!q.enqueueToPeers("bad","local","badobj",{peer},payload,false,true,true));
+  assert(!q.enqueueToPeers("bad","local","badobj",3,{peer,wrong},payload,true,true,true));
+  assert(!q.enqueueToPeers("bad","local","badobj",3,{peer,peer},payload,true,true,true));
+  assert(!q.enqueueToPeers("bad","local","badobj",3,{},payload,true,true,true));
+  assert(!q.enqueueToPeers("bad","local","badobj",3,{peer},payload,false,true,true));
   assert(!q.claim(peer,0,false));assert(!q.claim(wrong,0,true));
   assert(!q.finish(peer,{"event1","local","object1",1,true},true));
   Outbox legacy(db.p);assert(legacy.due(peer.id,0).empty());assert(!legacy.acknowledge(peer.id,"event1"));
@@ -80,7 +80,7 @@ int main(int argc,char** argv){
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_outbox")==0);
   assert(scalar(db.p,"SELECT count(*) FROM dk_payload_blobs")==0);
   assert(!q.enqueue(request,payload)); // event/object are never resurrected
-  request.event="event2";request.object="object2";
+  request.event="event2";request.object="object2";request.localClipId=2;
   assert(q.enqueue(request,payload));
   auto retry=q.claim(peer,1000000,true);assert(retry&&retry->sequence==2);
   assert(q.recover(peer,0,true));assert(!q.claim(peer,299999,true));
@@ -94,10 +94,10 @@ int main(int argc,char** argv){
   ClipboardPayload large;assert(large.add(ClipboardFormatId::png,std::vector<std::uint8_t>(payloadLimit-18,7))==ClipboardPayloadStatus::ok);
   for(int i=0;i<4;++i){
    auto id="large"+std::to_string(i),obj="largeobj"+std::to_string(i);
-   assert(q.enqueueToPeers(id,"local",obj,{other},large,true,true,true));
+   assert(q.enqueueToPeers(id,"local",obj,100+i,{other},large,true,true,true));
   }
   assert(scalar(db.p,"SELECT sum(length(envelope)) FROM dk_payload_blobs")==PayloadOutbox::quotaBytes);
-  assert(!q.enqueueToPeers("over","local","overobj",{other},payload,true,true,true));
+  assert(!q.enqueueToPeers("over","local","overobj",200,{other},payload,true,true,true));
   assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==6);
   exec(db.p,"UPDATE dk_devices SET trust_state=2 WHERE device_uuid='other'");
   q.cleanupUntrusted();

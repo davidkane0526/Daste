@@ -49,3 +49,6 @@ endif()
 core_test(payload_outbox_fixture PayloadOutboxTest "${ROOT}/DK/Storage/migrations" "${CMAKE_CURRENT_BINARY_DIR}/portable-payload-outbox.db")
 target_link_libraries(payload_outbox_fixture PRIVATE SQLite::SQLite3)
 set_tests_properties(payload_outbox_fixture PROPERTIES TIMEOUT 90)
+
+core_test(payload_capture_coordinator PayloadCaptureCoordinatorTest "${ROOT}/DK/Storage/migrations")
+target_link_libraries(payload_capture_coordinator PRIVATE SQLite::SQLite3)

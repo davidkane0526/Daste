@@ -172,3 +172,8 @@ PayloadOutbox.h uses the Alpha 122 DCP1 stable format envelope, not legacy nativ
 ## Alpha 123 — DCP1 multi-peer durable outbox
 
 The current experimental v5 schema separates immutable payload bytes from peer delivery state. One event/object/sequence and one DCP1 envelope fan out to up to eight peers in one SQLite transaction after every peer's exact fingerprint and trust state is checked. Each peer has independent attempts and retry_at. A matching final applied receipt removes only that peer's delivery row; the payload blob is retained while any peer remains pending. Revocation or certificate-pin replacement removes that peer's pending rows and deletes the blob only when no peer remains. Quotas count unique envelopes rather than multiplying by fan-out. The payload codec and queue headers are C++17-compatible so the existing pinned Ditto host can consume them; no capture call site or live transport has been added yet. CI #276 pending.
+
+
+## Alpha 123 — post-commit capture handoff contract
+
+`PayloadCaptureCoordinator` is the explicit boundary a future Ditto persistence worker calls after AddToDB succeeds. It requires localCommitSucceeded, an explicit global syncEnabled opt-in, privacyAllowed, locallyOriginated, a positive local clip ID, a valid DCP1 snapshot, and explicit approval for each of up to eight trusted peers. In one transaction it records the local clip UUID mapping, event/sequence, shared envelope and peer-specific delivery rows. It does not inspect the OS clipboard, determine consent by itself, provision trust, or open a socket. It is not yet called by MainFrmThread; production handoff remains disabled until a durable private sync store and persistent enrollment/opt-in UI exist.

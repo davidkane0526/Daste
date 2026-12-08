@@ -397,3 +397,15 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] Retry and recovery clocks are independent per peer across DB reopen.
 - [ ] Legacy text outbox cannot claim or acknowledge DCP1 events.
 - [ ] Real user DB migration, capture-thread handoff and network remain NOT RUN / disabled.
+
+
+### Alpha 123 increment 3 — post-commit capture coordinator
+
+- [ ] Refuse to queue before local Ditto DB commit.
+- [ ] Refuse when global sync opt-in or privacy policy is false.
+- [ ] Refuse remote-origin content and missing/invalid local clip ID or payload.
+- [ ] Require every target peer to be explicitly approved and trusted.
+- [ ] Atomically persist local clip UUID mapping, event, shared DCP1 blob and per-peer rows.
+- [ ] Reject a second create event for the same local clip ID/object ID.
+- [ ] C++17 compile in the root Windows test target.
+- [ ] Production MainFrmThread caller, persistent sidecar, trusted-peer enrollment and live network remain NOT RUN / disabled.

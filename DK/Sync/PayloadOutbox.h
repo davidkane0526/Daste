@@ -17,6 +17,7 @@ struct PayloadQueueRequest {
     bool explicitlyApproved = false;
     bool privacyAllowed = false;
     bool locallyOriginated = false;
+    std::int64_t localClipId = 0;
 };
 struct QueuedPayload {
     std::string event, origin, object;
@@ -83,18 +84,18 @@ public:
     bool enqueue(const PayloadQueueRequest& r,const ClipboardPayload& payload) {
         if(!r.explicitlyApproved||!r.privacyAllowed||!r.locallyOriginated||
            !core::validIdentity(r.peer)||!core::validWireId(r.event)||
-           !core::validWireId(r.origin)||!core::validWireId(r.object)||r.origin==r.peer.id)return false;
-        return enqueueToPeers(r.event,r.origin,r.object,{r.peer},payload,true,true,true);
+           !core::validWireId(r.origin)||!core::validWireId(r.object)||r.origin==r.peer.id||r.localClipId<=0)return false;
+        return enqueueToPeers(r.event,r.origin,r.object,r.localClipId,{r.peer},payload,true,true,true);
     }
 
     // One event and one immutable envelope are committed once, then fanned out
     // to up to eight independently trusted/approved peers in the same transaction.
     bool enqueueToPeers(const std::string& eventId,const std::string& origin,
-                        const std::string& object,const std::vector<core::DeviceIdentity>& peers,
+                        const std::string& object,std::int64_t localClipId,const std::vector<core::DeviceIdentity>& peers,
                         const ClipboardPayload& payload,bool explicitlyApproved,
                         bool privacyAllowed,bool locallyOriginated) {
         if(!explicitlyApproved||!privacyAllowed||!locallyOriginated||
-           !core::validWireId(eventId)||!core::validWireId(origin)||!core::validWireId(object)||
+           !core::validWireId(eventId)||!core::validWireId(origin)||!core::validWireId(object)||localClipId<=0||
            peers.empty()||peers.size()>peerLimit)return false;
         for(std::size_t i=0;i<peers.size();++i) {
             if(!core::validIdentity(peers[i])||peers[i].id==origin)return false;
@@ -104,8 +105,8 @@ public:
         auto encoded=encodeClip(payload);if(!encoded)return false;
         Tx tx(*this);
         for(const auto& peer:peers)if(!trusted(peer))return false;
-        auto conflict=prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
-        bind(conflict,1,eventId);bind(conflict,2,object);if(row(conflict))return false;conflict.reset();
+        auto conflict=prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 OR local_clip_id=?3 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
+        bind(conflict,1,eventId);bind(conflict,2,object);bind(conflict,3,localClipId);if(row(conflict))return false;conflict.reset();
         auto quota=prepare("SELECT count(*),coalesce(sum(length(envelope)),0) FROM dk_payload_blobs");
         if(!row(quota)||sqlite3_column_int64(quota.get(),0)>=quotaItems||
            sqlite3_column_int64(quota.get(),1)>quotaBytes-static_cast<std::int64_t>(encoded->size()))return false;
@@ -114,6 +115,8 @@ public:
         bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");
         const auto previous=sqlite3_column_int64(seq.get(),0);seq.reset();
         if(previous==(std::numeric_limits<std::int64_t>::max)())return false;
+        auto metadata=prepare("INSERT INTO dk_clip_metadata(clip_uuid,local_clip_id,origin_device_id,revision,sync_policy) VALUES(?1,?2,?3,1,1)");
+        bind(metadata,1,object);bind(metadata,2,localClipId);bind(metadata,3,origin);row(metadata);
         auto event=prepare("INSERT INTO dk_sync_events(event_uuid,origin_device_id,origin_seq,object_uuid,event_type,logical_clock) VALUES(?1,?2,?3,?4,4,?3)");
         bind(event,1,eventId);bind(event,2,origin);bind(event,3,previous+1);bind(event,4,object);row(event);
         auto blob=prepare("INSERT INTO dk_payload_blobs(event_uuid,envelope) VALUES(?1,?2)");
