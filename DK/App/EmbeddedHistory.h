@@ -57,6 +57,7 @@
 #include "../Services/LatestQuery.h"
 #include "../Services/FocusPastePolicy.h"
 #include "../Services/BackgroundTask.h"
+#include "../Services/WindowsSyncSettingsJob.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
 #include "../Adapters/ClipMutationJob.h"
@@ -211,12 +212,16 @@ int readingMode=0; // 0 original, 11 Markdown, 12 code
 dk::AiConfig aiConfig;
 std::shared_ptr<dk::AiJob> aiJob;
 std::int64_t aiSource=0;
-constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522;
+constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524;
 dk::BackgroundTaskGate databaseTaskGate;
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
 dk::ClipMutationRequest pendingMutation;
 bool mutationQuick=false;
 dk::BackgroundTaskSlot<dk::PreviewOverwriteResult> previewSave{databaseTaskGate};
+dk::BackgroundTaskGate syncSettingsGate;
+dk::BackgroundTaskSlot<dk::sync::win::WindowsSyncSettingsResult> syncSettingsTask{syncSettingsGate};
+bool syncSettingsLoading=false,syncSettingsReady=false,syncEnabled=false,syncReceiveToClipboard=false;
+std::string syncDeviceId;
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
 bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
@@ -1527,7 +1532,7 @@ const wchar_t* settingName(int i){
  {L"Trusted incoming devices",L"Additional network passwords",L"Request files by IP",L"Notify on manual receipt",L"Append sender information",L"Received clips",L"Sent clips",L"Back to advanced settings"},
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
- {L"Secure sync service",L"Local device name",L"Device preparation",L"Supported sync content",L"Approval policy",L"Pending transfers",L"Application capture rules",L"Back to basic settings"},
+ {L"Secure sync service",L"Local device name",L"Device preparation",L"Automatic sending",L"Apply received clips to clipboard",L"Local device ID",L"Application capture rules",L"Back to basic settings"},
  {L"Device drafts",L"Add device draft",L"Review device fingerprint",L"Rename device draft",L"Remove device draft",L"Clear device drafts",L"Pairing status",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
@@ -1894,9 +1899,11 @@ void chooseAccent(HWND hwnd){
  accentIndex=static_cast<int>(id-5200);CGetSetOptions::SetProfileLong(_T("DasteAccentColor"),accentIndex);applyTheme(hwnd);
 }
 void animateSettings(HWND hwnd);
+void loadSyncSettings(HWND hwnd,const std::string& renameTo={});
 void goSettingsPage(HWND hwnd,int pageIndex){
  if(pageIndex<0||pageIndex>=static_cast<int>(std::size(settingsTabs)))return;
  settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");RemovePropW(hwnd,L"Daste.SettingsIndexPainted");settingsPage=pageIndex;settingsSelection=0;settingHover=settingTabHover=-1;
+ if(pageIndex==syncPage)loadSyncSettings(hwnd);
  refreshAccess(hwnd);animateSettings(hwnd);
 }
 // A compact in-panel index avoids long-popup height and DPI limitations.
@@ -2299,12 +2306,12 @@ std::wstring syncSettingValue(int i){
  }
  if(settingsPage==syncPage){
   switch(i){
-   case 0:return tr(L"Not available yet");
+   case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?tr(L"Identity ready; transport not connected"):tr(L"Local storage unavailable");
    case 1:return syncLocalName.empty()?tr(L"Not configured"):syncLocalName;
    case 2:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
-   case 3:return tr(L"Plain text only");
-   case 4:return tr(L"Manual approval per item");
-   case 5:return tr(L"Service not connected");
+   case 3:return tr(syncEnabled?L"Enabled / service unavailable":L"Off");
+   case 4:return tr(syncReceiveToClipboard?L"Enabled / service unavailable":L"Off");
+   case 5:return syncDeviceId.empty()?tr(L"Not initialized"):wide(syncDeviceId);
    case 6:case 7:return tr(L"Open");
   }
  }else if(settingsPage==syncDevicesPage){
@@ -2337,15 +2344,67 @@ int chooseSyncDraft(HWND hwnd){
  auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);return id>=6800&&id-6800<list.size()?static_cast<int>(id-6800):-1;
 }
+void completeSyncSettings(HWND hwnd){
+ if(!syncSettingsTask.valid()||syncSettingsTask.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+ KillTimer(hwnd,syncSettingsTimer);syncSettingsLoading=false;
+ try{
+  auto result=syncSettingsTask.get();
+  CString active=CGetSetOptions::GetDBPath();
+  std::wstring activePath(active.GetString(),active.GetLength());
+  if(!result.ready||!dk::sameDatabasePath(result.historyDatabasePath,activePath)){
+   syncSettingsReady=false;syncDeviceId.clear();syncEnabled=false;syncReceiveToClipboard=false;
+   RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
+   RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");
+  }else{
+   syncSettingsReady=true;syncDeviceId=std::move(result.deviceId);syncLocalName=wide(result.displayName);
+   syncEnabled=result.preferences.enabled;syncReceiveToClipboard=result.preferences.receiveToClipboard;
+   CGetSetOptions::SetProfileString(_T("DasteSyncDisplayName"),CString(syncLocalName.c_str()));
+   SetPropW(hwnd,L"Daste.SyncIdentityReady",reinterpret_cast<HANDLE>(INT_PTR(1)));
+   SetPropW(hwnd,L"Daste.SyncDeviceIdLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncDeviceId.size())));
+   SetPropW(hwnd,L"Daste.SyncDisplayNameLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncLocalName.size())));
+   SetPropW(hwnd,L"Daste.SyncEnabledState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncEnabled?2:1)));
+   SetPropW(hwnd,L"Daste.ReceiveClipboardState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncReceiveToClipboard?2:1)));
+  }
+ }catch(...){
+  syncSettingsReady=false;syncDeviceId.clear();syncEnabled=false;syncReceiveToClipboard=false;
+  RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");
+  RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");
+ }
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
+void loadSyncSettings(HWND hwnd,const std::string& renameTo){
+ if(syncSettingsTask.valid()){
+  if(syncSettingsTask.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)completeSyncSettings(hwnd);
+  else{
+   if(!renameTo.empty())prompt(hwnd,tr(L"Sync storage is busy. Try again shortly."),L"Daste",MB_OK);
+   else SetTimer(hwnd,syncSettingsTimer,100,nullptr);
+   return;
+  }
+ }
+ CString current=CGetSetOptions::GetDBPath();
+ dk::sync::win::WindowsSyncSettingsRequest request;
+ request.historyDatabasePath.assign(current.GetString(),current.GetLength());
+ request.defaultDisplayName=syncLocalName.empty()?"Windows PC":utf8(syncLocalName);
+ request.renameDisplayName=renameTo;
+ syncSettingsLoading=true;syncSettingsReady=false;
+ if(!syncSettingsTask.start([request]() {return dk::sync::win::runWindowsSyncSettingsJob(request);})){
+  syncSettingsLoading=false;syncSettingsReady=false;
+  prompt(hwnd,tr(L"Could not start local sync storage."),L"Daste",MB_OK|MB_ICONWARNING);
+  return;
+ }
+ SetTimer(hwnd,syncSettingsTimer,100,nullptr);
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
  if(settingsPage==syncPage){
   if(choice==1){
    std::wstring name;
    if(syncInput(hwnd,L"Local device name",L"Choose a device label, not a credential.",syncLocalName,name)){
-    if(!dk::core::validDeviceName(utf8(name))){prompt(hwnd,tr(L"Invalid device information."),L"Daste",MB_OK);return;}
-    if(CGetSetOptions::SetProfileString(_T("DasteSyncDisplayName"),CString(name.c_str())))syncLocalName=std::move(name);
-    else prompt(hwnd,tr(L"Could not save device name."),L"Daste",MB_OK);
+    const auto encoded=utf8(name);
+    if(!dk::core::validDeviceName(encoded)){prompt(hwnd,tr(L"Invalid device information."),L"Daste",MB_OK);return;}
+    if(syncSettingsLoading){prompt(hwnd,tr(L"Sync storage is busy. Try again shortly."),L"Daste",MB_OK);return;}
+    if(name!=syncLocalName)loadSyncSettings(hwnd,encoded);
    }
   }else if(choice==2)goSettingsPage(hwnd,syncDevicesPage);
   else if(choice==6)goSettingsPage(hwnd,filtersPage);
@@ -3093,6 +3152,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==aiResultTimer){completePreviewAi(hwnd);return 0;}
    if(wp==previewSaveTimer){completePreviewSave(hwnd);return 0;}
    if(wp==clipMutationTimer){completeClipMutation(hwnd);return 0;}
+   if(wp==syncSettingsTimer){completeSyncSettings(hwnd);return 0;}
    if(wp==idleCacheTimer){trimIdleCache(hwnd);return 0;}
    if(wp==searchWatchTimer){
      if(!IsWindowVisible(hwnd)||!searchBox||GetFocus()!=searchBox){KillTimer(hwnd,searchWatchTimer);return 0;}
@@ -3585,9 +3645,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  }
  case WM_CLOSE: if(!busy&&!databaseTaskGate.occupied()) requestClose(hwnd); return 0;
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
-   KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);
-   clipMutation.drain();previewSave.drain();protectedImport.drain();
-   pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
+   KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
+   clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
+   pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
  return DefWindowProc(hwnd,msg,wp,lp);

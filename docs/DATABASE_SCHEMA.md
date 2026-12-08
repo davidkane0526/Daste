@@ -94,3 +94,8 @@ The dedicated sync sidecar adds two singleton tables:
 - `dk_sync_preferences`: `sync_enabled` and `receive_to_clipboard`, both initialized to 0. Enabling requires an explicit confirmation from the caller; disabling sync also disables receive-to-clipboard.
 
 A valid multi-peer v5 sidecar is migrated to v6 in the same schema transaction without deleting queued events or delivery rows. The Ditto Main/Data database is not altered. No production UI or automatic network/capture startup is implied by these tables.
+
+
+### Alpha 123 — settings UI access
+
+The Secure Sync settings page opens the sidecar only when the user navigates to that page. All SQLite work runs in a dedicated `BackgroundTaskSlot`; no connection crosses the worker/UI boundary. The active history database path is captured before launch and checked again before the UI accepts the result. The device ID and name are read from `dk_local_identity`; the two consent values are read from `dk_sync_preferences`. Renaming updates the sidecar, not Ditto Main/Data. The UI does not start capture or networking.

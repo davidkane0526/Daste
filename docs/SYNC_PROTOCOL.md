@@ -194,3 +194,8 @@ The Windows-only PayloadStore owns a separate SQLite file under the current user
 Sidecar schema v6 persists a random per-installation device ID and editable display name. The ID is generated from the Windows system-preferred CNG random source and is not a certificate identity; mutual TLS still requires an independently verified certificate pin and private-key proof.
 
 The singleton sync preference row defaults to disabled. Sending local captures and applying received content to the OS clipboard are separate choices; both default off. Enabling either requires explicit user confirmation, and disabling sync clears the receive-to-clipboard permission. The store itself does not start a listener or access the OS clipboard. A valid multi-peer v5 sidecar is upgraded transactionally to v6 without dropping its queued delivery rows.
+
+
+## Alpha 123 — Secure Sync settings integration
+
+The Secure Sync page reads the local device ID/name and default-off consent from the sidecar using a dedicated background task. The worker owns its SQLite connection and returns an immutable value snapshot; the UI rechecks the active history database path before applying it. A local device-name edit is persisted to the sidecar. The UI explicitly reports that the transport is not connected. Sending and receive-to-clipboard remain disabled and are not user-toggleable until pairing and transport are implemented.

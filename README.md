@@ -27,7 +27,7 @@ Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪
 
 ## 当前状态
 
-最新已发布版本为 Alpha 122（剪贴板捕获边界）。Alpha 123 正在开发：已完成离线 outbox、DPAPI 保护、独立 sidecar，以及本轮设备身份和默认关闭授权存储；生产 UI、设备配对接入和真实网络同步尚未启用。
+最新已发布版本为 Alpha 122（剪贴板捕获边界）。Alpha 123 正在开发：已完成离线 outbox、DPAPI 保护、独立 sidecar、持久化设备身份和默认关闭授权；Secure Sync 设置页正在接入本地身份。设备配对、自动捕获和真实网络传输尚未启用。
 
 - Windows 原生测试 59/59；Linux/macOS portable-core 测试通过。
 - Ditto 上游及 Daste Windows Release x64 编译通过。

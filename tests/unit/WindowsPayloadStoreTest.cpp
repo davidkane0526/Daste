@@ -1,6 +1,7 @@
 #include "WindowsPayloadStore.h"
 #include "WindowsPayloadProtector.h"
 #include "WindowsLocalIdentityStore.h"
+#include "WindowsSyncSettingsJob.h"
 #include "PayloadOutbox.h"
 #include <cassert>
 #include <string>
@@ -64,6 +65,13 @@ int main(){
   assert(outbox.finish(peer,{"event-1","local","object-1",1,true},true));
   assert(scalar(store.database(),"SELECT count(*) FROM dk_payload_blobs")==0);
  }
+ const auto settingsPath=tempPath(L".settings-sync.db");
+ auto firstSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"CI Desktop",{}});
+ assert(firstSettings.ready&&firstSettings.displayName=="CI Desktop");
+ assert(dk::core::validWireId(firstSettings.deviceId)&&!firstSettings.preferences.enabled&&!firstSettings.preferences.receiveToClipboard);
+ auto renamedSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"Fallback Name","CI Workstation"});
+ assert(renamedSettings.ready&&renamedSettings.deviceId==firstSettings.deviceId&&renamedSettings.displayName=="CI Workstation");
+ DeleteFileW(settingsPath.c_str());DeleteFileW((settingsPath+L"-wal").c_str());DeleteFileW((settingsPath+L"-shm").c_str());
  bool sameRejected=false;try{dk::sync::win::PayloadStore invalid(history,history);}catch(const std::invalid_argument&){sameRejected=true;}
  assert(sameRejected);
  // A valid multi-peer v5 sidecar is migrated without losing queued deliveries.

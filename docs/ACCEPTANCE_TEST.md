@@ -444,3 +444,15 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] Valid multi-peer v5 sidecar migration preserves existing payload and peer delivery rows.
 - [ ] Experimental single-peer v5 sidecar and unknown databases fail closed.
 - [ ] No change to Ditto Main/Data schema and no network/capture startup.
+
+
+### Alpha 123 increment 7 — Secure Sync UI identity binding
+
+- [ ] Opening Secure Sync initializes/reads the dedicated sidecar on a background worker.
+- [ ] The UI thread never opens or retains the sidecar SQLite connection.
+- [ ] A 32-character persistent local device ID is reported to the UI.
+- [ ] The local device name can be edited and is persisted in the sidecar.
+- [ ] Sync and receive-to-clipboard status both remain off by default.
+- [ ] No listener, capture queue or clipboard replacement starts from opening settings.
+- [ ] Results are discarded if the active history database path changes during the task.
+- [ ] The Windows UI fixture verifies identity load, default-off consent and name persistence.
