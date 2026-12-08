@@ -48,6 +48,7 @@
 #define DASTE_EMBEDDED_SQLITE 1
 #include "../Adapters/HistoryReader.h"
 #undef DASTE_EMBEDDED_SQLITE
+#include "../Adapters/DittoHistoryRepository.h"
 #include "../Adapters/ExistingDittoDb.h"
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
@@ -716,7 +717,8 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
- if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{return dk::mutateClips(request);})){
+ if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{dk::DittoHistoryRepository repository(request.path);
+   return repository.mutate(dk::historyMutation(request));})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
  }
  busy=true;SetPropW(hwnd,L"Daste.ClipMutationPending",reinterpret_cast<HANDLE>(1));
@@ -2977,10 +2979,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
      worker=std::make_unique<Worker>([dbPath=path,thumbnailCache=dk::ThumbnailSourceCache{}](const Request& q,const std::atomic<bool>& cancelled) mutable {
        const auto started=std::chrono::steady_clock::now();
-       dk::HistoryReader reader(dbPath,&cancelled,&thumbnailCache);
+       dk::DittoHistoryRepository repository(dbPath,&cancelled,&thumbnailCache);
        ViewPage out;auto finish=[&]{out.thumbnailHits=thumbnailCache.hits();out.thumbnailMisses=thumbnailCache.misses();out.thumbnailCacheBytes=thumbnailCache.bytes();out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
-       if(q.detailId){out.detail=reader.detail(q.detailId);finish();return out;}
-       auto layers=reader.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;
+       if(q.detailId){out.detail=repository.detail(q.detailId);finish();return out;}
+       auto layers=repository.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;
        out.pinned=pins.rows.size();out.pinsMore=pins.more;out.more=result.more;out.boards=std::move(result.boards);
        auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
        finish();return out;

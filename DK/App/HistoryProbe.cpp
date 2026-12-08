@@ -1,7 +1,7 @@
 #include "../UI/Renderer/D2DRenderer.h"
 #include "../UI/Layout/CardLayout.h"
 #include <windowsx.h>
-#include "../Adapters/HistoryReader.h"
+#include "../Adapters/DittoHistoryRepository.h"
 #include "../Services/LatestQuery.h"
 #include <shellapi.h>
 #include <string>
@@ -94,10 +94,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(!searchBox) return -1;
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      worker=std::make_unique<Worker>([dbPath=path](const Request& q,const std::atomic<bool>& cancelled){
-       dk::HistoryReader reader(dbPath,&cancelled);
-       auto result=reader.query(q.query,q.before,100);
-       ViewPage out; out.more=result.more;
-       for(const auto& row:result.rows) out.rows.push_back({row.id,wide(row.summary)});
+       dk::DittoHistoryRepository repository(dbPath,&cancelled);
+       auto result=repository.query({q.query,q.before,100});
+       ViewPage out; out.more=result.hasMore;
+       for(const auto& row:result.records) out.rows.push_back({row.id,wide(row.summary)});
        return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
      submit(hwnd);
