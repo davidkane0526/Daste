@@ -3,7 +3,7 @@
 #include <string>
 #include <utility>
 namespace dk {
-inline constexpr int programVersion=115;
+inline constexpr int programVersion=121;
 // Alpha 42 still uses the Alpha 34 UI bundle contract.
 inline constexpr int remoteNative=34;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";
