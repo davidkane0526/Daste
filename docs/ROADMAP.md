@@ -357,3 +357,13 @@
 - [x] Reject bad magic/version, empty or excessive format counts, unsupported IDs/encodings, invalid code-page metadata, duplicate formats, empty/truncated/oversized payloads and trailing bytes.
 - [x] Round-trip all seven supported formats and test every truncated prefix, malformed headers, duplicate IDs and aggregate envelope bounds.
 - [ ] No live sync path is switched over yet. Next: implement Win32 format mapping and bounded/cancellable OLE reads, then bridge into Ditto persistence/paste without changing the existing database format.
+
+
+### Alpha 122 — atomic capture coordination (fourth increment)
+
+- [x] Added `IClipboardPayloadReader` with the capture port/token and cancellation signal passed into the read operation.
+- [x] Added a platform-neutral coordinator that observes once, checks cancellation, invokes the reader, validates the completed payload and revalidates the original token before publishing.
+- [x] Added typed outcomes for captured, unavailable, denied, unsupported/no formats, cancelled, stale, invalid request, too large and failed.
+- [x] Ensured all non-success paths return an empty payload; stale or partial data cannot be committed by the coordinator.
+- [x] Registered C++17 coordinator tests in root and standalone portable-core CMake matrices.
+- [ ] Implement Win32 native format mapping and bounded/cancellable HGLOBAL/IStream reads behind the reader interface; then connect the result to the existing Ditto capture/persistence path.

@@ -141,3 +141,8 @@ This increment is a platform-neutral data contract only. It does not yet replace
 ## Alpha 122: versioned portable clipboard wire envelope
 
 The prototype sync codec now consumes `dk::ClipboardPayload` directly. The `DCP1` envelope carries a stable format ID, explicit data-encoding tag, optional ANSI code page and bounded byte length for each item. It does not transmit Windows `CLIPFORMAT` values or registered-format names. The decoder validates the magic/version, format count, supported ID/encoding pairs, code-page metadata, per-item and aggregate lengths, duplicates, truncation and trailing bytes before returning an owned payload. The former string-name-only codec existed only in its isolated fixture; no live synchronization path has been switched or released. The next step is the native Win32/OLE adapter, not a claim of cross-platform clipboard capture.
+
+
+## Alpha 122: atomic clipboard capture coordinator
+
+`DK/Services/ClipboardCaptureCoordinator.h` combines the observation port, an injectable payload reader and a cancellation flag. The reader receives the capture port and opaque token so a long-running native reader can revalidate while streaming. The coordinator validates the token again after the read and publishes the owned payload only if the entire operation succeeds. Cancellation, stale generation, permission denial, unsupported/no-format, oversized payload and invalid requests produce typed outcomes with no partial payload returned. The coordinator is platform-neutral; it does not itself enumerate OLE formats or replace Ditto persistence.

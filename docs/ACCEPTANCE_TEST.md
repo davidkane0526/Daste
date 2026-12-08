@@ -364,3 +364,8 @@ This is a data-contract gate, not proof of native clipboard capture. The existin
 ### Alpha 122 — DCP1 shared payload wire codec (third increment)
 
 Run the existing `clip_payload` test against the shared `ClipboardPayload` type. Verify round-trip preservation for Unicode text, ANSI text with code page, RTF, HTML, PNG, DIB and DIBV5. Verify the `DCP1` magic/version, network-byte-order lengths, and rejection of every truncated prefix, bad magic, zero/excessive count, unknown format ID, unknown encoding, invalid code-page metadata, zero-length item, duplicate format, trailing data and input above 16 MiB. Encoding must reject a payload whose envelope overhead would exceed the wire limit. This is not live synchronization acceptance; the production delivery path remains unchanged until peer compatibility and security gates are separately implemented.
+
+
+### Alpha 122 — atomic capture coordinator (fourth increment)
+
+Run `clipboard_capture_coordinator` in both the root C++17 test suite and standalone Linux/macOS portable-core suite. Verify successful capture returns owned formats; cancellation before observation avoids calling the port; cancellation during reading discards the payload; stale token changes during reading are rejected by final validation; permission denial, unavailable, unsupported/no formats, too-large and invalid-token states map to the correct typed outcome; and a reader that reports success with an empty/invalid payload cannot commit. Every non-captured result must contain an empty payload. The Win32 reader must additionally revalidate during each long HGLOBAL/IStream operation.
