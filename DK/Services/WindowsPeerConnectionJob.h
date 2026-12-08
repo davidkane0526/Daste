@@ -1,9 +1,13 @@
 #pragma once
 #include "PeerConnectionContract.h"
+#if __has_include("../../src/sqlite/sqlite3mc_amalgamation.h")
+#include "../../src/sqlite/sqlite3mc_amalgamation.h"
+#else
+#include <sqlite3.h>
+#endif
 #include "../Sync/WindowsPeerProbe.h"
 #include "../Sync/WindowsPayloadStore.h"
 #include "../Sync/WindowsCertificateStore.h"
-#include <sqlite3.h>
 #include <memory>
 #include <chrono>
 

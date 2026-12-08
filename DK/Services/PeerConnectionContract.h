@@ -30,4 +30,8 @@ struct PeerConnectionResult {
  PeerConnectionPhase phase=PeerConnectionPhase::failed;
  std::uint16_t boundPort=0;
 };
+// Implemented in a separate C++20 Windows translation unit. The C++17
+// native panel consumes only this value/control contract.
+PeerConnectionResult runPeerConnection(const PeerConnectionRequest& request,
+    const std::shared_ptr<PeerConnectionControl>& control) noexcept;
 }

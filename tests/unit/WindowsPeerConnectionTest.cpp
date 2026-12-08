@@ -49,7 +49,7 @@ int main(){
  const dk::core::DeviceIdentity A{a.deviceId,a.certificatePin},B{b.deviceId,b.certificatePin};
  PeerConnectionRequest server{history,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true};
  PeerConnectionRequest client{history,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true};
- auto denied=runWindowsPeerConnectionJob(server,std::make_shared<PeerConnectionControl>());
+ auto denied=runPeerConnection(server,std::make_shared<PeerConnectionControl>());
  assert(denied.phase==Phase::denied&&denied.boundPort==0);
  approve(history,aPath,A,B);approve(history,bPath,B,A);
  // Verify the actual application's generated credentials, not the separate
@@ -85,15 +85,15 @@ int main(){
   assert(first.state==SchannelHandshake::State::Continue&&!first.token.empty());
  }
  auto unconfirmed=server;unconfirmed.explicitlyConfirmed=false;
- assert(runWindowsPeerConnectionJob(unconfirmed,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+ assert(runPeerConnection(unconfirmed,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
  auto forged=server;forged.local.pin[0]=forged.local.pin[0]=='a'?'b':'a';
- assert(runWindowsPeerConnectionJob(forged,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+ assert(runPeerConnection(forged,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
  auto cancelled=std::make_shared<PeerConnectionControl>();cancelled->cancel();
- assert(runWindowsPeerConnectionJob(server,cancelled).phase==Phase::cancelled);
+ assert(runPeerConnection(server,cancelled).phase==Phase::cancelled);
  dk::BackgroundTaskGate taskGate;dk::BackgroundTaskSlot<PeerConnectionResult> task(taskGate);
  auto start=[&](){
   auto control=std::make_shared<PeerConnectionControl>();
-  assert(task.start([server,control]{return runWindowsPeerConnectionJob(server,control);}));
+  assert(task.start([server,control]{return runPeerConnection(server,control);}));
   const auto end=std::chrono::steady_clock::now()+10s;
   while(control->phase.load()!=Phase::listening&&std::chrono::steady_clock::now()<end){
    if(task.wait_for(0ms)==std::future_status::ready)break;
@@ -104,7 +104,7 @@ int main(){
  };
  {
   auto control=start();client.port=control->boundPort.load();
-  auto result=runWindowsPeerConnectionJob(client,std::make_shared<PeerConnectionControl>());
+  auto result=runPeerConnection(client,std::make_shared<PeerConnectionControl>());
   assert(task.wait_for(35s)==std::future_status::ready);
   const auto serverResult=task.get();
   std::fprintf(stderr,"Connection result client=%d server=%d\n",static_cast<int>(result.phase),static_cast<int>(serverResult.phase));

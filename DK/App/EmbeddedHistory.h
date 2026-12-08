@@ -58,6 +58,7 @@
 #include "../Services/FocusPastePolicy.h"
 #include "../Services/BackgroundTask.h"
 #include "../Services/WindowsSyncSettingsJob.h"
+#include "../Services/PeerConnectionContract.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
 #include "../Adapters/ClipMutationJob.h"
@@ -212,7 +213,7 @@ int readingMode=0; // 0 original, 11 Markdown, 12 code
 dk::AiConfig aiConfig;
 std::shared_ptr<dk::AiJob> aiJob;
 std::int64_t aiSource=0;
-constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524;
+constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524,peerConnectionTimer=525;
 dk::BackgroundTaskGate databaseTaskGate;
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
 dk::ClipMutationRequest pendingMutation;
@@ -223,6 +224,14 @@ dk::BackgroundTaskSlot<dk::sync::win::WindowsSyncSettingsResult> syncSettingsTas
 bool syncSettingsLoading=false,syncSettingsReady=false,syncEnabled=false,syncReceiveToClipboard=false;
 std::string syncDeviceId,syncCertificatePin;
 std::vector<dk::core::PairCandidate> syncTrustedPeers;
+dk::BackgroundTaskGate peerConnectionGate;
+dk::BackgroundTaskSlot<dk::sync::PeerConnectionResult> peerConnectionTask{peerConnectionGate};
+std::shared_ptr<dk::sync::PeerConnectionControl> peerConnectionControl;
+dk::sync::PeerConnectionPhase peerConnectionLast=dk::sync::PeerConnectionPhase::idle;
+std::wstring peerConnectionHistoryPath;
+dk::core::DeviceIdentity peerConnectionPeer;
+std::uint16_t peerConnectionPort=0;
+std::wstring peerConnectionAddress;
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
 bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
@@ -1534,7 +1543,7 @@ const wchar_t* settingName(int i){
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
  {L"Secure sync service",L"Local device name",L"Device preparation",L"Automatic sending",L"Apply received clips to clipboard",L"Local device ID",L"Application capture rules",L"Back to basic settings"},
- {L"Device drafts",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Pairing status",L"Back to secure sync"},
+ {L"Device drafts",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Connection test",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
 }
@@ -2288,8 +2297,24 @@ std::wstring advancedValue(int i){
 bool syncReadOnly(int i){
  if(settingsPage==displayPage)return i<6;
  if(settingsPage==syncPage)return i==3||i==4||i==5;
- if(settingsPage==syncDevicesPage)return i==0||i==6;
+ if(settingsPage==syncDevicesPage)return i==0;
  return false;
+}
+std::wstring peerConnectionStatus(){
+ using Phase=dk::sync::PeerConnectionPhase;
+ const auto phase=peerConnectionControl?peerConnectionControl->phase.load():peerConnectionLast;
+ if(peerConnectionControl&&peerConnectionControl->stop.load())return tr(L"Cancelling connection...");
+ switch(phase){
+  case Phase::starting:return tr(L"Preparing connection...");
+  case Phase::listening:return std::wstring(tr(L"Listening"))+L" : "+std::to_wstring(peerConnectionControl?peerConnectionControl->boundPort.load():peerConnectionPort);
+  case Phase::connecting:return tr(L"Connecting...");
+  case Phase::authenticating:return tr(L"Authenticating device...");
+  case Phase::authenticated:return tr(L"Verified / disconnected");
+  case Phase::denied:return tr(L"Connection denied");
+  case Phase::cancelled:return tr(L"Connection cancelled");
+  case Phase::failed:return tr(L"Connection failed");
+  default:return tr(L"Test trusted device");
+ }
 }
 std::wstring syncSettingValue(int i){
  if(settingsPage==displayPage){
@@ -2322,7 +2347,7 @@ std::wstring syncSettingValue(int i){
    case 2:case 3:return syncSetup.drafts().empty()?tr(L"No device drafts"):tr(L"Choose device");
    case 4:return syncTrustedPeers.empty()?tr(L"No trusted devices"):tr(L"Choose device");
    case 5:return tr(L"Current session only");
-   case 6:return std::to_wstring(syncTrustedPeers.size())+L" / 8 "+tr(L"Trusted devices");
+   case 6:return peerConnectionStatus();
    case 7:return tr(L"Open");
   }
  }
@@ -2367,6 +2392,10 @@ void completeSyncSettings(HWND hwnd){
    SetPropW(hwnd,L"Daste.SyncDisplayNameLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncLocalName.size())));
    SetPropW(hwnd,L"Daste.SyncEnabledState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncEnabled?2:1)));
    SetPropW(hwnd,L"Daste.ReceiveClipboardState",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncReceiveToClipboard?2:1)));
+   if(result.trustChangeRequested&&result.trustChangeSucceeded){
+    bool stillTrusted=false;for(const auto& entry:syncTrustedPeers)if(entry.device==peerConnectionPeer)stillTrusted=true;
+    if(!stillTrusted){if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;}
+   }
    if(result.trustChangeRequested)prompt(hwnd,tr(result.trustChangeSucceeded?L"Device trust updated. Transport remains disconnected.":L"Device trust change rejected."),L"Daste",MB_OK);
   }
  }catch(...){
@@ -2399,6 +2428,78 @@ void loadSyncSettings(HWND hwnd,const std::string& renameTo,dk::sync::win::Windo
  SetTimer(hwnd,syncSettingsTimer,100,nullptr);
  InvalidateRect(hwnd,nullptr,FALSE);
 }
+void pollPeerConnection(HWND hwnd){
+ if(!peerConnectionTask.valid())return;
+ CString active=CGetSetOptions::GetDBPath();
+ std::wstring current(active.GetString(),active.GetLength());
+ if(!dk::sameDatabasePath(current,peerConnectionHistoryPath)&&peerConnectionControl)peerConnectionControl->cancel();
+ if(peerConnectionTask.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+  KillTimer(hwnd,peerConnectionTimer);
+  try{auto result=peerConnectionTask.get();peerConnectionLast=result.phase;peerConnectionPort=result.boundPort;}
+  catch(...){peerConnectionLast=dk::sync::PeerConnectionPhase::failed;}
+  if(!dk::sameDatabasePath(current,peerConnectionHistoryPath))peerConnectionLast=dk::sync::PeerConnectionPhase::cancelled;
+  peerConnectionControl.reset();
+ }
+ if(IsWindowVisible(hwnd)&&settingsOpen&&settingsPage==syncDevicesPage)InvalidateRect(hwnd,nullptr,FALSE);
+}
+void startPeerConnection(HWND hwnd){
+ using namespace dk::sync;
+ if(peerConnectionTask.valid()){
+  if(peerConnectionControl)peerConnectionControl->cancel();
+  InvalidateRect(hwnd,nullptr,FALSE);return;
+ }
+ if(!syncSettingsReady||syncSettingsLoading||syncTrustedPeers.empty()){
+  prompt(hwnd,tr(L"Trust a device on both computers before testing the connection."),L"Daste",MB_OK);return;
+ }
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ for(std::size_t i=0;i<syncTrustedPeers.size();++i){
+  auto label=wide(syncTrustedPeers[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
+  label+=L" / "+wide(syncTrustedPeers[i].device.id);
+  AppendMenuW(menu,MF_STRING,6950+i,label.c_str());
+ }
+ RECT rect{};GetWindowRect(hwnd,&rect);busy=true;
+ auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rect.left+24,rect.top+120,0,hwnd,nullptr);
+ busy=false;DestroyMenu(menu);
+ if(selected<6950||selected-6950>=syncTrustedPeers.size())return;
+ const auto peer=syncTrustedPeers[selected-6950].device;
+ const auto role=prompt(hwnd,tr(L"Yes: listen on this computer. No: connect to the other computer. Cancel: do nothing."),tr(L"Connection test"),MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONQUESTION);
+ if(role!=IDYES&&role!=IDNO)return;
+ const bool listen=role==IDYES;
+ std::wstring address,portText;
+ if(!syncInput(hwnd,listen?L"Local IPv4 address":L"Remote IP address",
+     listen?L"Enter this computer's LAN IPv4 address. Do not use 0.0.0.0.":L"Enter the listening computer's IP address.",
+     peerConnectionAddress,address))return;
+ if(!syncInput(hwnd,L"Connection port",L"Enter the same port on both computers.",peerConnectionPort?std::to_wstring(peerConnectionPort):L"42620",portText))return;
+ unsigned int port=0;
+ if(portText.empty()||portText.size()>5){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+ for(wchar_t ch:portText){
+  if(ch<L'0'||ch>L'9'){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+  port=port*10+static_cast<unsigned int>(ch-L'0');
+ }
+ if(!port||port>65535||address.empty()||address.size()>64){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+ std::wstring message=std::wstring(tr(L"Test trusted device"))+L": "+wide(syncTrustedPeers[selected-6950].name)+L"\n"+address+L":"+std::to_wstring(port)+L"\n"+tr(L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
+ if(prompt(hwnd,message.c_str(),tr(L"Connection test"),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+ if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading)return;
+ CString active=CGetSetOptions::GetDBPath();
+ PeerConnectionRequest request;
+ request.historyDatabasePath.assign(active.GetString(),active.GetLength());
+ request.address=address;request.port=static_cast<std::uint16_t>(port);
+ request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
+ request.local={syncDeviceId,syncCertificatePin};request.peer=peer;request.explicitlyConfirmed=true;
+ auto control=std::make_shared<PeerConnectionControl>();
+ if(!SetTimer(hwnd,peerConnectionTimer,100,nullptr)){
+  prompt(hwnd,tr(L"Could not start connection test."),L"Daste",MB_OK|MB_ICONWARNING);return;
+ }
+ if(!peerConnectionTask.start([request,control]{return runPeerConnection(request,control);})){
+  KillTimer(hwnd,peerConnectionTimer);
+  prompt(hwnd,tr(L"Could not start connection test."),L"Daste",MB_OK|MB_ICONWARNING);return;
+ }
+ peerConnectionControl=std::move(control);
+ peerConnectionLast=PeerConnectionPhase::starting;
+ peerConnectionHistoryPath=request.historyDatabasePath;
+ peerConnectionPeer=peer;peerConnectionAddress=address;peerConnectionPort=request.port;
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
  if(settingsPage==syncPage){
@@ -2422,6 +2523,7 @@ void syncSetupSetting(HWND hwnd,int choice){
   return;
  }
  if(choice==7){goSettingsPage(hwnd,syncPage);return;}
+ if(choice==6){startPeerConnection(hwnd);return;}
  if(choice==1){
   if(syncSetup.drafts().size()>=dk::core::SyncSetup::limit){prompt(hwnd,tr(L"Device draft limit reached."),L"Daste",MB_OK);return;}
   std::wstring name,id,pin;
@@ -3190,6 +3292,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==previewSaveTimer){completePreviewSave(hwnd);return 0;}
    if(wp==clipMutationTimer){completeClipMutation(hwnd);return 0;}
    if(wp==syncSettingsTimer){completeSyncSettings(hwnd);return 0;}
+   if(wp==peerConnectionTimer){pollPeerConnection(hwnd);return 0;}
    if(wp==idleCacheTimer){trimIdleCache(hwnd);return 0;}
    if(wp==searchWatchTimer){
      if(!IsWindowVisible(hwnd)||!searchBox||GetFocus()!=searchBox){KillTimer(hwnd,searchWatchTimer);return 0;}
@@ -3683,6 +3786,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_CLOSE: if(!busy&&!databaseTaskGate.occupied()) requestClose(hwnd); return 0;
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
    KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
+   KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
    pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset(); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
