@@ -10,7 +10,7 @@ namespace dk::win32 {
 template<class Formats>
 class Win32LoadedClipFormatsReader final:public IClipboardPayloadReader{
 public:
- explicit Win32LoadedClipFormatsReader(const Formats& formats)noexcept:formats_(formats){}
+ explicit Win32LoadedClipFormatsReader(Formats& formats)noexcept:formats_(formats){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancellation)noexcept override{
   using S=ClipboardPayloadReadStatus;
   auto status=checkpoint(port,token,cancellation);if(status!=S::ok)return {status,{}};
@@ -36,7 +36,7 @@ public:
   return {S::ok,std::move(payload)};
  }
 private:
- const Formats& formats_;
+ Formats& formats_;
  static ClipboardPayloadReadStatus checkpoint(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancellation)noexcept{
   using S=ClipboardPayloadReadStatus;
   if(cancellation&&cancellation->load(std::memory_order_relaxed))return S::cancelled;
@@ -51,7 +51,7 @@ private:
   default:return S::failed;
   }
  }
- std::uint32_t findSourceCodePage()const noexcept{
+ std::uint32_t findSourceCodePage()noexcept{
   for(INT_PTR i=0;i<formats_.GetSize();++i){
    const auto& source=formats_.ElementAt(i);
    if(source.m_cfType!=CF_LOCALE||!source.m_hgData||::GlobalSize(source.m_hgData)<sizeof(LCID))continue;
