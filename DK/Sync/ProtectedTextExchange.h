@@ -1,0 +1,50 @@
+#pragma once
+#include "ProtectedTextInbox.h"
+
+namespace dk::sync {
+// Alpha 125 text-only bridge from the protected DCP1 outbox to the existing
+// bounded text wire. A quarantine ACK must never release the sender snapshot.
+// This increment deliberately has no live history writer or final ACK path.
+enum class ProtectedExchangeResult { idle, quarantined, rejected, disconnected };
+template<class Session> class ProtectedTextExchange {
+ sqlite3* db_;
+ const PayloadProtector& protector_;
+ Session& session_;
+ using R=ProtectedExchangeResult;
+ using Deadline=typename Session::Deadline;
+ R stop(R result){session_.close();return result;}
+public:
+ ProtectedTextExchange(sqlite3* db,const PayloadProtector& p,Session& session):db_(db),protector_(p),session_(session){}
+ R sendNext(std::int64_t now,Deadline deadline,bool approved){
+  try{
+   if(!approved||!session_.ready())return stop(R::rejected);
+   const auto peer=session_.peerIdentity();
+   PayloadOutbox queue(db_,protector_);
+   if(!queue.recover(peer,now,true))return stop(R::rejected);
+   auto item=queue.claim(peer,now,true);if(!item)return R::idle;
+   if(item->origin!=session_.localIdentity().id)return stop(R::rejected);
+   auto payload=decodeClip(item->envelope);
+   if(!payload||payload->formatCount()!=1)return stop(R::rejected);
+   const auto* text=payload->find(ClipboardFormatId::unicodeText);
+   if(!text||text->encoding!=ClipboardDataEncoding::utf16LittleEndian||!core::validText(text->bytes)||!session_.ready())return stop(R::rejected);
+   wire::Message m{wire::Kind::Create,item->event,item->origin,item->object,static_cast<std::uint64_t>(item->sequence),text->bytes};
+   if(!session_.send(m,deadline))return stop(R::disconnected);
+   auto ack=session_.receive(deadline);if(!ack)return stop(R::disconnected);
+   if(!session_.ready()||ack->kind!=wire::Kind::Ack||!ack->data.empty()||ack->event!=m.event||ack->origin!=m.origin||ack->object!=m.object||ack->seq!=m.seq||ack->stage!=wire::AckStage::Quarantined)return stop(R::rejected);
+   return R::quarantined;
+  }catch(...){return stop(R::rejected);}
+ }
+ R receiveOne(Deadline deadline,bool approved){
+  try{
+   if(!approved||!session_.ready())return stop(R::rejected);
+   auto m=session_.receive(deadline);if(!m)return stop(R::disconnected);
+   if(!session_.ready()||m->kind!=wire::Kind::Create||m->origin!=session_.peerIdentity().id)return stop(R::rejected);
+   const auto receipt=ProtectedTextInbox(db_,protector_).receive(*m,session_.peerIdentity(),true);
+   if(receipt==ProtectedReceipt::rejected||!session_.ready())return stop(R::rejected);
+   wire::Message ack{wire::Kind::Ack,m->event,m->origin,m->object,m->seq,{},wire::AckStage::Quarantined};
+   if(!session_.send(ack,deadline))return stop(R::disconnected);
+   return R::quarantined;
+  }catch(...){return stop(R::rejected);}
+ }
+};
+}

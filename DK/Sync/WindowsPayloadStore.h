@@ -90,6 +90,22 @@ INSERT OR IGNORE INTO dk_sync_preferences VALUES(1,0,0,CAST(strftime('%s','now')
 INSERT OR IGNORE INTO dk_schema_version VALUES(6,CAST(strftime('%s','now') AS INTEGER));
 CREATE TABLE IF NOT EXISTS dk_local_certificate(singleton INTEGER PRIMARY KEY CHECK(singleton=1),device_uuid TEXT NOT NULL UNIQUE REFERENCES dk_local_identity(device_uuid),pin TEXT NOT NULL UNIQUE CHECK(length(pin)=64),created_at INTEGER NOT NULL CHECK(created_at>0));
 INSERT OR IGNORE INTO dk_schema_version VALUES(7,CAST(strftime('%s','now') AS INTEGER));
+CREATE TABLE IF NOT EXISTS dk_protected_text_inbox(
+ event_uuid TEXT PRIMARY KEY NOT NULL,
+ origin_device_id TEXT NOT NULL REFERENCES dk_devices(device_uuid),
+ origin_seq INTEGER NOT NULL CHECK(origin_seq>0),
+ object_uuid TEXT NOT NULL UNIQUE,
+ peer_pin TEXT NOT NULL CHECK(length(peer_pin)=64),
+ envelope BLOB NOT NULL CHECK(typeof(envelope)='blob' AND length(envelope) BETWEEN 1 AND 1053184),
+ UNIQUE(origin_device_id,origin_seq)
+);
+CREATE TRIGGER IF NOT EXISTS dk_protected_text_revoke
+AFTER UPDATE OF trust_state,public_key_fingerprint ON dk_devices
+WHEN NEW.trust_state<>1 OR NEW.public_key_fingerprint<>OLD.public_key_fingerprint
+BEGIN
+ DELETE FROM dk_protected_text_inbox WHERE origin_device_id=OLD.device_uuid;
+END;
+INSERT OR IGNORE INTO dk_schema_version VALUES(8,CAST(strftime('%s','now') AS INTEGER));
 COMMIT;
 )SQL";
         if(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)!=SQLITE_OK){
@@ -142,11 +158,18 @@ COMMIT;
         if(!ok||scalar(db_,"SELECT count(*) FROM pragma_foreign_key_check")!=0)
             throw std::runtime_error("Payload store integrity check failed");
     }
-    void validate() {
-        validateSchema(7,true);
+    void validateCertificateSchema(std::int64_t version) {
+        validateSchema(version,true);
         sqlite3_stmt* raw=nullptr;
         if(sqlite3_prepare_v2(db_,"SELECT device_uuid,pin FROM dk_local_certificate LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
             throw std::runtime_error("Unsupported local certificate schema");
+        sqlite3_finalize(raw);
+    }
+    void validate() {
+        validateCertificateSchema(8);
+        sqlite3_stmt* raw=nullptr;
+        if(sqlite3_prepare_v2(db_,"SELECT event_uuid,origin_device_id,origin_seq,object_uuid,peer_pin,envelope FROM dk_protected_text_inbox LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
+            throw std::runtime_error("Unsupported protected text inbox schema");
         sqlite3_finalize(raw);
     }
 public:
@@ -193,13 +216,14 @@ public:
                 applySchema(db_);
             }else{
                 const auto version=scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-                if(version>7)throw std::runtime_error("Newer payload store schema is unsupported");
+                if(version>8)throw std::runtime_error("Newer payload store schema is unsupported");
                 if(version==0&&scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")>1)
                     throw std::runtime_error("Refusing to migrate an unversioned database");
                 if(version==5)validateSchema(5,false);
                 else if(version==6)validateSchema(6,true);
-                else if(version==7)validate();
-                if(version<7)applySchema(db_);
+                else if(version==7)validateCertificateSchema(7);
+                else if(version==8)validate();
+                if(version<8)applySchema(db_);
             }
             validate();
         }catch(...){sqlite3_close_v2(db_);db_=nullptr;throw;}

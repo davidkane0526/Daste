@@ -1,5 +1,8 @@
 #include <sqlite3.h>
 #include "WindowsPeerConnectionJob.h"
+#include "WindowsTextSession.h"
+#include "WindowsPayloadProtector.h"
+#include "ProtectedTextExchange.h"
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include <cassert>
@@ -110,6 +113,49 @@ int main(){
   std::fprintf(stderr,"Connection result client=%d server=%d\n",static_cast<int>(result.phase),static_cast<int>(serverResult.phase));
   std::fflush(stderr);
   assert(result.phase==Phase::authenticated&&serverResult.phase==Phase::authenticated);
+ }
+ // Real TLS transfer from DPAPI outbox to separate DPAPI quarantine.
+ {
+  WindowsPayloadProtector protector;
+  dk::ClipboardPayload payload;
+  assert(payload.add(dk::ClipboardFormatId::unicodeText,{0x2d,0x4e,0x3d,0xd8,0,0xde,0,0})==dk::ClipboardPayloadStatus::ok);
+  PayloadStore sender(aPath,history);
+  PayloadOutbox out(sender.database(),protector);
+  assert(out.enqueue({"protected-event",A.id,"protected-object",B,true,true,true,1},payload));
+  auto ca=findLocalCertificate(A.pin),cb=findLocalCertificate(B.pin);assert(ca&&cb);
+  WinsockRuntime runtime;assert(runtime.ok());
+  for(const auto now:{0LL,1000LL}){
+   auto listener=TcpSocket::listenLoopback();assert(listener&&listener->localPort());
+   const auto end=std::chrono::steady_clock::now()+15s;
+   ProtectedExchangeResult received=ProtectedExchangeResult::rejected;
+   std::atomic_bool senderDone=false;
+   std::jthread receiver([&]{
+    PayloadStore dest(bPath,history);
+    auto socket=listener->acceptOne(end);assert(socket);
+    WindowsTextSession session(std::move(*socket),true,cb.get(),B,A,[&](const dk::core::DeviceIdentity& p){return currentProbeTrust(dest.database(),B,p)&&p==A;});
+    assert(session.start(end));
+    ProtectedTextExchange<WindowsTextSession> ex(dest.database(),protector,session);
+    received=ex.receiveOne(end,true);
+    senderDone.wait(false);
+   });
+   auto socket=TcpSocket::connectNumeric(L"127.0.0.1",listener->localPort(),end);assert(socket);
+   WindowsTextSession session(std::move(*socket),false,ca.get(),A,B,[&](const dk::core::DeviceIdentity& p){return currentProbeTrust(sender.database(),A,p)&&p==B;});
+   assert(session.start(end));
+   ProtectedTextExchange<WindowsTextSession> ex(sender.database(),protector,session);
+   const auto sent=ex.sendNext(now,end,true);
+   senderDone.store(true);senderDone.notify_one();receiver.join();
+   assert(sent==ProtectedExchangeResult::quarantined&&received==ProtectedExchangeResult::quarantined);
+  }
+  PayloadStore dest(bPath,history);
+  auto scalar=[](sqlite3* db,const char* sql){
+   sqlite3_stmt* q=nullptr;assert(sqlite3_prepare_v2(db,sql,-1,&q,nullptr)==SQLITE_OK);
+   assert(sqlite3_step(q)==SQLITE_ROW);const auto result=sqlite3_column_int64(q,0);sqlite3_finalize(q);return result;
+  };
+  assert(scalar(sender.database(),"SELECT count(*) FROM dk_payload_outbox")==1);
+  assert(scalar(dest.database(),"SELECT count(*) FROM dk_protected_text_inbox")==1);
+  assert(scalar(dest.database(),"SELECT count(*) FROM dk_text_inbox")==0);
+  wire::Message conflicting{wire::Kind::Create,"protected-event",A.id,"protected-object",1,{66,0,0,0}};
+  assert(ProtectedTextInbox(dest.database(),protector).receive(conflicting,A,true)==ProtectedReceipt::rejected);
  }
  {
   auto control=start();control->cancel();

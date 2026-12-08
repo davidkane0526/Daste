@@ -110,13 +110,21 @@ public:
         if(!protectedEnvelope||protectedEnvelope->empty()||protectedEnvelope->size()>storedPayloadLimit)return false;
         Tx tx(*this);
         for(const auto& peer:peers)if(!trusted(peer))return false;
+        auto schema8=prepare("SELECT 1 FROM dk_schema_version WHERE version=8");
+        const bool protectedInbox=row(schema8);schema8.reset();
+        if(protectedInbox){
+            auto inbound=prepare("SELECT 1 FROM dk_protected_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 LIMIT 1");
+            bind(inbound,1,eventId);bind(inbound,2,object);if(row(inbound))return false;
+        }
         auto conflict=prepare("SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_text_inbox WHERE event_uuid=?1 OR object_uuid=?2 UNION ALL SELECT 1 FROM dk_clip_metadata WHERE clip_uuid=?2 OR local_clip_id=?3 UNION ALL SELECT 1 FROM dk_tombstones WHERE delete_event_uuid=?1 OR object_uuid=?2 LIMIT 1");
         bind(conflict,1,eventId);bind(conflict,2,object);bind(conflict,3,localClipId);if(row(conflict))return false;conflict.reset();
         auto quota=prepare("SELECT count(*),coalesce(sum(length(envelope)),0) FROM dk_payload_blobs");
         if(!row(quota)||sqlite3_column_int64(quota.get(),0)>=quotaItems||
            sqlite3_column_int64(quota.get(),1)>quotaBytes-static_cast<std::int64_t>(protectedEnvelope->size()))return false;
         quota.reset();
-        auto seq=prepare("SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");
+        auto seq=prepare(protectedInbox?
+            "SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_protected_text_inbox WHERE origin_device_id=?1)":
+            "SELECT coalesce(max(origin_seq),0) FROM (SELECT origin_seq FROM dk_sync_events WHERE origin_device_id=?1 UNION ALL SELECT origin_seq FROM dk_text_inbox WHERE origin_device_id=?1)");
         bind(seq,1,origin);if(!row(seq))throw std::runtime_error("Missing sequence");
         const auto previous=sqlite3_column_int64(seq.get(),0);seq.reset();
         if(previous==(std::numeric_limits<std::int64_t>::max)())return false;
