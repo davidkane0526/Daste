@@ -76,3 +76,8 @@ PayloadCaptureCoordinator.h defines the C++17 handoff contract from a successful
 ## Alpha 123 — increment 4: protected payload envelope
 
 PayloadOutbox now requires an injected PayloadProtector; it no longer has an implicit plaintext mode. WindowsPayloadProtector uses current-user DPAPI (CryptProtectData/CryptUnprotectData), wipes temporary DPAPI buffers, and caps plaintext at 16 MiB. The SQLite v5 envelope stores ciphertext, with a 4 KiB allowance for protection overhead; the 64 MiB quota counts ciphertext. Native fixture tests use a clearly test-only deterministic protector, while a Windows-only test checks DPAPI round-trip, tamper rejection, empty input and size limit. This protects payload bytes at rest for the current Windows user; it is not E2E transport encryption and does not protect the ordinary Ditto Main/Data database. Production sidecar/capture caller is still not wired. CI pending.
+
+
+## Alpha 123 — increment 5: isolated Windows sync sidecar
+
+Windows PayloadStore opens a dedicated per-user LocalAppData\Daste\Sync\sync.db, never the Ditto history database. It refuses the same path as the supplied history DB, non-local volumes, reparse-point directories/files, unknown unversioned databases, future schema versions and the obsolete single-peer v5 layout. New/older v1–v4 sidecars are brought to schema v5 in a transaction; quick_check, foreign_key_check and composite peer/event key shape are validated. SQLite uses FULLMUTEX, worker-owned connection, WAL, synchronous FULL, foreign_keys, secure_delete and trusted_schema=OFF. The queue still requires WindowsPayloadProtector at construction. This sidecar is not yet opened by MainFrmThread or UI, and no user clipboard content is captured into it. CI pending.

@@ -79,3 +79,8 @@ The durable payload enqueue transaction now inserts dk_clip_metadata(clip_uuid, 
 ### Alpha 123 — DPAPI-protected payload blobs
 
 `dk_payload_blobs.envelope` stores a protected envelope, not plaintext DCP1. PayloadOutbox requires a PayloadProtector dependency and rejects missing/failed protection or unprotection. The Windows implementation uses current-user DPAPI with UI forbidden; protected size is bounded to 16 MiB + 4 KiB and the global quota counts protected bytes. The SQL length constraint is 20..16,781,312 bytes. DPAPI is local at-rest protection only: it is not an application-level E2E protocol, does not encrypt metadata or the original Ditto Main/Data tables, and another Windows account cannot decrypt it. A test-only deterministic protector is used in portable fixtures; Windows native test verifies actual DPAPI round-trip and tamper rejection. No production sidecar is initialized yet.
+
+
+### Alpha 123 — isolated Windows sync sidecar
+
+`Windows PayloadStore` stores sync metadata/outbox in %LOCALAPPDATA%\Daste\Sync\sync.db, separate from Ditto Main/Data. It refuses an identical history DB path, remote/removable volumes, reparse-point directories/files, unknown unversioned DBs, future versions and the obsolete single-peer v5 table shape. Schema v5 is created/upgraded only in this new sidecar, with WAL + synchronous FULL, foreign keys, secure_delete, trusted_schema OFF, quick_check and foreign_key_check. The connection uses SQLITE_OPEN_FULLMUTEX and is intended to remain owned by one worker. The default LocalAppData ACL is inherited; no custom ACL rewrite is performed. Payload bytes are DPAPI protected; metadata is not. The sidecar is not yet connected to the capture thread or enabled in UI.

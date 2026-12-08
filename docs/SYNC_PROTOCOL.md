@@ -182,3 +182,8 @@ The current experimental v5 schema separates immutable payload bytes from peer d
 ## Alpha 123 — local payload protection boundary
 
 PayloadOutbox has no implicit plaintext storage mode: callers must inject a PayloadProtector. WindowsPayloadProtector uses CryptProtectData/CryptUnprotectData under the current Windows user profile, rejects empty/oversize data, and zeroes DPAPI temporary buffers. DCP1 is encoded first, then protected before SQLite insertion; claim decrypts and validates DCP1 before returning a sendable snapshot. The 64 MiB quota counts stored ciphertext and schema allows up to 4 KiB DPAPI overhead per 16 MiB envelope. This is at-rest protection for the outbox only, not end-to-end network encryption or encryption of Ditto's original history DB. The actual production caller must use WindowsPayloadProtector; deterministic protector exists only in test fixtures.
+
+
+## Alpha 123 — local sidecar lifecycle
+
+The Windows-only PayloadStore owns a separate SQLite file under the current user's LocalAppData directory. It rejects a path equal to the original Ditto history DB, remote volumes, reparse points, unknown non-empty databases, future versions and the obsolete single-peer schema. It initializes/upgrades only the sidecar and validates SQLite quick_check, foreign_key_check and multi-peer key shape. WAL + FULL synchronous commits are enabled; connection ownership is single worker even though SQLite is opened FULLMUTEX. The store does not create a network listener, does not auto-start a worker, and is not yet wired into MainFrmThread. Production capture remains off until persistent peer approval and a visible user opt-in are connected.

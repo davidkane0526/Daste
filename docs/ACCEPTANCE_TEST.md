@@ -420,3 +420,14 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] Windows DPAPI test verifies protect/unprotect, tamper rejection, empty and oversize rejection.
 - [ ] Production store uses WindowsPayloadProtector; no plaintext production fallback.
 - [ ] This does not encrypt original Ditto history DB or provide E2E transport security.
+
+
+### Alpha 123 increment 5 — isolated Windows sidecar
+
+- [ ] Open a dedicated LocalAppData sync DB; never reuse the Ditto Main/Data path.
+- [ ] Reject same-path, remote-volume, reparse-point and unknown unversioned DB cases.
+- [ ] Create/upgrade sidecar schema through v5 and fail closed on future/obsolete layouts.
+- [ ] Verify quick_check, foreign_key_check and composite multi-peer primary key.
+- [ ] Use WAL, synchronous FULL, foreign_keys, secure_delete and trusted_schema OFF.
+- [ ] Round-trip DPAPI-protected payload across close/reopen.
+- [ ] MainFrmThread capture hook and user-visible opt-in remain NOT RUN / disabled.
