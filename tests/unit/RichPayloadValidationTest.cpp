@@ -18,9 +18,9 @@ int main(){
  const auto a=static_cast<int>(make(0,0,0,0).size()),c=a+static_cast<int>(body.find("<p>")),d=a+static_cast<int>(body.find("</p>"))+4,z=a+static_cast<int>(body.size());
  auto htmlBytes=bytes(make(a,z,c,d)+body);assert(html(htmlBytes));assert(!html(bytes(make(a,z,c,z+1)+body)));
  ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
- assert(p.add(ClipboardFormatId::dib,dibBytes)==ClipboardPayloadStatus::ok);
+ assert(p.add(ClipboardFormatId::dib,std::move(dibBytes))==ClipboardPayloadStatus::ok);
  assert(p.add(ClipboardFormatId::richText,bytes(goodRtf))==ClipboardPayloadStatus::ok);
- assert(p.add(ClipboardFormatId::html,htmlBytes)==ClipboardPayloadStatus::ok);
+ assert(p.add(ClipboardFormatId::html,std::move(htmlBytes))==ClipboardPayloadStatus::ok);
  auto envelope=encodeClip(p);assert(envelope&&admissibleRichEnvelope(*envelope));
  assert(p.add(ClipboardFormatId::png,{1,2,3})==ClipboardPayloadStatus::ok);assert(!admissibleRichPayload(p));
  // Structural PNG fixture with CRCs; compressed pixels are deliberately not decoded.
