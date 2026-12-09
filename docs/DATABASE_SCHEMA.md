@@ -108,3 +108,7 @@ The Secure Sync settings page opens the sidecar only when the user navigates to 
 - `board_clips` 保存多对多成员关系，复合主键防止重复关联。删除条目级联移除其成员关系。移出 Pinboard 仅删除关联，UI 只允许删除空 Pinboard。
 
 Alpha 138 的本地 DCP1 剪贴板载荷可保存 Windows `CF_LOCALE`。格式 ID 为 9，编码值为 8，数据为 4 字节小端 LCID。旧载荷照常读取，原有格式 ID 保持稳定。
+
+### Alpha 139 Ditto 导入记录
+
+成功导入后 `user_version=3`。`ditto_import_ids` 的主键为源文件标识与旧条目 ID，记录新的条目或 Pinboard ID 以及类型。源库的只读快照和目标库的导入前快照保存在目标库同目录。导入信息与导入条目在同一事务中提交。同一源中的已导入记录继续作为去重记录，用户删除旧的导入项后，重新导入该源不会恢复该项。

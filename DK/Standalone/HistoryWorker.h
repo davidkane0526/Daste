@@ -1,6 +1,7 @@
 #pragma once
 #include "DasteStore.h"
 #include "ClipPreview.h"
+#include "DittoHistoryImport.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -14,17 +15,18 @@ class HistoryWorker {
  struct Query {std::uint64_t token;std::string text;bool favoritesOnly;std::int64_t board;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
- enum class MutationKind { pin,favorite,remove,saveText,saveBoard,removeBoard,boardMembership };
+ enum class MutationKind { pin,favorite,remove,saveText,saveBoard,removeBoard,boardMembership,importLegacy };
 private:
  struct Mutation {
   std::uint64_t token;std::int64_t id;MutationKind kind;bool value=false;
   std::u16string text;std::int64_t board=0;std::string boardName;
+  DittoArchive archive;
  };
 public:
  struct QueryResult {std::uint64_t token;std::vector<ClipSummary> rows;std::vector<BoardSummary> boards;};
  struct LoadResult {std::uint64_t token;std::optional<ClipboardPayload> payload;};
  struct PreviewResult {std::uint64_t token;std::int64_t id;ClipPreview preview;};
- struct MutationResult {std::uint64_t token;bool ok;};
+ struct MutationResult {std::uint64_t token;bool ok;std::optional<DittoImportResult> imported;};
 private:
  DasteStore store_;
  std::thread thread_;
@@ -39,11 +41,12 @@ private:
  std::optional<MutationResult> mutationResult_;
  bool mutationBusy_=false;
  ImageDecoder pngDecoder_;
+ std::stop_source importStop_;
  std::optional<QueryResult> queryResult_;
  std::optional<LoadResult> loadResult_;
  std::atomic<std::uint64_t> revision_{0},dropped_{0};
  std::atomic<bool> openFailed_{false};
- void run(){
+ void run(std::string_view destinationPath){
   for(;;){
    std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load,preview;
    std::optional<Mutation> mutation;
@@ -59,7 +62,8 @@ private:
     }else if(!stopping_&&preview_){preview=std::move(preview_);preview_.reset();}
    }
    if(mutation){
-    bool ok=false;try{
+    bool ok=false;std::optional<DittoImportResult> imported;
+    try{
      switch(mutation->kind){
       case MutationKind::pin:ok=store_.setPinned(mutation->id,mutation->value);break;
       case MutationKind::favorite:ok=store_.setFavorite(mutation->id,mutation->value);break;
@@ -71,11 +75,15 @@ private:
       case MutationKind::saveBoard:ok=store_.saveBoard(mutation->board,mutation->boardName);break;
       case MutationKind::removeBoard:ok=store_.removeBoard(mutation->board);break;
       case MutationKind::boardMembership:ok=store_.setBoardMember(mutation->board,mutation->id,mutation->value);break;
+      case MutationKind::importLegacy:
+       imported=DittoHistoryImport::apply(store_,destinationPath,mutation->archive.path,
+          mutation->archive.sourceKey,importStop_.get_token());
+       ok=imported.has_value();break;
      }
     }catch(...){}
     if(ok)revision_.fetch_add(1);
     std::lock_guard<std::mutex> lock(mutex_);mutationBusy_=false;
-    if(!stopping_)mutationResult_=MutationResult{mutation->token,ok};
+    if(!stopping_)mutationResult_=MutationResult{mutation->token,ok,std::move(imported)};
    }
    if(preview){
     ClipPreview data;try{if(auto p=store_.load(preview->id))data=makeClipPreview(*p,pngDecoder_);else data.text=u"[Item unavailable]";}catch(...){data.text=u"[Preview unavailable]";}
@@ -116,12 +124,12 @@ public:
  bool start(std::string_view path,ImageDecoder png={}){
   if(running_||path.empty()||path.size()>4096)return false;
   pngDecoder_=std::move(png);
-  stopping_=false;running_=true;openFailed_.store(false);
+  stopping_=false;running_=true;openFailed_.store(false);importStop_=std::stop_source{};
   try{
    thread_=std::thread([this,path=std::string(path)]{
     bool opened=false;try{opened=store_.open(path);}catch(...){}
     if(!opened){store_.close();openFailed_.store(true);return;}
-    run();
+    run(path);
    });
   }catch(...){running_=false;return false;}
   return true;
@@ -148,20 +156,23 @@ public:
  }
  bool mutate(std::uint64_t token,std::int64_t id,MutationKind kind,bool value=false){
   if(id<=0||(kind!=MutationKind::pin&&kind!=MutationKind::favorite&&kind!=MutationKind::remove))return false;
-  return queueMutation(Mutation{token,id,kind,value,{},0,{}});
+  return queueMutation(Mutation{token,id,kind,value,{},0,{},{}});
  }
  bool saveText(std::uint64_t token,std::u16string text){
   if(text.empty()||text.size()>previewTextLimit)return false;
-  return queueMutation(Mutation{token,0,MutationKind::saveText,false,std::move(text),0,{}});
+  return queueMutation(Mutation{token,0,MutationKind::saveText,false,std::move(text),0,{},{}});
  }
  bool saveBoard(std::uint64_t token,std::int64_t board,std::string name){
-  return queueMutation(Mutation{token,0,MutationKind::saveBoard,false,{},board,std::move(name)});
+  return queueMutation(Mutation{token,0,MutationKind::saveBoard,false,{},board,std::move(name),{}});
  }
  bool removeBoard(std::uint64_t token,std::int64_t board){
-  return queueMutation(Mutation{token,0,MutationKind::removeBoard,false,{},board,{}});
+  return queueMutation(Mutation{token,0,MutationKind::removeBoard,false,{},board,{},{}});
  }
  bool setBoardMember(std::uint64_t token,std::int64_t board,std::int64_t clip,bool member){
-  return queueMutation(Mutation{token,clip,MutationKind::boardMembership,member,{},board,{}});
+  return queueMutation(Mutation{token,clip,MutationKind::boardMembership,member,{},board,{},{}});
+ }
+ bool importLegacy(std::uint64_t token,DittoArchive archive){
+  return queueMutation(Mutation{token,0,MutationKind::importLegacy,false,{},0,{},std::move(archive)});
  }
  std::optional<PreviewResult> takePreview(){
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(previewResult_);previewResult_.reset();return result;
@@ -180,6 +191,7 @@ public:
  std::uint64_t dropped()const noexcept{return dropped_.load();}
  // Stop capture first; drain accepted captures before closing the DB.
  void stop(){
+  importStop_.request_stop();
   {std::lock_guard<std::mutex> lock(mutex_);if(!running_)return;stopping_=true;query_.reset();load_.reset();preview_.reset();queryResult_.reset();loadResult_.reset();previewResult_.reset();mutationResult_.reset();}
   cv_.notify_one();if(thread_.joinable())thread_.join();
   std::lock_guard<std::mutex> lock(mutex_);running_=false;

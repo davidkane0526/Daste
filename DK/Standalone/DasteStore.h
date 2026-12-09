@@ -12,9 +12,11 @@
 #include <string_view>
 #include <vector>
 namespace dk::standalone {
+class DittoHistoryImport;
 struct ClipSummary {std::int64_t id=0;std::string preview,source;bool pinned=false,favorite=false;};
 struct BoardSummary {std::int64_t id=0;std::string name;};
 class DasteStore {
+ friend class DittoHistoryImport;
  sqlite3* db_=nullptr;mutable std::mutex mutex_;
  struct Statement {sqlite3_stmt* value=nullptr;~Statement(){if(value)sqlite3_finalize(value);}};
  static std::int64_t nowMs()noexcept{return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
@@ -43,11 +45,11 @@ class DasteStore {
  }
  bool exec(const char* sql)noexcept{return db_&&sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)==SQLITE_OK;}
  static bool prepare(sqlite3* db,const char* sql,Statement& s)noexcept{return sqlite3_prepare_v2(db,sql,-1,&s.value,nullptr)==SQLITE_OK;}
- bool backupBeforeBoards(std::string_view path){
+ bool backupHistory(std::string_view path,std::string_view purpose){
   if(path==":memory:")return true;
   std::uint8_t suffix[16];
   sqlite3_randomness(sizeof(suffix),suffix);
-  std::string backup(path);backup+=".pre-pinboards-";
+  std::string backup(path);backup+=".pre-";backup+=purpose;backup+='-';
   constexpr char hex[]="0123456789abcdef";
   for(const auto byte:suffix){backup+=hex[byte>>4];backup+=hex[byte&15];}
   backup+=".db";
@@ -85,7 +87,7 @@ public:
   sqlite3_busy_timeout(db_,2500);
   if(!exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"))return false;
   Statement version;if(!prepare(db_,"PRAGMA user_version",version)||sqlite3_step(version.value)!=SQLITE_ROW)return false;
-  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>2)return false;
+  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>3)return false;
   if(current==0&&!exec("BEGIN IMMEDIATE;"
    "CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,created_ms INTEGER NOT NULL,last_seen_ms INTEGER NOT NULL,"
    "preview TEXT NOT NULL,source TEXT NOT NULL DEFAULT '',payload BLOB NOT NULL,fingerprint INTEGER NOT NULL,"
@@ -96,7 +98,7 @@ public:
    exec("ROLLBACK;");return false;
   }
   if(current<2){
-   if(current==1&&!backupBeforeBoards(path))return false;
+   if(current==1&&!backupHistory(path,"pinboards"))return false;
    if(!exec("BEGIN IMMEDIATE;"
     "CREATE TABLE IF NOT EXISTS boards(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL COLLATE NOCASE UNIQUE);"
     "CREATE TABLE IF NOT EXISTS board_clips(board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,"

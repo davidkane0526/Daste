@@ -3,6 +3,7 @@
 #include <filesystem>
 #include "../../DK/Standalone/PanelSettings.h"
 #include "../../DK/Standalone/LegacyImportScan.h"
+#include "../../DK/Standalone/DittoHistoryImport.h"
 int main(){
  using namespace dk::standalone;
  const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica,PanelShortcut::ctrlAltV};
@@ -75,15 +76,31 @@ int main(){
  assert(sqlite3_open(legacyFile.c_str(),&raw)==SQLITE_OK);
  assert(sqlite3_exec(raw,
   "CREATE TABLE Main(lID INTEGER PRIMARY KEY,bIsGroup INTEGER,lDontAutoDelete INTEGER,"
-  "stickyClipOrder INTEGER,stickyClipGroupOrder INTEGER);"
+  "stickyClipOrder INTEGER,stickyClipGroupOrder INTEGER,mText TEXT,lDate INTEGER,lParentID INTEGER);"
   "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
-  "INSERT INTO Main VALUES(1,1,0,NULL,NULL),(2,0,1,1,NULL),(3,0,0,NULL,NULL),(4,0,0,NULL,NULL);"
+  "INSERT INTO Main VALUES(1,1,0,NULL,NULL,'Legacy group',0,0),(2,0,1,1,NULL,'A',123,1),"
+  "(3,0,0,NULL,NULL,'X',0,0),(4,0,0,NULL,NULL,'Missing',0,0);"
   "INSERT INTO Data VALUES(1,2,'CF_UNICODETEXT',x'41000000'),(2,3,'Custom format',x'01');",
   nullptr,nullptr,nullptr)==SQLITE_OK);
  assert(sqlite3_close(raw)==SQLITE_OK);
  const auto scan=inspectLegacyHistory(legacyFile);
  assert(scan&&scan->clips==3&&scan->boards==1&&scan->pinned==1&&scan->favorites==1&&scan->unsupportedClips==2);
  assert(!inspectLegacyHistory(file));
+ DasteStore imported;
+ assert(imported.open(":memory:"));
+ assert(!DittoHistoryImport::apply(imported,":memory:",legacyFile,"fixture"));
+ assert(imported.list().empty()&&imported.boards().empty());
+ assert(sqlite3_open(legacyFile.c_str(),&raw)==SQLITE_OK);
+ assert(sqlite3_exec(raw,"DELETE FROM Data WHERE lParentID=3;DELETE FROM Main WHERE lID>=3;",nullptr,nullptr,nullptr)==SQLITE_OK);
+ assert(sqlite3_close(raw)==SQLITE_OK);
+ const auto applied=DittoHistoryImport::apply(imported,":memory:",legacyFile,"fixture");
+ assert(applied&&applied->clips==1&&applied->boards==1);
+ const auto importedBoards=imported.boards();assert(importedBoards.size()==1);
+ const auto importedClips=imported.list({},10,{},false,importedBoards.front().id);
+ assert(importedClips.size()==1&&importedClips.front().pinned&&importedClips.front().favorite);
+ const auto payload=imported.load(importedClips.front().id);assert(payload&&payload->formats().front().bytes==std::vector<std::uint8_t>({65,0,0,0}));
+ const auto repeated=DittoHistoryImport::apply(imported,":memory:",legacyFile,"fixture");
+ assert(repeated&&repeated->clips==0&&repeated->boards==0&&repeated->previouslyImported==2);
  std::filesystem::remove(legacyFile);
  std::filesystem::remove(file+"-wal");std::filesystem::remove(file+"-shm");
  std::filesystem::remove(backup);std::filesystem::remove(file);std::filesystem::remove(fixture);

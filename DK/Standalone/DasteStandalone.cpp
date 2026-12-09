@@ -26,6 +26,7 @@
 #include <dwmapi.h>
 #include "HistoryWorker.h"
 #include "LegacyImportScan.h"
+#include "Win32DittoArchive.h"
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
 #include "CardRenderer.h"
@@ -106,7 +107,10 @@ public:
  std::int64_t activeBoard=0;
  dk::BackgroundTaskGate legacyScanGate;
  dk::BackgroundTaskSlot<std::optional<dk::standalone::LegacyImportScan>> legacyScan{legacyScanGate};
+ dk::BackgroundTaskSlot<std::optional<dk::standalone::DittoArchive>> legacyArchive{legacyScanGate};
  std::stop_source legacyScanStop;
+ std::wstring legacySource;
+ bool importingLegacy=false;
  dk::standalone::ClipPreview previewData;
  bool previewOpen=false,mutationPending=false,favoritesOnly=false;
  std::uint64_t previewToken=0,mutationToken=0;
@@ -136,7 +140,7 @@ public:
   menuOpen=true;HMENU menu=CreatePopupMenu();if(menu){
    AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
    AppendMenuW(menu,MF_STRING,ID_SETTINGS,L"Settings");
-   AppendMenuW(menu,MF_STRING|(legacyScan.valid()?MF_GRAYED:0),ID_CHECK_LEGACY,L"Check Ditto history...");
+   AppendMenuW(menu,MF_STRING|(legacyScanGate.occupied()||importingLegacy?MF_GRAYED:0),ID_CHECK_LEGACY,L"Import Ditto history...");
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
    POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
    const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
@@ -145,7 +149,7 @@ public:
   }menuOpen=false;
  }
  void checkLegacyHistory(){
-  if(pastePending||legacyScan.valid())return;
+  if(pastePending||legacyScanGate.occupied()||importingLegacy)return;
   wchar_t filename[4096]{};
   OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
   dialog.lpstrFilter=L"SQLite history files\0*.db;*.sqlite;*.sqlite3\0All files\0*.*\0";
@@ -154,9 +158,10 @@ public:
   dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
   menuOpen=true;const bool chosen=GetOpenFileNameW(&dialog)!=FALSE;menuOpen=false;
   if(!chosen)return;
+  legacySource=filename;
   legacyScanStop=std::stop_source{};
   const auto token=legacyScanStop.get_token();
-  if(legacyScan.start([path=wideToUtf8(filename),token]{return dk::standalone::inspectLegacyHistory(path,token);}))
+  if(legacyScan.start([path=wideToUtf8(legacySource),token]{return dk::standalone::inspectLegacyHistory(path,token);}))
    notice(L"Checking Ditto history...");
   else MessageBoxW(hwnd,L"Could not start the history check.",L"Daste",MB_OK|MB_ICONERROR);
  }
@@ -167,11 +172,33 @@ public:
   if(result){
    text=L"Clips: "+std::to_wstring(result->clips)+L"\nPinboards: "+std::to_wstring(result->boards)
     +L"\nPinned clips: "+std::to_wstring(result->pinned)+L"\nFavorites: "+std::to_wstring(result->favorites)
-    +L"\nClips with unsupported or missing data: "+std::to_wstring(result->unsupportedClips)
-    +L"\n\nThis check did not import any clips.";
+    +L"\nClips with unsupported or missing data: "+std::to_wstring(result->unsupportedClips);
   }
-  menuOpen=true;MessageBoxW(hwnd,text.c_str(),L"Ditto history check",MB_OK|(result?MB_ICONINFORMATION:MB_ICONWARNING));menuOpen=false;
-  notice(result?L"Ditto history check finished.":L"Ditto history check failed.");
+  menuOpen=true;
+  bool confirmed=false;
+  if(result&&!result->unsupportedClips){
+   text+=L"\n\nImport these entries and keep database backups?";
+   confirmed=MessageBoxW(hwnd,text.c_str(),L"Import Ditto history",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+  }else{
+   if(result)text+=L"\n\nImport requires supported data in every clip.";
+   MessageBoxW(hwnd,text.c_str(),L"Ditto history check",MB_OK|MB_ICONWARNING);
+  }
+  menuOpen=false;
+  if(!confirmed)return;
+  if(legacyArchive.start([source=std::move(legacySource)]{return dk::standalone::archiveLegacyHistory(source,databasePath());})){
+   notice(L"Creating a Ditto history snapshot...");
+  }else notice(L"Could not start the history import.");
+ }
+ void finishLegacyArchive(){
+  std::optional<dk::standalone::DittoArchive> report;
+  try{report=legacyArchive.get();}catch(...){}
+  if(report&&history.importLegacy(++mutationToken,std::move(*report))){
+   importingLegacy=true;mutationPending=true;notice(L"Importing Ditto history...");
+   return;
+  }
+  menuOpen=true;
+  MessageBoxW(hwnd,L"Could not create or queue the Ditto history snapshot.",L"Import Ditto history",MB_OK|MB_ICONERROR);
+  menuOpen=false;
  }
  void cancelPaste(const wchar_t* reason=nullptr){
   ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
@@ -350,7 +377,7 @@ public:
  }
  void shutdown(){
   KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
-  legacyScanStop.request_stop();legacyScan.drain();
+  legacyScanStop.request_stop();legacyScan.drain();legacyArchive.drain();
   if(listener){listener->stop();listener.reset();}
   history.stop();
   if(hotkey){UnregisterHotKey(hwnd,hotkey);hotkey=0;}
@@ -614,9 +641,26 @@ public:
   }
   if(!menuOpen&&!pastePending&&legacyScan.valid()&&legacyScan.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)
    showLegacyScanResult();
-  if(auto result=history.takeMutation()){
+  if(!menuOpen&&!pastePending&&!mutationPending&&legacyArchive.valid()
+     &&legacyArchive.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)
+   finishLegacyArchive();
+  std::optional<dk::standalone::HistoryWorker::MutationResult> mutation;
+  if(!importingLegacy||!menuOpen)mutation=history.takeMutation();
+  if(auto& result=mutation;result){
    if(result->token==mutationToken){
     mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");
+    if(importingLegacy){
+     importingLegacy=false;
+     std::wstring message=L"Import could not preserve every entry. No clips were added.";
+     if(result->imported){
+      const auto& summary=*result->imported;
+      message=L"Imported "+std::to_wstring(summary.clips)+L" clips and "+std::to_wstring(summary.boards)
+       +L" Pinboards.\nAlready imported: "+std::to_wstring(summary.previouslyImported)+L".";
+     }
+     menuOpen=true;
+     MessageBoxW(hwnd,message.c_str(),L"Import Ditto history",MB_OK|(result->ok?MB_ICONINFORMATION:MB_ICONWARNING));
+     menuOpen=false;
+    }
     if(textEditor){
      if(result->ok)EndDialog(textEditor,IDOK);
      else{
