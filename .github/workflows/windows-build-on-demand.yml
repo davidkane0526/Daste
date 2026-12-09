@@ -230,7 +230,8 @@ jobs:
       - name: Configure standalone runtime without submodules
         shell: pwsh
         run: |
-          if (Test-Path 'vendor/Ditto') { throw 'Standalone job must not initialize or use vendor/Ditto' }
+          $submodule = git submodule status -- vendor/Ditto
+          if ($LASTEXITCODE -ne 0 -or $submodule -notmatch '^-') { throw 'Expected Ditto submodule to remain uninitialized in standalone job' }
           cmake -S DK/Standalone -B build/standalone -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
           if ($LASTEXITCODE -ne 0) { throw 'Standalone CMake configure failed' }
       - name: Build independent Daste executable
