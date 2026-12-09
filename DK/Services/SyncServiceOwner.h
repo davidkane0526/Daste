@@ -1,6 +1,7 @@
 #pragma once
 #include "SyncServiceContract.h"
 #include "BackgroundTask.h"
+#include <chrono>
 
 namespace dk::sync {
 // App owner thread only. No HWND or platform UI dependency. A service
