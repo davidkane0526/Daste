@@ -478,3 +478,5 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - PASS：本机 Windows build 26300 实际启动独立程序，查验原生历史列表窗口，测量隐藏和展开状态各约 10 秒。Private Working Set 采样峰值分别为 1.84 MiB 和 2.00 MiB，进程 CPU 时间增量分别为 0.00 ms 和 15.62 ms。这是空历史条件下的短测，真实历史规模、长期稳定性和跨应用粘贴仍待验收。
 - PASS：实际离线安装程序从 Alpha 141 升级至 Alpha 142，卸载测试副本后，独立历史数据库 SHA-256 保持一致。该测试不覆盖签名网络更新和异常中断回滚。
 - PASS：本机 Schannel 回环在手动传输后，验证 standalone worker 按已授权应用和捕获代次自动提交第二条数据，接收端读回相同 UTF-16 字节。捕获输入由 fixture 提交，真实 Notepad 剪贴板触发仍为 NOT RUN。
+- PASS：Windows CI [48300747596](https://github.com/davidkane0526/Daste/actions/runs/48300747596) 的独立运行时通过 4/4 测试。跨进程用例验证全局热键、前台目标恢复及实际 Unicode 粘贴到原生 EDIT。独立进程剪贴板捕获冒烟和无 Ditto/MFC 导入检查也通过。第三方应用矩阵仍待验收。
+- PASS：使用该 CI 的 EXE 和对应提交 `906b1bf` 打包，重新执行 Alpha 141 → Alpha 142 离线升级、卸载和历史库 SHA-256 保全检查。
