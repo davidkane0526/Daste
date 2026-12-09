@@ -91,12 +91,13 @@ public:
   if(sqlite3_step(insert.value)!=SQLITE_DONE){rollback();return {};}
   const auto id=sqlite3_last_insert_rowid(db_);if(!exec("COMMIT;")){rollback();return {};}return id;
  }
- std::vector<ClipSummary> list(std::string_view query={},std::size_t limit=100,std::optional<bool> pinned={})const{
+ std::vector<ClipSummary> list(std::string_view query={},std::size_t limit=100,std::optional<bool> pinned={},bool favoritesOnly=false)const{
   std::vector<ClipSummary> out;std::lock_guard<std::mutex> lock(mutex_);if(!db_)return out;
-  Statement q;if(!prepare(db_,"SELECT id,preview,source,pinned,favorite FROM clips WHERE (?1='' OR preview LIKE '%'||?1||'%') AND (?3 IS NULL OR pinned=?3) ORDER BY pinned DESC,last_seen_ms DESC,id DESC LIMIT ?2",q))return out;
+  Statement q;if(!prepare(db_,"SELECT id,preview,source,pinned,favorite FROM clips WHERE (?1='' OR preview LIKE '%'||?1||'%') AND (?3 IS NULL OR pinned=?3) AND (?4=0 OR favorite=1) ORDER BY pinned DESC,last_seen_ms DESC,id DESC LIMIT ?2",q))return out;
   sqlite3_bind_text(q.value,1,query.empty()?"":query.data(),static_cast<int>(query.size()),SQLITE_TRANSIENT);
   sqlite3_bind_int64(q.value,2,static_cast<sqlite3_int64>((std::clamp)(limit,std::size_t(1),std::size_t(500))));
   if(pinned)sqlite3_bind_int(q.value,3,*pinned);
+  sqlite3_bind_int(q.value,4,favoritesOnly);
   while(sqlite3_step(q.value)==SQLITE_ROW){ClipSummary row;row.id=sqlite3_column_int64(q.value,0);
    const auto* preview=reinterpret_cast<const char*>(sqlite3_column_text(q.value,1));const auto* source=reinterpret_cast<const char*>(sqlite3_column_text(q.value,2));
    if(preview)row.preview=preview;if(source)row.source=source;row.pinned=sqlite3_column_int(q.value,3)!=0;row.favorite=sqlite3_column_int(q.value,4)!=0;out.push_back(std::move(row));}

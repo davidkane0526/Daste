@@ -28,5 +28,8 @@ int main(){
  assert(pinned.size()==1&&pinned.front().id==*first);
  assert(recent.size()==1&&recent.front().id==*second);
  assert(store.list("Daste",1,false).empty());
+ const auto favorites=store.list({},10,{},true);
+ assert(favorites.size()==1&&favorites.front().id==*first);
+ assert(store.list({},10,false,true).empty());
  assert(store.remove(*first));assert(store.list().size()==1);assert(store.integrityCheck());store.close();assert(!store.ready());
 }

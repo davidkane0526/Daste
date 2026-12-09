@@ -11,7 +11,7 @@ namespace dk::standalone {
 // native window teardown cannot leak posted heap pointers.
 class HistoryWorker {
  struct Capture {ClipboardPayload payload;std::string source;};
- struct Query {std::uint64_t token;std::string text;};
+ struct Query {std::uint64_t token;std::string text;bool favoritesOnly;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
  enum class MutationKind { pin,favorite,remove };
@@ -79,8 +79,8 @@ private:
    if(query){
     std::vector<ClipSummary> rows;
      try{
-      rows=store_.list(query->text,150,true);
-      auto recent=store_.list(query->text,150,false);
+      rows=store_.list(query->text,150,true,query->favoritesOnly);
+      auto recent=store_.list(query->text,150,false,query->favoritesOnly);
       rows.reserve(rows.size()+recent.size());
       for(auto& row:recent)rows.push_back(std::move(row));
      }catch(...){}
@@ -112,9 +112,9 @@ public:
    captures_.push_back({std::move(payload),std::move(source)});captureBytes_+=bytes;cv_.notify_one();return true;
   }catch(...){dropped_.fetch_add(1);return false;}
  }
- void search(std::uint64_t token,std::string text){
+ void search(std::uint64_t token,std::string text,bool favoritesOnly=false){
   std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;
-  query_=Query{token,std::move(text)};queryResult_.reset();cv_.notify_one();
+  query_=Query{token,std::move(text),favoritesOnly};queryResult_.reset();cv_.notify_one();
  }
  void load(std::uint64_t token,std::int64_t id){
   std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;

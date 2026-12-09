@@ -294,3 +294,7 @@ The standalone history panel uses the documented DWM backdrop API for Desktop Ac
 ## Alpha 136 — independent pinned section, first increment
 
 Pinned matches occupy a separate compact native list above recent history. Both lists are independently scrollable and have separate result limits. The selected clip ID follows a pin or unpin, and the up/down keys cross the boundary. Cards use higher-contrast pin and favorite marks in the light palette. Physical keyboard, mouse, preview and paste acceptance and card animation remain open.
+
+## Alpha 137 — favorites view, first increment
+
+The Favorites button filters both pinned and recent matches through the standalone history worker. Search and favorite removal apply within the view. The button returns to All history without clearing the search. Pinboards and editable previews remain open.

@@ -36,7 +36,7 @@ namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
 constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
-constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117;
+constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117,ID_FAVORITES_VIEW=118;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -82,14 +82,14 @@ class App{
 public:
  dk::standalone::HistoryWorker history;
  HWND hwnd=nullptr,search=nullptr,list=nullptr,pinnedList=nullptr,pinnedTitle=nullptr,activeList=nullptr;
- HWND status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
+ HWND status=nullptr,favoritesButton=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  dk::standalone::CardRenderer cards;
  dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
  bool backdropActive=false;
  const dk::PanelTheme& theme()const noexcept{return settings.color==dk::standalone::PanelColorMode::light?dk::lightPanel:dk::darkPanel;}
  std::vector<dk::standalone::ClipSummary> visibleRows,pinnedRows;
  dk::standalone::ClipPreview previewData;
- bool previewOpen=false,mutationPending=false;
+ bool previewOpen=false,mutationPending=false,favoritesOnly=false;
  std::uint64_t previewToken=0,mutationToken=0;
  std::int64_t previewId=0;
  HFONT font=nullptr;HBRUSH background=nullptr,fieldBrush=nullptr;
@@ -199,9 +199,12 @@ public:
   activeList=list;
   status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,18,580,404,24,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   previewButton=CreateWindowExW(0,L"BUTTON",L"Preview",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,320,10,100,32,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PREVIEW)),GetModuleHandleW(nullptr),nullptr);
+  favoritesButton=CreateWindowExW(0,L"BUTTON",L"Favorites",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,0,0,0,0,hwnd,
+   reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FAVORITES_VIEW)),GetModuleHandleW(nullptr),nullptr);
   previewText=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,18,330,404,220,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   previewImage=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,18,330,404,220,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_IMAGE)),GetModuleHandleW(nullptr),nullptr);
-  if(!title||!search||!list||!pinnedList||!pinnedTitle||!status||!previewButton||!previewText||!previewImage)return false;
+  if(!title||!search||!list||!pinnedList||!pinnedTitle||!status||!favoritesButton||!previewButton||!previewText||!previewImage)return false;
+  SendMessageW(favoritesButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(previewButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);SendMessageW(previewText,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(list,LB_SETITEMHEIGHT,0,MulDiv(94,GetDpiForWindow(hwnd),96));
   SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -238,7 +241,14 @@ public:
   if(length)GetWindowTextW(search,q.data(),length+1);
   q.resize(static_cast<std::size_t>(length));
   queryRevision=history.revision();queryPending=true;
-  history.search(++queryToken,wideToUtf8(q));
+  history.search(++queryToken,wideToUtf8(q),favoritesOnly);
+ }
+ void toggleFavorites(){
+  if(pastePending)return;
+  favoritesOnly=!favoritesOnly;
+  SetWindowTextW(favoritesButton,favoritesOnly?L"All history":L"Favorites");
+  clearPreview();
+  refresh();
  }
  std::int64_t selectedId()const{
   const auto* row=selectedRow();return row?row->id:0;
@@ -262,6 +272,7 @@ public:
   const int split=previewOpen?(std::max)(top+1,bottom-px(210)):bottom;
   if(search)MoveWindow(search,left,px(50),width,px(34),TRUE);
   if(previewButton)MoveWindow(previewButton,(std::max)(left,w-px(114)),px(12),px(100),px(30),TRUE);
+  if(favoritesButton)MoveWindow(favoritesButton,(std::max)(left,w-px(220)),px(12),px(100),px(30),TRUE);
   int historyTop=top;
   if(pinnedList){
    const int pinnedHeight=px(72)*static_cast<int>((std::min)(pinnedRows.size(),std::size_t{2}));
@@ -498,6 +509,7 @@ public:
     if(HIWORD(w)==LBN_DBLCLK)self->pasteSelected();
    }
    if(LOWORD(w)==ID_PREVIEW&&HIWORD(w)==BN_CLICKED)self->togglePreview();
+   if(LOWORD(w)==ID_FAVORITES_VIEW&&HIWORD(w)==BN_CLICKED)self->toggleFavorites();
    return 0;
 
   case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
