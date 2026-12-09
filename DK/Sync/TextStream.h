@@ -7,7 +7,9 @@ class TextStream {
     Bytes buffer_;
     std::size_t target_=header;
     bool failed_=false;
+    Protocol protocol_;
 public:
+    explicit TextStream(Protocol protocol=Protocol::TextV1):protocol_(protocol){}
     enum class State { NeedInput, MessageReady, Failed };
     struct Result { State state; std::size_t consumed; std::optional<Message> message; };
     Result feed(std::span<const std::uint8_t> input) {
@@ -19,11 +21,11 @@ public:
             input=input.subspan(n);consumed+=n;
             if(buffer_.size()!=target_) break;
             if(target_==header) {
-                auto size=bodyLength(buffer_);
+                auto size=bodyLength(buffer_,protocol_);
                 if(!size) {failed_=true;buffer_.clear();return {State::Failed,consumed,{}};}
                 target_=header+*size;
             } else {
-                auto msg=decode(buffer_);buffer_.clear();target_=header;
+                auto msg=decode(buffer_,protocol_);buffer_.clear();target_=header;
                 if(!msg) {failed_=true;return {State::Failed,consumed,{}};}
                 return {State::MessageReady,consumed,std::move(msg)};
             }

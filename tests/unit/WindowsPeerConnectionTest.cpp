@@ -115,6 +115,35 @@ int main(){
   std::fflush(stderr);
   assert(result.phase==Phase::authenticated&&serverResult.phase==Phase::authenticated);
  }
+ // Alpha 126 opt-in payload protocol over the real CNG/Schannel channel.
+ // These bytes test transport only; no image decoder or history import runs.
+ {
+  auto ca=findLocalCertificate(A.pin),cb=findLocalCertificate(B.pin);assert(ca&&cb);
+  WinsockRuntime runtime;assert(runtime.ok());
+  dk::ClipboardPayload payload;
+  assert(payload.add(dk::ClipboardFormatId::unicodeText,{65,0,0,0})==dk::ClipboardPayloadStatus::ok);
+  assert(payload.add(dk::ClipboardFormatId::png,std::vector<std::uint8_t>(3*1024*1024,0x5a))==dk::ClipboardPayloadStatus::ok);
+  const auto data=encodeClip(payload);assert(data);
+  wire::Message message{wire::Kind::PayloadCreate,"rich-fixture",A.id,"rich-object",1,*data};
+  auto listener=TcpSocket::listenLoopback();assert(listener&&listener->localPort());
+  const auto end=std::chrono::steady_clock::now()+20s;
+  std::atomic_bool senderDone=false;
+  std::jthread receiver([&]{
+   PayloadStore dest(bPath,history);
+   auto socket=listener->acceptOne(end);assert(socket);
+   WindowsTextSession session(std::move(*socket),true,cb.get(),B,A,[&](const dk::core::DeviceIdentity& peer){return peer==A&&currentProbeTrust(dest.database(),B,peer);},wire::Protocol::PayloadV2);
+   assert(session.start(end));const auto received=session.receive(end);
+   assert(received&&received->kind==message.kind&&received->event==message.event&&received->data==message.data);
+   wire::Message ack{wire::Kind::PayloadAck,message.event,message.origin,message.object,message.seq,{},wire::AckStage::Quarantined};
+   assert(session.send(ack,end));senderDone.wait(false);
+  });
+  PayloadStore source(aPath,history);
+  auto socket=TcpSocket::connectNumeric(L"127.0.0.1",listener->localPort(),end);assert(socket);
+  WindowsTextSession session(std::move(*socket),false,ca.get(),A,B,[&](const dk::core::DeviceIdentity& peer){return peer==B&&currentProbeTrust(source.database(),A,peer);},wire::Protocol::PayloadV2);
+  assert(session.start(end));assert(session.send(message,end));
+  const auto ack=session.receive(end);assert(ack&&ack->kind==wire::Kind::PayloadAck&&ack->stage==wire::AckStage::Quarantined&&ack->event==message.event&&ack->origin==message.origin&&ack->object==message.object&&ack->seq==message.seq);
+  senderDone.store(true);senderDone.notify_one();receiver.join();
+ }
  // Real TLS transfer from DPAPI outbox to separate DPAPI quarantine.
  {
   WindowsPayloadProtector protector;
