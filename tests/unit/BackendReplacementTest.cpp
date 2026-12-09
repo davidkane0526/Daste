@@ -5,6 +5,7 @@
 #include <filesystem>
 #ifdef _WIN32
 #include "../../DK/App/Win32NativeRuntime.h"
+#include "../../DK/App/Win32NativePlatform.h"
 #endif
 #include <cassert>
 #include <map>
@@ -160,10 +161,20 @@ int main(int argc,char** argv){
   auto reader=panel.reader(nativePath);std::atomic_bool cancel=false;assert(reader->detail(saved.id,cancel).text==u"A");
   auto repository=panel.history(nativePath);assert(repository->mutate({HistoryMutationKind::favorite,{saved.id},0,true}).committed());
   auto loader=panel.loader();assert(loader->load({{saved.id},PasteMode::PlainText}).loaded()&&state.last==p);
+  ClipboardPayload secondPayload;assert(secondPayload.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
+  auto second=capture.saveLocal({secondPayload,"win32:notepad.exe",2000});assert(second.status==LocalSaveStatus::inserted);
+  assert(loader->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
+  assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{65,0,13,0,10,0,66,0,0,0}));
+  assert(loader->load({{saved.id,second.id},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});
   assert(!runtime.start(false,true)&&!runtime.start(true,false)&&runtime.stop());
+  app::Win32NativePlatform nativePlatform(nativePath,std::u16string(nativePath.begin(),nativePath.end()));
+  auto nativePorts=nativePlatform.ports();assert(nativePorts.settings.setInteger(u"DasteLanguage",1)&&nativePorts.engine.clipCount()==2);
+  assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,0}).available);
+  assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);
+  assert(!nativePlatform.shell().start(false,nullptr,nullptr,nullptr)&&nativePlatform.shell().stop());
 #endif
  }
  std::filesystem::remove(nativePath);

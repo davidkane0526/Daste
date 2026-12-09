@@ -1,6 +1,8 @@
 #include "../../DK/Storage/NativeHistoryStore.h"
 #include "../../DK/Storage/NativeHistoryRepository.h"
 #include "../../DK/Storage/NativeSyncHistoryStore.h"
+#include "../../DK/Storage/NativeSettingsStore.h"
+#include "../../DK/Storage/NativeTrialJournal.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -103,6 +105,24 @@ int main(int argc,char** argv){
   assert(history.apply(conflict,peer,10,true,Wire::TextV1)==R::rejected);
   assert(repo.mutate({HistoryMutationKind::remove,{id}}).committed());
   assert(history.apply(message,peer,10,true,Wire::TextV1)==R::duplicate&&store.count()==before);
+ }
+ {
+  NativeSettingsStore settings(local);assert(settings.integer(u"DasteLanguage",-1)==-1);
+  assert(settings.setInteger(u"DasteLanguage",1)&&settings.integer(u"DasteLanguage",0)==1);
+  assert(settings.setText(u"DasteDisplayName",u"\u4e2d\u6587")&&settings.text(u"DasteDisplayName",u"")==u"\u4e2d\u6587");
+  assert(!settings.setInteger(u"LegacyOption",3)&&settings.integer(u"DasteDisplayName",7)==7);
+  NativeSettingsStore reopened(local);assert(reopened.text(u"DasteDisplayName",u"")==u"\u4e2d\u6587");
+  using P=BackendTrialPhase;using E=BackendTrialEvent;
+  NativeTrialJournal journal(local,"legacy-source");BackendTrialGates gates{true,true,true,true,true,true,true};
+  assert(journal.phase()==P::legacy&&!journal.change(E::arm,gates));
+  assert(journal.change(E::prepare,gates));auto incomplete=gates;incomplete.formatParity=false;
+  assert(!journal.change(E::arm,incomplete)&&!selectNativeAtStartup(journal.phase(),gates));
+  assert(journal.change(E::arm,gates)&&selectNativeAtStartup(journal.phase(),gates)&&journal.change(E::begin,gates));
+  NativeTrialJournal afterCrash(local,"legacy-source");assert(afterCrash.phase()==P::running&&!selectNativeAtStartup(afterCrash.phase(),gates));
+  assert(afterCrash.recoverInterrupted()&&afterCrash.phase()==P::rolledBack);
+  assert(afterCrash.change(E::prepare,gates)&&afterCrash.change(E::arm,gates)&&afterCrash.change(E::begin,gates)&&afterCrash.change(E::accept,gates));
+  assert(selectNativeAtStartup(afterCrash.phase(),gates)&&!selectNativeAtStartup(afterCrash.phase(),incomplete));
+  bool mismatch=false;try{NativeTrialJournal wrong(local,"other-source");}catch(...){mismatch=true;}assert(mismatch);
  }
  const auto original=bytes(legacy);
  bool refused=false;try{NativeHistoryStore foreign(legacy);}catch(...){refused=true;}assert(refused&&bytes(legacy)==original);

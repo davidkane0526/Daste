@@ -307,3 +307,8 @@ See [native capture and storage candidate](ALPHA141_143_NATIVE_HISTORY.md). Nati
 ## Alpha 144–146 — persistent native repository and composition
 
 See [native backend integration](ALPHA144_146_NATIVE_BACKEND.md). Native repository v2, capture handoff, independent sync receipt implementation and candidate runtime are wired and tested through fixtures. Production remains the integrated backend. No automatic migration, no parallel executable or new workflow. Alpha 146 preview requires existing CI gates.
+
+
+## Alpha 147–149 — native platform and gated trial
+
+See [native platform and trial policy](ALPHA147_149_NATIVE_TRIAL.md). Independent settings, native activation hotkeys/tray and explicit worker history backend selection plus durable trial state. Production remains Ditto, no automatic migration or switch. Alpha 149 release requires existing gates.

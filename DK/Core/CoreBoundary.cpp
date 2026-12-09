@@ -13,6 +13,7 @@
 #include "ApplicationBackend.h"
 #include "PanelBackendAccess.h"
 #include "BackendOwner.h"
+#include "BackendTrialPolicy.h"
 #include "ApplicationHost.h"
 #include "ShortcutRegistry.h"
 #include "ClipboardPayloadWriter.h"
