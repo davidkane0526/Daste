@@ -312,3 +312,8 @@ See [native backend integration](ALPHA144_146_NATIVE_BACKEND.md). Native reposit
 ## Alpha 147–149 — native platform and gated trial
 
 See [native platform and trial policy](ALPHA147_149_NATIVE_TRIAL.md). Independent settings, native activation hotkeys/tray and explicit worker history backend selection plus durable trial state. Production remains Ditto, no automatic migration or switch. Alpha 149 release requires existing gates.
+
+
+## Alpha 150–153 — pinned order, format subset and native trial archive
+
+See [release scope](ALPHA150_153_PINNED_NATIVE.md). Production pinned reorder and explicit archive preparation UI are wired. Native file-drop local-only, image previews, safe rich editing and new native TLS fixture are implemented. Full native capture/host cutover and removal of Ditto/MFC build dependency remain open; do not mark standalone complete. CI pending.

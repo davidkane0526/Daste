@@ -30,7 +30,7 @@ inline bool nativeWritable(const ClipboardFormatData& item)noexcept{
  // Unknown/source-specific ANSI locales cannot be reconstructed faithfully.
  // Keep the legacy writer for these payloads rather than silently changing text.
  if(item.format==ClipboardFormatId::ansiText)return false;
- if(item.format==ClipboardFormatId::fileDrop){auto list=dropFiles(item.bytes.data(),item.bytes.size());return !list.names.empty()&&!list.truncated;}
+ if(item.format==ClipboardFormatId::fileDrop){try{auto list=dropFiles(item.bytes.data(),item.bytes.size());return !list.names.empty()&&!list.truncated;}catch(...){return false;}}
  return true;
 }
 class PayloadDataObject final:public IDataObject{

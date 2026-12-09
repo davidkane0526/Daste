@@ -8,6 +8,7 @@
 #include "WindowsPeerConnectionJob.h"
 #include "WindowsSyncService.h"
 #include "WindowsPairingInvite.h"
+#include "../Adapters/WindowsNativeTrialArchive.h"
 namespace dk::sync {
 std::optional<std::string> randomInviteSecret(){return win::createInviteSecret();}
 std::wstring suggestedSyncAddress(){return win::defaultSyncAddress();}
@@ -19,4 +20,9 @@ PeerConnectionResult runPeerConnection(const PeerConnectionRequest& request,
 SyncServiceResult runSyncService(const SyncServiceRequest& request,const std::shared_ptr<SyncServiceControl>& control) noexcept {
  return win::runWindowsSyncService(request,control);
 }
+}
+
+namespace dk::app {
+NativeArchiveResult prepareNativeTrialArchive(const std::wstring& source)noexcept{return nativeTrialArchive(source,false);}
+NativeArchiveResult rollbackNativeTrialArchive(const std::wstring& source)noexcept{return nativeTrialArchive(source,true);}
 }

@@ -3,6 +3,17 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Prepare native history archive...",L"\u51c6\u5907\u81ea\u7814\u5386\u53f2\u5f52\u6863..."},
+ {L"Roll back native trial state...",L"\u56de\u6eda\u81ea\u7814\u8bd5\u8fd0\u884c\u72b6\u6001..."},
+ {L"Roll back the native trial state? Both databases are retained.",L"\u56de\u6eda\u81ea\u7814\u8bd5\u8fd0\u884c\u72b6\u6001\uff1f\u4e24\u4efd\u6570\u636e\u5e93\u5747\u4fdd\u7559\u3002"},
+ {L"Prepare a separate native history archive? The active database and device pairing will not change.",L"\u521b\u5efa\u72ec\u7acb\u81ea\u7814\u5386\u53f2\u5f52\u6863\uff1f\u5f53\u524d\u6570\u636e\u5e93\u548c\u8bbe\u5907\u914d\u5bf9\u4e0d\u53d8\u3002"},
+ {L"Native archive prepared. The active core is unchanged.",L"\u81ea\u7814\u5f52\u6863\u5df2\u51c6\u5907\uff0c\u5f53\u524d\u6838\u5fc3\u4e0d\u53d8\u3002"},
+ {L"Native archive already exists; not overwritten.",L"\u5f52\u6863\u5df2\u5b58\u5728\uff0c\u672a\u8986\u76d6\u3002"},
+ {L"Native trial state rolled back. Both databases retained.",L"\u8bd5\u8fd0\u884c\u72b6\u6001\u5df2\u56de\u6eda\uff0c\u4e24\u4efd\u6570\u636e\u5e93\u5747\u4fdd\u7559\u3002"},
+ {L"Native archive operation failed. No active database was switched.",L"\u5f52\u6863\u64cd\u4f5c\u5931\u8d25\uff0c\u672a\u5207\u6362\u5f53\u524d\u6570\u636e\u5e93\u3002"},
+ {L"Records",L"\u8bb0\u5f55"},
+ {L"Formats",L"\u683c\u5f0f"},
+ {L"Unsupported formats",L"\u4e0d\u652f\u6301\u7684\u683c\u5f0f"},
  {L"Starting invitation listener.",L"\u6b63\u5728\u542f\u52a8\u9080\u8bf7\u76d1\u542c\u3002"},
  {L"Create invitation",L"\u521b\u5efa\u9080\u8bf7"},
  {L"Join invitation",L"\u52a0\u5165\u8bbe\u5907"},

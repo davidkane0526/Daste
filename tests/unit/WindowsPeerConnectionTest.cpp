@@ -505,5 +505,39 @@ int main(){
   assert(task.wait_for(5s)==std::future_status::ready);
   assert(task.get().phase==Phase::denied);
  }
+ // Native history over the same production pinned TLS path, with a fresh
+ // delivery ledger. Never reuse the existing Ditto sidecars.
+ {
+  const auto source=tempPath(),destination=tempPath(),as=tempPath(),bs=tempPath();
+  auto create=[&](const std::wstring& path){sqlite3* raw=nullptr;assert(sqlite3_open16(path.c_str(),&raw)==SQLITE_OK);assert(sqlite3_close(raw)==SQLITE_OK);};
+  create(source);create(destination);
+  HistoryFile sourceFile(source),destFile(destination);assert(sourceFile&&destFile);
+  dk::NativeHistoryStore local(sourceFile.path()),remote(destFile.path());
+  dk::ClipboardPayload payload;assert(payload.add(dk::ClipboardFormatId::unicodeText,{78,0,0,0})==dk::ClipboardPayloadStatus::ok);
+  auto saved=local.saveLocal({payload,"win32:notepad.exe",1000});assert(saved.status==dk::LocalSaveStatus::inserted);
+  auto aa=runWindowsSyncSettingsJob({source,as,"Native A",{}}),bb=runWindowsSyncSettingsJob({destination,bs,"Native B",{}});
+  assert(aa.ready&&bb.ready);dk::core::DeviceIdentity na{aa.deviceId,aa.certificatePin},nb{bb.deviceId,bb.certificatePin};
+  approve(source,as,na,nb);approve(destination,bs,nb,na);
+  WindowsPayloadProtector protector;
+  {
+   PayloadStore aStore(as,source),bStore(bs,destination);
+   WindowsHistorySelection aHistory(source,as,HistoryBackendKind::native,protector),bHistory(destination,bs,HistoryBackendKind::native,protector);
+   assert(aHistory.ready()&&bHistory.ready()&&!aHistory.bind(aStore.database(),false));
+   assert(aHistory.prepareNativeBinding(aStore.database())&&bHistory.prepareNativeBinding(bStore.database()));
+   assert(aHistory.bind(aStore.database(),true)&&!aHistory.bind(bStore.database(),true));
+  }
+  PeerConnectionRequest send{source,as,L"127.0.0.1",1,PeerConnectionRole::connect,na,nb,true,PeerConnectionMode::sendText,saved.id,saved.revision,HistoryBackendKind::native};
+  PeerConnectionRequest receive{destination,bs,L"127.0.0.1",0,PeerConnectionRole::listen,nb,na,true,PeerConnectionMode::receiveText,0,0,HistoryBackendKind::native};
+  auto control=std::make_shared<PeerConnectionControl>();auto future=std::async(std::launch::async,[&]{return runPeerConnection(receive,control);});
+  auto deadline=std::chrono::steady_clock::now()+10s;
+  while(control->phase.load()!=Phase::listening&&std::chrono::steady_clock::now()<deadline){if(future.wait_for(0ms)==std::future_status::ready)break;std::this_thread::sleep_for(10ms);}
+  assert(control->phase.load()==Phase::listening&&control->boundPort.load());send.port=control->boundPort.load();
+  assert(runPeerConnection(send,std::make_shared<PeerConnectionControl>()).phase==Phase::applied);
+  assert(future.wait_for(35s)==std::future_status::ready&&future.get().phase==Phase::applied);
+  assert(remote.count()==1&&remote.readPayload(1).payload==payload);
+  dk::NativeSyncHistoryStore receiveStore(destFile.path(),protector);assert(!receiveStore.select(1,1,HistorySelection::text));
+  cleanup(as,na);cleanup(bs,nb);
+  // Files are still pinned here; cleanup after the scope below is best-effort.
+ }
  cleanup(aPath,A);cleanup(bPath,B);DeleteFileW(history.c_str());
 }
