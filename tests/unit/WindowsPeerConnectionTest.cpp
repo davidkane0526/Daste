@@ -332,6 +332,13 @@ int main(){
    auto crc=dk::sqlite_write::prepare(db.get(),"SELECT CRC FROM Main WHERE lID=1");
    assert(sqlite3_step(crc.get())==SQLITE_ROW);const auto importedCrc=sqlite3_column_int64(crc.get(),0);crc.reset();
    assert(!selectedText(db.get(),1,importedCrc));
+   WindowsPayloadProtector protector;
+   DittoSyncHistoryStore adapter(destination,bPath,protector);assert(adapter.ready());
+   ISyncHistoryStore& historyPort=adapter;
+   assert(!historyPort.select(1,importedCrc,HistorySelection::text));
+   dk::ClipboardPayload probe;assert(probe.add(dk::ClipboardFormatId::unicodeText,{65,0,0,0})==dk::ClipboardPayloadStatus::ok);
+   assert(historyPort.inspect(1,probe,false)==SourceSnapshotState::changedOrUnavailable);
+   assert(historyPort.inspect(999999,probe,false)==SourceSnapshotState::missing);
   }
   // Production host entry point for one multi-format clip. Preserve both
   // native formats and deny forwarding through either transfer mode.
@@ -391,8 +398,12 @@ int main(){
    {
     HistoryFile file(source);auto db=openTextHistory(file);assert(db);
     assert(sqlite3_exec(db.get(),"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(501,'image',0,501,11); INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(501,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000000000000');",nullptr,nullptr,nullptr)==SQLITE_OK);
-    auto payload=selectedText(db.get(),501,501,false,true,true);assert(payload&&autoImagePayload(*payload));
-    PayloadStore store(aPath,source);WindowsPayloadProtector protector;
+    WindowsPayloadProtector protector;DittoSyncHistoryStore adapter(source,aPath,protector);assert(adapter.ready());
+    ISyncHistoryStore& historyPort=adapter;
+    auto payload=historyPort.select(501,501,HistorySelection::automatic,true);assert(payload&&autoImagePayload(*payload));
+    assert(historyPort.inspect(501,*payload,true)==SourceSnapshotState::exact);
+    assert(!historyPort.select(501,999,HistorySelection::automatic,true));
+    PayloadStore store(aPath,source);
     assert(PayloadOutbox(store.database(),protector).enqueueToPeers("image-auto",A.id,"image-object",501,{B},*payload,true,true,true,Scope::automatic));
    }
    auto lc=std::make_shared<SyncServiceControl>(),cc=std::make_shared<SyncServiceControl>();

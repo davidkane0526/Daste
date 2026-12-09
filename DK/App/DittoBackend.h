@@ -35,12 +35,14 @@ class DittoBackend final:public IApplicationBackend{
  ditto::ShortcutRegistry shortcuts_;
  win32::StartupPort startup_;
  DittoCaptureControl capture_;
+ ditto::EngineCompatibility engine_;
 public:
  ISettingsStore& settings()noexcept override{return settings_;}
  IHistoryLocation& historyLocation()noexcept override{return location_;}
  IShortcutRegistry& shortcuts()noexcept override{return shortcuts_;}
  IStartupPort& startup()noexcept override{return startup_;}
  ICaptureControl& captureControl()noexcept override{return capture_;}
+ IEngineCompatibility& engineCompatibility()noexcept override{return engine_;}
  std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)override{
   return std::make_unique<DittoHistoryRepository>(std::move(scope));
  }
@@ -65,7 +67,7 @@ public:
 // providers implement IApplicationBackend; UI workers don't own vendor objects.
 inline IApplicationBackend& backend(){static BackendOwner owner(std::make_unique<DittoBackend>());return owner.backend();}
 inline std::wstring nativeText(std::u16string_view text){return {text.begin(),text.end()};}
-inline IEngineCompatibility& engineCompatibility(){static ditto::EngineCompatibility port;return port;}
+inline IEngineCompatibility& engineCompatibility(){return backend().engineCompatibility();}
 inline void resolvePasteTarget(HWND& root,HWND& child,DWORD pid){ditto::resolvePasteTarget(root,child,pid);}
 inline void notifyHistoryDeleted(std::int64_t id){theApp.OnDeleteID(static_cast<long>(id));}
 inline void requestLegacyEdit(HWND owner,std::int64_t id){PostMessageW(owner,WM_EDIT_CLIP,static_cast<WPARAM>(id),0);}

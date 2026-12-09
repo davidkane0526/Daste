@@ -298,7 +298,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
         if(m_dasteAutoEpoch&&!m_bIsGroup&&m_id>0) {
             const auto db=CGetSetOptions::GetDBPath();
             dk::sync::autoCaptureMailbox.submit(m_dasteAutoEpoch,db.GetString(),m_id,
-                static_cast<std::int32_t>(m_CRC),m_dasteOwnerExe.GetString(),m_dastePayload);
+                static_cast<std::int32_t>(m_CRC),m_dasteOwnerExe.GetString(),m_dastePayload,dk::sync::LocalCommitKind::newLocal);
             m_dasteAutoEpoch=0;
         }
 \t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)''')

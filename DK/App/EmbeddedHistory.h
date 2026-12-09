@@ -52,7 +52,6 @@
 #include "../Adapters/ExistingDittoDb.h"
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
-#include "../Adapters/DittoOperations.h"
 #include "../Adapters/Win32PasteTarget.h"
 #include "../Adapters/Win32TrayCommandPort.h"
 #include "DittoBackend.h"

@@ -4,8 +4,17 @@ using namespace dk;
 using namespace dk::sync;
 int main(){
  AutoCaptureMailbox box;
+ CaptureMailbox common;MailboxCaptureCommitPort port(common);
+ auto lease=common.begin("profile",std::make_shared<std::atomic_bool>(false),{{"win32:notepad.exe"},{},false});assert(lease);
  ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  assert(autoCaptureAllowed(L"NOTEPAD.EXE",p,false));
+ LocalCaptureCommit record{LocalCommitKind::newLocal,port.observation(),"profile",1,3,{"win32:notepad.exe",false,true}};
+ assert(port.permits(record.observation,record.source,p));
+ for(auto kind:{LocalCommitKind::duplicate,LocalCommitKind::remoteImport,LocalCommitKind::failed}){record.kind=kind;assert(!port.committed(record,p)&&!common.take(lease));}
+ record.kind=LocalCommitKind::newLocal;record.source.privacyExcluded=true;assert(!port.committed(record,p));record.source.privacyExcluded=false;
+ record.source.nativeFormatsKnown=false;assert(!port.committed(record,p));record.source.nativeFormatsKnown=true;
+ assert(port.committed(record,p));auto captured=common.take(lease);assert(captured&&captured->payload==p);
+ common.invalidatePending();assert(!port.committed(record,p));common.end(lease);
  ClipboardPayload secret;std::vector<std::uint8_t> secretText;
  for(char c:std::string("Invitation: DASTE2|secret")){secretText.push_back(static_cast<std::uint8_t>(c));secretText.push_back(0);}
  secretText.insert(secretText.end(),{0,0});

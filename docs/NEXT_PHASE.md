@@ -292,3 +292,8 @@ Combined provider review: add IApplicationBackend and IHistoryReadSession; cache
 ## Alpha 135–137 combined backend replacement increment
 
 See [replacement seams and remaining gates](ALPHA135_137_BACKEND_REPLACEMENT.md). Move logical shortcut editing, startup, capture status, lifecycle and tray dispatch behind ports. Immutable BackendOwner selects current provider; alternate vendor-free fixture exercises interfaces and candidate payload loading. Keep existing production host and data. Alpha 137 is an incremental preview, not a fully independent core. CI pending.
+
+
+## Alpha 138–140 — remove direct UI globals and isolate sync history
+
+See [implementation and remaining gates](ALPHA138_140_HISTORY_BOUNDARY.md). Current host still uses the Ditto compatibility provider. New history and capture commit contracts preserve physical binding, source validation, receipt atomicity and existing format semantics. Alpha 140 is an incremental preview; CI pending.

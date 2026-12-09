@@ -12,7 +12,8 @@ struct State{
  std::map<std::u16string,std::int32_t> numbers;
  std::map<std::u16string,std::u16string> strings;
  std::u16string text=u"alpha";
- bool favorite=false,requested=true,startup=false;
+ bool favorite=false,requested=true,startup=false,chinese=false;
+ std::vector<std::u16string> formats{u"text.unicode"};
  std::uint32_t shortcut=0;
  int writes=0;
  ClipboardPayload last;
@@ -41,6 +42,20 @@ struct Capture final:ICaptureControl{
  State& s;explicit Capture(State& state):s(state){}
  bool requested()override{return s.requested;}bool connected()override{return s.requested;}
  void setRequested(bool value)override{s.requested=value;}
+};
+struct Engine final:IEngineCompatibility{
+ State& s;explicit Engine(State& state):s(state){}
+ bool historyContains(std::int64_t id)override{return id==1;}
+ void previewCreated(std::int64_t,std::int32_t)override{}
+ void setLanguage(bool chinese)override{s.chinese=chinese;}
+ std::vector<std::u16string> captureFormats()override{return s.formats;}
+ void replaceCaptureFormats(const std::vector<std::u16string>& formats)override{s.formats=formats;}
+ void reloadCaptureFormats()override{}
+ std::int64_t clipCount()override{return 1;}
+ std::int64_t legacyReceivedCount()override{return 0;}
+ std::int64_t legacySentCount()override{return 0;}
+ void stopLegacyNetwork()override{}
+ bool protectedBoard(std::int64_t id)override{return id==0;}
 };
 struct Repository final:IHistoryViewRepository{
  State& s;explicit Repository(State& state):s(state){}
@@ -80,13 +95,14 @@ struct Writer final:IClipboardPayloadWriter{
  ClipboardWriteResult writeValid(const ClipboardPayload& p)noexcept override{try{s.last=p;++s.writes;return {ClipboardWriteStatus::written};}catch(...){return {};}}
 };
 struct Provider final:IApplicationBackend{
- State& s;Settings setting;Location location;Shortcuts keys;Startup run;Capture capture;Payload payload;Writer writer;
- explicit Provider(State& state):s(state),setting(s),keys(s),run(s),capture(s),payload(s),writer(s){}
+ State& s;Settings setting;Location location;Shortcuts keys;Startup run;Capture capture;Engine engine;Payload payload;Writer writer;
+ explicit Provider(State& state):s(state),setting(s),keys(s),run(s),capture(s),engine(s),payload(s),writer(s){}
  ISettingsStore& settings()noexcept override{return setting;}
  IHistoryLocation& historyLocation()noexcept override{return location;}
  IShortcutRegistry& shortcuts()noexcept override{return keys;}
  IStartupPort& startup()noexcept override{return run;}
  ICaptureControl& captureControl()noexcept override{return capture;}
+ IEngineCompatibility& engineCompatibility()noexcept override{return engine;}
  std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)override{if(scope!="fixture")throw std::invalid_argument("scope");return std::make_unique<Repository>(s);}
  std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)override{if(scope!="fixture")throw std::invalid_argument("scope");return std::make_shared<ReadSession>(s);}
  std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)override{if(!script.empty())throw std::invalid_argument("unsupported script");return std::make_unique<PayloadClipboardLoader>(payload,writer);}
@@ -105,6 +121,8 @@ int main(){
   assert(!api.shortcuts().binding({ShortcutGroup::buffer,15}).available);
   assert(api.startup().setEnabled(true)==StartupChange::changed&&api.startup().state()==StartupState::enabled);
   api.captureControl().setRequested(false);assert(!api.captureControl().connected());
+  auto& engine=api.engineCompatibility();assert(engine.historyContains(1)&&!engine.historyContains(2)&&engine.clipCount()==1);
+  engine.setLanguage(true);engine.replaceCaptureFormats({u"text.unicode",u"image.png"});assert(engine.captureFormats().size()==2);
   auto history=api.openHistory("fixture");auto session=api.openReadSession("fixture");
   assert(history->mutate({HistoryMutationKind::favorite,{1},0,true}).committed());
   std::atomic_bool cancel=false;assert(session->queryLayers("",0,48,0,0,true,cancel).second.rows.size()==1);
@@ -117,7 +135,8 @@ int main(){
   assert(loader->load({{},PasteMode::Original}).status==ClipboardLoadStatus::invalidRequest);
  };
  exercise(a.backend());assert(first.writes==2&&first.last.formatCount()==1&&first.last.contains(ClipboardFormatId::unicodeText));
- assert(second.writes==0&&!second.favorite&&!second.startup&&second.text==u"alpha");
+ assert(first.chinese&&first.formats.size()==2);
+ assert(second.writes==0&&!second.favorite&&!second.startup&&!second.chinese&&second.formats.size()==1&&second.text==u"alpha");
  exercise(b.backend());assert(second.writes==2);
  HostLifecycle lifecycle;int started=0,stopped=0;
  assert(lifecycle.start([&]{++started;assert(lifecycle.phase()==HostPhase::starting);}));

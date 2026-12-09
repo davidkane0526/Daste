@@ -28,8 +28,8 @@ public:
   try{return commit_.permits(ticket,windowsCaptureSource(owner,excluded,known),p);}
   catch(...){core_.record(CaptureIssue::storageRejected);return false;}
  }
- bool submit(std::uint64_t ticket,std::wstring_view path,std::int64_t id,std::int64_t crc,std::wstring_view owner,const ClipboardPayload& payload)noexcept{
-  try{auto profile=host::hostUtf8(path);return profile&&commit_.committed({LocalCommitKind::newLocal,ticket,*profile,id,crc,windowsCaptureSource(owner)},payload);}
+ bool submit(std::uint64_t ticket,std::wstring_view path,std::int64_t id,std::int64_t crc,std::wstring_view owner,const ClipboardPayload& payload,LocalCommitKind kind=LocalCommitKind::newLocal)noexcept{
+  try{auto profile=host::hostUtf8(path);return profile&&commit_.committed({kind,ticket,*profile,id,crc,windowsCaptureSource(owner)},payload);}
   catch(...){core_.record(CaptureIssue::storageRejected);return false;}
  }
  std::optional<AutoCaptureItem> take(std::uint64_t lease){return core_.take(lease);}

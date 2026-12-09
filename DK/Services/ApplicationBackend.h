@@ -2,6 +2,7 @@
 #include "SettingsStore.h"
 #include "ShortcutRegistry.h"
 #include "ApplicationHost.h"
+#include "EngineCompatibility.h"
 #include "ClipboardLoadPort.h"
 #include "../Storage/HistoryViewRepository.h"
 #include <atomic>
@@ -30,6 +31,7 @@ public:
  virtual IShortcutRegistry& shortcuts()noexcept=0;
  virtual IStartupPort& startup()noexcept=0;
  virtual ICaptureControl& captureControl()noexcept=0;
+ virtual IEngineCompatibility& engineCompatibility()noexcept=0;
  virtual std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)=0;
  virtual std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)=0;
  virtual std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)=0;
