@@ -8,8 +8,8 @@
 #include <thread>
 namespace dk::standalone {
 // Single storage owner. Opening and upgrading SQLite also run on the worker.
-// Search coalesces to the latest request. Payload results are polled, so
-// native window teardown cannot leak posted heap pointers.
+// Search coalesces to the latest request. A wakeup carries no payload. The
+// consumer takes ready results from the worker's bounded slots.
 class HistoryWorker {
  struct Capture {ClipboardPayload payload;std::string source;};
  struct Query {std::uint64_t token;std::string text;bool favoritesOnly;std::int64_t board;};
@@ -41,11 +41,13 @@ private:
  std::optional<MutationResult> mutationResult_;
  bool mutationBusy_=false;
  ImageDecoder pngDecoder_;
+ std::function<void()> wake_;
  std::atomic_bool importStop_{false};
  std::optional<QueryResult> queryResult_;
  std::optional<LoadResult> loadResult_;
  std::atomic<std::uint64_t> revision_{0},dropped_{0};
  std::atomic<bool> openFailed_{false};
+ void notify()const noexcept{try{if(wake_)wake_();}catch(...){}}
  void run(std::string_view destinationPath){
   for(;;){
    std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load,preview;
@@ -111,6 +113,7 @@ private:
     try{if(store_.save(capture->payload,capture->source))revision_.fetch_add(1);else dropped_.fetch_add(1);}
     catch(...){dropped_.fetch_add(1);}
    }
+   notify();
   }
   store_.close();
  }
@@ -121,14 +124,15 @@ private:
  }
 public:
  ~HistoryWorker(){stop();}
- bool start(std::string_view path,ImageDecoder png={}){
+ bool start(std::string_view path,ImageDecoder png={},std::function<void()> wake={}){
   if(running_||path.empty()||path.size()>4096)return false;
   pngDecoder_=std::move(png);
+  wake_=std::move(wake);
   stopping_=false;running_=true;openFailed_.store(false);importStop_.store(false);
   try{
    thread_=std::thread([this,path=std::string(path)]{
     bool opened=false;try{opened=store_.open(path);}catch(...){}
-    if(!opened){store_.close();openFailed_.store(true);return;}
+    if(!opened){store_.close();openFailed_.store(true);notify();return;}
     run(path);
    });
   }catch(...){running_=false;return false;}
@@ -187,7 +191,7 @@ public:
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(loadResult_);loadResult_.reset();return result;
  }
  std::uint64_t revision()const noexcept{return revision_.load();}
- void notifyExternalCommit()noexcept{revision_.fetch_add(1);}
+ void notifyExternalCommit()noexcept{revision_.fetch_add(1);notify();}
  bool openFailed()const noexcept{return openFailed_.load();}
  std::uint64_t dropped()const noexcept{return dropped_.load();}
  // Stop capture first; drain accepted captures before closing the DB.

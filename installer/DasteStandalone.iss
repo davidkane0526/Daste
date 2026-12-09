@@ -43,4 +43,4 @@ Name: "{autoprograms}\Daste Standalone"; Filename: "{app}\DasteStandalone.exe"; 
 Root: HKCU; Subkey: "Software\Daste\Standalone"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\DasteStandalone.exe"; Description: "Launch Daste Standalone"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\DasteStandalone.exe"; Parameters: "--open"; Description: "Launch Daste Standalone"; Flags: nowait postinstall skipifsilent

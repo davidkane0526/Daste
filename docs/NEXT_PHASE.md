@@ -314,3 +314,7 @@ The tray opens native pairing and session controls. Each peer must be trusted af
 ## Alpha 141 — standalone installation and signed update path
 
 Per-user x64 setup, a ZIP package, matching source archive and SHA-256 manifests are produced by the standalone packaging script. The installer uses its own application identity, directory and Start menu entry, so the Ditto-hosted installation remains available. User history and settings are outside its managed files. The tray can check for a newer stable standalone release. Installation requires an exact GitHub asset match, SHA-256 and a valid Authenticode signature matching the installed executable's signer, with explicit user confirmation. Unsigned builds remain eligible for local installer testing. Signed production delivery, certificates, unattended updates and legacy replacement acceptance remain open.
+
+## Alpha 142 — event-driven history wakeups and regression checks
+
+Use coalesced, epoch-checked Win32 messages for commits and query, preview, and mutation completions. The history panel no longer runs a permanent polling timer. Paste and legacy tasks own temporary timers while their work is active. The standalone application accepts an explicit `--open` launch from Setup. Physical cross-application, two-PC, performance and endurance acceptance remain tracked separately from automated fixtures.

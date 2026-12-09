@@ -469,3 +469,10 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - PASS：本机 Release x64 的 `standalone_store`、`standalone_worker`。覆盖兼容 Ditto fixture 导入、重复导入、拒绝不支持的数据、Pinboard 关系、原载荷与标记，以及独立同步回执和重放防护。
 - PASS：本机 Windows `windows_peer_connection`。两个独立历史库和两个独立设备证书通过 Winsock/Schannel 回环连接，收到字节相同的 Unicode 数据，最终 ACK 后发送计数增加。
 - NOT RUN：两台独立 Windows 设备的配对、网络中断和撤销验收，用户实际 Ditto 库迁移，以及同步窗口的实机交互验收。
+
+### Alpha 141–142 安装、回归、资源短测
+
+- PASS：Alpha 141 在工作区临时目录实际运行每用户安装与卸载。已安装 EXE 的 SHA-256 与构建产物一致，版本与安装路径正确，卸载后移除测试 EXE 和安装路径登记。
+- PASS：Windows PowerShell 5.1 的更新选择测试接受预览到稳定升级，拒绝降级、同版本、预发布和其他下载源。本轮无签名正式更新包，端到端签名升级为 NOT RUN。
+- PASS：本机 Windows Release x64 的 71/71 注册回归用例、独立程序存储与异步 worker 2/2。独立程序本机测试未改写剪贴板，真实剪贴板往返使用 GitHub 的独立 Windows 任务。
+- PASS：本机 Windows build 26300 实际启动独立程序，查验原生历史列表窗口，测量隐藏和展开状态各约 10 秒。Private Working Set 采样峰值分别为 1.84 MiB 和 2.00 MiB，进程 CPU 时间增量分别为 0.00 ms 和 15.62 ms。这是空历史条件下的短测，真实历史规模、长期稳定性和跨应用粘贴仍待验收。

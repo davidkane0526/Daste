@@ -9,9 +9,11 @@ template<class P> bool until(P p){
  return false;
 }
 int main(){
- HistoryWorker worker;assert(worker.start(":memory:"));
+ std::atomic<unsigned> wakeups{0};
+ HistoryWorker worker;assert(worker.start(":memory:",{},[&]{wakeups.fetch_add(1);}));
  ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  assert(worker.submit(p,"test.exe"));assert(until([&]{return worker.revision()==1;}));
+ assert(until([&]{return wakeups.load()>0;}));
  for(std::uint64_t token=1;token<50;++token)worker.search(token,"missing");
  worker.search(50,"A");
  std::optional<HistoryWorker::QueryResult> rows;

@@ -69,7 +69,8 @@ try {
 
     $program = Join-Path $PSScriptRoot 'DasteStandalone.exe'
     $versionFile = Join-Path $PSScriptRoot 'DasteStandalone-version.txt'
-    $registration = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Daste\Standalone' -Name InstallPath -ErrorAction SilentlyContinue
+    $key = Get-Item -LiteralPath 'HKCU:\Software\Daste\Standalone' -ErrorAction SilentlyContinue
+    $registration = if ($key) { $key.GetValue('InstallPath') }
     if (!$registration -or ![string]::Equals($registration.TrimEnd('\'), $PSScriptRoot.TrimEnd('\'), 'OrdinalIgnoreCase')) {
         Show-Notice 'Open the Daste Releases page to update this copy manually.'
         return

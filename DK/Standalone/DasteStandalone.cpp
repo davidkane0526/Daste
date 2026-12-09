@@ -15,6 +15,7 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <iterator>
 #include <memory>
@@ -37,11 +38,12 @@
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/PanelTheme.h"
 #include "../Services/BackgroundTask.h"
+#include "../Services/HistoryCommitSignal.h"
 namespace {
-constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
+constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21,WM_HISTORY_READY=WM_APP+22;
 constexpr int ID_HOTKEY=1,ID_ALTERNATE_HOTKEY=2;
 constexpr UINT ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
-constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
+constexpr UINT_PTR PASTE_TIMER=1,CAPTURE_RETRY=2,LEGACY_TIMER=3;
 constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117,ID_FAVORITES_VIEW=118;
 constexpr UINT ID_EDIT_PREVIEW=119;
 constexpr UINT ID_BOARDS=120,ID_NEW_BOARD=121,ID_RENAME_BOARD=122,ID_DELETE_BOARD=123;
@@ -110,6 +112,8 @@ public:
 class App{
 public:
  dk::standalone::HistoryWorker history;
+ dk::HistoryCommitSignal<HWND> historySignal;
+ std::wstring historyPath;
  HWND hwnd=nullptr,search=nullptr,list=nullptr,pinnedList=nullptr,pinnedTitle=nullptr,activeList=nullptr;
  HWND status=nullptr,favoritesButton=nullptr,boardsButton=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  HWND textEditor=nullptr;
@@ -178,10 +182,9 @@ public:
  }
  void openSync(std::int64_t clip){
   if(menuOpen||pastePending||history.openFailed())return;
-  const auto path=databasePath();
-  if(path.empty())return;
+  if(historyPath.empty())return;
   menuOpen=true;
-  dk::standalone::SyncDialog(path,clip,[this]{history.notifyExternalCommit();}).run(hwnd);
+  dk::standalone::SyncDialog(historyPath,clip,[this]{history.notifyExternalCommit();}).run(hwnd);
   menuOpen=false;
  }
  void checkLegacyHistory(){
@@ -195,10 +198,14 @@ public:
   menuOpen=true;const bool chosen=GetOpenFileNameW(&dialog)!=FALSE;menuOpen=false;
   if(!chosen)return;
   legacySource=filename;
+  if(!SetTimer(hwnd,LEGACY_TIMER,100,nullptr))return;
   legacyScanStop.store(false);
   if(legacyScan.start([path=wideToUtf8(legacySource),stop=&legacyScanStop]{return dk::standalone::inspectLegacyHistory(path,stop);}))
    notice(L"Checking Ditto history...");
-  else MessageBoxW(hwnd,L"Could not start the history check.",L"Daste",MB_OK|MB_ICONERROR);
+  else{
+   KillTimer(hwnd,LEGACY_TIMER);
+   MessageBoxW(hwnd,L"Could not start the history check.",L"Daste",MB_OK|MB_ICONERROR);
+  }
  }
  void showLegacyScanResult(){
   std::optional<dk::standalone::LegacyImportScan> result;
@@ -220,7 +227,7 @@ public:
   }
   menuOpen=false;
   if(!confirmed)return;
-  if(legacyArchive.start([source=std::move(legacySource)]{return dk::standalone::archiveLegacyHistory(source,databasePath());})){
+  if(legacyArchive.start([source=std::move(legacySource),destination=historyPath]{return dk::standalone::archiveLegacyHistory(source,destination);})){
    notice(L"Creating a Ditto history snapshot...");
   }else notice(L"Could not start the history import.");
  }
@@ -236,6 +243,7 @@ public:
   menuOpen=false;
  }
  void cancelPaste(const wchar_t* reason=nullptr){
+  KillTimer(hwnd,PASTE_TIMER);
   ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
  }
  bool registerShortcut(int id,dk::standalone::PanelShortcut shortcut){
@@ -404,14 +412,20 @@ public:
   SetWindowSubclass(search,editProc,2,reinterpret_cast<DWORD_PTR>(this));
   if(registerShortcut(ID_HOTKEY,settings.shortcut))hotkey=ID_HOTKEY;
   addTray();if(!hotkey&&!tray)return false;
-  if(!SetTimer(hwnd,UI_TIMER,35,nullptr))return false;
+  historySignal.bind(hwnd);
+  const auto notify=[this]{
+   historySignal.notify([](HWND receiver,std::uintptr_t epoch){return PostMessageW(receiver,WM_HISTORY_READY,epoch,0)!=FALSE;});
+  };
+  if(!history.start(wideToUtf8(historyPath),[](const std::uint8_t* data,std::size_t size,unsigned edge){
+   return dk::pngThumbnail(data,size,edge);
+  },notify))return false;
   listener=std::make_unique<ClipboardListener>(*this);
   if(!listener->start())return false;
   if(!hotkey)notice(L"The history shortcut is unavailable. Open it from the tray.");
   return true;
  }
  void shutdown(){
-  KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
+  KillTimer(hwnd,LEGACY_TIMER);cancelPaste();removeTray();historySignal.unbind(hwnd);
   legacyScanStop.store(true);legacyScan.drain();legacyArchive.drain();
   if(listener){listener->stop();listener.reset();}
   history.stop();
@@ -665,13 +679,14 @@ public:
   if(pastePending||queryPending||mutationPending||!IsWindowVisible(hwnd))return;
   const auto id=selectedId();if(id<=0)return;
   if(!target.valid()){notice(L"No valid paste target. Open Daste from the target app.");return;}
+  if(!SetTimer(hwnd,PASTE_TIMER,35,nullptr)){notice(L"Could not start paste.");return;}
   pasteTarget=target;pasteSequence=GetClipboardSequenceNumber();pasteStarted=GetTickCount64();
   pastePending=true;pasteHidden=false;pastePolicy.begin(pasteStarted);
   history.load(++pasteToken,id);notice(L"Preparing paste...");
  }
  void poll(){
   if(history.openFailed()){
-   KillTimer(hwnd,UI_TIMER);
+   KillTimer(hwnd,PASTE_TIMER);
    menuOpen=true;
    MessageBoxW(hwnd,L"Daste could not open or upgrade its history database.",L"Daste",MB_ICONERROR|MB_OK);
    exiting=true;DestroyWindow(hwnd);return;
@@ -681,6 +696,7 @@ public:
   if(!menuOpen&&!pastePending&&!mutationPending&&legacyArchive.valid()
      &&legacyArchive.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)
    finishLegacyArchive();
+  if(!legacyScanGate.occupied()&&!importingLegacy)KillTimer(hwnd,LEGACY_TIMER);
   std::optional<dk::standalone::HistoryWorker::MutationResult> mutation;
   if(!importingLegacy||!menuOpen)mutation=history.takeMutation();
   if(auto& result=mutation;result){
@@ -804,7 +820,8 @@ public:
   case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&(item->CtlID==ID_LIST||item->CtlID==ID_PINNED_LIST)){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
   case WM_HOTKEY:if(self->hotkey&&w==static_cast<WPARAM>(self->hotkey)&&!self->menuOpen){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
   case WM_SHOW_INSTANCE:self->show();return 0;
-  case WM_TIMER:if(w==UI_TIMER)self->poll();return 0;
+  case WM_HISTORY_READY:if(self->historySignal.consume(h,w))self->poll();return 0;
+  case WM_TIMER:if(w==PASTE_TIMER||w==LEGACY_TIMER)self->poll();return 0;
   case WM_TRAY:
    if(LOWORD(l)==NIN_SELECT||LOWORD(l)==NIN_KEYSELECT||LOWORD(l)==WM_LBUTTONUP)self->show();
    else if(LOWORD(l)==WM_CONTEXTMENU||LOWORD(l)==WM_RBUTTONUP)self->trayMenu();
@@ -884,15 +901,15 @@ void ClipboardListener::stop(){
 }
 
 }
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR arguments,int){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  HANDLE mutex=CreateMutexW(nullptr,TRUE,L"Local\\Daste.Standalone.Instance");
  if(!mutex)return 1;
  if(GetLastError()==ERROR_ALREADY_EXISTS){if(HWND existing=FindWindowW(MainClass,nullptr))PostMessageW(existing,WM_SHOW_INSTANCE,0,0);CloseHandle(mutex);return 0;}
  taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES};InitCommonControlsEx(&controls);
- App app;const auto dbPath=databasePath();
- if(dbPath.empty()||!app.history.start(wideToUtf8(dbPath),[](const std::uint8_t* data,std::size_t size,unsigned edge){return dk::pngThumbnail(data,size,edge);})){
+ App app;app.historyPath=databasePath();
+ if(app.historyPath.empty()){
   MessageBoxW(nullptr,L"Daste could not open its own history database.",L"Daste",MB_ICONERROR|MB_OK);CloseHandle(mutex);return 1;
  }
  WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=App::windowProc;wc.hInstance=instance;
@@ -901,7 +918,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
  HWND hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,MainClass,L"Daste",WS_POPUP|WS_BORDER,
   CW_USEDEFAULT,CW_USEDEFAULT,460,620,nullptr,nullptr,instance,&app);
  if(!hwnd){CloseHandle(mutex);return 1;}
- if(!app.tray)app.show();
+ if(!app.tray||(arguments&&std::wstring_view(arguments)==L"--open"))app.show();
  MSG message;while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
  app.history.stop();CloseHandle(mutex);return static_cast<int>(message.wParam);
 }
