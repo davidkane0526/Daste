@@ -12,3 +12,9 @@ cmake -S DK/Standalone -B build/standalone -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:V
 cmake --build build/standalone --config Release --parallel 4
 ctest --test-dir build/standalone -C Release --output-on-failure
 ```
+
+## Alpha 132
+
+The new standalone runtime starts in the tray, uses Ctrl+Shift+V (or tray icon) and a persistent hidden panel. Exit from the tray menu. HistoryWorker owns SQLite access after startup; the clipboard listener submits bounded payloads, queries are coalesced and stale results ignored, accepted captures drain on normal exit. Paste uses the common FocusPastePolicy plus exact native target and clipboard-sequence validation. It cancels on focus/clipboard changes or timeout; clipboard restoration cannot guarantee rollback if a native SetClipboardData call fails partway through. Theme palette and DWM rounded corners are reused; the full card/Direct2D/acrylic renderer, settings, import and sync remain pending. No legacy DLL is required.
+
+The CI-only native clipboard roundtrip test uses `DASTE_TEST_NATIVE_CLIPBOARD=ON`; this option deliberately changes the test session clipboard and is disabled by default for local builds. Paste rechecks the source clipboard sequence while holding the clipboard open and checks the resulting sequence and owner before injection. Actual end-to-end cross-application paste and tray interaction require Windows desktop acceptance.

@@ -234,14 +234,14 @@ jobs:
         run: |
           $submodule = git submodule status -- vendor/Ditto
           if ($LASTEXITCODE -ne 0 -or $submodule -notmatch '^-') { throw 'Expected Ditto submodule to remain uninitialized in standalone job' }
-          cmake -S DK/Standalone -B build/standalone -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          cmake -S DK/Standalone -B build/standalone -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_TEST_NATIVE_CLIPBOARD=ON
           if ($LASTEXITCODE -ne 0) { throw 'Standalone CMake configure failed' }
       - name: Build independent Daste executable
         shell: pwsh
         run: |
           cmake --build build/standalone --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Standalone Daste build failed' }
-      - name: Test independent Daste storage
+      - name: Test independent Daste storage, worker and native clipboard restoration
         shell: pwsh
         run: |
           ctest --test-dir build/standalone -C Release --output-on-failure --no-tests=error

@@ -21,11 +21,19 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include "DasteStore.h"
+#include <shellapi.h>
+#include <dwmapi.h>
+#include "HistoryWorker.h"
 #include "Win32Clipboard.h"
+#include "Win32PasteTarget.h"
+#include "../UI/Renderer/PanelTheme.h"
 namespace {
-constexpr UINT WM_DASTE_CAPTURED=WM_APP+20;
-constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102;
+constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
+constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103;
+constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
+constexpr UINT ID_SHOW=110,ID_EXIT=111;
+UINT taskbarCreated=0;
+COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
 const wchar_t* CaptureClass=L"Daste.Standalone.Capture.1";
 std::string wideToUtf8(std::wstring_view value){
@@ -56,6 +64,8 @@ class App;
 class ClipboardListener{
  App& app_;std::thread thread_;std::mutex mutex_;std::condition_variable readyCv_;
  HWND hwnd_=nullptr;bool ready_=false,started_=false;
+ DWORD observed_=0;unsigned retries_=0;
+ void capture(HWND window);
  static LRESULT CALLBACK windowProc(HWND,UINT,WPARAM,LPARAM);
  void run();
 public:
@@ -65,42 +75,90 @@ public:
 };
 class App{
 public:
- dk::standalone::DasteStore store;
- HWND hwnd=nullptr,search=nullptr,list=nullptr;
+ dk::standalone::HistoryWorker history;
+ HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr;
  HFONT font=nullptr;HBRUSH background=nullptr,fieldBrush=nullptr;
- HWND target=nullptr;std::unique_ptr<ClipboardListener> listener;bool hotkey=false;
+ dk::standalone::PasteTarget target,pasteTarget;
+ std::unique_ptr<ClipboardListener> listener;bool hotkey=false,tray=false,exiting=false,menuOpen=false;
+ bool queryPending=false,pastePending=false,pasteHidden=false;
+ std::uint64_t queryToken=0,pasteToken=0,seenRevision=0,queryRevision=0,pasteStarted=0;
+ DWORD pasteSequence=0;
+ std::optional<dk::ClipboardPayload> pastePayload;
+ dk::FocusPastePolicy pastePolicy;
+ void notice(const wchar_t* text){if(status)SetWindowTextW(status,text);}
+ bool addTray(){
+  NOTIFYICONDATAW n{};n.cbSize=sizeof(n);n.hWnd=hwnd;n.uID=1;
+  n.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;n.uCallbackMessage=WM_TRAY;
+  n.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wcscpy_s(n.szTip,L"Daste - clipboard history");
+  tray=Shell_NotifyIconW(NIM_ADD,&n)!=FALSE;
+  if(tray){n.uVersion=NOTIFYICON_VERSION_4;Shell_NotifyIconW(NIM_SETVERSION,&n);}
+  return tray;
+ }
+ void removeTray(){
+  if(!tray)return;NOTIFYICONDATAW n{};n.cbSize=sizeof(n);n.hWnd=hwnd;n.uID=1;Shell_NotifyIconW(NIM_DELETE,&n);tray=false;
+ }
+ void trayMenu(){
+  menuOpen=true;HMENU menu=CreatePopupMenu();if(menu){
+   AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
+   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
+   POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
+   const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
+   DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
+   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
+  }menuOpen=false;
+ }
+ void cancelPaste(const wchar_t* reason=nullptr){
+  ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
+ }
  bool initialize(HWND window){
   hwnd=window;
   font=CreateFontW(-17,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
-  background=CreateSolidBrush(RGB(25,27,31));fieldBrush=CreateSolidBrush(RGB(39,42,48));
+  background=CreateSolidBrush(panelColor(dk::darkPanel.bg));fieldBrush=CreateSolidBrush(panelColor(dk::darkPanel.search));
+  const DWORD rounded=2,dark=1;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
   HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,404,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
   list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
-  if(!title||!search||!list)return false;
+  status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,18,580,404,24,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+  if(!title||!search||!list||!status)return false;
+  SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+  SendMessageW(search,EM_SETLIMITTEXT,256,0);
   SendMessageW(title,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(list,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SetWindowSubclass(list,listProc,1,reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(search,editProc,2,reinterpret_cast<DWORD_PTR>(this));
-  hotkey=RegisterHotKey(hwnd,ID_HOTKEY,MOD_CONTROL|MOD_SHIFT,'V')!=FALSE;
+  hotkey=RegisterHotKey(hwnd,ID_HOTKEY,MOD_CONTROL|MOD_SHIFT|MOD_NOREPEAT,'V')!=FALSE;
+  addTray();if(!hotkey&&!tray)return false;
+  if(!SetTimer(hwnd,UI_TIMER,35,nullptr))return false;
   listener=std::make_unique<ClipboardListener>(*this);
   if(!listener->start())return false;
-  SetFocus(search);return true;
+  if(!hotkey)notice(L"Ctrl+Shift+V is in use; use the tray icon.");
+  return true;
  }
  void shutdown(){
+  KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
   if(listener){listener->stop();listener.reset();}
+  history.stop();
   if(hotkey){UnregisterHotKey(hwnd,ID_HOTKEY);hotkey=false;}
   if(font){DeleteObject(font);font=nullptr;}
   if(background){DeleteObject(background);background=nullptr;}
   if(fieldBrush){DeleteObject(fieldBrush);fieldBrush=nullptr;}
  }
  void refresh(){
-  if(!list||!search)return;
-  const int length=(std::max)(0,GetWindowTextLengthW(search));
+  if(!list||!search||!IsWindowVisible(hwnd))return;
+  const int length=(std::min)(256,(std::max)(0,GetWindowTextLengthW(search)));
   std::wstring q(static_cast<std::size_t>(length)+1,L'\0');
   if(length)GetWindowTextW(search,q.data(),length+1);
   q.resize(static_cast<std::size_t>(length));
-  auto rows=store.list(wideToUtf8(q),150);
+  queryRevision=history.revision();queryPending=true;
+  history.search(++queryToken,wideToUtf8(q));
+ }
+ std::int64_t selectedId()const{
+  const auto index=SendMessageW(list,LB_GETCURSEL,0,0);
+  return index==LB_ERR?0:static_cast<std::int64_t>(SendMessageW(list,LB_GETITEMDATA,index,0));
+ }
+ void renderRows(const std::vector<dk::standalone::ClipSummary>& rows){
+  const auto selected=selectedId();LRESULT restoreIndex=LB_ERR;
   SendMessageW(list,LB_RESETCONTENT,0,0);
   for(const auto& row:rows){
    std::wstring label;
@@ -108,53 +166,66 @@ public:
    if(row.favorite)label+=L"[STAR] ";
    label+=utf8ToWide(row.preview);
    const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-   if(index!=LB_ERR&&index!=LB_ERRSPACE)SendMessageW(list,LB_SETITEMDATA,index,static_cast<LPARAM>(row.id));
+   if(index!=LB_ERR&&index!=LB_ERRSPACE){SendMessageW(list,LB_SETITEMDATA,index,static_cast<LPARAM>(row.id));if(row.id==selected)restoreIndex=index;}
   }
-  if(SendMessageW(list,LB_GETCOUNT,0,0)>0)SendMessageW(list,LB_SETCURSEL,0,0);
+  if(SendMessageW(list,LB_GETCOUNT,0,0)>0)SendMessageW(list,LB_SETCURSEL,restoreIndex==LB_ERR?0:restoreIndex,0);
  }
  void show(){
-  if(!IsWindowVisible(hwnd)){
-   HWND foreground=GetForegroundWindow();
-   if(foreground&&foreground!=hwnd){
-    DWORD pid=0;GetWindowThreadProcessId(foreground,&pid);
-    if(pid!=GetCurrentProcessId())target=foreground;
-   }
-  }
-  refresh();
+  if(pastePending)cancelPaste();
+  if(!IsWindowVisible(hwnd))target=dk::standalone::PasteTarget::snapshot(hwnd);
   POINT point{};GetCursorPos(&point);
   HMONITOR monitor=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};info.cbSize=sizeof(info);GetMonitorInfoW(monitor,&info);
-  const int width=460,height=620;
+  const UINT dpi=GetDpiForWindow(hwnd);const int width=MulDiv(460,dpi,96),height=MulDiv(620,dpi,96);
   int x=(std::min)(point.x,info.rcWork.right-width),y=(std::min)(point.y,info.rcWork.bottom-height);
   x=(std::max)(x,static_cast<int>(info.rcWork.left));y=(std::max)(y,static_cast<int>(info.rcWork.top));
   SetWindowPos(hwnd,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW);
-  SetForegroundWindow(hwnd);SetFocus(search);
+  SetForegroundWindow(hwnd);SetFocus(list);refresh();
  }
- void hide(){ShowWindow(hwnd,SW_HIDE);}
+ void hide(){cancelPaste();++queryToken;queryPending=false;ShowWindow(hwnd,SW_HIDE);}
  void pasteSelected(){
-  const auto index=SendMessageW(list,LB_GETCURSEL,0,0);if(index==LB_ERR)return;
-  const auto id=static_cast<std::int64_t>(SendMessageW(list,LB_GETITEMDATA,index,0));if(id<=0)return;
-  auto payload=store.load(id);if(!payload)return;
-  hide();
-  if(!dk::standalone::Win32Clipboard::restore(hwnd,*payload))return;
-  const DWORD sequence=GetClipboardSequenceNumber();
-  HWND destination=target;if(!IsWindow(destination))return;
-  HWND root=GetAncestor(destination,GA_ROOT);if(!root)root=destination;
-  const DWORD targetThread=GetWindowThreadProcessId(root,nullptr),currentThread=GetCurrentThreadId();
-  const bool attached=targetThread&&targetThread!=currentThread&&AttachThreadInput(currentThread,targetThread,TRUE);
-  SetForegroundWindow(root);if(attached)SetFocus(destination);
-  Sleep(40);
-  const bool foreground=GetForegroundWindow()==root&&GetClipboardSequenceNumber()==sequence;
-  if(attached)AttachThreadInput(currentThread,targetThread,FALSE);
-  if(!foreground)return;
-  INPUT input[4]{};
-  input[0].type=INPUT_KEYBOARD;input[0].ki.wVk=VK_CONTROL;
-  input[1].type=INPUT_KEYBOARD;input[1].ki.wVk='V';
-  input[2].type=INPUT_KEYBOARD;input[2].ki.wVk='V';input[2].ki.dwFlags=KEYEVENTF_KEYUP;
-  input[3].type=INPUT_KEYBOARD;input[3].ki.wVk=VK_CONTROL;input[3].ki.dwFlags=KEYEVENTF_KEYUP;
-  if(SendInput(4,input,sizeof(INPUT))!=4){
-   INPUT release{};release.type=INPUT_KEYBOARD;release.ki.wVk=VK_CONTROL;release.ki.dwFlags=KEYEVENTF_KEYUP;SendInput(1,&release,sizeof(INPUT));
+  if(pastePending||queryPending||!IsWindowVisible(hwnd))return;
+  const auto id=selectedId();if(id<=0)return;
+  if(!target.valid()){notice(L"No valid paste target. Open Daste from the target app.");return;}
+  pasteTarget=target;pasteSequence=GetClipboardSequenceNumber();pasteStarted=GetTickCount64();
+  pastePending=true;pasteHidden=false;pastePolicy.begin(pasteStarted);
+  history.load(++pasteToken,id);notice(L"Preparing paste...");
+ }
+ void poll(){
+  if(auto result=history.takeQuery()){
+   if(result->token==queryToken&&IsWindowVisible(hwnd)){
+    renderRows(result->rows);queryPending=false;seenRevision=queryRevision;
+   }
   }
+  if(auto result=history.takeLoad()){
+   if(pastePending&&result->token==pasteToken){
+    if(!result->payload){cancelPaste(L"Clipboard item unavailable.");}
+    else pastePayload=std::move(result->payload);
+   }
+  }
+  if(!pastePending){
+   if(IsWindowVisible(hwnd)&&!queryPending&&seenRevision!=history.revision())refresh();
+   return;
+  }
+  const auto now=GetTickCount64();
+  const bool intact=GetClipboardSequenceNumber()==pasteSequence;
+  if(!pasteTarget.valid()||!intact||now-pasteStarted>=dk::FocusPastePolicy::timeoutMs){cancelPaste(L"Paste cancelled: target or clipboard changed, or timed out.");return;}
+  if(!pasteHidden&&GetForegroundWindow()!=hwnd){hide();return;}
+  if(!pastePayload||!dk::standalone::pasteKeysReleased())return;
+  if(!pasteHidden){
+   pasteHidden=true;ShowWindow(hwnd,SW_HIDE);pasteTarget.activate();return;
+  }
+  // Do not steal focus back after the user switches to a different app.
+  if(GetForegroundWindow()!=pasteTarget.root){cancelPaste(L"Paste cancelled: focus changed.");return;}
+  const auto decision=pastePolicy.observe({pasteTarget.valid(),intact,true,pasteTarget.focused(),now});
+  if(decision==dk::PasteDecision::restoreTarget){pasteTarget.activate();return;}
+  if(decision==dk::PasteDecision::wait)return;
+  if(decision!=dk::PasteDecision::send){cancelPaste(L"Paste cancelled.");return;}
+  if(!pasteTarget.focused()||GetClipboardSequenceNumber()!=pasteSequence){cancelPaste(L"Paste cancelled: focus or clipboard changed.");return;}
+  DWORD restored=0;
+  if(!dk::standalone::Win32Clipboard::restore(hwnd,*pastePayload,&pasteSequence,&restored)){cancelPaste(L"Could not restore clipboard.");return;}
+  const bool sent=restored&&GetClipboardOwner()==hwnd&&pasteTarget.focused()&&dk::standalone::pasteKeysReleased()&&GetClipboardSequenceNumber()==restored&&dk::standalone::injectPaste();
+  cancelPaste(sent?L"Paste sent.":L"Paste failed; the restored item is on the clipboard.");
  }
  static LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
   auto* self=reinterpret_cast<App*>(data);
@@ -163,7 +234,7 @@ public:
  }
  static LRESULT CALLBACK editProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
   auto* self=reinterpret_cast<App*>(data);
-  if(self&&m==WM_KEYDOWN){if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_DOWN){SetFocus(self->list);return 0;}}
+  if(self&&m==WM_KEYDOWN){if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_DOWN){SetFocus(self->list);return 0;}}
   return DefSubclassProc(h,m,w,l);
  }
  static LRESULT CALLBACK windowProc(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -173,26 +244,38 @@ public:
    SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));self->hwnd=h;
   }
   if(!self)return DefWindowProcW(h,m,w,l);
+  if(taskbarCreated&&m==taskbarCreated){self->tray=false;self->addTray();return 0;}
   switch(m){
   case WM_CREATE:if(!self->initialize(h)){self->shutdown();return -1;}return 0;
   case WM_SIZE:{
    const int width=LOWORD(l),height=HIWORD(l);
    if(self->search)MoveWindow(self->search,18,54,width-36,36,TRUE);
-   if(self->list)MoveWindow(self->list,18,102,width-36,height-120,TRUE);
+   if(self->list)MoveWindow(self->list,18,102,(std::max)(1,width-36),(std::max)(1,height-146),TRUE);
+   if(self->status)MoveWindow(self->status,18,(std::max)(102,height-35),(std::max)(1,width-36),24,TRUE);
    return 0;
   }
   case WM_HOTKEY:if(w==ID_HOTKEY){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
+  case WM_SHOW_INSTANCE:self->show();return 0;
+  case WM_TIMER:if(w==UI_TIMER)self->poll();return 0;
+  case WM_TRAY:
+   if(LOWORD(l)==NIN_SELECT||LOWORD(l)==NIN_KEYSELECT||LOWORD(l)==WM_LBUTTONUP)self->show();
+   else if(LOWORD(l)==WM_CONTEXTMENU||LOWORD(l)==WM_RBUTTONUP)self->trayMenu();
+   return 0;
+  case WM_ACTIVATE:
+   if(LOWORD(w)==WA_INACTIVE&&!self->menuOpen&&!self->pasteHidden&&IsWindowVisible(h))self->hide();
+   return 0;
   case WM_COMMAND:
    if(LOWORD(w)==ID_SEARCH&&HIWORD(w)==EN_CHANGE)self->refresh();
    if(LOWORD(w)==ID_LIST&&HIWORD(w)==LBN_DBLCLK)self->pasteSelected();
    return 0;
-  case WM_DASTE_CAPTURED:if(IsWindowVisible(h))self->refresh();return 0;
+
   case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
-   HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,RGB(238,240,244));SetBkColor(dc,RGB(39,42,48));
+   HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,panelColor(dk::darkPanel.foreground));SetBkColor(dc,panelColor(dk::darkPanel.search));
    return reinterpret_cast<LRESULT>(self->fieldBrush);
   }
   case WM_ERASEBKGND:{RECT r{};GetClientRect(h,&r);FillRect(reinterpret_cast<HDC>(w),&r,self->background);return 1;}
-  case WM_CLOSE:DestroyWindow(h);return 0;
+  case WM_CLOSE:if(self->exiting||(!self->tray&&!self->hotkey))DestroyWindow(h);else self->hide();return 0;
+  case WM_ENDSESSION:if(w){self->exiting=true;DestroyWindow(h);}return 0;
   case WM_DESTROY:self->shutdown();PostQuitMessage(0);return 0;
   }
   return DefWindowProcW(h,m,w,l);
@@ -205,16 +288,20 @@ LRESULT CALLBACK ClipboardListener::windowProc(HWND hwnd,UINT message,WPARAM w,L
   SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
  }
  if(!self)return DefWindowProcW(hwnd,message,w,l);
- if(message==WM_CREATE){AddClipboardFormatListener(hwnd);return 0;}
- if(message==WM_CLIPBOARDUPDATE){
-  dk::ClipboardPayload payload;std::string source;
-  if(dk::standalone::Win32Clipboard::capture(hwnd,payload,source))
-   if(self->app_.store.save(payload,source))PostMessageW(self->app_.hwnd,WM_DASTE_CAPTURED,0,0);
-  return 0;
- }
+ if(message==WM_CREATE)return AddClipboardFormatListener(hwnd)?0:-1;
+ if(message==WM_CLIPBOARDUPDATE){self->observed_=GetClipboardSequenceNumber();self->retries_=0;KillTimer(hwnd,CAPTURE_RETRY);self->capture(hwnd);return 0;}
+ if(message==WM_TIMER&&w==CAPTURE_RETRY){KillTimer(hwnd,CAPTURE_RETRY);if(self->observed_==GetClipboardSequenceNumber())self->capture(hwnd);return 0;}
  if(message==WM_CLOSE){DestroyWindow(hwnd);return 0;}
- if(message==WM_DESTROY){RemoveClipboardFormatListener(hwnd);PostQuitMessage(0);return 0;}
+ if(message==WM_DESTROY){KillTimer(hwnd,CAPTURE_RETRY);RemoveClipboardFormatListener(hwnd);PostQuitMessage(0);return 0;}
  return DefWindowProcW(hwnd,message,w,l);
+}
+void ClipboardListener::capture(HWND window){
+ try{
+  dk::ClipboardPayload payload;std::string source;bool busy=false;
+  if(dk::standalone::Win32Clipboard::capture(window,payload,source,&busy)){
+   if(observed_==GetClipboardSequenceNumber())app_.history.submit(std::move(payload),std::move(source));
+  }else if(busy&&observed_==GetClipboardSequenceNumber()&&++retries_<=8)SetTimer(window,CAPTURE_RETRY,25,nullptr);
+ }catch(...){}
 }
 void ClipboardListener::run(){
  WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=windowProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=CaptureClass;
@@ -236,21 +323,17 @@ void ClipboardListener::stop(){
  if(window)PostMessageW(window,WM_CLOSE,0,0);
  if(thread_.joinable())thread_.join();started_=false;hwnd_=nullptr;
 }
-std::wstring getDatabasePath(){
- PWSTR base=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_CREATE,nullptr,&base)))return {};
- std::wstring folder=base;CoTaskMemFree(base);folder+=L"\\Daste";
- const int status=SHCreateDirectoryExW(nullptr,folder.c_str(),nullptr);
- if(status!=ERROR_SUCCESS&&status!=ERROR_ALREADY_EXISTS&&status!=ERROR_FILE_EXISTS)return {};
- return folder+L"\\history-v1.db";
-}
+
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  HANDLE mutex=CreateMutexW(nullptr,TRUE,L"Local\\Daste.Standalone.Instance");
- if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){if(mutex)CloseHandle(mutex);return 0;}
+ if(!mutex)return 1;
+ if(GetLastError()==ERROR_ALREADY_EXISTS){if(HWND existing=FindWindowW(MainClass,nullptr))PostMessageW(existing,WM_SHOW_INSTANCE,0,0);CloseHandle(mutex);return 0;}
+ taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES};InitCommonControlsEx(&controls);
- App app;app.target=GetForegroundWindow();const auto dbPath=getDatabasePath();
- if(dbPath.empty()||!app.store.open(wideToUtf8(dbPath))){
+ App app;const auto dbPath=databasePath();
+ if(dbPath.empty()||!app.history.start(wideToUtf8(dbPath))){
   MessageBoxW(nullptr,L"Daste could not open its own history database.",L"Daste",MB_ICONERROR|MB_OK);CloseHandle(mutex);return 1;
  }
  WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=App::windowProc;wc.hInstance=instance;
@@ -259,7 +342,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
  HWND hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,MainClass,L"Daste",WS_POPUP|WS_BORDER,
   CW_USEDEFAULT,CW_USEDEFAULT,460,620,nullptr,nullptr,instance,&app);
  if(!hwnd){CloseHandle(mutex);return 1;}
- ShowWindow(hwnd,SW_SHOW);SetForegroundWindow(hwnd);SetFocus(app.search);app.refresh();
+ if(!app.tray)app.show();
  MSG message;while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
- app.store.close();CloseHandle(mutex);return static_cast<int>(message.wParam);
+ app.history.stop();CloseHandle(mutex);return static_cast<int>(message.wParam);
 }

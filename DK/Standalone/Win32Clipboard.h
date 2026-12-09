@@ -71,18 +71,20 @@ class Win32Clipboard {
   return out;
  }
 public:
- static bool capture(HWND listener,ClipboardPayload& out,std::string& source){
-  out.clear();source.clear();HWND owner=GetClipboardOwner();DWORD ownerPid=0;if(owner)GetWindowThreadProcessId(owner,&ownerPid);
-  if(ownerPid==GetCurrentProcessId()||!OpenClipboard(listener))return false;
+ static bool capture(HWND listener,ClipboardPayload& out,std::string& source,bool* busy=nullptr){
+  out.clear();source.clear();if(busy)*busy=false;
+  if(!OpenClipboard(listener)){if(busy)*busy=true;return false;}
   struct Close{~Close(){CloseClipboard();}} close;
+  HWND owner=GetClipboardOwner();DWORD ownerPid=0;if(owner)GetWindowThreadProcessId(owner,&ownerPid);
+  if(ownerPid==GetCurrentProcessId())return false;
   const UINT include=RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
   const UINT exclude=RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
-  if(markerDenied(include,true)||markerDenied(exclude,false))return false;
+  if(!include||!exclude||markerDenied(include,true)||IsClipboardFormatAvailable(exclude))return false;
   source=sourceName(owner);const std::uint32_t cp=sourceCodePage();
   for(UINT f=EnumClipboardFormats(0);f;f=EnumClipboardFormats(f)){
    bool known=false;const auto id=toModel(f,known);if(!known)continue;
-   HANDLE h=GetClipboardData(f);if(!h)continue;const SIZE_T n=GlobalSize(h);if(!n||n>ClipboardPayload::maxBytes)continue;
-   const auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(h));if(!bytes)continue;
+   HANDLE h=GetClipboardData(f);if(!h){out.clear();return false;}const SIZE_T n=GlobalSize(h);if(!n||n>ClipboardPayload::maxBytes){out.clear();return false;}
+   const auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(h));if(!bytes){out.clear();return false;}
    auto encoding=defaultClipboardEncoding(id);std::uint32_t codePage=0;
    if(id==ClipboardFormatId::ansiText){encoding=ClipboardDataEncoding::legacyCodePage;codePage=cp;}
    const auto status=out.addCopy(id,bytes,static_cast<std::size_t>(n),encoding,codePage);GlobalUnlock(h);
@@ -90,7 +92,8 @@ public:
   }
   return !out.empty()&&out.valid();
  }
- static bool restore(HWND owner,const ClipboardPayload& payload){
+ static bool restore(HWND owner,const ClipboardPayload& payload,const DWORD* expectedSequence=nullptr,DWORD* restoredSequence=nullptr){
+  if(restoredSequence)*restoredSequence=0;
   if(!payload.valid()||payload.empty())return false;
   struct Block{UINT format=0;HGLOBAL memory=nullptr;};std::vector<Block> blocks;blocks.reserve(payload.formatCount());
   for(const auto& item:payload.formats()){
@@ -102,9 +105,11 @@ public:
   }
   if(!OpenClipboard(owner)){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
   struct Close{~Close(){CloseClipboard();}} close;
-  if(!EmptyClipboard()){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
+  if((expectedSequence&&GetClipboardSequenceNumber()!=*expectedSequence)||!EmptyClipboard()){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
   bool ok=true;for(auto& b:blocks){if(!SetClipboardData(b.format,b.memory)){ok=false;break;}b.memory=nullptr;}
-  for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return ok;
+  for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);
+  if(ok&&restoredSequence)*restoredSequence=GetClipboardSequenceNumber();
+  return ok;
  }
 };
 }
