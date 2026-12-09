@@ -1,0 +1,46 @@
+#pragma once
+#include "SyncServiceContract.h"
+#include "BackgroundTask.h"
+
+namespace dk::sync {
+// App owner thread only. No HWND or platform UI dependency. A service
+// can survive destruction of any individual view. Cancel before joining.
+class SyncServiceOwner {
+ BackgroundTaskGate gate_;
+ BackgroundTaskSlot<SyncServiceResult> task_{gate_};
+ std::shared_ptr<SyncServiceControl> control_;
+ SyncServiceRequest request_;
+ SyncServicePhase last_=SyncServicePhase::idle;
+public:
+ SyncServiceOwner()=default;
+ SyncServiceOwner(const SyncServiceOwner&)=delete;
+ SyncServiceOwner& operator=(const SyncServiceOwner&)=delete;
+ ~SyncServiceOwner(){shutdown();}
+ bool active()const noexcept{return task_.valid();}
+ SyncServicePhase phase()const noexcept{
+  return control_?(control_->stop.load()?SyncServicePhase::stopping:control_->phase.load()):last_;
+ }
+ const SyncServiceRequest& request()const noexcept{return request_;}
+ std::uint16_t boundPort()const noexcept{return control_?control_->boundPort.load():0;}
+ std::uint64_t heartbeats()const noexcept{return control_?control_->heartbeats.load():0;}
+ template<class Run> bool start(const SyncServiceRequest& request,Run run){
+  if(active()||!request.explicitlyConfirmed)return false;
+  auto c=std::make_shared<SyncServiceControl>();
+  request_=request;
+  last_=SyncServicePhase::starting;
+  if(!task_.start([request,c,run]{return run(request,c);})){
+   last_=SyncServicePhase::failed;request_={};return false;
+  }
+  control_=std::move(c);return true;
+ }
+ void cancel()noexcept{if(control_)control_->cancel();}
+ bool poll(){
+  if(!active()||task_.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return false;
+  try{last_=task_.get().phase;}catch(...){last_=SyncServicePhase::failed;}
+  control_.reset();request_={};return true;
+ }
+ void shutdown()noexcept{
+  cancel();task_.drain();control_.reset();request_={};last_=SyncServicePhase::stopped;
+ }
+};
+}

@@ -59,6 +59,7 @@
 #include "../Services/BackgroundTask.h"
 #include "../Services/WindowsSyncSettingsJob.h"
 #include "../Services/PeerConnectionContract.h"
+#include "../Services/SyncServiceOwner.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
 #include "../Adapters/ClipMutationJob.h"
@@ -233,6 +234,11 @@ dk::core::DeviceIdentity peerConnectionPeer;
 std::uint16_t peerConnectionPort=0;
 std::wstring peerConnectionAddress;
 dk::sync::PeerConnectionMode peerConnectionMode=dk::sync::PeerConnectionMode::probe;
+// Application lifetime owner. Panel WM_DESTROY must not drain this service.
+dk::sync::SyncServiceOwner liveSync;
+HWND liveSyncHost=nullptr;
+UINT_PTR liveSyncTimer=0;
+
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
 bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
@@ -2301,6 +2307,33 @@ bool syncReadOnly(int i){
  if(settingsPage==syncDevicesPage)return i==0;
  return false;
 }
+std::wstring liveSyncStatus(){
+ using S=dk::sync::SyncServicePhase;
+ switch(liveSync.phase()){
+ case S::starting:return tr(L"Preparing connection...");
+ case S::listening:return std::wstring(tr(L"Listening"))+L" : "+std::to_wstring(liveSync.boundPort());
+ case S::connecting:return tr(L"Connecting...");
+ case S::authenticating:return tr(L"Authenticating device...");
+ case S::online:return tr(L"Online (connection only)");
+ case S::backoff:return tr(L"Reconnecting...");
+ case S::stopping:return tr(L"Stopping background connection...");
+ case S::stopped:return tr(L"Background connection stopped");
+ case S::denied:return tr(L"Connection denied");
+ case S::failed:return tr(L"Connection failed");
+ default:return tr(L"Off");
+ }
+}
+void stopLiveSync(){
+ if(liveSyncTimer&&liveSyncHost)KillTimer(liveSyncHost,liveSyncTimer);
+ liveSyncTimer=0;liveSyncHost=nullptr;liveSync.shutdown();
+}
+void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
+ if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
+ CString db=CGetSetOptions::GetDBPath();
+ if(!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),liveSync.request().historyDatabasePath))liveSync.cancel();
+ if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;}
+ if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
+}
 std::wstring peerConnectionStatus(){
  using Phase=dk::sync::PeerConnectionPhase;
  using Mode=dk::sync::PeerConnectionMode;
@@ -2354,7 +2387,7 @@ std::wstring syncSettingValue(int i){
    case 2:case 3:return syncSetup.drafts().empty()?tr(L"No device drafts"):tr(L"Choose device");
    case 4:return syncTrustedPeers.empty()?tr(L"No trusted devices"):tr(L"Choose device");
    case 5:return tr(L"Current session only");
-   case 6:return peerConnectionStatus();
+   case 6:return liveSync.active()||liveSync.phase()!=dk::sync::SyncServicePhase::idle?liveSyncStatus():peerConnectionStatus();
    case 7:return tr(L"Open");
   }
  }
@@ -2402,6 +2435,7 @@ void completeSyncSettings(HWND hwnd){
    if(result.trustChangeRequested&&result.trustChangeSucceeded){
     bool stillTrusted=false;for(const auto& entry:syncTrustedPeers)if(entry.device==peerConnectionPeer)stillTrusted=true;
     if(!stillTrusted){if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;}
+    if(liveSync.active()&&std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[](const auto& p){return p.device==liveSync.request().peer;}))liveSync.cancel();
    }
    if(result.trustChangeRequested)prompt(hwnd,tr(result.trustChangeSucceeded?L"Device trust updated. Transport remains disconnected.":L"Device trust change rejected."),L"Daste",MB_OK);
   }
@@ -2460,11 +2494,14 @@ void pollPeerConnection(HWND hwnd){
  if(IsWindowVisible(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
-                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={}){
+                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false){
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
  const bool rich=mode==PeerConnectionMode::sendPayload||mode==PeerConnectionMode::receivePayload;
+ if(liveSync.active()){
+  prompt(hwnd,tr(L"Stop the background connection before manual transfer."),L"Daste",MB_OK);return;
+ }
  if(peerConnectionTask.valid()){
   if(sending){
    prompt(hwnd,tr(L"Another device operation is running."),L"Daste",MB_OK);return;
@@ -2479,30 +2516,44 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  CString initialDb=CGetSetOptions::GetDBPath();
  const std::wstring initialHistory(initialDb.GetString(),initialDb.GetLength());
  if(sending&&(!sameDatabase()||clipId<=0))return;
+ const auto peers=syncTrustedPeers;
+ const dk::core::DeviceIdentity local{syncDeviceId,syncCertificatePin};
  HMENU menu=CreatePopupMenu();if(!menu)return;
- for(std::size_t i=0;i<syncTrustedPeers.size();++i){
-  auto label=wide(syncTrustedPeers[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
-  label+=L" / "+wide(syncTrustedPeers[i].device.id);
+ for(std::size_t i=0;i<peers.size();++i){
+  auto label=wide(peers[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
+  label+=L" / "+wide(peers[i].device.id);
   AppendMenuW(menu,MF_STRING,6950+i,label.c_str());
  }
  RECT rect{};GetWindowRect(hwnd,&rect);busy=true;
  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rect.left+24,rect.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
- if(selected<6950||selected-6950>=syncTrustedPeers.size())return;
- const auto peer=syncTrustedPeers[selected-6950].device;
- const auto peerName=wide(syncTrustedPeers[selected-6950].name);
- const dk::core::DeviceIdentity local{syncDeviceId,syncCertificatePin};
+ if(selected<6950||selected-6950>=peers.size())return;
+ const auto peer=peers[selected-6950].device;
+ const auto peerName=wide(peers[selected-6950].name);
  bool listen=receiving;
  if(mode==PeerConnectionMode::probe){
-  const auto role=prompt(hwnd,tr(L"Yes: listen on this computer. No: connect to the other computer. Cancel: do nothing."),tr(L"Connection test"),MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONQUESTION);
+  const auto role=prompt(hwnd,tr(L"Yes: listen on this computer. No: connect to the other computer. Cancel: do nothing."),tr(persistent?L"Start background connection":L"Connection test"),MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONQUESTION);
   if(role!=IDYES&&role!=IDNO)return;
   listen=role==IDYES;
  }
  std::wstring address,portText;
+ // Remember endpoint only, scoped to exact local/peer identities, role and
+ // history path. No persisted service permission or automatic startup.
+ std::wstring defaultAddress=peerConnectionAddress;
+ std::wstring defaultPort=peerConnectionPort?std::to_wstring(peerConnectionPort):L"42620";
+ const auto endpointKey=wide(local.id+"/"+local.pin+"/"+peer.id+"/"+peer.pin)+(listen?L"/listen/":L"/connect/")+initialHistory;
+ if(persistent){
+  const auto saved=CGetSetOptions::GetProfileString(_T("DasteLiveEndpointKey"),_T(""));
+  if(std::wstring(saved.GetString(),saved.GetLength())==endpointKey){
+   const auto a=CGetSetOptions::GetProfileString(_T("DasteLiveEndpointAddress"),_T(""));
+   const auto p=CGetSetOptions::GetProfileString(_T("DasteLiveEndpointPort"),_T("42620"));
+   defaultAddress=a.GetString();defaultPort=p.GetString();
+  }
+ }
  if(!syncInput(hwnd,listen?L"Local IPv4 address":L"Remote IP address",
      listen?L"Enter this computer's LAN IPv4 address. Do not use 0.0.0.0.":L"Enter the listening computer's IP address.",
-     peerConnectionAddress,address))return;
- if(!syncInput(hwnd,L"Connection port",L"Enter the same port on both computers.",peerConnectionPort?std::to_wstring(peerConnectionPort):L"42620",portText))return;
+     defaultAddress,address))return;
+ if(!syncInput(hwnd,L"Connection port",L"Enter the same port on both computers.",defaultPort,portText))return;
  unsigned int port=0;
  if(portText.empty()||portText.size()>5){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
  for(wchar_t ch:portText){
@@ -2510,7 +2561,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   port=port*10+static_cast<unsigned int>(ch-L'0');
  }
  if(!port||port>65535||address.empty()||address.size()>64){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
- const auto* title=rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
+ const auto* title=persistent?L"Start background connection":rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
  // The visible summary may be truncated; explicitly say this is the full
  // selected text record, not merely the summary shown in the confirmation.
  std::wstring message=std::wstring(tr(title))+L": "+peerName+L"\n"+address+L":"+std::to_wstring(port)+L"\n";
@@ -2519,9 +2570,9 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   message+=excerpt+L"\n"+tr(rich?L"Send all supported formats of this clip? Choose Receive one rich clip on the other device. Unsupported formats are rejected; no automatic conversion.":L"Send the entire selected plain-text clip to this trusted device? Do not send passwords or sensitive text.");
  }else if(receiving){
   message+=tr(rich?L"Allow one image or rich-text clip from this trusted device? It will be saved to history only, without changing your system clipboard.":L"Allow one text clip from this trusted device to be saved in your history? Your system clipboard will not change.");
- }else message+=tr(L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
+ }else message+=tr(persistent?L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.":L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
  if(prompt(hwnd,message.c_str(),tr(title),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
- if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid())return;
+ if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid()||liveSync.active())return;
  if(local.id!=syncDeviceId||local.pin!=syncCertificatePin||
     std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==peer;}))return;
  CString active=CGetSetOptions::GetDBPath();
@@ -2534,6 +2585,24 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.address=address;request.port=static_cast<std::uint16_t>(port);
  request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
+ if(persistent){
+  if(!host||!IsWindow(host))return;
+  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true};
+  // SetTimer with an application HWND callback, not the transient panel.
+  constexpr UINT_PTR liveTimerId=0xDA57;
+  if(!SetTimer(host,liveTimerId,250,liveSyncTick)){
+   prompt(hwnd,tr(L"Could not start background connection."),L"Daste",MB_OK);return;
+  }
+  liveSyncHost=host;liveSyncTimer=liveTimerId;
+  if(!liveSync.start(live,runSyncService)){
+   KillTimer(host,liveTimerId);liveSyncHost=nullptr;liveSyncTimer=0;
+   prompt(hwnd,tr(L"Could not start background connection."),L"Daste",MB_OK);return;
+  }
+  CGetSetOptions::SetProfileString(_T("DasteLiveEndpointAddress"),CString(address.c_str()));
+  CGetSetOptions::SetProfileString(_T("DasteLiveEndpointPort"),CString(portText.c_str()));
+  CGetSetOptions::SetProfileString(_T("DasteLiveEndpointKey"),CString(endpointKey.c_str()));
+  InvalidateRect(hwnd,nullptr,FALSE);return;
+ }
  auto control=std::make_shared<PeerConnectionControl>();
  if(!SetTimer(hwnd,peerConnectionTimer,100,nullptr)){
   prompt(hwnd,tr(L"Could not start connection test."),L"Daste",MB_OK|MB_ICONWARNING);return;
@@ -2551,6 +2620,10 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
 }
 void chooseDeviceTransfer(HWND hwnd){
  using namespace dk::sync;
+ if(liveSync.active()){
+  if(prompt(hwnd,tr(L"Stop the background connection?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)liveSync.cancel();
+  InvalidateRect(hwnd,nullptr,FALSE);return;
+ }
  if(peerConnectionTask.valid()){
   if(peerConnectionControl)peerConnectionControl->cancel();
   InvalidateRect(hwnd,nullptr,FALSE);return;
@@ -2559,12 +2632,14 @@ void chooseDeviceTransfer(HWND hwnd){
  AppendMenuW(menu,MF_STRING,6970,tr(L"Connection test"));
  AppendMenuW(menu,MF_STRING,6971,tr(L"Receive one text clip"));
  AppendMenuW(menu,MF_STRING,6972,tr(L"Receive one rich clip"));
+ AppendMenuW(menu,MF_STRING,6973,tr(L"Start background connection"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
  if(selected==6970)startPeerConnection(hwnd);
  else if(selected==6971)startPeerConnection(hwnd,PeerConnectionMode::receiveText);
  else if(selected==6972)startPeerConnection(hwnd,PeerConnectionMode::receivePayload);
+ else if(selected==6973)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true);
 }
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
@@ -3098,9 +3173,9 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
  const auto kind=page.rows[layout.selected].kind;
  const bool textCandidate=kind==1||kind==3||kind==6;
- AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid())?MF_GRAYED:0),10,tr(L"Send text to device"));
+ AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),10,tr(L"Send text to device"));
  const bool richCandidate=kind!=4;
- AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
+ AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
  std::vector<CString> scriptGuids;
  if(!multiple){
   for(const auto& script:CGetSetOptions::m_pasteScripts.m_list){
@@ -3988,5 +4063,6 @@ bool showSettings(HWND owner){
  if(panel&&IsWindow(panel)&&!busy){if(previewEditing){previewAction(panel,0);if(previewEditing)return true;}closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}
  return true;
 }
+void shutdownSyncService(){stopLiveSync();}
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWindow(host))RemovePropW(host,L"Daste.UiStage");host=nullptr; }
 }
