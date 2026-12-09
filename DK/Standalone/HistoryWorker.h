@@ -2,6 +2,7 @@
 #include "DasteStore.h"
 #include "ClipPreview.h"
 #include "DittoHistoryImport.h"
+#include "StandaloneHistoryRepository.h"
 #include "../Services/AutoCaptureMailbox.h"
 #include <atomic>
 #include <condition_variable>
@@ -50,6 +51,7 @@ private:
  std::atomic<bool> openFailed_{false};
  void notify()const noexcept{try{if(wake_)wake_();}catch(...){}}
  void run(std::string_view destinationPath){
+  StandaloneHistoryRepository repository(store_);
   for(;;){
    std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load,preview;
    std::optional<Mutation> mutation;
@@ -68,9 +70,13 @@ private:
     bool ok=false;std::optional<DittoImportResult> imported;
     try{
      switch(mutation->kind){
-      case MutationKind::pin:ok=store_.setPinned(mutation->id,mutation->value);break;
-      case MutationKind::favorite:ok=store_.setFavorite(mutation->id,mutation->value);break;
-      case MutationKind::remove:ok=store_.remove(mutation->id);break;
+      case MutationKind::pin:case MutationKind::favorite:case MutationKind::remove:{
+       HistoryMutationRequest request;
+       request.kind=mutation->kind==MutationKind::pin?HistoryMutationKind::pin:
+        mutation->kind==MutationKind::favorite?HistoryMutationKind::favorite:HistoryMutationKind::remove;
+       request.ids={mutation->id};request.enabled=mutation->value;
+       ok=repository.mutate(request).committed();break;
+      }
       case MutationKind::saveText:{
        const auto payload=makeEditedText(mutation->text);
        ok=payload&&store_.save(*payload,"Daste",false).has_value();break;

@@ -19,6 +19,7 @@ struct BoardSummary {std::int64_t id=0;std::string name;};
 class DasteStore {
  friend class DittoHistoryImport;
  friend class StandaloneSyncHistory;
+ friend class StandaloneHistoryRepository;
  sqlite3* db_=nullptr;mutable std::mutex mutex_;
  struct Statement {sqlite3_stmt* value=nullptr;~Statement(){if(value)sqlite3_finalize(value);}};
  static std::int64_t nowMs()noexcept{return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}

@@ -3503,7 +3503,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
      worker=std::make_unique<Worker>([dbPath=path,thumbnailCache=dk::ThumbnailSourceCache{}](const Request& q,const std::atomic<bool>& cancelled) mutable {
        const auto started=std::chrono::steady_clock::now();
-       dk::DittoHistoryRepository repository(dbPath,&cancelled,&thumbnailCache);
+       dk::DittoHistoryRepository storage(dbPath,&cancelled,&thumbnailCache);
+       dk::IPanelHistoryRepository& repository=storage;
        ViewPage out;auto finish=[&]{out.thumbnailHits=thumbnailCache.hits();out.thumbnailMisses=thumbnailCache.misses();out.thumbnailCacheBytes=thumbnailCache.bytes();out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
        if(q.detailId){out.detail=repository.detail(q.detailId);finish();return out;}
        auto layers=repository.queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites);auto& pins=layers.first;auto& result=layers.second;

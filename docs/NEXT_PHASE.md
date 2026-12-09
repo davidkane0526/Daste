@@ -320,3 +320,9 @@ Per-user x64 setup, a ZIP package, matching source archive and SHA-256 manifests
 Use coalesced, epoch-checked Win32 messages for commits and query, preview, and mutation completions. The history panel no longer runs a permanent polling timer. Paste and legacy tasks own temporary timers while their work is active. The standalone application accepts an explicit `--open` launch from Setup. An optional per-session control sends supported new captures from named applications, with a separate exclusion list and Notepad as the default allowed source. The capture retains its authorization epoch across clipboard retries, queues only after storage commit, rejects unknown formats and honors privacy exclusions. Received history does not create capture events. Sessions expose pending counts and a queue-clear action.
 
 V1.0 remains open for two-PC pairing, reconnect and revocation, real cross-application paste, lossless legacy migration coverage, multi-peer startup, signed upgrade and rollback, and endurance acceptance. The locally packaged Alpha 142 remains an unsigned candidate.
+
+## 原版面板迁移
+
+后续开发在 `dev`。原版面板的历史查询和详情经由共享的 `IPanelHistoryRepository` 调用。原宿主继续使用 Ditto 适配器。独立历史服务已实现基础 `IHistoryRepository` 的分页查询和置顶、收藏、删除，并从独立 worker 调用同一接口执行这三类写入。
+
+独立适配器已提供首版面板 DTO，包括置顶层、普通层、分组和独立载荷详情。旧版搜索语法、完整分类、卡片缩略图及排序语义仍待接入。下一步是在独立宿主内把原版面板的查询、预览和粘贴一起接入。切换宿主前，旧面板继续使用原数据库和原粘贴链路，以保证查询和粘贴使用相同的条目 ID。

@@ -4,6 +4,7 @@
 #include "../../DK/Standalone/PanelSettings.h"
 #include "../../DK/Standalone/LegacyImportScan.h"
 #include "../../DK/Standalone/DittoHistoryImport.h"
+#include "../../DK/Standalone/StandaloneHistoryRepository.h"
 #include "../../DK/Standalone/StandaloneSyncPort.h"
 #include "TestPayloadProtector.h"
 int main(){
@@ -49,6 +50,25 @@ int main(){
  assert(boardClips.size()==1&&boardClips.front().id==*first);
  assert(store.setBoardMember(board,*first,false)&&store.removeBoard(board));
  assert(store.load(*first)==text);
+ StandaloneHistoryRepository adapter(store);
+ IHistoryRepository& history=adapter;
+ IPanelHistoryRepository& panel=adapter;
+ const auto [pinnedLayer,recentLayer]=panel.queryLayers("",0,10,0,0,false);
+ assert(pinnedLayer.rows.size()==1&&pinnedLayer.rows.front().id==*first);
+ assert(recentLayer.rows.size()==1&&recentLayer.rows.front().id==*second&&recentLayer.rows.front().kind==2);
+ assert(panel.detail(*first).text==u"Daste");
+ const auto head=history.query({"",0,1});
+ assert(head.hasMore&&head.records.size()==1&&head.records.front().id==*second);
+ const auto tail=history.query({"",head.records.front().id,1});
+ assert(!tail.hasMore&&tail.records.size()==1&&tail.records.front().id==*first);
+ assert(history.query({"%",0,1}).records.empty());
+ HistoryMutationRequest batch;
+ batch.kind=HistoryMutationKind::favorite;batch.ids={*second,99999};batch.enabled=true;
+ assert(history.mutate(batch).status==RepositoryStatus::failed);
+ assert(store.list({},10,false,true).empty());
+ batch.ids={*first,*second};
+ assert(history.mutate(batch).count==2);
+ assert(store.list({},10,false,true).size()==1);
  assert(store.remove(*first));assert(store.list().size()==1);assert(store.integrityCheck());store.close();assert(!store.ready());
  const auto fixture=std::filesystem::path("board-migration-"+std::to_string(
   std::chrono::steady_clock::now().time_since_epoch().count()));
