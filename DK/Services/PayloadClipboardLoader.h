@@ -13,14 +13,29 @@ public:
  virtual ~IHistoryPayloadSource()=default;
  virtual HistoryPayloadResult readPayload(ClipId)=0;
 };
-// Candidate native backend building block. Multi-copy/script composition
-// is not implemented: reject it before touching the system clipboard.
+// Native backend loading: explicit multi-selection plain text only.
+// Original multi-format composition and scripts remain unsupported.
 class PayloadClipboardLoader final:public IClipboardLoadPort{
  IHistoryPayloadSource& source_;IClipboardPayloadWriter& writer_;
- ClipboardLoadResult loadValidated(const ClipboardLoadRequest& request)noexcept override{
+ static ClipboardLoadResult translate(ClipboardWriteStatus status)noexcept{
   using L=ClipboardLoadStatus;using W=ClipboardWriteStatus;
-  if(request.ids.size()!=1)return {L::unsupported};
+  switch(status){case W::written:return {L::loaded};case W::unsupported:return {L::unsupported};case W::permissionDenied:return {L::permissionDenied};case W::unavailable:return {L::unavailable};default:return {L::failed};}
+ }
+ ClipboardLoadResult loadValidated(const ClipboardLoadRequest& request)noexcept override{
+  using L=ClipboardLoadStatus;
+  if(request.ids.size()!=1&&request.mode!=PasteMode::PlainText)return {L::unsupported};
   try{
+   if(request.ids.size()>1){
+    ClipboardPayload combined;std::vector<std::uint8_t> bytes;
+    for(auto id:request.ids){
+     auto read=source_.readPayload(id);if(read.status!=L::loaded)return {read.status};
+     const auto* text=read.payload.find(ClipboardFormatId::unicodeText);if(!text||text->bytes.size()<2||text->bytes.size()%2||text->bytes[text->bytes.size()-1]||text->bytes[text->bytes.size()-2])return {L::unsupported};
+     const auto n=text->bytes.size()-2;if(n>ClipboardPayload::maxBytes-6||bytes.size()>ClipboardPayload::maxBytes-6-n)return {L::unsupported};
+     if(!bytes.empty())bytes.insert(bytes.end(),{13,0,10,0});bytes.insert(bytes.end(),text->bytes.begin(),text->bytes.end()-2);
+    }
+    bytes.insert(bytes.end(),{0,0});if(combined.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {L::failed};
+    return translate(writer_.write(combined).status);
+   }
    auto read=source_.readPayload(request.ids.front());
    if(read.status!=L::loaded)return {read.status};
    if(!read.payload.valid()||read.payload.empty())return {L::failed};
@@ -31,11 +46,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
     if(plain.addCopy(text->format,text->bytes.data(),text->bytes.size(),text->encoding,text->codePage)!=ClipboardPayloadStatus::ok)return {L::failed};
     read.payload=std::move(plain);
    }
-   switch(writer_.write(read.payload).status){
-    case W::written:return {L::loaded};case W::unsupported:return {L::unsupported};
-    case W::permissionDenied:return {L::permissionDenied};case W::unavailable:return {L::unavailable};
-    default:return {L::failed};
-   }
+   return translate(writer_.write(read.payload).status);
   }catch(...){return {L::failed};}
  }
 public:

@@ -19,6 +19,7 @@ struct SyncServiceRequest {
  bool automaticTextTransfer=false;
  AutoCapturePolicy capturePolicy; // exact consent for this peer
  bool startupRestore=false; // must match an already pinned history file
+ HistoryBackendKind historyBackend=HistoryBackendKind::ditto;
 
 };
 inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;}

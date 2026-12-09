@@ -1,0 +1,36 @@
+#pragma once
+#include "DittoSyncHistoryStore.h"
+#include "../Storage/NativeSyncHistoryStore.h"
+#include "../Services/PeerConnectionContract.h"
+namespace dk::sync::win {
+// Select only at worker construction, with pinned physical file identities.
+// Native history must already exist and have the native schema; sidecar
+// binding is common so a legacy sidecar already bound to another file is
+// rejected. Native callers must provide an explicit sidecar path.
+class WindowsHistorySelection{
+ HistoryFile file_,sidecar_;
+ std::unique_ptr<ISyncHistoryStore> store_;
+public:
+ WindowsHistorySelection(const std::wstring& history,const std::wstring& sidecar,HistoryBackendKind kind,const PayloadProtector& protector)
+ :file_(history),sidecar_(sidecar){
+  if(!file_||!sidecar_||file_.identity()==sidecar_.identity())return;
+  if(kind==HistoryBackendKind::ditto){
+   auto legacy=std::make_unique<DittoSyncHistoryStore>(history,sidecar,protector);
+   if(legacy->ready())store_=std::move(legacy);
+  }else if(kind==HistoryBackendKind::native){
+   // Read-only probe; never let native selection initialize a foreign file.
+   sqlite3* raw=nullptr;int rc=sqlite3_open_v2(file_.path().c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);HistoryDb db(raw,sqlite3_close);
+   if(rc!=SQLITE_OK)return;
+   auto q=dk::sqlite_write::prepare(raw,"PRAGMA application_id");
+   if(sqlite3_step(q.get())!=SQLITE_ROW||sqlite3_column_int(q.get(),0)!=0x44415354)return;
+   q.reset();db.reset();
+   store_=std::make_unique<dk::NativeSyncHistoryStore>(file_.path(),protector,decodeHistoryPng);
+  }
+ }
+ bool ready()const noexcept{return bool(store_);}
+ bool bind(sqlite3* sidecar,bool restored){return ready()&&(restored?matchesTextHistoryBinding(sidecar,file_):bindTextHistory(sidecar,file_));}
+ std::string scope()const{return file_.identity()+":"+sidecar_.identity();}
+ ISyncHistoryStore* get()const noexcept{return store_.get();}
+ ISyncHistoryStore* operator->()const noexcept{return store_.get();}
+};
+}

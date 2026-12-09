@@ -11,7 +11,7 @@
 #include "../Sync/WindowsTextSession.h"
 #include "../Sync/WindowsPayloadProtector.h"
 #include "../Sync/ProtectedTextExchange.h"
-#include "../Adapters/DittoSyncHistoryStore.h"
+#include "../Adapters/WindowsHistorySelection.h"
 #include <memory>
 #include <chrono>
 
@@ -70,6 +70,7 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   return finish(Phase::denied);
  try {
   auto path=request.sidecarDatabasePath;
+  if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);
   if(path.empty()){
    auto defaultPath=PayloadStore::defaultPath();if(!defaultPath)return finish(Phase::failed);
    path=*defaultPath;
@@ -77,9 +78,9 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   // Enrollment must already exist; a connectivity probe never provisions trust.
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
   WindowsPayloadProtector protector;
-  std::unique_ptr<DittoSyncHistoryStore> history;
+  std::unique_ptr<WindowsHistorySelection> history;
   if(request.mode!=PeerConnectionMode::probe){
-   history=std::make_unique<DittoSyncHistoryStore>(request.historyDatabasePath,path,protector);
+   history=std::make_unique<WindowsHistorySelection>(request.historyDatabasePath,path,request.historyBackend,protector);
    if(!history->ready())return finish(Phase::denied);
   }
   PayloadStore store(path,request.historyDatabasePath);
@@ -93,7 +94,7 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   if(history){
    if(!history->bind(store.database(),false))return finish(Phase::denied);
    if(sending){
-    auto payload=history->select(request.selectedClipId,request.expectedCrc,rich?HistorySelection::rich:HistorySelection::text);
+    auto payload=history->get()->select(request.selectedClipId,request.expectedCrc,rich?HistorySelection::rich:HistorySelection::text);
     if(!payload||!gate(request.peer))return finish(Phase::denied);
     event=queueSelectedText(store.database(),protector,*payload,request.selectedClipId,request.local,request.peer);
     if(!event)return finish(Phase::denied);
@@ -138,7 +139,7 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
    }else if(receiving){
     result=exchange.receiveOne(transferEnd,true,[&](const wire::Message& m,const core::DeviceIdentity& peer){
      if(control->stop.load())return false;
-     const auto applied=history->apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol);
+     const auto applied=history->get()->apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol);
      return applied!=HistoryApplyResult::rejected;
     });
    }

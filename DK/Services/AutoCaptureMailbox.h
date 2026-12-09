@@ -12,6 +12,7 @@ class AutoCaptureMailbox{
  MailboxCaptureCommitPort commit_{core_};
 public:
  CaptureMailbox& core()noexcept{return core_;}
+ ICaptureCommitPort& commitPort()noexcept{return commit_;}
  std::uint64_t begin(std::wstring path,std::shared_ptr<const std::atomic_bool> stop,const AutoCapturePolicy& policy={},core::DeviceIdentity peer={},std::string scope={}){
   auto profile=host::hostUtf8(path);if(!profile||!autoPolicyValid(policy))return 0;
   return core_.begin(std::move(*profile),std::move(stop),windowsCapturePolicy(policy),std::move(peer),std::move(scope));

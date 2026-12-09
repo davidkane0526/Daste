@@ -12,6 +12,7 @@ enum class PeerConnectionPhase {
  idle, starting, listening, connecting, authenticating,
  authenticated, denied, cancelled, failed, transferring, applied, quarantined, noPendingText
 };
+enum class HistoryBackendKind { ditto, native };
 enum class PeerConnectionMode { probe, sendText, receiveText, sendPayload, receivePayload };
 struct PeerConnectionRequest {
  std::wstring historyDatabasePath,sidecarDatabasePath,address;
@@ -23,6 +24,7 @@ struct PeerConnectionRequest {
  PeerConnectionMode mode=PeerConnectionMode::probe;
  std::int64_t selectedClipId=0;
  std::int64_t expectedCrc=0;
+ HistoryBackendKind historyBackend=HistoryBackendKind::ditto;
 };
 struct PeerConnectionControl {
  std::atomic_bool stop{false};

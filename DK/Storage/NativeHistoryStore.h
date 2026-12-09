@@ -15,6 +15,8 @@ class NativeSyncHistoryStore;
 class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloadSource{
  friend class NativeHistoryRepository;
  friend class NativeSyncHistoryStore;
+ friend class NativeSettingsStore;
+ friend class NativeEngineCompatibility;
  using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
  Db db_{nullptr,sqlite3_close};
  static constexpr int appId=0x44415354;
@@ -76,12 +78,13 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  }
 public:
  struct ImportReport{bool committed=false;std::uint64_t records=0,formats=0,unsupported=0;};
- explicit NativeHistoryStore(const std::string& path){
+ explicit NativeHistoryStore(const std::string& path,bool allowCreate=true){
   if(path.empty()||path.find('\0')!=path.npos)throw std::invalid_argument("history path");
-  sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
+  sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READWRITE|(allowCreate?SQLITE_OPEN_CREATE:0)|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
   sqlite3_busy_timeout(raw,1500);
   const auto id=scalar(raw,"PRAGMA application_id");
   if(id==0){
+   sqlite_write::require(allowCreate);
    Tx tx(raw);
    sqlite_write::require(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")==0);
    exec(raw,"CREATE TABLE clips(id INTEGER PRIMARY KEY AUTOINCREMENT,legacy_id INTEGER UNIQUE,origin INTEGER NOT NULL CHECK(origin IN(0,1)),source TEXT NOT NULL DEFAULT '',captured_ms INTEGER NOT NULL DEFAULT 0,title TEXT NOT NULL DEFAULT '',is_group INTEGER NOT NULL DEFAULT 0,parent_legacy INTEGER NOT NULL DEFAULT 0,favorite INTEGER NOT NULL DEFAULT 0,rank REAL NOT NULL DEFAULT 0,group_rank REAL NOT NULL DEFAULT 0,pin REAL NOT NULL DEFAULT -2147483647,group_pin REAL NOT NULL DEFAULT -2147483647,legacy_crc INTEGER NOT NULL DEFAULT 0,payload BLOB);"

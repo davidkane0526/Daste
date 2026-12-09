@@ -38,6 +38,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   WinsockRuntime runtime;if(!runtime.ok())return finish(Phase::failed);
   if(!privateSyncAddress(request.address))return finish(Phase::denied);
   auto path=request.sidecarDatabasePath;
+  if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(Phase::failed);path=*p;}
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
   PayloadStore store(path,request.historyDatabasePath);sqlite3_busy_timeout(store.database(),200);
@@ -49,17 +50,17 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   // A runtime-only queue authorization is bound to one existing physical
   // history file. No history scan; only new successful local insertions.
   WindowsPayloadProtector protector;
-  std::unique_ptr<DittoSyncHistoryStore> history;
+  std::unique_ptr<WindowsHistorySelection> history;
   struct CaptureLease{std::uint64_t epoch=0;~CaptureLease(){if(epoch)autoCaptureMailbox.end(epoch);}} capture;
   if(request.queueNewNotepadText||request.automaticTextTransfer){
-   history=std::make_unique<DittoSyncHistoryStore>(request.historyDatabasePath,path,protector);
+   history=std::make_unique<WindowsHistorySelection>(request.historyDatabasePath,path,request.historyBackend,protector);
    if(!history->bind(store.database(),request.startupRestore)||!gate())return finish(Phase::denied);
    if(request.queueNewNotepadText){
     capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop,request.capturePolicy,request.peer,request.local.id+":"+request.local.pin+":"+history->scope());
     if(!capture.epoch)return finish(Phase::denied);
    }
   }
-  WindowsAutomaticPorts ports(store.database(),history.get(),protector,request.peer,*control);
+  WindowsAutomaticPorts ports(store.database(),history?history->get():nullptr,protector,request.peer,*control);
   CaptureQueuePump pump(autoCaptureMailbox.core(),capture.epoch,ports,ports,authority,*control,request.queueNewNotepadText||request.automaticTextTransfer);
   RuntimeSyncPlan plan{{std::string(request.address.begin(),request.address.end()),request.port,request.role},liveProtocol(request)};
   WindowsSyncConnection network(cert.get(),request.peer.pin,stop,gate);
