@@ -568,6 +568,12 @@ public:
   history.load(++pasteToken,id);notice(L"Preparing paste...");
  }
  void poll(){
+  if(history.openFailed()){
+   KillTimer(hwnd,UI_TIMER);
+   menuOpen=true;
+   MessageBoxW(hwnd,L"Daste could not open or upgrade its history database.",L"Daste",MB_ICONERROR|MB_OK);
+   exiting=true;DestroyWindow(hwnd);return;
+  }
   if(auto result=history.takeMutation()){
    if(result->token==mutationToken){
     mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");

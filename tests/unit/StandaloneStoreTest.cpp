@@ -69,5 +69,7 @@ int main(){
  assert(sqlite3_prepare_v2(raw,"SELECT user_version,(SELECT count(*) FROM clips) FROM pragma_user_version",-1,&query,nullptr)==SQLITE_OK);
  assert(sqlite3_step(query)==SQLITE_ROW&&sqlite3_column_int(query,0)==1&&sqlite3_column_int(query,1)==1);
  assert(sqlite3_finalize(query)==SQLITE_OK&&sqlite3_close(raw)==SQLITE_OK);
+ assert(!std::filesystem::exists(backup.string()+"-wal")&&!std::filesystem::exists(backup.string()+"-shm"));
+ std::filesystem::remove(file+"-wal");std::filesystem::remove(file+"-shm");
  std::filesystem::remove(backup);std::filesystem::remove(file);std::filesystem::remove(fixture);
 }

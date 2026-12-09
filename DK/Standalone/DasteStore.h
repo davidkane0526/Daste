@@ -51,10 +51,30 @@ class DasteStore {
   constexpr char hex[]="0123456789abcdef";
   for(const auto byte:suffix){backup+=hex[byte>>4];backup+=hex[byte&15];}
   backup+=".db";
-  Statement copy;
-  if(!prepare(db_,"VACUUM main INTO ?1",copy))return false;
-  sqlite3_bind_text(copy.value,1,backup.c_str(),-1,SQLITE_TRANSIENT);
-  return sqlite3_step(copy.value)==SQLITE_DONE;
+  {
+   Statement copy;
+   if(!prepare(db_,"VACUUM main INTO ?1",copy))return false;
+   sqlite3_bind_text(copy.value,1,backup.c_str(),-1,SQLITE_TRANSIENT);
+   if(sqlite3_step(copy.value)!=SQLITE_DONE)return false;
+  }
+  sqlite3* snapshot=nullptr;
+  const bool opened=sqlite3_open_v2(backup.c_str(),&snapshot,SQLITE_OPEN_READWRITE,nullptr)==SQLITE_OK;
+  bool verified=false;
+  if(opened){
+   Statement journal;
+   if(prepare(snapshot,"PRAGMA journal_mode=DELETE",journal)&&sqlite3_step(journal.value)==SQLITE_ROW){
+    const auto* mode=reinterpret_cast<const char*>(sqlite3_column_text(journal.value,0));
+    verified=mode&&std::string_view(mode)=="delete";
+   }
+   if(verified){
+    Statement integrity;
+    verified=prepare(snapshot,"PRAGMA quick_check",integrity)&&sqlite3_step(integrity.value)==SQLITE_ROW;
+    const auto* result=verified?reinterpret_cast<const char*>(sqlite3_column_text(integrity.value,0)):nullptr;
+    verified=result&&std::string_view(result)=="ok"&&sqlite3_step(integrity.value)==SQLITE_DONE;
+   }
+  }
+  if(snapshot&&sqlite3_close(snapshot)!=SQLITE_OK)return false;
+  return verified;
  }
 public:
  DasteStore()=default;DasteStore(const DasteStore&)=delete;DasteStore& operator=(const DasteStore&)=delete;~DasteStore(){close();}

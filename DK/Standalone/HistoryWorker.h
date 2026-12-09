@@ -6,7 +6,7 @@
 #include <deque>
 #include <thread>
 namespace dk::standalone {
-// Single storage owner. Only the worker touches SQLite after startup.
+// Single storage owner. Opening and upgrading SQLite also run on the worker.
 // Search coalesces to the latest request. Payload results are polled, so
 // native window teardown cannot leak posted heap pointers.
 class HistoryWorker {
@@ -42,6 +42,7 @@ private:
  std::optional<QueryResult> queryResult_;
  std::optional<LoadResult> loadResult_;
  std::atomic<std::uint64_t> revision_{0},dropped_{0};
+ std::atomic<bool> openFailed_{false};
  void run(){
   for(;;){
    std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load,preview;
@@ -113,18 +114,23 @@ private:
 public:
  ~HistoryWorker(){stop();}
  bool start(std::string_view path,ImageDecoder png={}){
-  if(running_||!store_.open(path))return false;
+  if(running_||path.empty()||path.size()>4096)return false;
   pngDecoder_=std::move(png);
-  stopping_=false;running_=true;
-  try{thread_=std::thread([this]{run();});}
-  catch(...){running_=false;store_.close();return false;}
+  stopping_=false;running_=true;openFailed_.store(false);
+  try{
+   thread_=std::thread([this,path=std::string(path)]{
+    bool opened=false;try{opened=store_.open(path);}catch(...){}
+    if(!opened){store_.close();openFailed_.store(true);return;}
+    run();
+   });
+  }catch(...){running_=false;return false;}
   return true;
  }
  bool submit(ClipboardPayload payload,std::string source){
   try{
    const auto bytes=payload.totalBytes();
    std::lock_guard<std::mutex> lock(mutex_);
-   if(!running_||stopping_||captures_.size()>=32||bytes>32u*1024u*1024u-captureBytes_){dropped_.fetch_add(1);return false;}
+   if(!running_||stopping_||openFailed_.load()||captures_.size()>=32||bytes>32u*1024u*1024u-captureBytes_){dropped_.fetch_add(1);return false;}
    captures_.push_back({std::move(payload),std::move(source)});captureBytes_+=bytes;cv_.notify_one();return true;
   }catch(...){dropped_.fetch_add(1);return false;}
  }
@@ -170,12 +176,14 @@ public:
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(loadResult_);loadResult_.reset();return result;
  }
  std::uint64_t revision()const noexcept{return revision_.load();}
+ bool openFailed()const noexcept{return openFailed_.load();}
  std::uint64_t dropped()const noexcept{return dropped_.load();}
  // Stop capture first; drain accepted captures before closing the DB.
  void stop(){
   {std::lock_guard<std::mutex> lock(mutex_);if(!running_)return;stopping_=true;query_.reset();load_.reset();preview_.reset();queryResult_.reset();loadResult_.reset();previewResult_.reset();mutationResult_.reset();}
   cv_.notify_one();if(thread_.joinable())thread_.join();
   std::lock_guard<std::mutex> lock(mutex_);running_=false;
+  captures_.clear();captureBytes_=0;mutation_.reset();mutationBusy_=false;
  }
 };
 }
