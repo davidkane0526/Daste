@@ -1,5 +1,6 @@
 #include "../../DK/Standalone/DasteStore.h"
 #include <cassert>
+#include <filesystem>
 #include "../../DK/Standalone/PanelSettings.h"
 int main(){
  using namespace dk::standalone;
@@ -31,5 +32,39 @@ int main(){
  const auto favorites=store.list({},10,{},true);
  assert(favorites.size()==1&&favorites.front().id==*first);
  assert(store.list({},10,false,true).empty());
+ assert(store.saveBoard(0,"Work")&&!store.saveBoard(0,"work"));
+ const auto boards=store.boards();assert(boards.size()==1&&boards.front().name=="Work");
+ const auto board=boards.front().id;
+ assert(store.saveBoard(board,"Projects")&&store.boards().front().name=="Projects");
+ assert(store.setBoardMember(board,*first,true)&&store.setBoardMember(board,*first,true));
+ assert(!store.setBoardMember(board,99999,true)&&!store.removeBoard(board));
+ const auto boardClips=store.list({},100,{},false,board);
+ assert(boardClips.size()==1&&boardClips.front().id==*first);
+ assert(store.setBoardMember(board,*first,false)&&store.removeBoard(board));
+ assert(store.load(*first)==text);
  assert(store.remove(*first));assert(store.list().size()==1);assert(store.integrityCheck());store.close();assert(!store.ready());
+ const auto fixture=std::filesystem::path("board-migration-"+std::to_string(
+  std::chrono::steady_clock::now().time_since_epoch().count()));
+ assert(std::filesystem::create_directory(fixture));
+ const auto file=(fixture/"history.db").string();
+ assert(store.open(file));const auto original=store.save(text);assert(original);store.close();
+ sqlite3* raw=nullptr;
+ assert(sqlite3_open(file.c_str(),&raw)==SQLITE_OK);
+ assert(sqlite3_exec(raw,"DROP TABLE board_clips;DROP TABLE boards;PRAGMA user_version=1;",nullptr,nullptr,nullptr)==SQLITE_OK);
+ assert(sqlite3_close(raw)==SQLITE_OK);
+ assert(store.open(file)&&store.load(*original)==text&&store.boards().empty());
+ assert(store.integrityCheck());store.close();
+ std::filesystem::path backup;
+ for(const auto& entry:std::filesystem::directory_iterator(fixture)){
+  if(entry.path().filename().string().starts_with("history.db.pre-pinboards-")){
+   assert(backup.empty());backup=entry.path();
+  }
+ }
+ assert(!backup.empty());
+ assert(sqlite3_open_v2(backup.string().c_str(),&raw,SQLITE_OPEN_READONLY,nullptr)==SQLITE_OK);
+ sqlite3_stmt* query=nullptr;
+ assert(sqlite3_prepare_v2(raw,"SELECT user_version,(SELECT count(*) FROM clips) FROM pragma_user_version",-1,&query,nullptr)==SQLITE_OK);
+ assert(sqlite3_step(query)==SQLITE_ROW&&sqlite3_column_int(query,0)==1&&sqlite3_column_int(query,1)==1);
+ assert(sqlite3_finalize(query)==SQLITE_OK&&sqlite3_close(raw)==SQLITE_OK);
+ std::filesystem::remove(backup);std::filesystem::remove(file);std::filesystem::remove(fixture);
 }

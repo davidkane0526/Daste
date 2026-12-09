@@ -38,6 +38,8 @@ constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIS
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
 constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117,ID_FAVORITES_VIEW=118;
 constexpr UINT ID_EDIT_PREVIEW=119;
+constexpr UINT ID_BOARDS=120,ID_NEW_BOARD=121,ID_RENAME_BOARD=122,ID_DELETE_BOARD=123;
+constexpr UINT ID_ALL_BOARDS=124,ID_REMOVE_FROM_BOARD=125,ID_FIRST_BOARD=1000;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -57,6 +59,11 @@ std::wstring utf8ToWide(std::string_view value){
  std::wstring out(static_cast<std::size_t>(n),L'\0');
  if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n))return L"[Unsupported text]";
  return out;
+}
+std::wstring boardMenuLabel(std::string_view name){
+ auto label=utf8ToWide(name);
+ for(std::size_t i=0;(i=label.find(L'&',i))!=label.npos;i+=2)label.insert(i,1,L'&');
+ return label;
 }
 std::wstring databasePath(){
  PWSTR base=nullptr;
@@ -83,13 +90,15 @@ class App{
 public:
  dk::standalone::HistoryWorker history;
  HWND hwnd=nullptr,search=nullptr,list=nullptr,pinnedList=nullptr,pinnedTitle=nullptr,activeList=nullptr;
- HWND status=nullptr,favoritesButton=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
+ HWND status=nullptr,favoritesButton=nullptr,boardsButton=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  HWND textEditor=nullptr;
  dk::standalone::CardRenderer cards;
  dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
  bool backdropActive=false;
  const dk::PanelTheme& theme()const noexcept{return settings.color==dk::standalone::PanelColorMode::light?dk::lightPanel:dk::darkPanel;}
  std::vector<dk::standalone::ClipSummary> visibleRows,pinnedRows;
+ std::vector<dk::standalone::BoardSummary> boards;
+ std::int64_t activeBoard=0;
  dk::standalone::ClipPreview previewData;
  bool previewOpen=false,mutationPending=false,favoritesOnly=false;
  std::uint64_t previewToken=0,mutationToken=0;
@@ -244,9 +253,12 @@ public:
   previewButton=CreateWindowExW(0,L"BUTTON",L"Preview",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,320,10,100,32,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PREVIEW)),GetModuleHandleW(nullptr),nullptr);
   favoritesButton=CreateWindowExW(0,L"BUTTON",L"Favorites",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,0,0,0,0,hwnd,
    reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FAVORITES_VIEW)),GetModuleHandleW(nullptr),nullptr);
+  boardsButton=CreateWindowExW(0,L"BUTTON",L"Pinboards",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,0,0,0,0,hwnd,
+   reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BOARDS)),GetModuleHandleW(nullptr),nullptr);
   previewText=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,18,330,404,220,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   previewImage=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,18,330,404,220,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_IMAGE)),GetModuleHandleW(nullptr),nullptr);
-  if(!title||!search||!list||!pinnedList||!pinnedTitle||!status||!favoritesButton||!previewButton||!previewText||!previewImage)return false;
+  if(!title||!search||!list||!pinnedList||!pinnedTitle||!status||!favoritesButton||!boardsButton||!previewButton||!previewText||!previewImage)return false;
+  SendMessageW(boardsButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(favoritesButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(previewButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);SendMessageW(previewText,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(list,LB_SETITEMHEIGHT,0,MulDiv(94,GetDpiForWindow(hwnd),96));
@@ -284,7 +296,7 @@ public:
   if(length)GetWindowTextW(search,q.data(),length+1);
   q.resize(static_cast<std::size_t>(length));
   queryRevision=history.revision();queryPending=true;
-  history.search(++queryToken,wideToUtf8(q),favoritesOnly);
+  history.search(++queryToken,wideToUtf8(q),favoritesOnly,activeBoard);
  }
  void toggleFavorites(){
   if(pastePending)return;
@@ -292,6 +304,65 @@ public:
   SetWindowTextW(favoritesButton,favoritesOnly?L"All history":L"Favorites");
   clearPreview();
   refresh();
+ }
+ static INT_PTR CALLBACK boardNameProc(HWND dialog,UINT message,WPARAM command,LPARAM context){
+  auto* name=reinterpret_cast<std::wstring*>(GetWindowLongPtrW(dialog,DWLP_USER));
+  if(message==WM_INITDIALOG){
+   name=reinterpret_cast<std::wstring*>(context);
+   SetWindowLongPtrW(dialog,DWLP_USER,reinterpret_cast<LONG_PTR>(name));
+   SendDlgItemMessageW(dialog,IDC_BOARD_NAME,EM_SETLIMITTEXT,80,0);
+   SetDlgItemTextW(dialog,IDC_BOARD_NAME,name->c_str());
+   return TRUE;
+  }
+  if(message==WM_COMMAND&&LOWORD(command)==IDCANCEL){EndDialog(dialog,IDCANCEL);return TRUE;}
+  if(message==WM_COMMAND&&LOWORD(command)==IDOK&&name){
+   wchar_t value[81]{};
+   GetDlgItemTextW(dialog,IDC_BOARD_NAME,value,static_cast<int>(std::size(value)));
+   std::wstring text(value);
+   const auto first=text.find_first_not_of(L" ");
+   if(first==std::wstring::npos)return TRUE;
+   *name=text.substr(first,text.find_last_not_of(L" ")-first+1);
+   EndDialog(dialog,IDOK);return TRUE;
+  }
+  return FALSE;
+ }
+ void selectBoard(std::int64_t id){
+  activeBoard=id;clearPreview();refresh();
+ }
+ void showBoardMenu(){
+  if(pastePending||mutationPending||menuOpen)return;
+  const auto choices=boards;
+  const HMENU menu=CreatePopupMenu();if(!menu)return;
+  AppendMenuW(menu,MF_STRING|(!activeBoard?MF_CHECKED:0),ID_ALL_BOARDS,L"All history");
+  for(std::size_t index=0;index<choices.size();++index){
+   const auto& board=choices[index];
+   const auto label=boardMenuLabel(board.name);
+   AppendMenuW(menu,MF_STRING|(board.id==activeBoard?MF_CHECKED:0),ID_FIRST_BOARD+index,label.c_str());
+  }
+  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  AppendMenuW(menu,MF_STRING,ID_NEW_BOARD,L"New Pinboard...");
+  if(activeBoard){
+   AppendMenuW(menu,MF_STRING,ID_RENAME_BOARD,L"Rename this Pinboard...");
+   AppendMenuW(menu,MF_STRING,ID_DELETE_BOARD,L"Delete empty Pinboard...");
+  }
+  RECT button{};GetWindowRect(boardsButton,&button);
+  menuOpen=true;
+  const UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,button.left,button.bottom,0,hwnd,nullptr);
+  DestroyMenu(menu);
+  if(command==ID_ALL_BOARDS)selectBoard(0);
+  else if(command>=ID_FIRST_BOARD&&command-ID_FIRST_BOARD<choices.size())selectBoard(choices[command-ID_FIRST_BOARD].id);
+  else if(command==ID_NEW_BOARD||command==ID_RENAME_BOARD){
+   const auto id=command==ID_NEW_BOARD?0:activeBoard;
+   const auto current=std::find_if(choices.begin(),choices.end(),[id](const auto& board){return board.id==id;});
+   std::wstring name=current==choices.end()?std::wstring{}:utf8ToWide(current->name);
+   if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_BOARD_NAME),hwnd,boardNameProc,reinterpret_cast<LPARAM>(&name))==IDOK){
+    mutationPending=history.saveBoard(++mutationToken,id,wideToUtf8(name));
+   }
+  }else if(command==ID_DELETE_BOARD&&activeBoard){
+   if(MessageBoxW(hwnd,L"Delete this Pinboard if it is empty?",L"Daste",MB_YESNO|MB_ICONQUESTION)==IDYES)
+    mutationPending=history.removeBoard(++mutationToken,activeBoard);
+  }
+  menuOpen=false;
  }
  std::int64_t selectedId()const{
   const auto* row=selectedRow();return row?row->id:0;
@@ -313,7 +384,8 @@ public:
   const UINT dpi=GetDpiForWindow(hwnd);auto px=[&](int v){return MulDiv(v,dpi,96);};
   const int left=px(14),width=(std::max)(1,w-2*left),top=px(94),bottom=(std::max)(top+1,h-px(40));
   const int split=previewOpen?(std::max)(top+1,bottom-px(210)):bottom;
-  if(search)MoveWindow(search,left,px(50),width,px(34),TRUE);
+  if(search)MoveWindow(search,left,px(50),(std::max)(1,width-px(116)),px(34),TRUE);
+  if(boardsButton)MoveWindow(boardsButton,left+width-px(110),px(50),px(110),px(34),TRUE);
   if(previewButton)MoveWindow(previewButton,(std::max)(left,w-px(114)),px(12),px(100),px(30),TRUE);
   if(favoritesButton)MoveWindow(favoritesButton,(std::max)(left,w-px(220)),px(12),px(100),px(30),TRUE);
   int historyTop=top;
@@ -355,15 +427,35 @@ public:
  }
  void cardMenu(POINT p){
   const auto* row=selectedRow();if(!row||queryPending||pastePending||mutationPending)return;
+  const auto clipId=row->id,boardId=activeBoard;
+  const auto choices=boards;
   HMENU m=CreatePopupMenu();if(!m)return;
   AppendMenuW(m,MF_STRING,ID_PREVIEW,previewOpen?L"Close preview":L"Preview");
   if(previewOpen&&previewData.editableText&&previewId==row->id)AppendMenuW(m,MF_STRING,ID_EDIT_PREVIEW,L"Edit preview text...");
   AppendMenuW(m,MF_STRING,ID_PIN,row->pinned?L"Unpin":L"Pin");
   AppendMenuW(m,MF_STRING,ID_FAVORITE,row->favorite?L"Remove favorite":L"Favorite");
+  if(!choices.empty()){
+   const HMENU destinations=CreatePopupMenu();
+   if(destinations){
+    for(std::size_t index=0;index<choices.size();++index){
+     const auto label=boardMenuLabel(choices[index].name);
+     AppendMenuW(destinations,MF_STRING,ID_FIRST_BOARD+index,label.c_str());
+    }
+    if(!AppendMenuW(m,MF_POPUP,reinterpret_cast<UINT_PTR>(destinations),L"Add to Pinboard"))DestroyMenu(destinations);
+   }
+  }
+  if(boardId)AppendMenuW(m,MF_STRING,ID_REMOVE_FROM_BOARD,L"Remove from this Pinboard");
   AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,ID_DELETE,L"Delete");
   AppendMenuW(m,MF_STRING,ID_SETTINGS,L"Settings");
   menuOpen=true;const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);menuOpen=false;DestroyMenu(m);
   using K=dk::standalone::HistoryWorker::MutationKind;
+  if(command>=ID_FIRST_BOARD&&command-ID_FIRST_BOARD<choices.size()){
+   mutationPending=history.setBoardMember(++mutationToken,choices[command-ID_FIRST_BOARD].id,clipId,true);
+   return;
+  }
+  if(command==ID_REMOVE_FROM_BOARD){
+   mutationPending=history.setBoardMember(++mutationToken,boardId,clipId,false);return;
+  }
   if(command==ID_PREVIEW)togglePreview();else if(command==ID_EDIT_PREVIEW)editPreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);else if(command==ID_SETTINGS)openSettings();
  }
  void drawCard(const DRAWITEMSTRUCT& item){
@@ -472,6 +564,10 @@ public:
   }
   if(auto result=history.takeQuery()){
    if(result->token==queryToken&&IsWindowVisible(hwnd)){
+    boards=std::move(result->boards);
+    const auto board=std::find_if(boards.begin(),boards.end(),[this](const auto& item){return item.id==activeBoard;});
+    SetWindowTextW(boardsButton,board==boards.end()?L"Pinboards":utf8ToWide(board->name).c_str());
+    if(activeBoard&&board==boards.end()){selectBoard(0);return;}
     renderRows(result->rows);queryPending=false;seenRevision=queryRevision;
    }
   }
@@ -566,6 +662,7 @@ public:
    }
    if(LOWORD(w)==ID_PREVIEW&&HIWORD(w)==BN_CLICKED)self->togglePreview();
    if(LOWORD(w)==ID_FAVORITES_VIEW&&HIWORD(w)==BN_CLICKED)self->toggleFavorites();
+   if(LOWORD(w)==ID_BOARDS&&HIWORD(w)==BN_CLICKED)self->showBoardMenu();
    return 0;
 
   case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{

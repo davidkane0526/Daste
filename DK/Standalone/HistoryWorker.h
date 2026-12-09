@@ -11,14 +11,17 @@ namespace dk::standalone {
 // native window teardown cannot leak posted heap pointers.
 class HistoryWorker {
  struct Capture {ClipboardPayload payload;std::string source;};
- struct Query {std::uint64_t token;std::string text;bool favoritesOnly;};
+ struct Query {std::uint64_t token;std::string text;bool favoritesOnly;std::int64_t board;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
- enum class MutationKind { pin,favorite,remove,saveText };
+ enum class MutationKind { pin,favorite,remove,saveText,saveBoard,removeBoard,boardMembership };
 private:
- struct Mutation {std::uint64_t token;std::int64_t id;MutationKind kind;bool value;std::u16string text;};
+ struct Mutation {
+  std::uint64_t token;std::int64_t id;MutationKind kind;bool value=false;
+  std::u16string text;std::int64_t board=0;std::string boardName;
+ };
 public:
- struct QueryResult {std::uint64_t token;std::vector<ClipSummary> rows;};
+ struct QueryResult {std::uint64_t token;std::vector<ClipSummary> rows;std::vector<BoardSummary> boards;};
  struct LoadResult {std::uint64_t token;std::optional<ClipboardPayload> payload;};
  struct PreviewResult {std::uint64_t token;std::int64_t id;ClipPreview preview;};
  struct MutationResult {std::uint64_t token;bool ok;};
@@ -64,6 +67,9 @@ private:
        const auto payload=makeEditedText(mutation->text);
        ok=payload&&store_.save(*payload,"Daste",false).has_value();break;
       }
+      case MutationKind::saveBoard:ok=store_.saveBoard(mutation->board,mutation->boardName);break;
+      case MutationKind::removeBoard:ok=store_.removeBoard(mutation->board);break;
+      case MutationKind::boardMembership:ok=store_.setBoardMember(mutation->board,mutation->id,mutation->value);break;
      }
     }catch(...){}
     if(ok)revision_.fetch_add(1);
@@ -81,15 +87,16 @@ private:
     std::lock_guard<std::mutex> lock(mutex_);if(!stopping_)loadResult_=LoadResult{load->token,std::move(payload)};
    }
    if(query){
-    std::vector<ClipSummary> rows;
+    QueryResult result{query->token,{},{}};
      try{
-      rows=store_.list(query->text,150,true,query->favoritesOnly);
-      auto recent=store_.list(query->text,150,false,query->favoritesOnly);
-      rows.reserve(rows.size()+recent.size());
-      for(auto& row:recent)rows.push_back(std::move(row));
+      result.boards=store_.boards();
+      result.rows=store_.list(query->text,150,true,query->favoritesOnly,query->board);
+      auto recent=store_.list(query->text,150,false,query->favoritesOnly,query->board);
+      result.rows.reserve(result.rows.size()+recent.size());
+      for(auto& row:recent)result.rows.push_back(std::move(row));
      }catch(...){}
     std::lock_guard<std::mutex> lock(mutex_);
-    if(!stopping_&&(!query_||query_->token<=query->token))queryResult_=QueryResult{query->token,std::move(rows)};
+    if(!stopping_&&(!query_||query_->token<=query->token))queryResult_=std::move(result);
    }
    if(capture){
     try{if(store_.save(capture->payload,capture->source))revision_.fetch_add(1);else dropped_.fetch_add(1);}
@@ -97,6 +104,11 @@ private:
    }
   }
   store_.close();
+ }
+ bool queueMutation(Mutation request){
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(!running_||stopping_||mutationBusy_)return false;
+  mutation_=std::move(request);mutationBusy_=true;mutationResult_.reset();cv_.notify_one();return true;
  }
 public:
  ~HistoryWorker(){stop();}
@@ -116,9 +128,9 @@ public:
    captures_.push_back({std::move(payload),std::move(source)});captureBytes_+=bytes;cv_.notify_one();return true;
   }catch(...){dropped_.fetch_add(1);return false;}
  }
- void search(std::uint64_t token,std::string text,bool favoritesOnly=false){
+ void search(std::uint64_t token,std::string text,bool favoritesOnly=false,std::int64_t board=0){
   std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;
-  query_=Query{token,std::move(text),favoritesOnly};queryResult_.reset();cv_.notify_one();
+  query_=Query{token,std::move(text),favoritesOnly,board};queryResult_.reset();cv_.notify_one();
  }
  void load(std::uint64_t token,std::int64_t id){
   std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;
@@ -129,15 +141,21 @@ public:
   preview_=Load{token,id};previewResult_.reset();cv_.notify_one();
  }
  bool mutate(std::uint64_t token,std::int64_t id,MutationKind kind,bool value=false){
-  std::lock_guard<std::mutex> lock(mutex_);
-  if(!running_||stopping_||mutationBusy_||id<=0||kind==MutationKind::saveText)return false;
-  mutationBusy_=true;mutation_=Mutation{token,id,kind,value,{}};mutationResult_.reset();cv_.notify_one();return true;
+  if(id<=0||(kind!=MutationKind::pin&&kind!=MutationKind::favorite&&kind!=MutationKind::remove))return false;
+  return queueMutation(Mutation{token,id,kind,value,{},0,{}});
  }
  bool saveText(std::uint64_t token,std::u16string text){
-  std::lock_guard<std::mutex> lock(mutex_);
-  if(!running_||stopping_||mutationBusy_||text.empty()||text.size()>previewTextLimit)return false;
-  mutationBusy_=true;mutation_=Mutation{token,0,MutationKind::saveText,false,std::move(text)};
-  mutationResult_.reset();cv_.notify_one();return true;
+  if(text.empty()||text.size()>previewTextLimit)return false;
+  return queueMutation(Mutation{token,0,MutationKind::saveText,false,std::move(text),0,{}});
+ }
+ bool saveBoard(std::uint64_t token,std::int64_t board,std::string name){
+  return queueMutation(Mutation{token,0,MutationKind::saveBoard,false,{},board,std::move(name)});
+ }
+ bool removeBoard(std::uint64_t token,std::int64_t board){
+  return queueMutation(Mutation{token,0,MutationKind::removeBoard,false,{},board,{}});
+ }
+ bool setBoardMember(std::uint64_t token,std::int64_t board,std::int64_t clip,bool member){
+  return queueMutation(Mutation{token,clip,MutationKind::boardMembership,member,{},board,{}});
  }
  std::optional<PreviewResult> takePreview(){
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(previewResult_);previewResult_.reset();return result;

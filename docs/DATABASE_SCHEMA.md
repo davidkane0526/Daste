@@ -99,3 +99,10 @@ A valid multi-peer v5 sidecar is migrated to v6 in the same schema transaction w
 ### Alpha 123 — settings UI access
 
 The Secure Sync settings page opens the sidecar only when the user navigates to that page. All SQLite work runs in a dedicated `BackgroundTaskSlot`; no connection crosses the worker/UI boundary. The active history database path is captured before launch and checked again before the UI accepts the result. The device ID and name are read from `dk_local_identity`; the two consent values are read from `dk_sync_preferences`. Renaming updates the sidecar, not Ditto Main/Data. The UI does not start capture or networking.
+
+### Alpha 137 独立历史库 v2
+
+`history-v1.db` 沿用原路径，通过 SQLite `user_version=2` 标记 Pinboard schema。版本 1 升级前以 `VACUUM INTO` 创建同目录的独立快照 `history-v1.db.pre-pinboards-<随机后缀>.db`，备份失败时中止升级。新表在一个事务中创建，原剪贴板载荷继续存放在 `clips`。
+
+- `boards` 保存 Pinboard ID 和名称。名称按 SQLite NOCASE 保持唯一。
+- `board_clips` 保存多对多成员关系，复合主键防止重复关联。删除条目级联移除其成员关系。移出 Pinboard 仅删除关联，UI 只允许删除空 Pinboard。

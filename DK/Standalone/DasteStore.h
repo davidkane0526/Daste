@@ -13,6 +13,7 @@
 #include <vector>
 namespace dk::standalone {
 struct ClipSummary {std::int64_t id=0;std::string preview,source;bool pinned=false,favorite=false;};
+struct BoardSummary {std::int64_t id=0;std::string name;};
 class DasteStore {
  sqlite3* db_=nullptr;mutable std::mutex mutex_;
  struct Statement {sqlite3_stmt* value=nullptr;~Statement(){if(value)sqlite3_finalize(value);}};
@@ -42,6 +43,19 @@ class DasteStore {
  }
  bool exec(const char* sql)noexcept{return db_&&sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)==SQLITE_OK;}
  static bool prepare(sqlite3* db,const char* sql,Statement& s)noexcept{return sqlite3_prepare_v2(db,sql,-1,&s.value,nullptr)==SQLITE_OK;}
+ bool backupBeforeBoards(std::string_view path){
+  if(path==":memory:")return true;
+  std::uint8_t suffix[16];
+  sqlite3_randomness(sizeof(suffix),suffix);
+  std::string backup(path);backup+=".pre-pinboards-";
+  constexpr char hex[]="0123456789abcdef";
+  for(const auto byte:suffix){backup+=hex[byte>>4];backup+=hex[byte&15];}
+  backup+=".db";
+  Statement copy;
+  if(!prepare(db_,"VACUUM main INTO ?1",copy))return false;
+  sqlite3_bind_text(copy.value,1,backup.c_str(),-1,SQLITE_TRANSIENT);
+  return sqlite3_step(copy.value)==SQLITE_DONE;
+ }
 public:
  DasteStore()=default;DasteStore(const DasteStore&)=delete;DasteStore& operator=(const DasteStore&)=delete;~DasteStore(){close();}
  bool open(std::string_view path){
@@ -51,7 +65,7 @@ public:
   sqlite3_busy_timeout(db_,2500);
   if(!exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"))return false;
   Statement version;if(!prepare(db_,"PRAGMA user_version",version)||sqlite3_step(version.value)!=SQLITE_ROW)return false;
-  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>1)return false;
+  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>2)return false;
   if(current==0&&!exec("BEGIN IMMEDIATE;"
    "CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,created_ms INTEGER NOT NULL,last_seen_ms INTEGER NOT NULL,"
    "preview TEXT NOT NULL,source TEXT NOT NULL DEFAULT '',payload BLOB NOT NULL,fingerprint INTEGER NOT NULL,"
@@ -60,6 +74,16 @@ public:
    "CREATE INDEX IF NOT EXISTS clips_recent ON clips(pinned DESC,last_seen_ms DESC,id DESC);"
    "CREATE INDEX IF NOT EXISTS clips_fingerprint ON clips(fingerprint);PRAGMA user_version=1;COMMIT;")){
    exec("ROLLBACK;");return false;
+  }
+  if(current<2){
+   if(current==1&&!backupBeforeBoards(path))return false;
+   if(!exec("BEGIN IMMEDIATE;"
+    "CREATE TABLE IF NOT EXISTS boards(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL COLLATE NOCASE UNIQUE);"
+    "CREATE TABLE IF NOT EXISTS board_clips(board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,"
+    "clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,PRIMARY KEY(board_id,clip_id)) WITHOUT ROWID;"
+    "CREATE INDEX IF NOT EXISTS board_clips_clip_id ON board_clips(clip_id);PRAGMA user_version=2;COMMIT;")){
+    exec("ROLLBACK;");return false;
+   }
   }
   return true;
  }
@@ -94,17 +118,53 @@ public:
   if(sqlite3_step(insert.value)!=SQLITE_DONE){rollback();return {};}
   const auto id=sqlite3_last_insert_rowid(db_);if(!exec("COMMIT;")){rollback();return {};}return id;
  }
- std::vector<ClipSummary> list(std::string_view query={},std::size_t limit=100,std::optional<bool> pinned={},bool favoritesOnly=false)const{
+ std::vector<ClipSummary> list(std::string_view query={},std::size_t limit=100,std::optional<bool> pinned={},bool favoritesOnly=false,std::int64_t board=0)const{
   std::vector<ClipSummary> out;std::lock_guard<std::mutex> lock(mutex_);if(!db_)return out;
-  Statement q;if(!prepare(db_,"SELECT id,preview,source,pinned,favorite FROM clips WHERE (?1='' OR preview LIKE '%'||?1||'%') AND (?3 IS NULL OR pinned=?3) AND (?4=0 OR favorite=1) ORDER BY pinned DESC,last_seen_ms DESC,id DESC LIMIT ?2",q))return out;
+  Statement q;if(!prepare(db_,"SELECT id,preview,source,pinned,favorite FROM clips WHERE (?1='' OR preview LIKE '%'||?1||'%') AND (?3 IS NULL OR pinned=?3) AND (?4=0 OR favorite=1) AND (?5=0 OR id IN(SELECT clip_id FROM board_clips WHERE board_id=?5)) ORDER BY pinned DESC,last_seen_ms DESC,id DESC LIMIT ?2",q))return out;
   sqlite3_bind_text(q.value,1,query.empty()?"":query.data(),static_cast<int>(query.size()),SQLITE_TRANSIENT);
   sqlite3_bind_int64(q.value,2,static_cast<sqlite3_int64>((std::clamp)(limit,std::size_t(1),std::size_t(500))));
   if(pinned)sqlite3_bind_int(q.value,3,*pinned);
   sqlite3_bind_int(q.value,4,favoritesOnly);
+  sqlite3_bind_int64(q.value,5,board);
   while(sqlite3_step(q.value)==SQLITE_ROW){ClipSummary row;row.id=sqlite3_column_int64(q.value,0);
    const auto* preview=reinterpret_cast<const char*>(sqlite3_column_text(q.value,1));const auto* source=reinterpret_cast<const char*>(sqlite3_column_text(q.value,2));
    if(preview)row.preview=preview;if(source)row.source=source;row.pinned=sqlite3_column_int(q.value,3)!=0;row.favorite=sqlite3_column_int(q.value,4)!=0;out.push_back(std::move(row));}
   return out;
+ }
+ std::vector<BoardSummary> boards()const{
+  std::vector<BoardSummary> out;std::lock_guard<std::mutex> lock(mutex_);if(!db_)return out;
+  Statement q;if(!prepare(db_,"SELECT id,name FROM boards ORDER BY name COLLATE NOCASE,id",q))return out;
+  while(sqlite3_step(q.value)==SQLITE_ROW){
+   const auto* name=reinterpret_cast<const char*>(sqlite3_column_text(q.value,1));
+   if(name)out.push_back({sqlite3_column_int64(q.value,0),name});
+  }
+  return out;
+ }
+ bool saveBoard(std::int64_t id,std::string_view name){
+  if(id<0||name.empty()||name.size()>320||name.find_first_of("\r\n\t")!=name.npos||name.find('\0')!=name.npos||name.find_first_not_of(' ')==name.npos)return false;
+  std::lock_guard<std::mutex> lock(mutex_);if(!db_)return false;
+  Statement q;
+  if(!prepare(db_,id?"UPDATE boards SET name=?1 WHERE id=?2":"INSERT INTO boards(name) VALUES(?1)",q))return false;
+  sqlite3_bind_text(q.value,1,name.data(),static_cast<int>(name.size()),SQLITE_TRANSIENT);
+  if(id)sqlite3_bind_int64(q.value,2,id);
+  return sqlite3_step(q.value)==SQLITE_DONE&&sqlite3_changes(db_)==1;
+ }
+ bool removeBoard(std::int64_t id){
+  if(id<=0)return false;
+  std::lock_guard<std::mutex> lock(mutex_);if(!db_)return false;
+  Statement q;
+  if(!prepare(db_,"DELETE FROM boards WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM board_clips WHERE board_id=?1)",q))return false;
+  sqlite3_bind_int64(q.value,1,id);
+  return sqlite3_step(q.value)==SQLITE_DONE&&sqlite3_changes(db_)==1;
+ }
+ bool setBoardMember(std::int64_t board,std::int64_t clip,bool member){
+  if(board<=0||clip<=0)return false;
+  std::lock_guard<std::mutex> lock(mutex_);if(!db_)return false;
+  Statement q;
+  if(!prepare(db_,member?"INSERT INTO board_clips VALUES(?1,?2) ON CONFLICT(board_id,clip_id) DO NOTHING"
+     :"DELETE FROM board_clips WHERE board_id=?1 AND clip_id=?2",q))return false;
+  sqlite3_bind_int64(q.value,1,board);sqlite3_bind_int64(q.value,2,clip);
+  return sqlite3_step(q.value)==SQLITE_DONE;
  }
  std::optional<ClipboardPayload> load(std::int64_t id)const{
   if(id<=0)return {};std::lock_guard<std::mutex> lock(mutex_);if(!db_)return {};
