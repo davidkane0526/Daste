@@ -129,7 +129,7 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   control->phase.store(Phase::authenticating);
   if(request.mode!=PeerConnectionMode::probe){
    WindowsTextSession session(std::move(*socket),server,certificate.get(),request.local,request.peer,gate,protocol);
-   const auto transferEnd=(std::min)(end,Clock::now()+std::chrono::seconds(rich?30:15));
+   const auto transferEnd=rich?Clock::now()+std::chrono::seconds(30):(std::min)(end,Clock::now()+std::chrono::seconds(15));
    if(!session.start(transferEnd))return finish(Phase::failed);
    control->phase.store(Phase::transferring);
    ProtectedTextExchange<WindowsTextSession> exchange(store.database(),protector,session,protocol);

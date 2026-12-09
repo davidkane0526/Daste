@@ -18,7 +18,7 @@ struct PeerConnectionRequest {
  std::uint16_t port=0;
  PeerConnectionRole role=PeerConnectionRole::connect;
  core::DeviceIdentity local,peer;
- // Explicit one-shot connectivity consent, NOT consent to clipboard transfer.
+ // Explicit consent for the selected one-shot mode; probe never sends a clip.
  bool explicitlyConfirmed=false;
  PeerConnectionMode mode=PeerConnectionMode::probe;
  std::int64_t selectedClipId=0;

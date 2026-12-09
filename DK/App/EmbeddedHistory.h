@@ -2303,6 +2303,8 @@ bool syncReadOnly(int i){
 }
 std::wstring peerConnectionStatus(){
  using Phase=dk::sync::PeerConnectionPhase;
+ using Mode=dk::sync::PeerConnectionMode;
+ const bool rich=peerConnectionMode==Mode::sendPayload||peerConnectionMode==Mode::receivePayload;
  const auto phase=peerConnectionControl?peerConnectionControl->phase.load():peerConnectionLast;
  if(peerConnectionControl&&peerConnectionControl->stop.load())return tr(L"Cancelling connection...");
  switch(phase){
@@ -2311,9 +2313,9 @@ std::wstring peerConnectionStatus(){
   case Phase::connecting:return tr(L"Connecting...");
   case Phase::authenticating:return tr(L"Authenticating device...");
   case Phase::authenticated:return tr(L"Verified / disconnected");
-  case Phase::transferring:return tr(L"Transferring text...");
-  case Phase::applied:return tr(peerConnectionMode==dk::sync::PeerConnectionMode::receiveText?L"Text saved to history":L"Text delivered");
-  case Phase::quarantined:return tr(L"Text pending history commit");
+  case Phase::transferring:return tr(rich?L"Transferring clip...":L"Transferring text...");
+  case Phase::applied:return tr(rich?(peerConnectionMode==Mode::receivePayload?L"Clip saved to history":L"Clip delivered"):(peerConnectionMode==Mode::receiveText?L"Text saved to history":L"Text delivered"));
+  case Phase::quarantined:return tr(rich?L"Clip pending history commit":L"Text pending history commit");
   case Phase::noPendingText:return tr(L"Retry later");
   case Phase::denied:return tr(L"Connection denied");
   case Phase::cancelled:return tr(L"Connection cancelled");
@@ -2444,7 +2446,7 @@ void pollPeerConnection(HWND hwnd){
   catch(...){peerConnectionLast=dk::sync::PeerConnectionPhase::failed;}
   if(!dk::sameDatabasePath(current,peerConnectionHistoryPath))peerConnectionLast=dk::sync::PeerConnectionPhase::cancelled;
   peerConnectionControl.reset();
-  if(peerConnectionMode==dk::sync::PeerConnectionMode::receiveText&&dk::sameDatabasePath(current,peerConnectionHistoryPath)){
+  if((peerConnectionMode==dk::sync::PeerConnectionMode::receiveText||peerConnectionMode==dk::sync::PeerConnectionMode::receivePayload)&&dk::sameDatabasePath(current,peerConnectionHistoryPath)){
    // Even a lost ACK or late cancellation can follow a successful commit.
    historyDirty=true;scheduleHistoryRefresh(hwnd,90);
   }
@@ -2452,14 +2454,19 @@ void pollPeerConnection(HWND hwnd){
    status=peerConnectionStatus();
    if(historyDirty)operationNotice=status;
   }
+ }else if(peerConnectionMode!=dk::sync::PeerConnectionMode::probe){
+  status=peerConnectionStatus();
  }
  if(IsWindowVisible(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
                          std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={}){
  using namespace dk::sync;
+ const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
+ const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
+ const bool rich=mode==PeerConnectionMode::sendPayload||mode==PeerConnectionMode::receivePayload;
  if(peerConnectionTask.valid()){
-  if(mode==PeerConnectionMode::sendText){
+  if(sending){
    prompt(hwnd,tr(L"Another device operation is running."),L"Daste",MB_OK);return;
   }
   if(peerConnectionControl)peerConnectionControl->cancel();
@@ -2471,7 +2478,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  }
  CString initialDb=CGetSetOptions::GetDBPath();
  const std::wstring initialHistory(initialDb.GetString(),initialDb.GetLength());
- if(mode==PeerConnectionMode::sendText&&(!sameDatabase()||clipId<=0))return;
+ if(sending&&(!sameDatabase()||clipId<=0))return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(std::size_t i=0;i<syncTrustedPeers.size();++i){
   auto label=wide(syncTrustedPeers[i].name);for(auto& ch:label)if(ch==L'&')ch=L'+';
@@ -2483,7 +2490,9 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  busy=false;DestroyMenu(menu);
  if(selected<6950||selected-6950>=syncTrustedPeers.size())return;
  const auto peer=syncTrustedPeers[selected-6950].device;
- bool listen=mode==PeerConnectionMode::receiveText;
+ const auto peerName=wide(syncTrustedPeers[selected-6950].name);
+ const dk::core::DeviceIdentity local{syncDeviceId,syncCertificatePin};
+ bool listen=receiving;
  if(mode==PeerConnectionMode::probe){
   const auto role=prompt(hwnd,tr(L"Yes: listen on this computer. No: connect to the other computer. Cancel: do nothing."),tr(L"Connection test"),MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONQUESTION);
   if(role!=IDYES&&role!=IDNO)return;
@@ -2501,28 +2510,30 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   port=port*10+static_cast<unsigned int>(ch-L'0');
  }
  if(!port||port>65535||address.empty()||address.size()>64){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
- const auto* title=mode==PeerConnectionMode::sendText?L"Send text to device":mode==PeerConnectionMode::receiveText?L"Receive one text clip":L"Connection test";
+ const auto* title=rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
  // The visible summary may be truncated; explicitly say this is the full
  // selected text record, not merely the summary shown in the confirmation.
- std::wstring message=std::wstring(tr(title))+L": "+wide(syncTrustedPeers[selected-6950].name)+L"\n"+address+L":"+std::to_wstring(port)+L"\n";
- if(mode==PeerConnectionMode::sendText){
+ std::wstring message=std::wstring(tr(title))+L": "+peerName+L"\n"+address+L":"+std::to_wstring(port)+L"\n";
+ if(sending){
   auto excerpt=summary.substr(0,160);if(summary.size()>160)excerpt+=L"...";
-  message+=excerpt+L"\n"+tr(L"Send the entire selected plain-text clip to this trusted device? Do not send passwords or sensitive text.");
- }else if(mode==PeerConnectionMode::receiveText){
-  message+=tr(L"Allow one text clip from this trusted device to be saved in your history? Your system clipboard will not change.");
+  message+=excerpt+L"\n"+tr(rich?L"Send all supported formats of this clip? Choose Receive one rich clip on the other device. Unsupported formats are rejected; no automatic conversion.":L"Send the entire selected plain-text clip to this trusted device? Do not send passwords or sensitive text.");
+ }else if(receiving){
+  message+=tr(rich?L"Allow one image or rich-text clip from this trusted device? It will be saved to history only, without changing your system clipboard.":L"Allow one text clip from this trusted device to be saved in your history? Your system clipboard will not change.");
  }else message+=tr(L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
  if(prompt(hwnd,message.c_str(),tr(title),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
  if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid())return;
+ if(local.id!=syncDeviceId||local.pin!=syncCertificatePin||
+    std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==peer;}))return;
  CString active=CGetSetOptions::GetDBPath();
  PeerConnectionRequest request;
  request.historyDatabasePath.assign(active.GetString(),active.GetLength());
  if(!dk::sameDatabasePath(initialHistory,request.historyDatabasePath))return;
- if(mode==PeerConnectionMode::sendText&&(!sameDatabase()||selection.size()!=1||layout.selected>=page.rows.size()||
+ if(sending&&(!sameDatabase()||selection.size()!=1||layout.selected>=page.rows.size()||
     page.rows[layout.selected].id!=clipId||page.rows[layout.selected].crc!=crc))return;
  request.mode=mode;request.selectedClipId=clipId;request.expectedCrc=crc;
  request.address=address;request.port=static_cast<std::uint16_t>(port);
  request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
- request.local={syncDeviceId,syncCertificatePin};request.peer=peer;request.explicitlyConfirmed=true;
+ request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
  auto control=std::make_shared<PeerConnectionControl>();
  if(!SetTimer(hwnd,peerConnectionTimer,100,nullptr)){
   prompt(hwnd,tr(L"Could not start connection test."),L"Daste",MB_OK|MB_ICONWARNING);return;
@@ -2547,11 +2558,13 @@ void chooseDeviceTransfer(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  AppendMenuW(menu,MF_STRING,6970,tr(L"Connection test"));
  AppendMenuW(menu,MF_STRING,6971,tr(L"Receive one text clip"));
+ AppendMenuW(menu,MF_STRING,6972,tr(L"Receive one rich clip"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
  if(selected==6970)startPeerConnection(hwnd);
  else if(selected==6971)startPeerConnection(hwnd,PeerConnectionMode::receiveText);
+ else if(selected==6972)startPeerConnection(hwnd,PeerConnectionMode::receivePayload);
 }
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
@@ -3086,6 +3099,8 @@ void cardMenu(HWND hwnd,POINT pt){
  const auto kind=page.rows[layout.selected].kind;
  const bool textCandidate=kind==1||kind==3||kind==6;
  AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid())?MF_GRAYED:0),10,tr(L"Send text to device"));
+ const bool richCandidate=kind!=4;
+ AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
  std::vector<CString> scriptGuids;
  if(!multiple){
   for(const auto& script:CGetSetOptions::m_pasteScripts.m_list){
@@ -3111,7 +3126,7 @@ void cardMenu(HWND hwnd,POINT pt){
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  if(selected>=6800&&selected-6800<scriptGuids.size()){action(hwnd,0,false,scriptGuids[selected-6800]);return;}
- switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
+ switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
  auto right=g.footerStatus.right;return {(std::max)(g.footerStatus.left,right-100),g.footerStatus.top,right,g.footerStatus.bottom};
