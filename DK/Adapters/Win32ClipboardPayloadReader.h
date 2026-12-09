@@ -24,7 +24,7 @@ class Win32ClipboardPayloadReader final : public IClipboardPayloadReader {
 
 public:
     using Open = HRESULT (WINAPI*)(IDataObject**);
-    explicit Win32ClipboardPayloadReader(Open open) noexcept : open_(open) {}
+    explicit Win32ClipboardPayloadReader(Open open,bool strictFormats=false) noexcept : open_(open),strict_(strictFormats) {}
 
     ClipboardPayloadReadResult read(
         IClipboardCapturePort& port, const ClipboardCaptureToken& token,
@@ -67,12 +67,18 @@ public:
                 return {S::failed, {}};
 
             auto& f = format.data;
-            if (f.dwAspect != DVASPECT_CONTENT || f.lindex != -1 || f.ptd)
+            if (f.dwAspect != DVASPECT_CONTENT || f.lindex != -1 || f.ptd){
+                if(strict_)return {S::unsupported,{}};
                 continue;
+            }
             auto mapping = mapClipboardFormat(f.cfFormat);
-            if (!mapping || payload.contains(mapping->format)) continue;
+            if(!mapping){
+                if(strict_&&f.cfFormat!=CF_LOCALE)return {S::unsupported,{}};
+                continue;
+            }
+            if(payload.contains(mapping->format))continue;
             f.tymed &= (TYMED_HGLOBAL | TYMED_ISTREAM);
-            if (!f.tymed) continue;
+            if (!f.tymed){if(strict_)return {S::unsupported,{}};continue;}
             status = checkpoint(port, token, cancellation);
             if (status != S::ok) return {status, {}};
 
@@ -105,6 +111,7 @@ public:
 
 private:
     Open open_;
+    bool strict_=false;
     static std::uint32_t ansiCodePage(IDataObject& object) noexcept {
         FORMATETC locale{CF_LOCALE, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         OwnedMedium medium;
