@@ -27,7 +27,7 @@ int main(){
  std::string localId;
  {
   dk::sync::win::PayloadStore store(path,history);
-  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==8);
+  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==9);
   assert(scalar(store.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
   {
    dk::sync::win::LocalIdentityStore identity(store.database());
@@ -134,7 +134,7 @@ int main(){
  sqlite3_close(v5);
  {
   dk::sync::win::PayloadStore migrated(previous,history);
-  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==8);
+  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==9);
   assert(scalar(migrated.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='kept-event'")==1);
   assert(scalar(migrated.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
  }

@@ -165,12 +165,40 @@ COMMIT;
             throw std::runtime_error("Unsupported local certificate schema");
         sqlite3_finalize(raw);
     }
-    void validate() {
-        validateCertificateSchema(8);
+    void validate(std::int64_t version) {
+        validateCertificateSchema(version);
         sqlite3_stmt* raw=nullptr;
         if(sqlite3_prepare_v2(db_,"SELECT event_uuid,origin_device_id,origin_seq,object_uuid,peer_pin,envelope FROM dk_protected_text_inbox LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
             throw std::runtime_error("Unsupported protected text inbox schema");
         sqlite3_finalize(raw);
+    }
+    void upgradeRichInbox() {
+        static constexpr char sql[]=R"SQL(BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS dk_protected_text_revoke;
+ALTER TABLE dk_protected_text_inbox RENAME TO dk_protected_text_inbox_v8;
+CREATE TABLE dk_protected_text_inbox(
+ event_uuid TEXT PRIMARY KEY NOT NULL,
+ origin_device_id TEXT NOT NULL REFERENCES dk_devices(device_uuid),
+ origin_seq INTEGER NOT NULL CHECK(origin_seq>0),
+ object_uuid TEXT NOT NULL UNIQUE,
+ peer_pin TEXT NOT NULL CHECK(length(peer_pin)=64),
+ envelope BLOB NOT NULL CHECK(typeof(envelope)='blob' AND length(envelope) BETWEEN 1 AND 16781312),
+ UNIQUE(origin_device_id,origin_seq)
+);
+INSERT INTO dk_protected_text_inbox SELECT event_uuid,origin_device_id,origin_seq,object_uuid,peer_pin,envelope FROM dk_protected_text_inbox_v8;
+DROP TABLE dk_protected_text_inbox_v8;
+CREATE TRIGGER dk_protected_text_revoke
+AFTER UPDATE OF trust_state,public_key_fingerprint ON dk_devices
+WHEN NEW.trust_state<>1 OR NEW.public_key_fingerprint<>OLD.public_key_fingerprint
+BEGIN
+ DELETE FROM dk_protected_text_inbox WHERE origin_device_id=OLD.device_uuid;
+END;
+INSERT INTO dk_schema_version VALUES(9,CAST(strftime('%s','now') AS INTEGER));
+COMMIT;)SQL";
+        if(sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)!=SQLITE_OK){
+            sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);
+            throw std::runtime_error("Protected inbox migration v9 failed");
+        }
     }
 public:
     static std::optional<std::wstring> defaultPath() {
@@ -216,16 +244,17 @@ public:
                 applySchema(db_);
             }else{
                 const auto version=scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-                if(version>8)throw std::runtime_error("Newer payload store schema is unsupported");
+                if(version>9)throw std::runtime_error("Newer payload store schema is unsupported");
                 if(version==0&&scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")>1)
                     throw std::runtime_error("Refusing to migrate an unversioned database");
                 if(version==5)validateSchema(5,false);
                 else if(version==6)validateSchema(6,true);
                 else if(version==7)validateCertificateSchema(7);
-                else if(version==8)validate();
+                else if(version>=8)validate(version);
                 if(version<8)applySchema(db_);
             }
-            validate();
+            if(scalar(db_,"SELECT max(version) FROM dk_schema_version")==8){validate(8);upgradeRichInbox();}
+            validate(9);
         }catch(...){sqlite3_close_v2(db_);db_=nullptr;throw;}
     }
     PayloadStore(const PayloadStore&)=delete;

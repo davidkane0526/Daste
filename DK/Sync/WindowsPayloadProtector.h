@@ -12,7 +12,7 @@
 namespace dk::sync::win {
 class WindowsPayloadProtector final : public PayloadProtector {
  static std::optional<std::vector<std::uint8_t>> transform(const std::vector<std::uint8_t>& input,bool encrypt) {
-  if(input.empty()||input.size()>payloadLimit)return {};
+  if(input.empty()||input.size()>(encrypt?payloadLimit:payloadLimit+4096))return {};
   DATA_BLOB source{static_cast<DWORD>(input.size()),const_cast<BYTE*>(input.data())},output{};
   const BOOL ok=encrypt
    ? CryptProtectData(&source,L"Daste clipboard payload",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output)

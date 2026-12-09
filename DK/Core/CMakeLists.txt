@@ -57,3 +57,5 @@ core_test(received_text_history ReceivedTextHistoryTest)
 target_link_libraries(received_text_history PRIVATE SQLite::SQLite3)
 
 core_test(payload_wire PayloadWireTest)
+
+core_test(rich_payload_validation RichPayloadValidationTest)

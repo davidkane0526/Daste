@@ -144,6 +144,27 @@ int main(){
   const auto ack=session.receive(end);assert(ack&&ack->kind==wire::Kind::PayloadAck&&ack->stage==wire::AckStage::Quarantined&&ack->event==message.event&&ack->origin==message.origin&&ack->object==message.object&&ack->seq==message.seq);
   senderDone.store(true);senderDone.notify_one();receiver.join();
  }
+ // PayloadV2 uses the same durable encrypted inbox, including exact replay
+ // across both wire versions. No final ACK or rich history mutation yet.
+ {
+  WindowsPayloadProtector protector;
+  PayloadStore source(aPath,history),dest(bPath,history);
+  dk::ClipboardPayload p;
+  std::vector<std::uint8_t> dib(40+1024*1024*4,0);
+  dib[0]=40;dib[5]=4;dib[9]=4;dib[12]=1;dib[14]=32;
+  assert(p.add(dk::ClipboardFormatId::dib,std::move(dib))==dk::ClipboardPayloadStatus::ok);
+  auto envelope=encodeClip(p);assert(envelope&&admissibleRichEnvelope(*envelope));
+  wire::Message m{wire::Kind::PayloadCreate,"rich-quarantine",A.id,"rich-quarantine-object",100,*envelope};
+  ProtectedTextInbox inbox(dest.database(),protector,wire::Protocol::PayloadV2);
+  assert(inbox.receive(m,A,false)==ProtectedReceipt::rejected);
+  assert(inbox.receive(m,A,true)==ProtectedReceipt::stored);
+  assert(inbox.receive(m,A,true)==ProtectedReceipt::duplicate);
+  auto conflict=m;conflict.data.back()=1;assert(inbox.receive(conflict,A,true)==ProtectedReceipt::rejected);
+  wire::Message text{wire::Kind::Create,m.event,m.origin,m.object,m.seq,{65,0,0,0}};
+  assert(ProtectedTextInbox(dest.database(),protector).receive(text,A,true)==ProtectedReceipt::rejected);
+  // Keep the existing subsequent text fixture's expected inbox counts intact.
+  assert(sqlite3_exec(dest.database(),"DELETE FROM dk_protected_text_inbox WHERE event_uuid='rich-quarantine'",nullptr,nullptr,nullptr)==SQLITE_OK);
+ }
  // Real TLS transfer from DPAPI outbox to separate DPAPI quarantine.
  {
   WindowsPayloadProtector protector;
