@@ -20,7 +20,10 @@ public:
   for(INT_PTR i=0;i<count;++i){
    status=checkpoint(port,token,cancellation);if(status!=S::ok)return {status,{}};
    const auto& source=formats_.ElementAt(i);const auto mapping=mapClipboardFormat(source.m_cfType);
-   if(!mapping||payload.contains(mapping->format))continue;
+   // This legacy reader is the seven-format projection of the already
+   // committed CClip, not the new native local-history capture. File drops
+   // remain in Ditto's own history; do not expand the sync snapshot contract.
+   if(!mapping||mapping->format==ClipboardFormatId::fileDrop||payload.contains(mapping->format))continue;
    if(!source.m_hgData)return {S::failed,{}};
    const SIZE_T size=::GlobalSize(source.m_hgData);if(size==0)return {S::failed,{}};
    if(size>ClipboardPayload::maxBytes-payload.totalBytes())return {S::tooLarge,{}};

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <vector>
+#include <string>
 using namespace dk;using namespace dk::win32;
 namespace{
 struct Entry{CLIPFORMAT m_cfType=0;HGLOBAL m_hgData=nullptr;};
@@ -33,6 +34,7 @@ int main(){
  formats.add(rtf,textBytes("{\\\\rtf1 x}"));formats.add(html,textBytes("Version:0.9"));formats.add(png,{1,2,3,4});formats.add(CF_DIB,{5,6,7,8});formats.add(static_cast<CLIPFORMAT>(17),{9,10,11,12});formats.add(CF_HDROP,{0,0,0,0});
  Port port;Win32LoadedClipFormatsReader<FormatSet> reader(formats);auto result=ClipboardCaptureCoordinator::capture(port,reader);
  assert(result.captured()&&result.payload.valid()&&result.payload.formatCount()==7);
+ assert(!result.payload.contains(ClipboardFormatId::fileDrop));
  assert(result.payload.find(ClipboardFormatId::unicodeText)->bytes==unicode);
  assert(result.payload.find(ClipboardFormatId::ansiText)->codePage==expectedCodePage(LOCALE_USER_DEFAULT));
  assert(result.payload.find(ClipboardFormatId::richText)->encoding==ClipboardDataEncoding::rtf);
@@ -44,6 +46,10 @@ int main(){
  assert(result.payload.find(ClipboardFormatId::unicodeText)->bytes==unicode);
  FormatSet unknown;unknown.add(CF_TEXT,textBytes("unknown"));Win32LoadedClipFormatsReader<FormatSet> unknownReader(unknown);
  auto unknownResult=ClipboardCaptureCoordinator::capture(port,unknownReader);assert(unknownResult.captured()&&unknownResult.payload.find(ClipboardFormatId::ansiText)->codePage==0);
+ FormatSet files;std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
+ for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
+ files.add(CF_HDROP,drop);Win32LoadedClipFormatsReader<FormatSet> fileReader(files);
+ auto fileOnly=ClipboardCaptureCoordinator::capture(port,fileReader);assert(fileOnly.outcome==ClipboardCaptureOutcome::unsupported&&fileOnly.payload.empty());
  FormatSet empty;Win32LoadedClipFormatsReader<FormatSet> emptyReader(empty);auto none=ClipboardCaptureCoordinator::capture(port,emptyReader);
  assert(none.outcome==ClipboardCaptureOutcome::unsupported&&none.payload.empty());
  FormatSet oversized;oversized.add(CF_DIB,std::vector<std::uint8_t>(ClipboardPayload::maxBytes+1,1));Win32LoadedClipFormatsReader<FormatSet> oversizedReader(oversized);

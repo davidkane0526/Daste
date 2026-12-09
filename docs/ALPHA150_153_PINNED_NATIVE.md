@@ -13,3 +13,6 @@ Native local Unicode CF_HDROP references, original OLE write and path-only previ
 
 ## 152 / 153 verification
 New real production Windows peer-connection fixture selects native history on both ends, fresh identities and sidecars, verifies pin/trust and exact inserted payload, forwarding denial, binding rejection. This is automated loopback, not two physical PCs; test pending CI. Native archive preparation and rollback are reachable in existing UI. Full runtime switch, full shell and capture parity, native persistent auto-sync real-device test, trusted sidecar migration, and removal of vendor build dependency still outstanding. Do not delete Ditto or replace user's live DB. Release 153 is an incremental preview, not standalone completion.
+
+## Alpha 153 CI correction
+Run 48356806887 passed all builds, macOS/Linux core and 74/75 Windows tests (including native history TLS fixture). Legacy loaded CClip reader unintentionally included the new CF_HDROP mapping. Explicitly retain its original seven-format projection; file references remain available in native local storage and ordinary legacy history, not this sync snapshot. Add mixed-format and file-only regression assertions. No test disabled or publication gate bypassed.
