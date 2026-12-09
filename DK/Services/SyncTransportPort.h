@@ -1,0 +1,26 @@
+#pragma once
+#include "SyncRuntimeTypes.h"
+#include "../Sync/TextWire.h"
+#include <chrono>
+#include <memory>
+namespace dk::sync {
+// Authenticated channel owns native socket, TLS and credential handles.
+class AuthenticatedChannelPort {
+public:
+ using Deadline=std::chrono::steady_clock::time_point;
+ virtual ~AuthenticatedChannelPort()=default;
+ virtual bool start(Deadline)=0;
+ virtual bool ready()=0;
+ virtual bool send(std::span<const std::uint8_t>,Deadline)=0;
+ virtual std::optional<wire::Bytes> receive(Deadline)=0;
+ virtual void close()noexcept=0;
+};
+class SyncConnectionPort{
+public:
+ using Deadline=AuthenticatedChannelPort::Deadline;
+ virtual ~SyncConnectionPort()=default;
+ virtual std::optional<std::uint16_t> ensureListener(const RuntimeEndpoint&)=0;
+ virtual std::unique_ptr<AuthenticatedChannelPort> accept(Deadline)=0;
+ virtual std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint&,Deadline)=0;
+};
+}

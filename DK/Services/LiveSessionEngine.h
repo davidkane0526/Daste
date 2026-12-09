@@ -5,10 +5,6 @@
 #include <limits>
 
 namespace dk::sync {
-enum class LiveProtocol { connectivity, text, textAndImage };
-inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{
- return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;
-}
 inline std::string liveContext(LiveProtocol protocol,bool server,const core::DeviceIdentity& local,const core::DeviceIdentity& peer){
  if(!core::validIdentity(local)||!core::validIdentity(peer)||local.id==peer.id||local.pin==peer.pin)return {};
  const auto& initiator=server?peer:local;

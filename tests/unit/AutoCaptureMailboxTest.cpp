@@ -41,6 +41,11 @@ int main(){
  auto image=box.take(la);assert(image&&image->targets.size()==1&&image->targets[0]==b);
  sb->store(true);assert(!box.submit(ticket,L"db",3,4,L"paint.exe",picture));
  box.end(lb);box.end(la);
+ // Preserve exact non-ASCII Windows profile names without lossy narrowing.
+ auto unicode=box.begin(L"C:\\history\\\u4e2d\u6587.db",std::make_shared<std::atomic_bool>(false));assert(unicode);
+ assert(!box.submit(unicode,L"C:\\history\\other.db",1,3,L"notepad.exe",p));
+ assert(box.submit(unicode,L"C:\\history\\\u4e2d\u6587.db",1,3,L"NOTEPAD.EXE",p));
+ assert(box.take(unicode));box.end(unicode);
  auto d=box.diagnostic();assert(d.accepted>0&&d.rejected>0);
  auto last=box.begin(L"db",std::make_shared<std::atomic_bool>(false));assert(last);
  auto before=box.epoch();assert(box.submit(before,L"db",9,9,L"notepad.exe",p));

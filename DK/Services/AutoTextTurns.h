@@ -1,5 +1,7 @@
 #pragma once
 #include "AutomaticSyncEngine.h"
+#include "CaptureQueuePump.h"
+#include "WindowsPeerConnectionJob.h"
 #include "../Sync/ProtectedTextInbox.h"
 #include "../Adapters/WindowsTextHistory.h"
 #include "HistoryCommitted.h"
@@ -7,7 +9,7 @@
 
 namespace dk::sync::win {
 // Adapter owns no handles; lifetime is the single Windows worker.
-class WindowsAutomaticPorts final:public AutomaticQueuePort,public AutomaticHistoryPort {
+class WindowsAutomaticPorts final:public AutomaticQueuePort,public AutomaticHistoryPort,public CaptureStoragePort {
  sqlite3* sidecar_;
  sqlite3* history_;
  const PayloadProtector& protector_;
@@ -42,6 +44,18 @@ public:
   const auto crc=sqlite3_column_int64(q.get(),0);q.reset();
   const auto current=selectedText(history_,item.localClipId,crc,false,true,images);
   return current&&*current==payload?S::exact:S::changedOrUnavailable;
+ }
+ std::optional<ClipboardPayload> committedSnapshot(const AutoCaptureItem& item)override{
+  if(!history_)return {};
+  return selectedText(history_,item.id,item.crc,false,true,autoImagePayload(item.payload));
+ }
+ bool enqueueCaptured(const AutoCaptureItem& item,const ClipboardPayload& payload,const core::DeviceIdentity& local)override{
+  if(control_.stop.load()||item.targets.empty())return false;
+  auto targets=item.targets;
+  targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const core::DeviceIdentity& p){return !currentProbeTrust(sidecar_,local,p);}),targets.end());
+  if(targets.empty())return false;
+  const auto event=randomId(),object=randomId();if(!event||!object)return false;
+  return PayloadOutbox(sidecar_,protector_).enqueueToPeers(*event,local.id,*object,item.id,targets,payload,true,true,true,PayloadQueueScope::automatic);
  }
  bool admitImage(const ClipboardPayload& p)override{return safeHistoryPayload(p,decodeHistoryPng);}
  ReceiveCommit receive(const wire::Message& m,wire::Protocol protocol)override{

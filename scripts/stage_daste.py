@@ -282,26 +282,11 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     # Runtime auto-capture ticket is obtained at the original clipboard
     # observation, never at a later commit. Only genuine new local inserts.
     edit('src/Clip.h','    dk::ClipboardPayload m_dastePayload;','    dk::ClipboardPayload m_dastePayload;\n    std::uint64_t m_dasteAutoEpoch = 0;')
-    edit('src/CopyThread.cpp','#include "../DK/Services/ClipboardCaptureCoordinator.h"','#include "../DK/Services/ClipboardCaptureCoordinator.h"\n#include "../DK/Services/AutoCaptureMailbox.h"')
+    edit('src/CopyThread.cpp','#include "../DK/Services/ClipboardCaptureCoordinator.h"','#include "../DK/Services/ClipboardCaptureCoordinator.h"\n#include "../DK/Adapters/Win32AutoCaptureHandoff.h"')
     edit('src/CopyThread.cpp','    dk::win32::Win32ClipboardCapturePort dkCapturePort;','    const auto dkAutoEpoch=dk::sync::autoCaptureMailbox.epoch();\n    dk::win32::Win32ClipboardCapturePort dkCapturePort;')
-    edit('src/CopyThread.cpp','    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)','''    // Explicit clipboard privacy markers are conservatively excluded even
-    // when the ordinary local history opt-out preference is disabled.
-    auto dkPrivateFormat=[](const wchar_t* name){
-        const UINT fmt=::RegisterClipboardFormatW(name);
-        return !fmt||::IsClipboardFormatAvailable(fmt)!=FALSE;
-    };
-    const bool dkPrivate=dkPrivateFormat(L"CanIncludeInClipboardHistory")||
-        dkPrivateFormat(L"CanUploadToCloudClipboard")||dkPrivateFormat(L"ExcludeClipboardContentFromMonitorProcessing");
-    bool dkKnownFormats=true;
-    const UINT dkPng=::RegisterClipboardFormatW(L"PNG");
-    for(INT_PTR i=0;i<pClip->m_Formats.GetSize();++i) {
-        const auto fmt=pClip->m_Formats.ElementAt(i).m_cfType;
-        if(fmt!=CF_UNICODETEXT&&fmt!=CF_TEXT&&fmt!=CF_LOCALE&&fmt!=CF_DIB&&fmt!=17&&(!dkPng||fmt!=dkPng))
-            dkKnownFormats=false;
-    }
-    if(dkAutoEpoch&&!dkKnownFormats)dk::sync::autoCaptureMailbox.record(dk::sync::CaptureIssue::unknownFormat);
-    if(dkAutoEpoch&&dkKnownFormats&&
-       dk::sync::autoCaptureMailbox.allows(dkAutoEpoch,pClip->m_dasteOwnerExe.GetString(),pClip->m_dastePayload,dkPrivate))
+    edit('src/CopyThread.cpp','    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)','''    // Only an approved sync lease inspects native privacy metadata.
+    if(dkAutoEpoch&&dk::sync::autoCaptureMailbox.allows(dkAutoEpoch,pClip->m_dasteOwnerExe.GetString(),
+       pClip->m_dastePayload,dk::win32::autoClipboardPrivacyExcluded(),dk::win32::autoClipboardFormatsKnown(pClip->m_Formats)))
         pClip->m_dasteAutoEpoch=dkAutoEpoch;
     if(!dkSameClipboard()) { delete pClip; return; }
 \tif(m_LocalConfig.m_bAsyncCopy)''')

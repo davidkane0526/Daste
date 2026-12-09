@@ -31,4 +31,9 @@ Android NDK consumers should set `DASTE_BUILD_CORE_TESTS=OFF` before `add_subdir
 
 Portable failure tests plus existing real Windows TLS integration are necessary but insufficient. Test cross-process restart, physical clipboard capture/paste, simultaneous physical peers, long-duration reconnect and revocation on Windows first. Then run native cross-platform handshake, history receipt replay and permission/lifecycle tests before claiming any new platform support. Keep automatic sync disabled unless expressly authorized.
 
-For embedding the header-only target without host SQLite or tests: `cmake -S DK/Core -B build/core-interface -DDASTE_BUILD_CORE_TESTS=OFF`. This configures an interface target, not an Android executable. A consuming application must compile the relevant engine headers using its own toolchain and supply the adapters above.
+For embedding the core target without host SQLite or tests: `cmake -S DK/Core -B build/core-interface -DDASTE_BUILD_CORE_TESTS=OFF`. This configures a static library target, not an Android executable. A consuming application must compile the relevant engine headers using its own toolchain and supply the adapters above.
+
+
+## Alpha 130 closeout
+
+The compiled static Daste::Core target includes CoreBoundary.cpp even when tests are disabled. Configure-time traversal rejects native host headers in its common include closure. Its common closure uses SyncRuntimeTypes, CaptureSourcePolicy, CaptureMailbox, CaptureQueuePump, PersistentSyncEngine, SyncTransportPort, SyncWorkerPorts and PayloadProtector. Native executable names, wide paths and legacy profile DTOs remain host compatibility code. Capture source uses scoped application identities and opaque UTF-8 profile keys; unknown source fails closed. Native storage verifies existing physical bindings and exact history snapshots. Native connection factory owns TLS/socket/credential handles. Windows preserves original Ditto storage and DPAPI envelopes, CNG keys and LIVE/1–3. No data migration. macOS and Android must implement native permissions, history storage, credential and TLS adapters; no native client or NDK build is claimed.

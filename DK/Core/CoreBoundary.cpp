@@ -1,0 +1,17 @@
+#include "ClipboardPayload.h"
+#include "DeviceIdentity.h"
+#include "PairingSession.h"
+#include "SyncSetup.h"
+#include "ClipboardCaptureCoordinator.h"
+#include "ClipboardLoadPort.h"
+#include "HistoryRepository.h"
+#include "CaptureMailbox.h"
+#include "CaptureQueuePump.h"
+#include "PersistentSyncEngine.h"
+#include "PayloadProtector.h"
+#if defined(_WINDOWS_) || defined(_INC_WINDOWS) || defined(SQLITE3_H)
+#error Native OS or SQLite header leaked into the portable library
+#endif
+namespace dk::core {
+int compiledBoundaryVersion() noexcept {return 130;}
+}

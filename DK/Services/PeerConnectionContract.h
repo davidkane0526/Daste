@@ -1,5 +1,5 @@
 #pragma once
-#include "../Core/DeviceIdentity.h"
+#include "SyncRuntimeTypes.h"
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -7,7 +7,7 @@
 
 namespace dk::sync {
 // C++17 host-facing contract; no sockets, Windows SDK or database handles.
-enum class PeerConnectionRole { connect, listen };
+
 enum class PeerConnectionPhase {
  idle, starting, listening, connecting, authenticating,
  authenticated, denied, cancelled, failed, transferring, applied, quarantined, noPendingText

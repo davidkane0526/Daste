@@ -1,141 +1,36 @@
 #pragma once
 #include "AutoCapturePolicy.h"
-#include "../Core/DeviceIdentity.h"
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <deque>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <string>
-#include <vector>
-
+#include "CaptureMailbox.h"
 namespace dk::sync {
 inline bool autoCaptureAllowed(std::wstring_view owner,const ClipboardPayload& p,bool excluded){
  return !excluded&&autoOwnerAllowed({},owner)&&projectAutoPayload(p,false).has_value();
 }
-enum class CaptureIssue { none, privacyMarker, unknownFormat, unknownOwner, appExcluded, formatOrSize, staleObservation, mailboxFull, queued, storageRejected };
-struct CaptureDiagnostic { CaptureIssue issue=CaptureIssue::none; std::uint64_t accepted=0,rejected=0; };
-struct AutoCaptureItem{
- std::int64_t id=0,crc=0;
- ClipboardPayload payload;
- std::vector<core::DeviceIdentity> targets;
- std::uint64_t generation=0;
-};
-// A single process mailbox, multiple explicitly approved peer leases. Each
-// new observation is stamped with the membership generation. One worker
-// takes a committed snapshot and atomically fans out to exactly its approved
-// targets; other workers only claim their own deliveries.
+// Legacy host facade: original callers and profile serialization are preserved.
 class AutoCaptureMailbox{
- struct Lease{
-  std::uint64_t id;
-  std::shared_ptr<const std::atomic_bool> stop;
-  AutoCapturePolicy policy;
-  core::DeviceIdentity peer;
- };
- std::mutex mutex_;
- // Only background workers acquire this lock. UI/capture invalidation
- // never waits for a DPAPI or SQLite transaction.
- std::mutex commitMutex_;
- std::atomic<std::uint64_t> epoch_{0};
- std::uint64_t next_=0;
- std::wstring path_;
- std::string scope_;
- std::vector<Lease> leases_;
- std::deque<AutoCaptureItem> items_;
- std::size_t bytes_=0;
- std::atomic<CaptureIssue> issue_{CaptureIssue::none};
- std::atomic<std::uint64_t> accepted_{0},rejected_{0};
- bool reject(CaptureIssue issue)noexcept{issue_.store(issue);rejected_.fetch_add(1);return false;}
- bool active(const Lease& l)const noexcept{return l.stop&&!l.stop->load();}
- void membershipChanged(){
-  // Do not give an old capture to a newly enrolled peer. Already durable
-  // entries remain in the outbox; transient observations are discarded.
-  items_.clear();bytes_=0;
-  epoch_.store(leases_.empty()||next_==UINT64_MAX?0:++next_);
- }
+ CaptureMailbox core_;
 public:
- std::uint64_t begin(std::wstring path,std::shared_ptr<const std::atomic_bool> stop,const AutoCapturePolicy& policy={},
-                     core::DeviceIdentity peer={},std::string scope={}){
-  std::lock_guard<std::mutex> lock(mutex_);
-  const bool fixture=peer.id.empty()&&peer.pin.empty()&&scope.empty();
-  if(!stop||stop->load()||path.empty()||next_>=UINT64_MAX-1||!autoPolicyValid(policy)||
-     (!fixture&&(!core::validIdentity(peer)||scope.empty()))||leases_.size()>=8)return 0;
-  if(!leases_.empty()){
-   if(fixture||scope.empty()||path_!=path||scope_!=scope)return 0;
-   for(const auto& l:leases_)if(l.peer.id==peer.id||l.peer.pin==peer.pin)return 0;
-  }else{path_=std::move(path);scope_=std::move(scope);}
-  const auto id=next_+1;leases_.push_back({id,std::move(stop),policy,std::move(peer)});
-  membershipChanged();return id;
+ CaptureMailbox& core()noexcept{return core_;}
+ std::uint64_t begin(std::wstring path,std::shared_ptr<const std::atomic_bool> stop,const AutoCapturePolicy& policy={},core::DeviceIdentity peer={},std::string scope={}){
+  auto profile=host::hostUtf8(path);if(!profile||!autoPolicyValid(policy))return 0;
+  return core_.begin(std::move(*profile),std::move(stop),windowsCapturePolicy(policy),std::move(peer),std::move(scope));
  }
- std::uint64_t epoch()const noexcept{return epoch_.load();}
- CaptureDiagnostic diagnostic()const noexcept{return {issue_.load(),accepted_.load(),rejected_.load()};}
- void record(CaptureIssue issue)noexcept{reject(issue);}
- // Invalidate all in-flight observation tickets on a confirmed queue clear.
- // Already committed durable deliveries are removed by their own worker.
- void invalidatePending(){std::lock_guard<std::mutex> lock(mutex_);membershipChanged();}
- bool current(std::uint64_t generation)const noexcept{return generation&&generation==epoch_.load();}
- template<class Commit> bool withCurrent(std::uint64_t generation,Commit commit){
-  std::lock_guard<std::mutex> lock(commitMutex_);
-  if(!current(generation))return false;
-  return commit();
+ std::uint64_t epoch()const noexcept{return core_.epoch();}
+ CaptureDiagnostic diagnostic()const noexcept{return core_.diagnostic();}
+ void record(CaptureIssue issue)noexcept{core_.record(issue);}
+ void invalidatePending(){core_.invalidatePending();}
+ bool current(std::uint64_t g)const noexcept{return core_.current(g);}
+ template<class Commit> bool withCurrent(std::uint64_t g,Commit c){return core_.withCurrent(g,std::move(c));}
+ template<class Commit> bool serializeCommit(Commit c){return core_.serializeCommit(std::move(c));}
+ void end(std::uint64_t id){core_.end(id);}
+ bool allows(std::uint64_t ticket,std::wstring_view owner,const ClipboardPayload& p,bool excluded,bool known=true)noexcept{
+  try{return core_.allows(ticket,windowsCaptureSource(owner,excluded,known),p);}
+  catch(...){core_.record(CaptureIssue::storageRejected);return false;}
  }
- template<class Commit> bool serializeCommit(Commit commit){
-  std::lock_guard<std::mutex> lock(commitMutex_);return commit();
+ bool submit(std::uint64_t ticket,std::wstring_view path,std::int64_t id,std::int64_t crc,std::wstring_view owner,const ClipboardPayload& payload)noexcept{
+  try{auto profile=host::hostUtf8(path);return profile&&core_.submit(ticket,*profile,id,crc,windowsCaptureSource(owner),payload);}
+  catch(...){core_.record(CaptureIssue::storageRejected);return false;}
  }
- void end(std::uint64_t id){
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto it=std::find_if(leases_.begin(),leases_.end(),[&](const Lease& l){return l.id==id;});
-  if(it==leases_.end())return;
-  leases_.erase(it);membershipChanged();
-  if(leases_.empty()){path_.clear();scope_.clear();}
- }
- bool allows(std::uint64_t ticket,std::wstring_view owner,const ClipboardPayload& p,bool excluded)noexcept{
-  try{
-   if(!ticket)return false;
-   if(excluded)return reject(CaptureIssue::privacyMarker);
-   if(!autoNameValid(owner))return reject(CaptureIssue::unknownOwner);
-   std::lock_guard<std::mutex> lock(mutex_);
-   if(ticket!=epoch_.load())return reject(CaptureIssue::staleObservation);
-   const auto projected=projectAutoPayload(p,true);if(!projected)return reject(CaptureIssue::formatOrSize);
-   const bool image=autoImagePayload(*projected);
-   for(const auto& l:leases_)if(active(l)&&(!image||l.policy.images)&&autoOwnerAllowed(l.policy,owner))return true;
-   return reject(CaptureIssue::appExcluded);
-  }catch(...){return reject(CaptureIssue::storageRejected);}
- }
- bool submit(std::uint64_t ticket,std::wstring_view path,std::int64_t id,std::int64_t crc,
-             std::wstring_view owner,const ClipboardPayload& payload)noexcept{
-  try{
-   if(!ticket||id<=0)return false;
-   std::lock_guard<std::mutex> lock(mutex_);
-   if(ticket!=epoch_.load()||path!=path_)return reject(CaptureIssue::staleObservation);
-   if(items_.size()>=32)return reject(CaptureIssue::mailboxFull);
-   auto projected=projectAutoPayload(payload,true);
-   if(!projected)return reject(CaptureIssue::formatOrSize);
-   if(projected->totalBytes()>32u*1024u*1024u-bytes_)return reject(CaptureIssue::mailboxFull);
-   const bool image=autoImagePayload(*projected);
-   std::vector<core::DeviceIdentity> targets;
-   bool permitted=false;
-   for(const auto& l:leases_){
-    if(!active(l)||(image&&!l.policy.images)||!autoOwnerAllowed(l.policy,owner))continue;
-    permitted=true;if(core::validIdentity(l.peer))targets.push_back(l.peer);
-   }
-   if(!permitted)return reject(CaptureIssue::appExcluded);
-   const auto n=projected->totalBytes();
-   items_.push_back({id,crc,std::move(*projected),std::move(targets),ticket});bytes_+=n;accepted_.fetch_add(1);issue_.store(CaptureIssue::queued);return true;
-  }catch(...){return false;}
- }
- std::optional<AutoCaptureItem> take(std::uint64_t lease){
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto it=std::find_if(leases_.begin(),leases_.end(),[&](const Lease& l){return l.id==lease&&active(l);});
-  if(it==leases_.end()||items_.empty())return {};
-  auto item=std::move(items_.front());items_.pop_front();bytes_-=item.payload.totalBytes();
-  item.targets.erase(std::remove_if(item.targets.begin(),item.targets.end(),[&](const core::DeviceIdentity& p){
-   return std::none_of(leases_.begin(),leases_.end(),[&](const Lease& l){return active(l)&&l.peer==p;});
-  }),item.targets.end());
-  return item;
- }
+ std::optional<AutoCaptureItem> take(std::uint64_t lease){return core_.take(lease);}
 };
 inline AutoCaptureMailbox autoCaptureMailbox;
 }

@@ -1,5 +1,6 @@
 #pragma once
-#include "SyncServiceContract.h"
+#include "SyncRuntimeTypes.h"
+#include "AutoPayloadPolicy.h"
 #include "../Sync/TextWire.h"
 
 namespace dk::sync {
