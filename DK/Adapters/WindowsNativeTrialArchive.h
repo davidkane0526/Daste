@@ -7,7 +7,9 @@ inline NativeArchiveResult nativeTrialArchive(const std::wstring& source,bool ro
  using sync::win::HistoryFile;
  NativeArchiveResult result;
  try{
-  HistoryFile original(source);if(!original||!sync::win::openTextHistory(original))return result;
+  HistoryFile original(source);if(!original)return result;
+  sqlite3* probe=nullptr;const auto rc=sqlite3_open_v2(original.path().c_str(),&probe,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);sync::win::HistoryDb check(probe,sqlite3_close);if(rc!=SQLITE_OK)return result;
+  auto shape=sqlite_write::prepare(probe,"SELECT m.lID,d.lParentID,d.strClipBoardFormat,d.ooData FROM Main m JOIN Data d ON m.lID=d.lParentID LIMIT 0");if(sqlite3_step(shape.get())!=SQLITE_DONE)return result;shape.reset();check.reset();
   result.destination=source+L".native-trial.db";
   if(rollback){
    HistoryFile candidate(result.destination);if(!candidate||candidate.identity()==original.identity())return result;

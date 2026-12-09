@@ -25,7 +25,11 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge);if(image.width)return image;}
   return {};
  }
- static bool editable(const ClipboardPayload& p){return p.contains(ClipboardFormatId::unicodeText)&&(p.formatCount()==1||(p.formatCount()==2&&p.contains(ClipboardFormatId::richText)));}
+ static bool editable(const ClipboardPayload& p){
+  if(!p.contains(ClipboardFormatId::unicodeText))return false;if(p.formatCount()==1)return true;
+  const auto* rich=p.find(ClipboardFormatId::richText);if(p.formatCount()!=2||!rich)return false;
+  std::string_view text(reinterpret_cast<const char*>(rich->bytes.data()),rich->bytes.size());if(!text.empty()&&text.back()=='\0')text.remove_suffix(1);return safeTextRtf(text);
+ }
  static PreviewSnapshot revision(const ClipboardPayload& p,int crc){
   PreviewSnapshot r;r.crc=crc;r.complete=true;
   for(const auto& item:p.formats()){

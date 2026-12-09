@@ -52,7 +52,7 @@ int main() {
     auto pngNative = static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG"));
     auto png = mapClipboardFormat(pngNative);
     assert(png && png->format == ClipboardFormatId::png);
-    assert(!mapClipboardFormat(CF_HDROP));
+    auto fileDrop=mapClipboardFormat(CF_HDROP);assert(fileDrop&&fileDrop->format==ClipboardFormatId::fileDrop&&fileDrop->encoding==ClipboardDataEncoding::fileDrop);
 
     const std::vector<std::uint8_t> raw{65, 0, 0, 0};
     STGMEDIUM globalMedium{};

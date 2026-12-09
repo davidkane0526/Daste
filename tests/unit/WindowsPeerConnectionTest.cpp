@@ -8,6 +8,7 @@
 #include "../../DK/Adapters/ReceivedTextHistory.h"
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
+#include "../../DK/Services/NativeTrialArchiveContract.h"
 #include <cassert>
 #include <thread>
 #include <cstdio>
@@ -490,6 +491,13 @@ int main(){
    assert(runSyncService(restore,control).phase==SyncServicePhase::denied&&!control->boundPort.load());
    assert(DeleteFileW(source.c_str())&&MoveFileW(original.c_str(),source.c_str()));
   }
+  {
+   auto archive=dk::app::prepareNativeTrialArchive(source);
+   assert(archive.status==dk::app::NativeArchiveStatus::prepared&&archive.records>0&&archive.formats>0);
+   assert(dk::app::prepareNativeTrialArchive(source).status==dk::app::NativeArchiveStatus::exists);
+   assert(dk::app::rollbackNativeTrialArchive(source).status==dk::app::NativeArchiveStatus::rolledBack);
+   assert(DeleteFileW(archive.destination.c_str()));
+  }
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
  }
  {
@@ -509,6 +517,7 @@ int main(){
  // delivery ledger. Never reuse the existing Ditto sidecars.
  {
   const auto source=tempPath(),destination=tempPath(),as=tempPath(),bs=tempPath();
+  struct RemoveFixtures{std::wstring a,b;~RemoveFixtures(){DeleteFileW(a.c_str());DeleteFileW(b.c_str());}} removeFixtures{source,destination};
   auto create=[&](const std::wstring& path){sqlite3* raw=nullptr;assert(sqlite3_open16(path.c_str(),&raw)==SQLITE_OK);assert(sqlite3_close(raw)==SQLITE_OK);};
   create(source);create(destination);
   HistoryFile sourceFile(source),destFile(destination);assert(sourceFile&&destFile);
@@ -537,7 +546,7 @@ int main(){
   assert(remote.count()==1&&remote.readPayload(1).payload==payload);
   dk::NativeSyncHistoryStore receiveStore(destFile.path(),protector);assert(!receiveStore.select(1,1,HistorySelection::text));
   cleanup(as,na);cleanup(bs,nb);
-  // Files are still pinned here; cleanup after the scope below is best-effort.
+  // RemoveFixtures deletes after the file handles and stores are destroyed.
  }
  cleanup(aPath,A);cleanup(bPath,B);DeleteFileW(history.c_str());
 }
