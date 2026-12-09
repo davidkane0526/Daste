@@ -95,6 +95,7 @@ public:
   journal.reset();
   if(scalar(raw,"PRAGMA user_version")==1){
    Tx tx(raw);
+   if(scalar(raw,"PRAGMA user_version")==1){
    exec(raw,"ALTER TABLE clips ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE clips ADD COLUMN kind INTEGER NOT NULL DEFAULT 6;"
     "UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
@@ -106,7 +107,9 @@ public:
    int step=0;while((step=sqlite3_step(q.get()))==SQLITE_ROW){
     const auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(q.get(),1)));sqlite_write::require(p.has_value());
     auto update=sqlite_write::prepare(raw,"UPDATE clips SET title=?,kind=?,rank=CASE WHEN rank=0 THEN id ELSE rank END WHERE id=?");text16(update.get(),1,description(*p));sqlite_write::integer(update.get(),2,kind(*p));sqlite_write::integer(update.get(),3,sqlite3_column_int64(q.get(),0));sqlite_write::changed(raw,update.get(),1);
-   }sqlite_write::require(step==SQLITE_DONE);q.reset();tx.commit();
+   }sqlite_write::require(step==SQLITE_DONE);q.reset();
+   }
+   tx.commit();
   }
   auto check=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id,parent_id,kind FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(check.get())==SQLITE_DONE);
  }

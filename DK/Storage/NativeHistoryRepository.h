@@ -59,9 +59,9 @@ public:
  }
  ClipDetail detail(std::int64_t id)override{
   using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
-  auto q=prepare(db(),"SELECT title,legacy_crc FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);q.reset();
+  auto q=prepare(db(),"SELECT title,legacy_crc,payload IS NOT NULL FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
   auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::loaded){
-   d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);
+   d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||data.payload.formatCount()!=1||!data.payload.contains(ClipboardFormatId::unicodeText))d.revision.complete=false;
    if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
   }

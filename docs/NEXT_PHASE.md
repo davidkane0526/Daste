@@ -302,3 +302,8 @@ See [implementation and remaining gates](ALPHA138_140_HISTORY_BOUNDARY.md). Curr
 ## Alpha 141–143 — native host and history candidate
 
 See [native capture and storage candidate](ALPHA141_143_NATIVE_HISTORY.md). Native worker components and independent SQLite history/import are implemented and covered by fixture tests. Shipping integrated host/provider is unchanged; no automatic migration or second capture listener. Alpha 143 preview requires existing CI gates.
+
+
+## Alpha 144–146 — persistent native repository and composition
+
+See [native backend integration](ALPHA144_146_NATIVE_BACKEND.md). Native repository v2, capture handoff, independent sync receipt implementation and candidate runtime are wired and tested through fixtures. Production remains the integrated backend. No automatic migration, no parallel executable or new workflow. Alpha 146 preview requires existing CI gates.

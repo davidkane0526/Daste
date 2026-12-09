@@ -1,5 +1,11 @@
 #include "BackendOwner.h"
 #include "PayloadClipboardLoader.h"
+#include "../../DK/App/NativeBackend.h"
+#include "../../DK/Services/PanelBackendAccess.h"
+#include <filesystem>
+#ifdef _WIN32
+#include "../../DK/App/Win32NativeRuntime.h"
+#endif
 #include <cassert>
 #include <map>
 #include <stdexcept>
@@ -110,7 +116,8 @@ struct Provider final:IApplicationBackend{
 };
 struct Tray final:ITrayCommandPort{unsigned calls=0;bool dispatch(std::uint32_t)noexcept override{++calls;return true;}};
 }
-int main(){
+int main(int argc,char** argv){
+ assert(argc==2);const std::string nativePath=argv[1];std::filesystem::remove(nativePath);
  State first,second;
  BackendOwner a(std::make_unique<Provider>(first)),b(std::make_unique<Provider>(second));
  auto exercise=[](IApplicationBackend& api){
@@ -144,4 +151,20 @@ int main(){
  assert(!lifecycle.stop([&]{++stopped;})&&started==1&&stopped==1);
  Tray tray;assert(!dispatchTraySelection(tray,0)&&dispatchTraySelection(tray,42)&&tray.calls==1);
  bool missing=false;try{BackendOwner none(nullptr);}catch(const std::invalid_argument&){missing=true;}assert(missing);
+ {
+  State state;Provider platform(state);
+  app::NativeBackendPorts ports{platform.setting,platform.location,platform.keys,platform.run,platform.capture,platform.engine,platform.writer};
+  NativeHistoryStore capture(nativePath);ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+  const auto saved=capture.saveLocal({p,"win32:notepad.exe",1000});assert(saved.status==LocalSaveStatus::inserted);
+  BackendOwner native(std::make_unique<app::NativeBackend>(nativePath,ports));PanelBackendAccess panel(native.backend());
+  auto reader=panel.reader(nativePath);std::atomic_bool cancel=false;assert(reader->detail(saved.id,cancel).text==u"A");
+  auto repository=panel.history(nativePath);assert(repository->mutate({HistoryMutationKind::favorite,{saved.id},0,true}).committed());
+  auto loader=panel.loader();assert(loader->load({{saved.id},PasteMode::PlainText}).loaded()&&state.last==p);
+  bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
+#ifdef _WIN32
+  app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});
+  assert(!runtime.start(false,true)&&!runtime.start(true,false)&&runtime.stop());
+#endif
+ }
+ std::filesystem::remove(nativePath);
 }

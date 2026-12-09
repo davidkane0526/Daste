@@ -11,6 +11,7 @@
 #include "HistoryViewRepository.h"
 #include "SettingsStore.h"
 #include "ApplicationBackend.h"
+#include "PanelBackendAccess.h"
 #include "BackendOwner.h"
 #include "ApplicationHost.h"
 #include "ShortcutRegistry.h"

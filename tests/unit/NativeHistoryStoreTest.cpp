@@ -1,4 +1,6 @@
 #include "../../DK/Storage/NativeHistoryStore.h"
+#include "../../DK/Storage/NativeHistoryRepository.h"
+#include "../../DK/Storage/NativeSyncHistoryStore.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +22,13 @@ struct Admission final:ICaptureAdmission{
  sync::CaptureSource value{"win32:notepad.exe",false,true};
  sync::CaptureSource source(const ClipboardCaptureToken&)override{return value;}
 };
+struct Protector final:sync::PayloadProtector{
+ bool fail=false;
+ std::optional<std::vector<std::uint8_t>> protect(const std::vector<std::uint8_t>& p)const override{
+  if(fail)return {};auto out=p;for(auto& b:out)b^=0x5a;return out;
+ }
+ std::optional<std::vector<std::uint8_t>> unprotect(const std::vector<std::uint8_t>& p)const override{return protect(p);}
+};
 using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
 Db open(const std::string& path,int flags=SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE){
  sqlite3* raw=nullptr;const int rc=sqlite3_open_v2(path.c_str(),&raw,flags,nullptr);Db db(raw,sqlite3_close);assert(rc==SQLITE_OK);return db;
@@ -34,7 +43,9 @@ int main(int argc,char** argv){
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
   NativeHistoryStore store(local);Port port;Reader reader;reader.data=text;Admission admission;
-  NativeCapturePipeline pipeline(port,reader,admission,store,{{"win32:notepad.exe"},{},false});
+  sync::CaptureMailbox mailbox;sync::MailboxCaptureCommitPort commit(mailbox);
+  auto lease=mailbox.begin(local,std::make_shared<std::atomic_bool>(false),{{"win32:notepad.exe"},{},false});assert(lease);
+  NativeCapturePipeline pipeline(port,reader,admission,store,{{"win32:notepad.exe"},{},false},&commit,local);
   int notices=0;auto notify=[&](std::int64_t id){assert(id==1);++notices;};
   admission.value.privacyExcluded=true;assert(pipeline.capture(notify).status==LocalSaveStatus::rejected&&reader.calls==0);
   admission.value.privacyExcluded=false;admission.value.nativeFormatsKnown=false;assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);
@@ -42,6 +53,7 @@ int main(int argc,char** argv){
   auto result=pipeline.capture(notify);assert(result.status==LocalSaveStatus::inserted&&result.id==1&&notices==1);
   assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);++port.token.generation;
   assert(pipeline.capture(notify).status==LocalSaveStatus::duplicate&&store.count()==1&&notices==1);
+  auto queued=mailbox.take(lease);assert(queued&&queued->id==1&&queued->crc==1&&queued->payload==text&&!mailbox.take(lease));
   assert(store.readPayload(1).payload==text&&store.readPayload(999).status==ClipboardLoadStatus::unavailable);
   ClipboardPayload first,second;assert(first.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);assert(first.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);
   assert(second.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);assert(second.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
@@ -56,6 +68,42 @@ int main(int argc,char** argv){
    "INSERT INTO Main VALUES(7,'Group',100,1,0,0,1,1,-2147483647,-2147483647,0),(8,'Text',101,0,7,123,2,3,4,5,456),(9,'Unknown',102,0,7,0,6,7,-2147483647,-2147483647,789);"
    "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102');");
  }
+ {
+  NativeHistoryRepository repo(local);using K=HistoryMutationKind;
+  assert(repo.query({"A",0,48}).records.size()==1);
+  assert(repo.queryLayers("",0,1,0).second.more);
+  assert(repo.mutate({K::favorite,{1},0,true}).committed());
+  assert(repo.mutate({K::pin,{1},0,true}).committed());
+  assert(repo.queryLayers("",0,48,0,0,true).first.rows.front().id==1);
+  HistoryMutationRequest board;board.kind=K::createBoard;board.name=u"Research";auto created=repo.mutate(board);assert(created.committed()&&created.createdId>2);
+  assert(repo.mutate({K::moveBoard,{1},created.createdId}).committed());
+  assert(repo.queryLayers("",0,48,0,created.createdId).second.rows.front().id==1);
+  assert(!repo.mutate({K::removeBoard,{created.createdId}}).committed());
+  auto detail=repo.detail(1);assert(detail.text==u"A"&&detail.revision.complete);
+  HistoryEditRequest edit;edit.source=1;edit.text=u"Edited";edit.revision=detail.revision;
+  auto saved=repo.saveEdit(edit,true);assert(saved.saved==1&&saved.backup>0&&repo.detail(1).text==u"Edited"&&repo.detail(saved.backup).text==u"A");
+  assert(repo.saveEdit(edit,true).conflict);assert(repo.saveEdit(edit,false).saved>0);
+  assert(repo.mutate({K::moveBoard,{1},-1}).committed()&&repo.mutate({K::removeBoard,{created.createdId}}).committed());
+ }
+ {
+  using R=sync::HistoryApplyResult;using Mode=sync::HistorySelection;using Wire=sync::wire::Protocol;
+  Protector protector;NativeSyncHistoryStore history(local,protector);NativeHistoryStore store(local);NativeHistoryRepository repo(local);
+  ClipboardPayload fresh;assert(fresh.add(ClipboardFormatId::unicodeText,{88,0,0,0})==ClipboardPayloadStatus::ok);
+  auto localSaved=store.saveLocal({fresh,"win32:notepad.exe",1000});assert(localSaved.status==LocalSaveStatus::inserted);
+  assert(history.select(localSaved.id,localSaved.revision,Mode::text)==std::optional<ClipboardPayload>(fresh));
+  assert(!history.select(localSaved.id,999,Mode::text)&&history.inspect(localSaved.id,fresh,false)==sync::SourceSnapshotState::exact);
+  assert(history.inspect(1,text,false)==sync::SourceSnapshotState::changedOrUnavailable);
+  core::DeviceIdentity peer{"peer",std::string(64,'a')};sync::wire::Message message{sync::wire::Kind::Create,"event","peer","object",1,{90,0,0,0}};
+  auto before=store.count();assert(history.apply(message,peer,10,false,Wire::TextV1)==R::rejected);
+  protector.fail=true;assert(history.apply(message,peer,10,true,Wire::TextV1)==R::rejected&&store.count()==before);protector.fail=false;
+  assert(history.apply(message,peer,10,true,Wire::TextV1)==R::applied&&store.count()==before+1);
+  assert(history.apply(message,peer,10,true,Wire::TextV1)==R::duplicate&&store.count()==before+1);
+  auto incoming=repo.query({"Z",0,48});assert(incoming.records.size()==1);auto id=incoming.records.front().id;
+  assert(!history.select(id,1,Mode::text));auto conflict=message;conflict.data={91,0,0,0};
+  assert(history.apply(conflict,peer,10,true,Wire::TextV1)==R::rejected);
+  assert(repo.mutate({HistoryMutationKind::remove,{id}}).committed());
+  assert(history.apply(message,peer,10,true,Wire::TextV1)==R::duplicate&&store.count()==before);
+ }
  const auto original=bytes(legacy);
  bool refused=false;try{NativeHistoryStore foreign(legacy);}catch(...){refused=true;}assert(refused&&bytes(legacy)==original);
  {
@@ -65,6 +113,8 @@ int main(int argc,char** argv){
   assert(store.readPayload(2).status==ClipboardLoadStatus::loaded);
   assert(store.readPayload(2).payload==text&&store.readPayload(3).status==ClipboardLoadStatus::unsupported);
   assert(!store.importDitto(legacy).committed&&store.count()==3);
+  NativeHistoryRepository repository(imported);auto group=repository.queryLayers("",0,48,0,1);assert(group.first.rows.size()==1&&group.first.rows[0].id==2&&group.second.rows.size()==1&&group.second.rows[0].id==3);
+  assert(!repository.detail(2).revision.complete);
   auto raw=open(imported,SQLITE_OPEN_READONLY);
   assert(scalar(raw.get(),"SELECT count(*) FROM clips WHERE legacy_id=8 AND parent_legacy=7 AND favorite=123 AND pin=4 AND group_pin=5 AND origin=1")==1);
   assert(scalar(raw.get(),"SELECT count(*) FROM imported_formats WHERE format_name='CustomVendorFormat' AND bytes=X'00FF0102'")==1);
