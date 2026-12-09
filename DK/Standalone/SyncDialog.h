@@ -40,6 +40,12 @@ class SyncDialog {
         for(const auto id:{IDC_SYNC_CONNECT,IDC_SYNC_LISTEN})
             EnableWindow(GetDlgItem(dialog,id),ready&&!running&&selected(dialog));
         EnableWindow(GetDlgItem(dialog,IDC_SYNC_STOP),running);
+        EnableWindow(GetDlgItem(dialog,IDC_SYNC_PURGE),running);
+        EnableWindow(GetDlgItem(dialog,IDC_SYNC_AUTOMATIC),!running);
+        EnableWindow(GetDlgItem(dialog,IDC_SYNC_IMAGES),!running);
+        const bool editPolicy=!running&&IsDlgButtonChecked(dialog,IDC_SYNC_AUTOMATIC)==BST_CHECKED;
+        EnableWindow(GetDlgItem(dialog,IDC_SYNC_ALLOWED),editPolicy);
+        EnableWindow(GetDlgItem(dialog,IDC_SYNC_EXCLUDED),editPolicy);
     }
     bool load(HWND dialog,SettingsRequest request={}) {
         request.historyDatabasePath=path_;
@@ -86,17 +92,30 @@ class SyncDialog {
             status(dialog,L"Enter a private IPv4 address and a port from 1 to 65535.");return;
         }
         const auto selectedClip=listen?0:clip_;
-        const wchar_t* consent=selectedClip?
+        std::wstring consent=selectedClip?
             L"Send the selected clip and allow this paired device to add clips to your history during this session?"
             :L"Allow this paired device to add clips to your history and resume queued transfers during this session?";
-        if(MessageBoxW(dialog,consent,L"Start encrypted sync",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+        const bool automatic=IsDlgButtonChecked(dialog,IDC_SYNC_AUTOMATIC)==BST_CHECKED;
+        sync::AutoCapturePolicy policy;
+        policy.images=IsDlgButtonChecked(dialog,IDC_SYNC_IMAGES)==BST_CHECKED;
+        if(automatic){
+            policy.allowed=field(dialog,IDC_SYNC_ALLOWED,128);
+            policy.excluded=field(dialog,IDC_SYNC_EXCLUDED,128);
+            if(!sync::autoPolicyValid(policy)){
+                status(dialog,L"Separate .exe application names with semicolons.");return;
+            }
+            consent+=L"\n\nNew supported clips from "+policy.allowed+L" will be sent automatically.";
+            if(!policy.excluded.empty())consent+=L" Excluded: "+policy.excluded+L".";
+        }
+        if(MessageBoxW(dialog,consent.c_str(),L"Start encrypted sync",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
         sync::SyncServiceRequest request;
         request.historyDatabasePath=path_;request.sidecarDatabasePath=path_+L".sync.db";
         request.address=address;request.port=static_cast<std::uint16_t>(port);
         request.role=listen?sync::PeerConnectionRole::listen:sync::PeerConnectionRole::connect;
         request.local=own();request.peer=peer->device;
         request.explicitlyConfirmed=true;request.automaticTextTransfer=true;
-        request.capturePolicy.images=IsDlgButtonChecked(dialog,IDC_SYNC_IMAGES)==BST_CHECKED;
+        request.queueNewNotepadText=automatic;
+        request.capturePolicy=std::move(policy);
         control_=std::make_shared<sync::SyncServiceControl>();
         if(!session_.start([request,control=control_,selectedClip,committed=committed_]{
             return runStandaloneSync(request,control,selectedClip,committed);
@@ -132,7 +151,8 @@ class SyncDialog {
             case Phase::listening:status(dialog,L"Listening for the paired device over pinned TLS.");break;
             case Phase::online:{
                 const auto message=L"Encrypted session. Sent: "+std::to_wstring(control_->sentClips.load())+
-                    L"  Received: "+std::to_wstring(control_->receivedClips.load());
+                    L"  Received: "+std::to_wstring(control_->receivedClips.load())+
+                    L"  Pending: "+std::to_wstring(control_->pendingClips.load());
                 status(dialog,message.c_str());break;
             }
             case Phase::backoff:status(dialog,L"Connection interrupted. Retrying the paired device.");break;
@@ -149,6 +169,9 @@ class SyncDialog {
             SendDlgItemMessageW(dialog,IDC_VERIFIED_PIN,EM_SETLIMITTEXT,64,0);
             SendDlgItemMessageW(dialog,IDC_SYNC_ADDRESS,EM_SETLIMITTEXT,15,0);
             SendDlgItemMessageW(dialog,IDC_SYNC_PORT,EM_SETLIMITTEXT,5,0);
+            SendDlgItemMessageW(dialog,IDC_SYNC_ALLOWED,EM_SETLIMITTEXT,128,0);
+            SendDlgItemMessageW(dialog,IDC_SYNC_EXCLUDED,EM_SETLIMITTEXT,128,0);
+            SetDlgItemTextW(dialog,IDC_SYNC_ALLOWED,L"notepad.exe");
             SetDlgItemInt(dialog,IDC_SYNC_PORT,37941,FALSE);
             if(self->clip_)SetDlgItemTextW(dialog,IDC_SYNC_CONNECT,L"Send and connect");
             if(!SetTimer(dialog,timer,200,nullptr)){EndDialog(dialog,IDCANCEL);return TRUE;}
@@ -167,7 +190,14 @@ class SyncDialog {
             case IDC_SYNC_CONNECT:self->start(dialog,false);return TRUE;
             case IDC_SYNC_LISTEN:self->start(dialog,true);return TRUE;
             case IDC_SYNC_STOP:if(self->control_)self->control_->cancel();return TRUE;
-            case IDC_TRUSTED_PEER:self->enable(dialog);return TRUE;
+            case IDC_SYNC_PURGE:
+                if(self->control_&&MessageBoxW(dialog,L"Clear this device's queued clipboard transfers? A transfer already in progress may finish.",
+                    L"Secure clipboard sync",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES&&self->control_){
+                    sync::autoCaptureMailbox.invalidatePending();
+                    self->control_->purgeAutomatic.store(true);
+                }
+                return TRUE;
+            case IDC_TRUSTED_PEER:case IDC_SYNC_AUTOMATIC:self->enable(dialog);return TRUE;
             default:break;
             }
         }

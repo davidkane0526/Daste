@@ -476,3 +476,5 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - PASS：Windows PowerShell 5.1 的更新选择测试接受预览到稳定升级，拒绝降级、同版本、预发布和其他下载源。本轮无签名正式更新包，端到端签名升级为 NOT RUN。
 - PASS：本机 Windows Release x64 的 71/71 注册回归用例、独立程序存储与异步 worker 2/2。独立程序本机测试未改写剪贴板，真实剪贴板往返使用 GitHub 的独立 Windows 任务。
 - PASS：本机 Windows build 26300 实际启动独立程序，查验原生历史列表窗口，测量隐藏和展开状态各约 10 秒。Private Working Set 采样峰值分别为 1.84 MiB 和 2.00 MiB，进程 CPU 时间增量分别为 0.00 ms 和 15.62 ms。这是空历史条件下的短测，真实历史规模、长期稳定性和跨应用粘贴仍待验收。
+- PASS：实际离线安装程序从 Alpha 141 升级至 Alpha 142，卸载测试副本后，独立历史数据库 SHA-256 保持一致。该测试不覆盖签名网络更新和异常中断回滚。
+- PASS：本机 Schannel 回环在手动传输后，验证 standalone worker 按已授权应用和捕获代次自动提交第二条数据，接收端读回相同 UTF-16 字节。捕获输入由 fixture 提交，真实 Notepad 剪贴板触发仍为 NOT RUN。

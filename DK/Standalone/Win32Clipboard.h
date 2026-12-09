@@ -73,8 +73,9 @@ class Win32Clipboard {
   return out;
  }
 public:
- static bool capture(HWND listener,ClipboardPayload& out,std::string& source,bool* busy=nullptr){
+ static bool capture(HWND listener,ClipboardPayload& out,std::string& source,bool* busy=nullptr,bool* nativeFormatsKnown=nullptr){
   out.clear();source.clear();if(busy)*busy=false;
+  if(nativeFormatsKnown)*nativeFormatsKnown=true;
   if(!OpenClipboard(listener)){if(busy)*busy=true;return false;}
   struct Close{~Close(){CloseClipboard();}} close;
   HWND owner=GetClipboardOwner();DWORD ownerPid=0;if(owner)GetWindowThreadProcessId(owner,&ownerPid);
@@ -83,8 +84,15 @@ public:
   const UINT exclude=RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
   if(!include||!exclude||markerDenied(include,true)||IsClipboardFormatAvailable(exclude))return false;
   source=sourceName(owner);const std::uint32_t cp=sourceCodePage();
+  bool sawOemText=false,sawBitmap=false;
   for(UINT f=EnumClipboardFormats(0);f;f=EnumClipboardFormats(f)){
-   bool known=false;const auto id=toModel(f,known);if(!known)continue;
+   bool known=false;const auto id=toModel(f,known);
+   if(!known){
+    if(f==CF_OEMTEXT)sawOemText=true;
+    else if(f==CF_BITMAP)sawBitmap=true;
+    else if(nativeFormatsKnown)*nativeFormatsKnown=false;
+    continue;
+   }
    HANDLE h=GetClipboardData(f);if(!h){out.clear();return false;}const SIZE_T n=GlobalSize(h);if(!n||n>ClipboardPayload::maxBytes){out.clear();return false;}
    const auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(h));if(!bytes){out.clear();return false;}
    auto encoding=defaultClipboardEncoding(id);std::uint32_t codePage=0;
@@ -94,6 +102,9 @@ public:
    const auto status=out.addCopy(id,bytes,size,encoding,codePage);GlobalUnlock(h);
    if(status!=ClipboardPayloadStatus::ok&&status!=ClipboardPayloadStatus::duplicateFormat){out.clear();return false;}
   }
+  if(nativeFormatsKnown&&((sawOemText&&!out.contains(ClipboardFormatId::unicodeText))||
+     (sawBitmap&&!out.contains(ClipboardFormatId::dib)&&!out.contains(ClipboardFormatId::png))))
+   *nativeFormatsKnown=false;
   return !out.empty()&&out.valid()&&!(out.formatCount()==1&&out.contains(ClipboardFormatId::windowsLocale));
  }
  static bool restore(HWND owner,const ClipboardPayload& payload,const DWORD* expectedSequence=nullptr,DWORD* restoredSequence=nullptr){

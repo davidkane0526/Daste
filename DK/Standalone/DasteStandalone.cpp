@@ -101,6 +101,7 @@ class ClipboardListener{
  App& app_;std::thread thread_;std::mutex mutex_;std::condition_variable readyCv_;
  HWND hwnd_=nullptr;bool ready_=false,started_=false;
  DWORD observed_=0;unsigned retries_=0;
+ std::uint64_t syncTicket_=0;
  void capture(HWND window);
  static LRESULT CALLBACK windowProc(HWND,UINT,WPARAM,LPARAM);
  void run();
@@ -865,7 +866,11 @@ LRESULT CALLBACK ClipboardListener::windowProc(HWND hwnd,UINT message,WPARAM w,L
  }
  if(!self)return DefWindowProcW(hwnd,message,w,l);
  if(message==WM_CREATE)return AddClipboardFormatListener(hwnd)?0:-1;
- if(message==WM_CLIPBOARDUPDATE){self->observed_=GetClipboardSequenceNumber();self->retries_=0;KillTimer(hwnd,CAPTURE_RETRY);self->capture(hwnd);return 0;}
+ if(message==WM_CLIPBOARDUPDATE){
+  self->observed_=GetClipboardSequenceNumber();self->retries_=0;
+  self->syncTicket_=dk::sync::autoCaptureMailbox.epoch();
+  KillTimer(hwnd,CAPTURE_RETRY);self->capture(hwnd);return 0;
+ }
  if(message==WM_TIMER&&w==CAPTURE_RETRY){KillTimer(hwnd,CAPTURE_RETRY);if(self->observed_==GetClipboardSequenceNumber())self->capture(hwnd);return 0;}
  if(message==WM_CLOSE){DestroyWindow(hwnd);return 0;}
  if(message==WM_DESTROY){KillTimer(hwnd,CAPTURE_RETRY);RemoveClipboardFormatListener(hwnd);PostQuitMessage(0);return 0;}
@@ -874,8 +879,9 @@ LRESULT CALLBACK ClipboardListener::windowProc(HWND hwnd,UINT message,WPARAM w,L
 void ClipboardListener::capture(HWND window){
  try{
   dk::ClipboardPayload payload;std::string source;bool busy=false;
-  if(dk::standalone::Win32Clipboard::capture(window,payload,source,&busy)){
-   if(observed_==GetClipboardSequenceNumber())app_.history.submit(std::move(payload),std::move(source));
+  bool nativeFormatsKnown=false;
+  if(dk::standalone::Win32Clipboard::capture(window,payload,source,&busy,&nativeFormatsKnown)){
+   if(observed_==GetClipboardSequenceNumber())app_.history.submit(std::move(payload),std::move(source),syncTicket_,nativeFormatsKnown);
   }else if(busy&&observed_==GetClipboardSequenceNumber()&&++retries_<=8)SetTimer(window,CAPTURE_RETRY,25,nullptr);
  }catch(...){}
 }

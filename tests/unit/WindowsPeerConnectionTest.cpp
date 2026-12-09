@@ -6,6 +6,7 @@
 #include "ProtectedTextExchange.h"
 #include "../../DK/Adapters/ReceivedTextHistory.h"
 #include "../../DK/Standalone/WindowsStandaloneSync.h"
+#include "../../DK/Standalone/HistoryWorker.h"
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include <cassert>
@@ -127,6 +128,7 @@ int main(){
   approve(source,sendSidecar,from,to);approve(destination,receiveSidecar,to,from);
   SyncServiceRequest listener{destination,receiveSidecar,L"127.0.0.1",0,PeerConnectionRole::listen,to,from,true,false,true};
   SyncServiceRequest connector{source,sendSidecar,L"127.0.0.1",1,PeerConnectionRole::connect,from,to,true,false,true};
+  connector.queueNewNotepadText=true;
   const auto rx=std::make_shared<SyncServiceControl>(),tx=std::make_shared<SyncServiceControl>();
   auto wait=[&](auto condition){
    const auto end=std::chrono::steady_clock::now()+12s;
@@ -140,6 +142,16 @@ int main(){
   wait([&]{return tx->sentClips.load()==1&&rx->receivedClips.load()==1;});
   const auto rows=incoming.list();
   assert(rows.size()==1&&incoming.load(rows.front().id)==payload);
+  dk::standalone::HistoryWorker capture;
+  assert(capture.start(toUtf8(source)));
+  dk::ClipboardPayload captured;
+  assert(captured.add(dk::ClipboardFormatId::unicodeText,{84,0,0,0})==dk::ClipboardPayloadStatus::ok);
+  const auto ticket=autoCaptureMailbox.epoch();assert(ticket);
+  assert(capture.submit(captured,"notepad.exe",ticket,true));
+  wait([&]{return tx->sentClips.load()==2&&rx->receivedClips.load()==2;});
+  const auto automatic=incoming.list("T");
+  assert(automatic.size()==1&&incoming.load(automatic.front().id)==captured);
+  capture.stop();
   tx->cancel();rx->cancel();
   assert(sender.wait_for(5s)==std::future_status::ready&&sender.get().phase==S::stopped);
   assert(receiver.wait_for(5s)==std::future_status::ready&&receiver.get().phase==S::stopped);

@@ -5,6 +5,24 @@
 
 namespace dk::standalone {
 
+class StandaloneCaptureStorage final:public sync::CaptureStoragePort {
+    DasteStore& history_;
+    sync::win::WindowsAutomaticPorts& queue_;
+public:
+    StandaloneCaptureStorage(DasteStore& history,sync::win::WindowsAutomaticPorts& queue):history_(history),queue_(queue){}
+    std::optional<ClipboardPayload> committedSnapshot(const sync::AutoCaptureItem& item) override {
+        const auto saved=history_.load(item.id);
+        if(!saved)return {};
+        const auto projected=sync::projectAutoPayload(*saved,sync::autoImagePayload(item.payload));
+        if(!projected||!sync::safeHistoryPayload(*projected,sync::win::decodeHistoryPng))return {};
+        return projected;
+    }
+    bool enqueueCaptured(const sync::AutoCaptureItem& item,const ClipboardPayload& payload,
+                         const core::DeviceIdentity& local) override {
+        return queue_.enqueueCaptured(item,payload,local);
+    }
+};
+
 inline sync::SyncServiceResult runStandaloneSync(
     const sync::SyncServiceRequest& request,
     const std::shared_ptr<sync::SyncServiceControl>& control,
@@ -19,7 +37,7 @@ inline sync::SyncServiceResult runStandaloneSync(
         if(control->stop.load())phase=Phase::stopped;
         control->boundPort.store(0);control->phase.store(phase);return SyncServiceResult{phase};
     };
-    if(!request.explicitlyConfirmed||!request.automaticTextTransfer||request.queueNewNotepadText||
+    if(!request.explicitlyConfirmed||!request.automaticTextTransfer||
        request.startupRestore||request.historyDatabasePath.empty()||request.sidecarDatabasePath.empty()||
        !privateSyncAddress(request.address)||
        !core::validIdentity(request.local)||!core::validIdentity(request.peer)||
@@ -50,9 +68,19 @@ inline sync::SyncServiceResult runStandaloneSync(
         }
         WinsockRuntime winsock;if(!winsock.ok())return finish(Phase::failed);
         const auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
+        struct CaptureLease {
+            std::uint64_t id=0;
+            ~CaptureLease(){if(id)sync::autoCaptureMailbox.end(id);}
+        } lease;
+        if(request.queueNewNotepadText){
+            lease.id=autoCaptureMailbox.begin(request.historyDatabasePath,stop,request.capturePolicy,request.peer,
+              request.local.id+":"+request.local.pin+":"+file.identity()+":"+sidecar.identity());
+            if(!lease.id)return finish(Phase::denied);
+        }
         WindowsAutomaticPorts queue(store.database(),nullptr,protector,request.peer,*control);
         StandaloneSyncPort port(history,file.path(),store.database(),protector,request.peer,*control,decodeHistoryPng,std::move(committed));
-        CaptureQueuePump pump(autoCaptureMailbox.core(),0,queue,queue,authority,*control,true);
+        StandaloneCaptureStorage capture(history,queue);
+        CaptureQueuePump pump(autoCaptureMailbox.core(),lease.id,queue,capture,authority,*control,true);
         WindowsSyncConnection network(certificate.get(),request.peer.pin,stop,gate);
         const RuntimeSyncPlan plan{{std::string(request.address.begin(),request.address.end()),request.port,request.role},liveProtocol(request)};
         return runPersistentSync(plan,network,authority,queue,port,*control,[&]{pump();});

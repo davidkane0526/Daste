@@ -2,6 +2,7 @@
 #include "DasteStore.h"
 #include "ClipPreview.h"
 #include "DittoHistoryImport.h"
+#include "../Services/AutoCaptureMailbox.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -11,7 +12,7 @@ namespace dk::standalone {
 // Search coalesces to the latest request. A wakeup carries no payload. The
 // consumer takes ready results from the worker's bounded slots.
 class HistoryWorker {
- struct Capture {ClipboardPayload payload;std::string source;};
+ struct Capture {ClipboardPayload payload;std::string source;std::uint64_t syncTicket;bool nativeFormatsKnown;};
  struct Query {std::uint64_t token;std::string text;bool favoritesOnly;std::int64_t board;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
@@ -110,7 +111,18 @@ private:
     if(!stopping_&&(!query_||query_->token<=query->token))queryResult_=std::move(result);
    }
    if(capture){
-    try{if(store_.save(capture->payload,capture->source))revision_.fetch_add(1);else dropped_.fetch_add(1);}
+    try{
+     const auto id=store_.save(capture->payload,capture->source);
+     if(id){
+      revision_.fetch_add(1);
+      if(capture->syncTicket&&capture->nativeFormatsKnown){
+       // Source names eligible for the Windows capture policy are ASCII.
+       const std::wstring owner(capture->source.begin(),capture->source.end());
+       sync::autoCaptureMailbox.core().submit(capture->syncTicket,destinationPath,*id,0,
+          sync::windowsCaptureSource(owner),capture->payload);
+      }
+     }else dropped_.fetch_add(1);
+    }
     catch(...){dropped_.fetch_add(1);}
    }
    notify();
@@ -138,12 +150,12 @@ public:
   }catch(...){running_=false;return false;}
   return true;
  }
- bool submit(ClipboardPayload payload,std::string source){
+ bool submit(ClipboardPayload payload,std::string source,std::uint64_t syncTicket=0,bool nativeFormatsKnown=false){
   try{
    const auto bytes=payload.totalBytes();
    std::lock_guard<std::mutex> lock(mutex_);
    if(!running_||stopping_||openFailed_.load()||captures_.size()>=32||bytes>32u*1024u*1024u-captureBytes_){dropped_.fetch_add(1);return false;}
-   captures_.push_back({std::move(payload),std::move(source)});captureBytes_+=bytes;cv_.notify_one();return true;
+   captures_.push_back({std::move(payload),std::move(source),syncTicket,nativeFormatsKnown});captureBytes_+=bytes;cv_.notify_one();return true;
   }catch(...){dropped_.fetch_add(1);return false;}
  }
  void search(std::uint64_t token,std::string text,bool favoritesOnly=false,std::int64_t board=0){
