@@ -269,6 +269,36 @@ int main(){
    assert(sqlite3_step(crc.get())==SQLITE_ROW);const auto importedCrc=sqlite3_column_int64(crc.get(),0);crc.reset();
    assert(!selectedText(db.get(),1,importedCrc));
   }
+  // Production host entry point for one multi-format clip. Preserve both
+  // native formats and deny forwarding through either transfer mode.
+  {
+   HistoryFile file(source);auto db=openTextHistory(file);assert(db);
+   assert(sqlite3_exec(db.get(),"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(4,'rich',0,789,3); INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(4,'CF_UNICODETEXT',X'43000000'),(4,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000000000000');",nullptr,nullptr,nullptr)==SQLITE_OK);
+  }
+  auto richSend=send;richSend.mode=PeerConnectionMode::sendPayload;richSend.selectedClipId=4;richSend.expectedCrc=789;
+  auto richReceive=receive;richReceive.mode=PeerConnectionMode::receivePayload;
+  auto richControl=std::make_shared<PeerConnectionControl>();
+  assert(task.start([richReceive,richControl]{return runPeerConnection(richReceive,richControl);}));
+  const auto richEnd=std::chrono::steady_clock::now()+10s;
+  while(richControl->phase.load()!=Phase::listening&&std::chrono::steady_clock::now()<richEnd){
+   if(task.wait_for(0ms)==std::future_status::ready)break;
+   std::this_thread::sleep_for(10ms);
+  }
+  assert(richControl->phase.load()==Phase::listening&&richControl->boundPort.load());
+  richSend.port=richControl->boundPort.load();
+  const auto richSent=runPeerConnection(richSend,std::make_shared<PeerConnectionControl>());
+  assert(task.wait_for(35s)==std::future_status::ready);
+  const auto richReceived=task.get();
+  assert(richSent.phase==Phase::applied&&richReceived.phase==Phase::applied);
+  {
+   HistoryFile file(destination);auto db=openTextHistory(file);assert(db);
+   auto q=dk::sqlite_write::prepare(db.get(),"SELECT m.lID,m.CRC FROM Main m JOIN Data d ON d.lParentID=m.lID WHERE d.strClipBoardFormat='CF_DIB' AND length(d.ooData)=44");
+   assert(sqlite3_step(q.get())==SQLITE_ROW);
+   const auto id=sqlite3_column_int64(q.get(),0),crc=sqlite3_column_int64(q.get(),1);q.reset();
+   assert(!selectedText(db.get(),id,crc,true)&&!selectedText(db.get(),id,crc));
+   auto count=dk::sqlite_write::prepare(db.get(),"SELECT count(*) FROM Data WHERE lParentID=?");
+   dk::sqlite_write::integer(count.get(),1,id);assert(sqlite3_step(count.get())==SQLITE_ROW&&sqlite3_column_int(count.get(),0)==2);
+  }
   auto other=send;other.historyDatabasePath=destination;
   assert(runPeerConnection(other,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());

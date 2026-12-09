@@ -2,7 +2,7 @@
 #include "ProtectedTextInbox.h"
 
 namespace dk::sync {
-// TextV1 history exchange and PayloadV2 quarantine-only bridge. A quarantine ACK must never release the sender snapshot.
+// TextV1 and PayloadV2 history exchange. A quarantine ACK must never release the sender snapshot.
 // Only an explicitly approved durable history commit can generate Applied.
 enum class ProtectedExchangeResult { idle, quarantined, rejected, disconnected, applied };
 template<class Session> class ProtectedTextExchange {
@@ -40,7 +40,7 @@ public:
    auto ack=session_.receive(deadline);if(!ack)return stop(R::disconnected);
    if(!session_.ready()||!wire::isAck(ack->kind,protocol_)||!ack->data.empty()||ack->event!=m.event||ack->origin!=m.origin||ack->object!=m.object||ack->seq!=m.seq )return stop(R::rejected);
    if(ack->stage==wire::AckStage::Quarantined)return R::quarantined;
-   if(protocol_==wire::Protocol::PayloadV2||!wire::finalAck(*ack,m,protocol_)||!queue.finish(peer,{m.event,m.origin,m.object,static_cast<std::int64_t>(m.seq),true},true))return stop(R::rejected);
+   if(!wire::finalAck(*ack,m,protocol_)||!queue.finish(peer,{m.event,m.origin,m.object,static_cast<std::int64_t>(m.seq),true},true))return stop(R::rejected);
    return R::applied;
   }catch(...){return stop(R::rejected);}
  }
@@ -52,7 +52,7 @@ public:
    if(!session_.ready()||!wire::isCreate(m->kind,protocol_)||m->origin!=session_.peerIdentity().id)return stop(R::rejected);
    const auto receipt=ProtectedTextInbox(db_,protector_,protocol_).receive(*m,session_.peerIdentity(),true);
    if(receipt==ProtectedReceipt::rejected||!session_.ready())return stop(R::rejected);
-   const bool applied=protocol_==wire::Protocol::TextV1&&apply&&ProtectedTextInbox(db_,protector_,protocol_).applyStored(*m,session_.peerIdentity(),true,apply);
+   const bool applied=apply&&ProtectedTextInbox(db_,protector_,protocol_).applyStored(*m,session_.peerIdentity(),true,apply);
    if(!session_.ready())return stop(R::rejected);
    wire::Message ack{protocol_==wire::Protocol::PayloadV2?wire::Kind::PayloadAck:wire::Kind::Ack,m->event,m->origin,m->object,m->seq,{},applied?wire::AckStage::Applied:wire::AckStage::Quarantined};
    if(!session_.send(ack,deadline))return stop(R::disconnected);

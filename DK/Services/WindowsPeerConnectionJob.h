@@ -54,15 +54,19 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   return PeerConnectionResult{phase,control->boundPort.load()};
  };
  if(control->stop.load())return finish(Phase::cancelled);
+ const bool sending=request.mode==PeerConnectionMode::sendText||request.mode==PeerConnectionMode::sendPayload;
+ const bool receiving=request.mode==PeerConnectionMode::receiveText||request.mode==PeerConnectionMode::receivePayload;
+ const bool rich=request.mode==PeerConnectionMode::sendPayload||request.mode==PeerConnectionMode::receivePayload;
+ const auto protocol=rich?wire::Protocol::PayloadV2:wire::Protocol::TextV1;
  if(!request.explicitlyConfirmed||request.historyDatabasePath.empty()||request.address.empty()||
     request.address.size()>64||request.address.find(L'\0')!=std::wstring::npos||
     (request.role!=PeerConnectionRole::connect&&request.role!=PeerConnectionRole::listen)||
     (request.role==PeerConnectionRole::connect&&!request.port)||
     !core::validIdentity(request.local)||!core::validIdentity(request.peer)||
     request.local.id==request.peer.id||request.local.pin==request.peer.pin||
-    (request.mode!=PeerConnectionMode::probe&&request.mode!=PeerConnectionMode::sendText&&request.mode!=PeerConnectionMode::receiveText)||
-    (request.mode==PeerConnectionMode::sendText&&(request.role!=PeerConnectionRole::connect||request.selectedClipId<=0))||
-    (request.mode==PeerConnectionMode::receiveText&&request.role!=PeerConnectionRole::listen))
+    (request.mode!=PeerConnectionMode::probe&&!sending&&!receiving)||
+    (sending&&(request.role!=PeerConnectionRole::connect||request.selectedClipId<=0))||
+    (receiving&&request.role!=PeerConnectionRole::listen))
   return finish(Phase::denied);
  try {
   auto path=request.sidecarDatabasePath;
@@ -91,8 +95,8 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   std::optional<std::string> event;
   if(history){
    if(!bindTextHistory(store.database(),*historyFile))return finish(Phase::denied);
-   if(request.mode==PeerConnectionMode::sendText){
-    auto payload=selectedText(history.get(),request.selectedClipId,request.expectedCrc);
+   if(sending){
+    auto payload=selectedText(history.get(),request.selectedClipId,request.expectedCrc,rich);
     if(!payload||!gate(request.peer))return finish(Phase::denied);
     event=queueSelectedText(store.database(),protector,*payload,request.selectedClipId,request.local,request.peer);
     if(!event)return finish(Phase::denied);
@@ -124,20 +128,20 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   if(!socket)return finish(Phase::failed);
   control->phase.store(Phase::authenticating);
   if(request.mode!=PeerConnectionMode::probe){
-   WindowsTextSession session(std::move(*socket),server,certificate.get(),request.local,request.peer,gate);
-   const auto transferEnd=(std::min)(end,Clock::now()+std::chrono::seconds(15));
+   WindowsTextSession session(std::move(*socket),server,certificate.get(),request.local,request.peer,gate,protocol);
+   const auto transferEnd=(std::min)(end,Clock::now()+std::chrono::seconds(rich?30:15));
    if(!session.start(transferEnd))return finish(Phase::failed);
    control->phase.store(Phase::transferring);
-   ProtectedTextExchange<WindowsTextSession> exchange(store.database(),protector,session);
+   ProtectedTextExchange<WindowsTextSession> exchange(store.database(),protector,session,protocol);
    using R=ProtectedExchangeResult;
    R result=R::rejected;
-   if(request.mode==PeerConnectionMode::sendText&&event){
+   if(sending&&event){
     const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     result=exchange.sendNext(now,transferEnd,true,*event);
-   }else if(request.mode==PeerConnectionMode::receiveText){
+   }else if(receiving){
     result=exchange.receiveOne(transferEnd,true,[&](const wire::Message& m,const core::DeviceIdentity& peer){
      if(control->stop.load())return false;
-     const auto applied=ReceivedTextHistory(history.get(),protector).apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true);
+     const auto applied=ReceivedTextHistory(history.get(),protector).apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol,decodeHistoryPng);
      return applied!=HistoryApplyResult::rejected;
     });
    }

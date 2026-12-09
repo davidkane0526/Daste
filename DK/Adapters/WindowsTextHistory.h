@@ -4,6 +4,9 @@
 #include "../Sync/WindowsIdentity.h"
 #include "ReceivedTextHistory.h"
 #include <climits>
+#include <wincodec.h>
+#include <wrl/client.h>
+#pragma comment(lib,"windowscodecs.lib")
 
 namespace dk::sync::win {
 // Hold an existing ordinary local file open for the worker's lifetime. Refuse
@@ -87,20 +90,68 @@ inline bool bindTextHistory(sqlite3* sidecar,const HistoryFile& file){
   require(sqlite3_exec(sidecar,"COMMIT",nullptr,nullptr,nullptr)==SQLITE_OK);return true;
  }catch(...){sqlite3_exec(sidecar,"ROLLBACK",nullptr,nullptr,nullptr);return false;}
 }
+// Decode every PNG pixel on the owning worker before history insertion.
+// The structural admission policy bounds dimensions and compressed bytes.
+inline bool decodeHistoryPng(const wire::Bytes& b){
+ if(!rich_validation::png(b))return false;
+ const HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr))return false;
+ struct End{~End(){CoUninitialize();}} end;
+ using Microsoft::WRL::ComPtr;
+ ComPtr<IWICImagingFactory> factory;ComPtr<IWICStream> stream;ComPtr<IWICBitmapDecoder> decoder;
+ ComPtr<IWICBitmapFrameDecode> frame;ComPtr<IWICFormatConverter> converter;
+ if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())))||
+    FAILED(factory->CreateStream(stream.GetAddressOf()))||
+    FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(b.data()),static_cast<DWORD>(b.size())))||
+    FAILED(factory->CreateDecoder(GUID_ContainerFormatPng,nullptr,decoder.GetAddressOf()))||
+    FAILED(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand)))return false;
+ UINT frames=0,w=0,h=0;
+ if(FAILED(decoder->GetFrameCount(&frames))||frames!=1||FAILED(decoder->GetFrame(0,frame.GetAddressOf()))||
+    FAILED(frame->GetSize(&w,&h))||w!=rich_validation::be(b,16)||h!=rich_validation::be(b,20)||
+    !rich_validation::dimensions(w,h))return false;
+ if(FAILED(factory->CreateFormatConverter(converter.GetAddressOf()))||
+    FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return false;
+ std::vector<BYTE> pixels(std::size_t(w)*h*4);
+ return SUCCEEDED(converter->CopyPixels(nullptr,w*4,static_cast<UINT>(pixels.size()),pixels.data()));
+}
 // Explicitly selected single-format snapshot. Refuse imported IDs, changed CRC,
 // groups, mixed formats, invalid UTF-16 and unknown provenance from this importer.
-inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc){
+inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false){
  using namespace dk::sqlite_write;
  if(!history||id<=0||id>INT_MAX||!sqlite3_get_autocommit(history))return {};
  if(sqlite3_exec(history,"BEGIN",nullptr,nullptr,nullptr)!=SQLITE_OK)return {};
  struct End{sqlite3* db;~End(){sqlite3_exec(db,"ROLLBACK",nullptr,nullptr,nullptr);}} end{history};
  try{
-  auto has=prepare(history,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='daste_received_text_v1'");
-  const auto rc=sqlite3_step(has.get());require(rc==SQLITE_ROW||rc==SQLITE_DONE);has.reset();
-  if(rc==SQLITE_ROW){
-   auto remote=prepare(history,"SELECT 1 FROM daste_received_text_v1 WHERE local_clip_id=? LIMIT 1");
-   integer(remote.get(),1,id);const auto status=sqlite3_step(remote.get());
-   if(status!=SQLITE_DONE)return {};
+  for(const auto* table:{"daste_received_text_v1","daste_received_payload_v2"}){
+   auto has=prepare(history,"SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+   require(sqlite3_bind_text(has.get(),1,table,-1,SQLITE_STATIC)==SQLITE_OK);
+   const auto rc=sqlite3_step(has.get());require(rc==SQLITE_ROW||rc==SQLITE_DONE);has.reset();
+   if(rc==SQLITE_ROW){
+    auto remote=prepare(history,(std::string("SELECT 1 FROM ")+table+" WHERE local_clip_id=? LIMIT 1").c_str());
+    integer(remote.get(),1,id);if(sqlite3_step(remote.get())!=SQLITE_DONE)return {};
+   }
+  }
+  if(rich){
+   auto q=prepare(history,"SELECT d.strClipBoardFormat,d.ooData FROM Main m JOIN Data d ON d.lParentID=m.lID WHERE m.lID=?1 AND m.CRC=?2 AND m.bIsGroup=0 ORDER BY d.lID");
+   integer(q.get(),1,id);integer(q.get(),2,expectedCrc);
+   ClipboardPayload payload;int rc=SQLITE_OK;
+   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
+    const auto* name=sqlite3_column_text(q.get(),0);
+    if(!name||sqlite3_column_type(q.get(),1)!=SQLITE_BLOB)return {};
+    const std::string_view fmt(reinterpret_cast<const char*>(name),sqlite3_column_bytes(q.get(),0));
+    std::optional<ClipboardFormatId> format;
+    for(auto candidate:{ClipboardFormatId::unicodeText,ClipboardFormatId::dib,ClipboardFormatId::png,ClipboardFormatId::html,ClipboardFormatId::richText})
+     if(fmt==nativeHistoryFormat(candidate)){format=candidate;break;}
+    if(!format)return {};
+    const auto n=sqlite3_column_bytes(q.get(),1);
+    const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
+    if(n<=0||!p||payload.addCopy(*format,p,n)!=ClipboardPayloadStatus::ok)return {};
+   }
+   // Pure Unicode keeps the original TextV1 identity/protocol. Do not switch
+   // an existing pending text event between protocols.
+   if(rc!=SQLITE_DONE||payload.empty()||(payload.formatCount()==1&&payload.contains(ClipboardFormatId::unicodeText))||
+      !safeHistoryPayload(payload,decodeHistoryPng))return {};
+   const auto envelope=encodeClip(payload);if(!envelope||envelope->size()>wire::maxPayload)return {};
+   return payload;
   }
   auto q=prepare(history,"SELECT d.ooData FROM Main m JOIN Data d ON d.lParentID=m.lID WHERE m.lID=?1 AND m.CRC=?2 AND m.bIsGroup=0 AND d.strClipBoardFormat='CF_UNICODETEXT' AND typeof(d.ooData)='blob' AND length(d.ooData) BETWEEN 4 AND 1048576 AND (SELECT count(*) FROM Data WHERE lParentID=m.lID)=1");
   integer(q.get(),1,id);integer(q.get(),2,expectedCrc);

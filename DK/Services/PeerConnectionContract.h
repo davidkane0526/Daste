@@ -12,7 +12,7 @@ enum class PeerConnectionPhase {
  idle, starting, listening, connecting, authenticating,
  authenticated, denied, cancelled, failed, transferring, applied, quarantined, noPendingText
 };
-enum class PeerConnectionMode { probe, sendText, receiveText };
+enum class PeerConnectionMode { probe, sendText, receiveText, sendPayload, receivePayload };
 struct PeerConnectionRequest {
  std::wstring historyDatabasePath,sidecarDatabasePath,address;
  std::uint16_t port=0;
