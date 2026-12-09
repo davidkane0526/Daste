@@ -21,7 +21,8 @@ namespace dk::sync::win {
 class SchannelHandshake {
  CredHandle cred_{}; CtxtHandle ctx_{}; PCCERT_CONTEXT cert_=nullptr;
  bool server_,started_=false,done_=false,failed_=false;
- std::string pin_;
+ std::string pin_,enrollmentRemotePin_;
+ bool enrollmentOnly_=false;
  SecPkgContext_StreamSizes sizes_{};
  bool records_=false;
  // Test-only status codes, never certificates, pins, tokens or clipboard content.
@@ -46,15 +47,17 @@ class SchannelHandshake {
   if(rc!=SEC_E_OK||!local||!local->pCertInfo){diagnostic("local-certificate",rc);return false;}
   if(CertVerifyTimeValidity(nullptr,remote->pCertInfo)!=0||CertVerifyTimeValidity(nullptr,local->pCertInfo)!=0){diagnostic("certificate-validity");return false;}
   auto actual=certificatePin(remote);auto own=certificatePin(local);auto expectedOwn=certificatePin(cert_);
-  if(!actual||*actual!=pin_||!own||!expectedOwn||*own!=*expectedOwn){diagnostic("certificate-pin-mismatch");return false;}
+  if(!actual||!core::validPin(*actual)||(!enrollmentOnly_&&*actual!=pin_)||!own||!expectedOwn||*own!=*expectedOwn){diagnostic("certificate-pin-mismatch");return false;}
+  if(enrollmentOnly_)enrollmentRemotePin_=*actual;
   return true;
  }
 public:
  enum class State{NeedInput,Continue,Complete,Failed};
  struct Step{State state;std::size_t consumed=0;std::vector<std::uint8_t> token;};
- SchannelHandshake(bool server,PCCERT_CONTEXT cert,std::string expectedPin):server_(server),pin_(std::move(expectedPin)){
+private:
+ SchannelHandshake(bool server,PCCERT_CONTEXT cert,std::string expectedPin,bool enrollment):server_(server),pin_(std::move(expectedPin)),enrollmentOnly_(enrollment){
   SecInvalidateHandle(&cred_);SecInvalidateHandle(&ctx_);
-  if(!cert||!cert->pCertInfo||CertVerifyTimeValidity(nullptr,cert->pCertInfo)!=0||!core::validPin(pin_)){failed_=true;return;}
+  if(!cert||!cert->pCertInfo||CertVerifyTimeValidity(nullptr,cert->pCertInfo)!=0||(!enrollmentOnly_&&!core::validPin(pin_))||(enrollmentOnly_&&!server_)){failed_=true;return;}
   auto credential=credentialContext(cert);if(!credential){diagnostic("credential-context");failed_=true;return;}
   cert_=credential.release();
   SCHANNEL_CRED c{};c.dwVersion=SCHANNEL_CRED_VERSION;c.cCreds=1;c.paCred=&cert_;
@@ -68,6 +71,13 @@ public:
   auto rc=AcquireCredentialsHandleW(nullptr,const_cast<wchar_t*>(UNISP_NAME_W),server_?SECPKG_CRED_INBOUND:SECPKG_CRED_OUTBOUND,nullptr,&c,nullptr,nullptr,&cred_,&expiry);
   if(rc!=SEC_E_OK){diagnostic("acquire-credentials",rc);failed_=true;}
  }
+public:
+ // The ordinary constructor always requires an exact peer pin. Only the
+ // isolated invitation server uses the enrollment tag; no clipboard protocol.
+ struct EnrollmentServerTag{};
+ SchannelHandshake(bool server,PCCERT_CONTEXT cert,std::string expectedPin):SchannelHandshake(server,cert,std::move(expectedPin),false){}
+ SchannelHandshake(EnrollmentServerTag,PCCERT_CONTEXT cert):SchannelHandshake(true,cert,{},true){}
+ std::string enrollmentRemotePin()const{return enrollmentOnly_&&done_&&!failed_?enrollmentRemotePin_:std::string{};}
  SchannelHandshake(const SchannelHandshake&)=delete;
  SchannelHandshake& operator=(const SchannelHandshake&)=delete;
  ~SchannelHandshake(){if(SecIsValidHandle(&ctx_))DeleteSecurityContext(&ctx_);if(SecIsValidHandle(&cred_))FreeCredentialsHandle(&cred_);if(cert_)CertFreeCertificateContext(cert_);}

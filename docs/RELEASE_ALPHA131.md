@@ -1,0 +1,19 @@
+# Daste Alpha 131 — cross-network invitations and automatic synchronization preview (Windows x64)
+
+Prerelease v0.1.0-alpha.131; native update protocol 131. Continues the integrated Alpha 130 runtime, not the abandoned standalone experiment.
+
+## New
+- Tailscale CGNAT IPv4 range (100.64/10), exact local bind and automatic local address suggestion preferring the active Tailscale adapter.
+- Secure sync / Pairing preparation / Device transfer: Create invitation, Join invitation, Invitation status and Cancel invitation. One long secret invitation contains the inviter's endpoint, exact identity, fingerprint, image mode and expiry. Default validity seven days while inviting Daste remains running. The bearer is random 256-bit CNG data. Treat it as a secret; revoke if exposed.
+- Dedicated enrollment listener with TLS and remote certificate proof. The joiner verifies the inviter's exact pin before sending the bearer. First accepted identity consumes the invitation for every other identity. Reciprocal durable trust is recorded, with final encrypted READY. Normal clipboard transport still requires exact mutually pinned identities; there is no unauthenticated fallback.
+- After successful pairing, the existing app-owned automatic sync service starts on both devices using each explicitly authorized application allow/exclude policy; optional image sync, remembered endpoint, independent startup restoration permission, reconnect and diagnostics retained.
+- Invitation markers are excluded from automatic Unicode clipboard capture. They can still appear in local history or manual sends; do not share publicly.
+
+## Two-PC acceptance
+1. Back up history and sync sidecar on each computer. Install the same Alpha 131 on both. Connect both to the same authorized Tailscale network; the machines must be reachable and online during pairing. No public port forwarding. Do not disable the firewall. Use scoped firewall rules if necessary.
+2. On the first PC open Secure sync / Pairing preparation / Device transfer / Create invitation. Confirm the suggested Tailscale address; default sync port 42620, invitation port 42621. Choose the text/image mode and your app allow/exclude policy, confirm automatic sync and optional startup restoration. Once listening, copy the secret invitation and transfer it through a trusted private channel. Keep Daste running on that PC. The code does not expire after five minutes.
+3. On the other PC select Join invitation, paste the code, confirm its own allowed/excluded apps and startup consent. No reverse manual fingerprint entry is needed. Once paired, the normal authenticated background service starts. Close the settings window; test both ways using Notepad. Inspect device status and capture diagnostics, then test images, disconnect/reconnect, reboot and restore.
+4. Test wrong or revoked invite, cancellation, expiry, duplicate/replay denial and wrong certificate pin. Confirm local history, manual queues, privacy exclusions, and previous trusted devices remain intact.
+
+## Limits
+Pending invitations are runtime-only and are cancelled by process exit/reboot; already paired devices can restore sync at startup with explicit consent. Either computer can be offline between copies once paired, but both must be reachable for actual transfer. A connection failure after one database commits can leave a one-sided trust entry; use device management to inspect/revoke or repair. No cloud relay, discovery across unrelated Tailscale networks, unrestricted public endpoints, arbitrary clipboard formats or automatic system-clipboard overwrite. Two actual computers across networks, firewall configurations, and long-duration acceptance still need user verification. Publication is gated on the existing portable/native/Windows build, real panel, installer and updater checks; source changes alone are not evidence of passing CI.

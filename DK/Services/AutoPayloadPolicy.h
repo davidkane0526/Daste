@@ -3,6 +3,17 @@
 #include <optional>
 namespace dk::sync {
 inline constexpr std::size_t autoImageLimit=8u*1024u*1024u;
+// Prevent the secret invitation itself from entering automatic delivery,
+// even if copied from an allowed text editor. Local history is unchanged.
+inline bool containsInvitationSecret(const std::vector<std::uint8_t>& bytes)noexcept{
+ constexpr char marker[]="DASTE2|";
+ for(std::size_t i=0;i+2*(sizeof(marker)-1)<=bytes.size();i+=2){
+  bool match=true;
+  for(std::size_t n=0;n<sizeof(marker)-1;++n)if(bytes[i+2*n]!=static_cast<std::uint8_t>(marker[n])||bytes[i+2*n+1]!=0){match=false;break;}
+  if(match)return true;
+ }
+ return false;
+}
 inline bool autoImagePayload(const ClipboardPayload& p)noexcept{
  return p.valid()&&p.formatCount()==1&&p.totalBytes()<=autoImageLimit&&(p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::png));
 }
@@ -18,7 +29,7 @@ inline std::optional<ClipboardPayload> projectAutoPayload(const ClipboardPayload
   if(!images||item->bytes.size()>autoImageLimit)return {};
   for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::dib&&f.format!=ClipboardFormatId::png&&f.format!=ClipboardFormatId::dibV5)return {};
  }else{
-  if(item->bytes.size()>65536||item->encoding!=ClipboardDataEncoding::utf16LittleEndian)return {};
+  if(item->bytes.size()>65536||item->encoding!=ClipboardDataEncoding::utf16LittleEndian||containsInvitationSecret(item->bytes))return {};
   for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText)return {};
  }
  ClipboardPayload result;

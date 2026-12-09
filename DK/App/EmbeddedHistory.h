@@ -62,6 +62,7 @@
 #include "../Services/SyncServiceFleet.h"
 #include "../Services/StartupSyncConfig.h"
 #include "../Services/SyncDeviceConfig.h"
+#include "../Services/PairingInvite.h"
 #include "../Services/AutoCaptureMailbox.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
@@ -241,6 +242,15 @@ dk::sync::PeerConnectionMode peerConnectionMode=dk::sync::PeerConnectionMode::pr
 dk::sync::SyncServiceFleet liveSync;
 HWND liveSyncHost=nullptr;
 UINT_PTR liveSyncTimer=0;
+// Separate host-owned invitation task: survives closing the clipboard panel.
+dk::BackgroundTaskGate inviteGate;
+dk::BackgroundTaskSlot<dk::sync::InviteResult> inviteTask{inviteGate};
+std::shared_ptr<dk::sync::InviteControl> inviteControl;
+HWND inviteHost=nullptr;constexpr UINT_PTR inviteTimer=0xDA58;
+dk::sync::InviteRequest pendingInvite;
+dk::sync::AutoCapturePolicy invitePolicy;
+bool inviteResume=false,inviteDisplayPending=false;
+std::wstring inviteStatus;
 
 std::string previewSavePath;
 std::int64_t previewSaveSource=0;
@@ -2398,6 +2408,9 @@ std::wstring captureDetails(){
    L" · "+tr(L"Rejected")+L" "+std::to_wstring(d.rejected)+L"\n"+captureIssueText();
 }
 void stopLiveSync(){
+ if(inviteControl)inviteControl->cancel();
+ if(inviteHost)KillTimer(inviteHost,inviteTimer);
+ inviteTask.drain();inviteControl.reset();inviteHost=nullptr;pendingInvite={};inviteDisplayPending=false;
  if(liveSyncTimer&&liveSyncHost)KillTimer(liveSyncHost,liveSyncTimer);
  liveSyncTimer=0;liveSyncHost=nullptr;liveSync.shutdown();
 }
@@ -2654,8 +2667,9 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  if(savedPeer&&savedPeer->role==(listen?PeerConnectionRole::listen:PeerConnectionRole::connect)){
   defaultAddress=savedPeer->address;defaultPort=std::to_wstring(savedPeer->port);
  }
+ if(listen&&defaultAddress.empty())defaultAddress=suggestedSyncAddress();
  if(!syncInput(hwnd,listen?L"Local IPv4 address":L"Remote IP address",
-     listen?L"Enter this computer's LAN IPv4 address. Do not use 0.0.0.0.":L"Enter the listening computer's IP address.",
+     listen?L"Use this computer\'s Tailscale or LAN IPv4 address. Do not use 0.0.0.0.":L"Enter the listening computer\'s IP address.",
      defaultAddress,address))return;
  if(!syncInput(hwnd,L"Connection port",L"Enter the same port on both computers.",defaultPort,portText))return;
  unsigned int port=0;
@@ -2773,6 +2787,100 @@ void manageSyncDevices(HWND hwnd){
  else if(action==7112)forgetStartupPeer(peer);
  InvalidateRect(hwnd,nullptr,FALSE);
 }
+// The same background connection and saved policy are used after enrollment.
+void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
+ using namespace dk::sync;
+ if(owner!=inviteHost||id!=inviteTimer||!inviteTask.valid())return;
+ const auto db=CGetSetOptions::GetDBPath();const std::wstring current(db.GetString(),db.GetLength());
+ if(!dk::sameDatabasePath(current,pendingInvite.historyDatabasePath)&&inviteControl)inviteControl->cancel();
+ if(inviteTask.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){
+  if(inviteControl&&inviteControl->phase.load()==InvitePhase::listening&&inviteControl->boundPort.load()==invitePort(pendingInvite.invitation)){
+   inviteStatus=tr(L"Invitation waiting for the other device.");
+   if(inviteDisplayPending&&panel&&IsWindow(panel)&&IsWindowVisible(panel)&&!busy&&!modalDepth){
+    inviteDisplayPending=false;const auto code=encodeInvite(pendingInvite.invitation,inviteNow());std::wstring ignored;
+    if(!code.empty())syncInput(panel,L"Secret invitation (7 days)",L"Send privately to your other computer. Keep Daste running. The code is one-use; cancel to revoke it.",code,ignored,512);
+   }
+  }
+  return;
+ }
+ KillTimer(owner,inviteTimer);inviteHost=nullptr;inviteDisplayPending=false;
+ InviteResult result;try{result=inviteTask.get();}catch(...){}
+ inviteControl.reset();
+ const auto request=pendingInvite;pendingInvite={};
+ if(result.phase==InvitePhase::paired&&dk::sameDatabasePath(current,request.historyDatabasePath)){
+  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.invitation.address,request.invitation.port,
+   request.listen?PeerConnectionRole::listen:PeerConnectionRole::connect,request.local,result.peer,true,true,true,invitePolicy};
+  if(startLiveRequest(owner,live)){
+   CGetSetOptions::SetProfileString(_T("DasteAutoAllowedApps"),CString(invitePolicy.allowed.c_str()));
+   CGetSetOptions::SetProfileString(_T("DasteAutoExcludedApps"),CString(invitePolicy.excluded.c_str()));
+   auto entries=rememberedSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),entries.end());
+   if(startupValid(live)&&entries.size()<8)entries.push_back(live);saveRememberedSync(entries);
+   auto saved=loadStartupSync();saved.erase(std::remove_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),saved.end());
+   if(inviteResume&&startupValid(live)&&saved.size()<8)saved.push_back(live);saveStartupSync(saved);
+   inviteStatus=tr(L"Paired. Automatic encrypted sync starting.");
+  }else inviteStatus=tr(L"Paired, but sync could not start. Open device management.");
+  if(panel&&IsWindow(panel)&&!syncSettingsLoading)loadSyncSettings(panel);
+ }else inviteStatus=tr(result.phase==InvitePhase::expired?L"Invitation expired.":result.phase==InvitePhase::cancelled?L"Invitation cancelled.":L"Pairing failed. Check Tailscale, firewall and invitation.");
+ if(panel&&IsWindow(panel)&&IsWindowVisible(panel)){status=inviteStatus;InvalidateRect(panel,nullptr,FALSE);}
+}
+void startInvitation(HWND hwnd,bool listen){
+ using namespace dk::sync;
+ if(inviteTask.valid()){prompt(hwnd,tr(L"An invitation is already active. Cancel it first."),L"Daste",MB_OK);return;}
+ if(!host||!IsWindow(host)||!syncSettingsReady||syncSettingsLoading||!dk::core::validIdentity({syncDeviceId,syncCertificatePin})){
+  if(!syncSettingsLoading)loadSyncSettings(hwnd);
+  prompt(hwnd,tr(L"Device identity is not ready. Retry after loading."),L"Daste",MB_OK);return;
+ }
+ const auto db=CGetSetOptions::GetDBPath();
+ InviteRequest r;r.historyDatabasePath.assign(db.GetString(),db.GetLength());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;
+ std::wstring code;
+ if(listen){
+  std::wstring address,portText;
+  if(!syncInput(hwnd,L"Local IPv4 address",L"Use this computer's Tailscale or LAN IPv4 address. Do not use 0.0.0.0.",suggestedSyncAddress(),address,15)||
+     !syncInput(hwnd,L"Connection port",L"Enter an unused sync port; the invitation uses the next port.",L"42620",portText,5))return;
+  unsigned port=0;for(auto c:portText){if(c<L'0'||c>L'9')return;port=port*10+static_cast<unsigned>(c-L'0');}
+  if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+  auto secret=randomInviteSecret();if(!secret){prompt(hwnd,tr(L"Could not generate secure invitation."),L"Daste",MB_OK);return;}
+  const bool images=prompt(hwnd,tr(L"Also allow supported image synchronization?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+  r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images};
+  code=encodeInvite(r.invitation,inviteNow());if(code.empty())return;
+ }else{
+  if(!syncInput(hwnd,L"Join invitation",L"Paste the secret invitation from your other computer.",L"",code,512))return;
+  auto decoded=decodeInvite(code,inviteNow());if(!decoded){prompt(hwnd,tr(L"Invalid or expired invitation."),L"Daste",MB_OK);return;}
+  r.invitation=std::move(*decoded);
+  if(r.invitation.inviter.id==r.local.id||r.invitation.inviter.pin==r.local.pin){prompt(hwnd,tr(L"Cannot pair this device with itself."),L"Daste",MB_OK);return;}
+ }
+ const auto savedAllow=CGetSetOptions::GetProfileString(_T("DasteAutoAllowedApps"),_T("notepad.exe"));
+ const auto savedExclude=CGetSetOptions::GetProfileString(_T("DasteAutoExcludedApps"),_T(""));
+ AutoCapturePolicy policy;
+ if(!syncInput(hwnd,L"Automatic sync allowed apps",L"Exact executable names separated by semicolons, e.g. notepad.exe;wordpad.exe",savedAllow.GetString(),policy.allowed)||
+    !syncInput(hwnd,L"Automatic sync excluded apps",L"Excluded executable names separated by semicolons. Exclusions override allowed apps.",savedExclude.GetString(),policy.excluded))return;
+ policy.images=r.invitation.images;
+ if(!autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
+ std::wstring consent=tr(L"Authorize one trusted device and automatic bidirectional sync to history?")+
+  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+policy.allowed+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+tr(policy.images?L"Text and images":L"Text only");
+ if(prompt(hwnd,consent.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+ const bool resume=prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+ const auto active=CGetSetOptions::GetDBPath();
+ if(!IsWindow(host)||!dk::sameDatabasePath(r.historyDatabasePath,std::wstring(active.GetString(),active.GetLength()))||
+    r.local!=dk::core::DeviceIdentity{syncDeviceId,syncCertificatePin})return;
+ auto control=std::make_shared<InviteControl>();
+ if(!SetTimer(host,inviteTimer,250,inviteTick)){prompt(hwnd,tr(L"Could not start pairing."),L"Daste",MB_OK);return;}
+ inviteHost=host;pendingInvite=r;invitePolicy=policy;inviteResume=resume;inviteControl=control;
+ if(!inviteTask.start([r,control]{return runPairingInvite(r,control);})){
+  KillTimer(host,inviteTimer);inviteHost=nullptr;inviteControl.reset();pendingInvite={};prompt(hwnd,tr(L"Could not start pairing."),L"Daste",MB_OK);return;
+ }
+ inviteDisplayPending=listen;inviteStatus=tr(listen?L"Starting invitation listener.":L"Connecting to invitation.");
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
+void invitationStatus(HWND hwnd){
+ if(inviteTask.valid()&&pendingInvite.listen&&inviteControl&&inviteControl->phase.load()==dk::sync::InvitePhase::listening&&inviteControl->boundPort.load()==dk::sync::invitePort(pendingInvite.invitation)){
+  inviteDisplayPending=false;
+  const auto code=dk::sync::encodeInvite(pendingInvite.invitation,dk::sync::inviteNow());
+  if(!code.empty()){std::wstring ignored;syncInput(hwnd,L"Secret invitation (7 days)",L"Send privately to your other computer. Keep Daste running. The code is one-use; cancel to revoke it.",code,ignored,512);return;}
+ }
+ prompt(hwnd,inviteStatus.empty()?tr(L"No active invitation."):inviteStatus.c_str(),L"Daste",MB_OK);
+}
+
 void chooseDeviceTransfer(HWND hwnd){
  using namespace dk::sync;
  if(peerConnectionTask.valid()){
@@ -2781,6 +2889,11 @@ void chooseDeviceTransfer(HWND hwnd){
  }
  HMENU menu=CreatePopupMenu();if(!menu)return;
  const bool active=liveSync.active();
+ AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6983,tr(L"Create invitation"));
+ AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6984,tr(L"Join invitation"));
+ AppendMenuW(menu,MF_STRING,6985,tr(L"Invitation status"));
+ AppendMenuW(menu,MF_STRING|(inviteTask.valid()?0:MF_GRAYED),6986,tr(L"Cancel invitation"));
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6970,tr(L"Connection test"));
  AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6971,tr(L"Receive one text clip"));
  AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6972,tr(L"Receive one rich clip"));
@@ -2798,7 +2911,11 @@ void chooseDeviceTransfer(HWND hwnd){
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
- if(selected==6970)startPeerConnection(hwnd);
+ if(selected==6983)startInvitation(hwnd,true);
+ else if(selected==6984)startInvitation(hwnd,false);
+ else if(selected==6985)invitationStatus(hwnd);
+ else if(selected==6986&&inviteControl&&confirmOption(hwnd,L"Cancel this invitation?"))inviteControl->cancel();
+ else if(selected==6970)startPeerConnection(hwnd);
  else if(selected==6971)startPeerConnection(hwnd,PeerConnectionMode::receiveText);
  else if(selected==6972)startPeerConnection(hwnd,PeerConnectionMode::receivePayload);
  else if(selected==6973)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true);

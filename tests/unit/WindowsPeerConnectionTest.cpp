@@ -1,6 +1,7 @@
 #include <sqlite3.h>
 #include "WindowsPeerConnectionJob.h"
 #include "WindowsSyncService.h"
+#include "WindowsPairingInvite.h"
 #include "WindowsTextSession.h"
 #include "WindowsPayloadProtector.h"
 #include "ProtectedTextExchange.h"
@@ -56,7 +57,35 @@ int main(){
  PeerConnectionRequest client{history,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true};
  auto denied=runPeerConnection(server,std::make_shared<PeerConnectionControl>());
  assert(denied.phase==Phase::denied&&denied.boundPort==0);
- approve(history,aPath,A,B);approve(history,bPath,B,A);
+ // The actual two identities start untrusted. Verify wrong bearer rejection,
+ // successful one-sided invitation, and the subsequent normal pinned probe.
+ {
+  WinsockRuntime runtime;assert(runtime.ok());auto probe=TcpSocket::listenLoopback();assert(probe&&probe->localPort());
+  const auto port=probe->localPort();assert(port>1);probe->close();
+  auto secret=createInviteSecret();assert(secret&&dk::core::validPin(*secret));
+  PairingInvite offer{B,L"127.0.0.1",static_cast<std::uint16_t>(port-1),inviteNow()+inviteLifetime,*secret,false};
+  InviteRequest listener{history,bPath,B,offer,true,true};
+  InviteRequest joining{history,aPath,A,offer,false,true};
+  auto lc=std::make_shared<InviteControl>();
+  auto pending=std::async(std::launch::async,[&]{return runWindowsPairingInvite(listener,lc);});
+  const auto readyEnd=std::chrono::steady_clock::now()+10s;
+  while(lc->phase.load()!=InvitePhase::listening&&std::chrono::steady_clock::now()<readyEnd)std::this_thread::sleep_for(10ms);
+  assert(lc->phase.load()==InvitePhase::listening&&lc->boundPort.load()==port);
+  auto wrong=joining;wrong.invitation.secret=std::string(64,'0');
+  auto bad=runWindowsPairingInvite(wrong,std::make_shared<InviteControl>());
+  assert(bad.phase!=InvitePhase::paired);
+  {PayloadStore as(aPath,history),bs(bPath,history);assert(!currentProbeTrust(as.database(),A,B)&&!currentProbeTrust(bs.database(),B,A));}
+  auto wrongPin=joining;wrongPin.invitation.inviter.pin=std::string(64,'1');
+  assert(runWindowsPairingInvite(wrongPin,std::make_shared<InviteControl>()).phase!=InvitePhase::paired);
+  auto paired=runWindowsPairingInvite(joining,std::make_shared<InviteControl>());
+  if(paired.phase!=InvitePhase::paired)lc->cancel();
+  assert(paired.phase==InvitePhase::paired&&paired.peer==B);
+  assert(pending.wait_for(10s)==std::future_status::ready);
+  auto accepted=pending.get();assert(accepted.phase==InvitePhase::paired&&accepted.peer==A&&!lc->boundPort.load());
+  assert(runWindowsPairingInvite(joining,std::make_shared<InviteControl>()).phase!=InvitePhase::paired);
+  PayloadStore as(aPath,history),bs(bPath,history);
+  assert(currentProbeTrust(as.database(),A,B)&&currentProbeTrust(bs.database(),B,A));
+ }
  // Verify the actual application's generated credentials, not the separate
  // PowerShell fixture. Check key usage and the initial Schannel client token.
  {

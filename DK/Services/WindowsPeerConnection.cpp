@@ -7,7 +7,11 @@
 #endif
 #include "WindowsPeerConnectionJob.h"
 #include "WindowsSyncService.h"
+#include "WindowsPairingInvite.h"
 namespace dk::sync {
+std::optional<std::string> randomInviteSecret(){return win::createInviteSecret();}
+std::wstring suggestedSyncAddress(){return win::defaultSyncAddress();}
+InviteResult runPairingInvite(const InviteRequest& r,const std::shared_ptr<InviteControl>& c)noexcept{return win::runWindowsPairingInvite(r,c);}
 PeerConnectionResult runPeerConnection(const PeerConnectionRequest& request,
     const std::shared_ptr<PeerConnectionControl>& control) noexcept {
  return win::runWindowsPeerConnectionJob(request,control);

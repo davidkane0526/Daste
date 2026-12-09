@@ -10,8 +10,8 @@
 #include <thread>
 
 namespace dk::sync::win {
-// Private IPv4 only for the initial persistent LAN service. Loopback is
-// permitted for local tests. No discovery, DNS, wildcard or public endpoint.
+// Explicit LAN or Tailscale IPv4; loopback is allowed for fixtures.
+// No wildcard, public endpoint, or unauthenticated fallback.
 inline bool privateSyncAddress(const std::wstring& address){
  return privateIpv4(address);
 }

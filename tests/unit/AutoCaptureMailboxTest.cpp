@@ -6,6 +6,11 @@ int main(){
  AutoCaptureMailbox box;
  ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  assert(autoCaptureAllowed(L"NOTEPAD.EXE",p,false));
+ ClipboardPayload secret;std::vector<std::uint8_t> secretText;
+ for(char c:std::string("Invitation: DASTE2|secret")){secretText.push_back(static_cast<std::uint8_t>(c));secretText.push_back(0);}
+ secretText.insert(secretText.end(),{0,0});
+ assert(secret.add(ClipboardFormatId::unicodeText,std::move(secretText))==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(secret,false)&&!autoCaptureAllowed(L"notepad.exe",secret,false));
  assert(!autoCaptureAllowed(L"notepad.exe",p,true)&&!autoCaptureAllowed(L"keepass.exe",p,false));
  assert(!box.submit(0,L"db",1,3,L"notepad.exe",p));
  auto stop=std::make_shared<std::atomic_bool>(false);auto epoch=box.begin(L"db",stop);assert(epoch);

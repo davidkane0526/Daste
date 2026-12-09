@@ -14,7 +14,7 @@ inline std::optional<core::DeviceIdentity> parsePairingCode(std::wstring_view co
  if(!core::validIdentity(d))return {};
  return d;
 }
-// Strict canonical private IPv4 endpoint parser independent of Winsock.
+// Strict canonical private LAN, loopback and Tailscale (RFC6598) IPv4 parser.
 inline bool privateIpv4(std::wstring_view s)noexcept{
  unsigned octets[4]{};
  for(unsigned i=0;i<4;++i){
@@ -24,7 +24,7 @@ inline bool privateIpv4(std::wstring_view s)noexcept{
   if(octets[i]>255)return false;
   if(p!=s.npos)s.remove_prefix(p+1);
  }
- return octets[0]==10||octets[0]==127||(octets[0]==172&&octets[1]>=16&&octets[1]<=31)||(octets[0]==192&&octets[1]==168);
+ return octets[0]==10||octets[0]==127||(octets[0]==100&&octets[1]>=64&&octets[1]<=127)||(octets[0]==172&&octets[1]>=16&&octets[1]<=31)||(octets[0]==192&&octets[1]==168);
 }
 inline const SyncServiceRequest* rememberedPeer(const std::vector<SyncServiceRequest>& entries,const core::DeviceIdentity& local,const core::DeviceIdentity& peer,std::wstring_view history){
  for(const auto& r:entries)if(r.local==local&&r.peer==peer&&r.historyDatabasePath==history)return &r;
