@@ -4,10 +4,11 @@
 
 ## 完整程序（Windows x64）
 
-**最新测试版：[Alpha 137](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.137)** · [直接下载](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.137/Daste-v0.1.0-alpha.137-win-x64.zip)
+**最新测试版：[Alpha 140](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.140)** · [直接下载](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.140/Daste-v0.1.0-alpha.140-win-x64.zip)
 
 | 版本 | 下载 | 校验 |
 |---|---|---|
+| [Alpha 140](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.140) | [Windows x64 ZIP](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.140/Daste-v0.1.0-alpha.140-win-x64.zip) | [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.140/SHA256SUMS.txt) |
 | [Alpha 137](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.137) | [Windows x64 ZIP](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.137/Daste-v0.1.0-alpha.137-win-x64.zip) | [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.137/SHA256SUMS.txt) |
 | [Alpha 131](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.131) | [Windows x64 ZIP](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.131/Daste-v0.1.0-alpha.131-win-x64.zip) | [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.131/SHA256SUMS.txt) |
 | [Alpha 130](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.130) | [Windows x64 ZIP](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.130/Daste-v0.1.0-alpha.130-win-x64.zip) | [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.130/SHA256SUMS.txt) |
