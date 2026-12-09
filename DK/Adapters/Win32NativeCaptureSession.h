@@ -19,8 +19,8 @@ class NativeCaptureSession{
   if(message==WM_CLIPBOARDUPDATE)self.pipeline_.capture([&](std::int64_t id){if(self.notify_)self.notify_(self.context_,id);});
  }
 public:
- NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr)
- :pipeline_(port_,reader_,admission_,store,std::move(policy)),notify_(notify),context_(context){}
+ NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={})
+ :pipeline_(port_,reader_,admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context){}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
  bool pump()noexcept{return host_.pump();}
  bool stop()noexcept{return host_.stop();}

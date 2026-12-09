@@ -1,0 +1,128 @@
+#pragma once
+#include "NativeHistoryStore.h"
+#include "HistoryViewRepository.h"
+#include "../Core/TextModel.h"
+#include <ctime>
+namespace dk {
+// Independent repository; no vendor table names. One worker owns the
+// connection, read snapshots and mutations. Unsupported edits fail closed.
+class NativeHistoryRepository final:public IHistoryViewRepository{
+ NativeHistoryStore store_;
+ using S=NativeHistoryStore;
+ sqlite3* db()const{return store_.db_.get();}
+ static constexpr double unpinned=-2147483647.;
+ static std::string_view revisionName(ClipboardFormatId f){
+  switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";default:return {};}
+ }
+ static PreviewSnapshot revision(const ClipboardPayload& p,int crc){
+  PreviewSnapshot r;r.crc=crc;r.complete=true;
+  for(const auto& item:p.formats()){
+   auto name=revisionName(item.format);if(name.empty()||item.bytes.size()>previewFormatLimit){r.complete=false;break;}
+   r.formats.push_back({std::string(name),item.bytes});
+  }
+  return r;
+ }
+ static bool sameRevision(const PreviewSnapshot& a,const PreviewSnapshot& b){
+  if(!a.complete||!b.complete||a.crc!=b.crc||a.formats.size()!=b.formats.size())return false;
+  for(std::size_t i=0;i<a.formats.size();++i)if(a.formats[i].name!=b.formats[i].name||a.formats[i].bytes!=b.formats[i].bytes)return false;return true;
+ }
+ static std::int64_t now(){return static_cast<std::int64_t>(std::time(nullptr))*1000;}
+ bool exists(std::int64_t id,bool group){
+  auto q=sqlite_write::prepare(db(),"SELECT 1 FROM clips WHERE id=? AND is_group=?");sqlite_write::integer(q.get(),1,id);sqlite_write::integer(q.get(),2,group);return sqlite3_step(q.get())==SQLITE_ROW;
+ }
+ PanelPage page(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorite,bool pinned){
+  using namespace sqlite_write;PanelPage p;
+  const char* rank=board?"group_rank":"rank";const char* pin=board?"group_pin":"pin";
+  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND (?2='' OR instr(lower(title),lower(?2))>0) AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
+  if(!pinned)sql+=" AND (?5=0 OR ("+std::string(rank)+",id)<(SELECT "+rank+",id FROM clips WHERE id=?5))";
+  sql+=" ORDER BY "+std::string(pin)+" DESC,"+rank+" DESC,id DESC LIMIT ?6";
+  auto q=prepare(db(),sql.c_str());integer(q.get(),1,board);S::text(q.get(),2,text);integer(q.get(),3,kind);integer(q.get(),4,favorite);
+  if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
+  while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
+   if(p.rows.size()==limit){p.more=true;break;}
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());p.rows.push_back(std::move(r));
+  }require(rc==SQLITE_DONE||p.more);return p;
+ }
+public:
+ explicit NativeHistoryRepository(std::string path):store_(path){}
+ RepositoryPage query(const HistoryQueryRequest& request)override{
+  using namespace sqlite_write;if(!validHistoryQuery(request))throw std::invalid_argument("query");
+  auto q=prepare(db(),"SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND (?2='' OR instr(lower(title),lower(?2))>0) ORDER BY id DESC LIMIT ?3");
+  integer(q.get(),1,request.before);S::text(q.get(),2,request.text);integer(q.get(),3,request.limit+1);
+  RepositoryPage p;int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW){if(p.records.size()==request.limit){p.hasMore=true;break;}p.records.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});}require(rc==SQLITE_DONE||p.hasMore);return p;
+ }
+ std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false)override{
+  using namespace sqlite_write;
+  if(!validHistoryQuery({std::string(text),before,limit})||kind<0||kind>6||board<0)throw std::invalid_argument("panel query");
+  S::Tx tx(db(),"BEGIN");auto pins=page(text,0,200,kind,board,favorites,true),ordinary=page(text,before,limit,kind,board,favorites,false);
+  auto q=prepare(db(),"SELECT id,substr(title,1,128) FROM clips WHERE is_group=1 ORDER BY title COLLATE NOCASE,id LIMIT 100");int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW)ordinary.boards.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});require(rc==SQLITE_DONE);q.reset();pins.boards=ordinary.boards;tx.commit();return {std::move(pins),std::move(ordinary)};
+ }
+ ClipDetail detail(std::int64_t id)override{
+  using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
+  auto q=prepare(db(),"SELECT title,legacy_crc FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);q.reset();
+  auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::loaded){
+   d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);
+   if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
+   else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
+  }
+  tx.commit();return d;
+ }
+ HistoryMutationResult mutate(const HistoryMutationRequest& r)override{
+  using namespace sqlite_write;using K=HistoryMutationKind;using R=RepositoryStatus;
+  if(!validHistoryMutation(r))return {R::invalidRequest};
+  try{
+   S::Tx tx(db());const bool group=r.kind==K::renameBoard||r.kind==K::removeBoard;
+   for(auto id:r.ids)require(exists(id,group));
+   if(r.group>0)require(exists(r.group,true));
+   std::int64_t created=0;
+   if(r.kind==K::createBoard){
+    auto q=prepare(db(),"INSERT INTO clips(origin,title,captured_ms,is_group,favorite) VALUES(1,?,?,1,1)");S::text16(q.get(),1,r.name);integer(q.get(),2,now());changed(db(),q.get(),1);created=sqlite3_last_insert_rowid(db());
+   }else if(r.kind==K::renameBoard){
+    auto q=prepare(db(),"UPDATE clips SET title=? WHERE id=? AND is_group=1");S::text16(q.get(),1,r.name);integer(q.get(),2,r.ids.front());changed(db(),q.get(),1);
+   }else if(r.kind==K::removeBoard||r.kind==K::remove){
+    auto q=prepare(db(),r.kind==K::removeBoard?"DELETE FROM clips WHERE id=?1 AND is_group=1 AND NOT EXISTS(SELECT 1 FROM clips WHERE parent_id=?1)":"DELETE FROM clips WHERE id=?1 AND is_group=0");integer(q.get(),1,r.ids.front());changed(db(),q.get(),1);
+   }else if(r.kind==K::favorite){
+    for(auto id:r.ids){auto q=prepare(db(),"UPDATE clips SET favorite=? WHERE id=?");integer(q.get(),1,r.enabled?1:0);integer(q.get(),2,id);changed(db(),q.get(),1);}
+   }else if(r.kind==K::pin){
+    auto q=prepare(db(),r.group?"UPDATE clips SET group_pin=? WHERE id=? AND parent_id=?":"UPDATE clips SET pin=? WHERE id=?");
+    double rank=unpinned;if(r.enabled)rank=S::nextRank(db(),r.group?"SELECT coalesce(max(group_pin),0) FROM clips WHERE group_pin<>-2147483647":"SELECT coalesce(max(pin),0) FROM clips WHERE pin<>-2147483647");
+    require(sqlite3_bind_double(q.get(),1,rank)==SQLITE_OK);integer(q.get(),2,r.ids.front());if(r.group)integer(q.get(),3,r.group);changed(db(),q.get(),1);
+   }else if(r.kind==K::moveBoard){
+    for(auto id:r.ids){auto q=prepare(db(),"UPDATE clips SET parent_id=?,group_rank=? WHERE id=?");integer(q.get(),1,r.group>0?r.group:0);require(sqlite3_bind_double(q.get(),2,S::nextRank(db(),"SELECT coalesce(max(group_rank),0) FROM clips"))==SQLITE_OK);integer(q.get(),3,id);changed(db(),q.get(),1);}
+   }else if(r.kind==K::swapOrder||r.kind==K::insertOrder){
+    const std::string rank=r.group?"group_rank":"rank",pin=r.group?"group_pin":"pin",scope="is_group=0 AND "+pin+"=-2147483647 AND (?2=0 OR parent_id=?2)";
+    auto get=[&](std::int64_t id){auto q=prepare(db(),("SELECT "+rank+" FROM clips WHERE id=?1 AND "+scope).c_str());integer(q.get(),1,id);integer(q.get(),2,r.group);require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_double(q.get(),0);};
+    require(get(r.ids[0])==r.sourceRank&&get(r.ids[1])==r.targetRank&&r.sourceRank!=r.targetRank);
+    auto set=[&](std::int64_t id,double value){require(std::isfinite(value)&&std::abs(value)<1e15);auto q=prepare(db(),("UPDATE clips SET "+rank+"=? WHERE id=?").c_str());require(sqlite3_bind_double(q.get(),1,value)==SQLITE_OK);integer(q.get(),2,id);changed(db(),q.get(),1);};
+    if(r.kind==K::swapOrder){set(r.ids[0],r.targetRank);set(r.ids[1],r.sourceRank);}
+    else{
+     auto tie=prepare(db(),("SELECT count(*) FROM clips WHERE id<>?1 AND "+scope+" AND "+rank+"=?3").c_str());integer(tie.get(),1,r.ids[0]);integer(tie.get(),2,r.group);require(sqlite3_bind_double(tie.get(),3,r.targetRank)==SQLITE_OK&&sqlite3_step(tie.get())==SQLITE_ROW&&sqlite3_column_int64(tie.get(),0)==1);tie.reset();
+     auto q=prepare(db(),("SELECT "+std::string(r.enabled?"min(":"max(")+rank+") FROM clips WHERE id<>?1 AND "+scope+" AND "+rank+(r.enabled?">":"<")+"?3").c_str());integer(q.get(),1,r.ids[0]);integer(q.get(),2,r.group);require(sqlite3_bind_double(q.get(),3,r.targetRank)==SQLITE_OK&&sqlite3_step(q.get())==SQLITE_ROW);
+     const bool absent=sqlite3_column_type(q.get(),0)==SQLITE_NULL;const double neighbor=sqlite3_column_double(q.get(),0),value=absent?r.targetRank+(r.enabled?1.:-1.):r.targetRank+(neighbor-r.targetRank)/2.;require(r.enabled?(value>r.targetRank&&(absent||value<neighbor)):(value<r.targetRank&&(absent||value>neighbor)));q.reset();set(r.ids[0],value);
+    }
+   }else return {R::invalidRequest};
+   tx.commit();return {R::committed,r.ids.size()+(created?1:0),created};
+  }catch(...){return {R::failed};}
+ }
+ HistoryEditResult saveEdit(const HistoryEditRequest& edit,bool overwrite)override{
+  using namespace sqlite_write;
+  // Safe text-only editing initially. Rich edits require complete format
+  // parity; never silently discard RTF/ANSI or archive-only raw bytes.
+  if(edit.source<=0||edit.text.empty()||edit.text.size()>32768||!edit.rtf.empty())return {};
+  ClipboardPayload p;std::vector<std::uint8_t> bytes;for(auto c:edit.text){bytes.push_back(static_cast<std::uint8_t>(c));bytes.push_back(static_cast<std::uint8_t>(c>>8));}bytes.insert(bytes.end(),{0,0});
+  if(!core::validText(bytes)||p.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {};
+  auto encoded=sync::encodeClip(p);if(!encoded)return {};
+  try{
+   S::Tx tx(db());if(!exists(edit.source,false))return {};
+   if(!overwrite){auto id=S::insertPayload(db(),p,*encoded,1,"",now());tx.commit();return {id,0,false,1};}
+   auto q=prepare(db(),"SELECT legacy_crc,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,edit.source);require(sqlite3_step(q.get())==SQLITE_ROW);int crc=sqlite3_column_int(q.get(),0);bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
+   auto old=store_.readPayload(edit.source);
+   if(!native||old.status!=ClipboardLoadStatus::loaded||old.payload.formatCount()!=1||!old.payload.contains(ClipboardFormatId::unicodeText)||!sameRevision(edit.revision,revision(old.payload,crc)))return {0,0,true,0};
+   require(crc<INT32_MAX);auto oldBytes=sync::encodeClip(old.payload);require(oldBytes.has_value());
+   auto backup=S::insertPayload(db(),old.payload,*oldBytes,1,"",now());
+   auto protect=prepare(db(),"UPDATE clips SET favorite=1 WHERE id=?");integer(protect.get(),1,backup);changed(db(),protect.get(),1);
+   auto update=prepare(db(),"UPDATE clips SET origin=1,title=?,payload=?,kind=?,legacy_crc=? WHERE id=?");S::text16(update.get(),1,S::description(p));S::blob(update.get(),2,*encoded);integer(update.get(),3,S::kind(p));integer(update.get(),4,crc+1);integer(update.get(),5,edit.source);changed(db(),update.get(),1);tx.commit();return {edit.source,backup,false,crc+1};
+  }catch(...){return {};}
+ }
+};
+}

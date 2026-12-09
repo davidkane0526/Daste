@@ -4,12 +4,17 @@
 #include "../Sync/ClipPayload.h"
 #include "../Adapters/SqliteWrite.h"
 #include <limits>
+#include <cmath>
 #include <stdexcept>
 namespace dk {
 // Independent schema, not Ditto Main/Data and not the sync sidecar.
 // Connection is worker-owned. Existing non-Daste schemas are never initialized.
 // Local history is unencrypted like the legacy database; not a sync outbox.
+class NativeHistoryRepository;
+class NativeSyncHistoryStore;
 class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloadSource{
+ friend class NativeHistoryRepository;
+ friend class NativeSyncHistoryStore;
  using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
  Db db_{nullptr,sqlite3_close};
  static constexpr int appId=0x44415354;
@@ -17,6 +22,37 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  static std::int64_t scalar(sqlite3* db,const char* sql){auto q=sqlite_write::prepare(db,sql);sqlite_write::require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int64(q.get(),0);}
  static void text(sqlite3_stmt* st,int index,std::string_view value){sqlite_write::require(sqlite3_bind_text(st,index,value.empty()?"":value.data(),static_cast<int>(value.size()),SQLITE_TRANSIENT)==SQLITE_OK);}
  static void blob(sqlite3_stmt* st,int index,const std::vector<std::uint8_t>& bytes){sqlite_write::require(sqlite3_bind_blob(st,index,bytes.data(),static_cast<int>(bytes.size()),SQLITE_TRANSIENT)==SQLITE_OK);}
+ static void text16(sqlite3_stmt* st,int index,std::u16string_view value){sqlite_write::require(sqlite3_bind_text16(st,index,value.empty()?u"":value.data(),static_cast<int>(value.size()*2),SQLITE_TRANSIENT)==SQLITE_OK);}
+ static std::u16string description(const ClipboardPayload& p,std::size_t limit=1024){
+  const auto* t=p.find(ClipboardFormatId::unicodeText);
+  if(!t)return p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5)?u"[Image]":u"[Clipboard data]";
+  std::u16string out;for(std::size_t i=0;i+1<t->bytes.size()&&out.size()<limit;i+=2){
+   const auto c=static_cast<char16_t>(t->bytes[i]|(unsigned(t->bytes[i+1])<<8));if(!c)break;
+   if(c>=0xd800&&c<=0xdbff){
+    if(i+3>=t->bytes.size()||out.size()+2>limit)break;
+    const auto low=static_cast<char16_t>(t->bytes[i+2]|(unsigned(t->bytes[i+3])<<8));
+    if(low<0xdc00||low>0xdfff){out.push_back(u'\ufffd');continue;}
+    out.push_back(c);out.push_back(low);i+=2;
+   }else out.push_back(c>=0xdc00&&c<=0xdfff?u'\ufffd':c);
+  }return out;
+ }
+ static int kind(const ClipboardPayload& p){
+  if(p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5))return 2;
+  auto d=description(p);if(d.rfind(u"https://",0)==0||d.rfind(u"http://",0)==0)return 3;
+  if(p.contains(ClipboardFormatId::richText)||p.contains(ClipboardFormatId::html))return 5;
+  return p.contains(ClipboardFormatId::unicodeText)||p.contains(ClipboardFormatId::ansiText)?1:6;
+ }
+ static double nextRank(sqlite3* db,const char* sql){
+  auto q=sqlite_write::prepare(db,sql);sqlite_write::require(sqlite3_step(q.get())==SQLITE_ROW);
+  const double top=sqlite3_column_double(q.get(),0),rank=top+1.;
+  sqlite_write::require(std::isfinite(rank)&&rank>top&&std::abs(rank)<1e15);return rank;
+ }
+ static std::int64_t insertPayload(sqlite3* db,const ClipboardPayload& p,const std::vector<std::uint8_t>& encoded,int origin,std::string_view source,std::int64_t timestamp){
+  using namespace sqlite_write;
+  auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
+  integer(ins.get(),1,origin);text(ins.get(),2,source);integer(ins.get(),3,timestamp);text16(ins.get(),4,description(p));blob(ins.get(),5,encoded);
+  require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,kind(p));changed(db,ins.get(),1);return sqlite3_last_insert_rowid(db);
+ }
  struct Tx{
   sqlite3* db;bool done=false;
   explicit Tx(sqlite3* d,const char* begin="BEGIN IMMEDIATE"):db(d){exec(db,begin);}
@@ -52,11 +88,27 @@ public:
     "CREATE TABLE imported_formats(clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,ordinal INTEGER NOT NULL,format_name TEXT NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(clip_id,ordinal));"
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
-  }else sqlite_write::require(id==appId&&scalar(raw,"PRAGMA user_version")==1);
+  }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
   exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
-  auto check=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(check.get())==SQLITE_DONE);
+  journal.reset();
+  if(scalar(raw,"PRAGMA user_version")==1){
+   Tx tx(raw);
+   exec(raw,"ALTER TABLE clips ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
+    "ALTER TABLE clips ADD COLUMN kind INTEGER NOT NULL DEFAULT 6;"
+    "UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
+    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;"
+    "CREATE INDEX clips_rank ON clips(is_group,rank,id);CREATE INDEX clips_parent ON clips(parent_id,group_rank,id);"
+    "CREATE TABLE native_receipts(event TEXT PRIMARY KEY,origin TEXT NOT NULL,seq INTEGER NOT NULL,object TEXT NOT NULL UNIQUE,pin TEXT NOT NULL,protocol INTEGER NOT NULL,clip_id INTEGER NOT NULL,envelope BLOB NOT NULL,UNIQUE(origin,seq));"
+    "PRAGMA user_version=2;");
+   auto q=sqlite_write::prepare(raw,"SELECT id,payload FROM clips WHERE payload IS NOT NULL");
+   int step=0;while((step=sqlite3_step(q.get()))==SQLITE_ROW){
+    const auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(q.get(),1)));sqlite_write::require(p.has_value());
+    auto update=sqlite_write::prepare(raw,"UPDATE clips SET title=?,kind=?,rank=CASE WHEN rank=0 THEN id ELSE rank END WHERE id=?");text16(update.get(),1,description(*p));sqlite_write::integer(update.get(),2,kind(*p));sqlite_write::integer(update.get(),3,sqlite3_column_int64(q.get(),0));sqlite_write::changed(raw,update.get(),1);
+   }sqlite_write::require(step==SQLITE_DONE);q.reset();tx.commit();
+  }
+  auto check=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id,parent_id,kind FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(check.get())==SQLITE_DONE);
  }
  std::uint64_t count()const{return static_cast<std::uint64_t>(scalar(db_.get(),"SELECT count(*) FROM clips"));}
  LocalSaveResult saveLocal(const LocalClipboardRecord& record)override{
@@ -76,8 +128,7 @@ public:
    const int rc=sqlite3_step(q.get());
    if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();tx.commit();return {S::duplicate,id};}
    require(rc==SQLITE_DONE);q.reset();
-   auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,payload) VALUES(0,?,?,?)");text(ins.get(),1,record.source);integer(ins.get(),2,static_cast<std::int64_t>(record.capturedAt));blob(ins.get(),3,*encoded);changed(db,ins.get(),1);
-   const auto id=sqlite3_last_insert_rowid(db);ins.reset();tx.commit();return {S::inserted,id};
+   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}
  }
  HistoryPayloadResult readPayload(ClipId id)override{
@@ -87,7 +138,7 @@ public:
    auto* db=db_.get();auto q=prepare(db,"SELECT origin,is_group,payload FROM clips WHERE id=?");integer(q.get(),1,id);
    const int state=sqlite3_step(q.get());if(state!=SQLITE_ROW)return {state==SQLITE_DONE?L::unavailable:L::failed,{}};
    if(sqlite3_column_int(q.get(),1))return {L::unsupported,{}};
-   if(sqlite3_column_int(q.get(),0)==0){
+   if(sqlite3_column_type(q.get(),2)==SQLITE_BLOB){
     auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),2)),static_cast<std::size_t>(sqlite3_column_bytes(q.get(),2)));
     return p?HistoryPayloadResult{L::loaded,std::move(*p)}:HistoryPayloadResult{L::failed,{}};
    }
@@ -139,6 +190,9 @@ public:
    }
    require(rc==SQLITE_DONE);rows.reset();
    require(report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Main"))&&report.formats==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Data")));
+   exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
+    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
+   require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
    snapshot.commit();target.commit();report.committed=true;return report;
   }catch(...){return {};}
  }

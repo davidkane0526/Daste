@@ -1,10 +1,11 @@
 #pragma once
 #include "ClipboardCaptureCoordinator.h"
 #include "CaptureSourcePolicy.h"
+#include "CaptureCommitPort.h"
 #include <string>
 namespace dk {
 enum class LocalSaveStatus{inserted,duplicate,rejected,failed};
-struct LocalSaveResult{LocalSaveStatus status=LocalSaveStatus::failed;std::int64_t id=0;};
+struct LocalSaveResult{LocalSaveStatus status=LocalSaveStatus::failed;std::int64_t id=0,revision=0;};
 struct LocalClipboardRecord{
  ClipboardPayload payload;
  std::string source;
@@ -28,13 +29,15 @@ class NativeCapturePipeline{
  IClipboardCapturePort& port_;IClipboardPayloadReader& reader_;ICaptureAdmission& admission_;
  ILocalClipboardStore& store_;sync::CapturePolicy policy_;
  ClipboardCaptureToken last_{};
+ sync::ICaptureCommitPort* syncCommit_=nullptr;std::string profile_;
 public:
- NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy)
- :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)){}
+ NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={})
+ :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)){}
  template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr)noexcept{
   using S=LocalSaveStatus;
   try{
    if(cancel&&cancel->load())return {S::rejected};
+   const auto ticket=syncCommit_?syncCommit_->observation():0;
    auto observed=port_.observe();
    if(!observed.ready()||last_.matches(observed.token))return {S::rejected};
    auto source=admission_.source(observed.token);
@@ -43,10 +46,15 @@ public:
    if(!snapshot.captured()||(!policy_.images&&(snapshot.payload.contains(ClipboardFormatId::png)||snapshot.payload.contains(ClipboardFormatId::dib)||snapshot.payload.contains(ClipboardFormatId::dibV5))))return {S::rejected};
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
-   auto result=store_.saveLocal({std::move(snapshot.payload),source.id,observed.observedAtUnixMs});
+   const bool permitted=ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,snapshot.payload);
+   LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs};
+   auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
     last_=observed.token;
-    if(result.status==S::inserted){try{notify(result.id);}catch(...){}}
+    if(result.status==S::inserted){
+     if(permitted)syncCommit_->committed({sync::LocalCommitKind::newLocal,ticket,profile_,result.id,result.revision,source},record.payload);
+     try{notify(result.id);}catch(...){}
+    }
    }
    return result;
   }catch(...){return {S::failed};}
