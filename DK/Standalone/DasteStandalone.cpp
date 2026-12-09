@@ -26,12 +26,14 @@
 #include "HistoryWorker.h"
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
+#include "CardRenderer.h"
+#include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/PanelTheme.h"
 namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
 constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
-constexpr UINT ID_SHOW=110,ID_EXIT=111;
+constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -76,7 +78,13 @@ public:
 class App{
 public:
  dk::standalone::HistoryWorker history;
- HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr;
+ HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
+ dk::standalone::CardRenderer cards;
+ std::vector<dk::standalone::ClipSummary> visibleRows;
+ dk::standalone::ClipPreview previewData;
+ bool previewOpen=false,mutationPending=false;
+ std::uint64_t previewToken=0,mutationToken=0;
+ std::int64_t previewId=0;
  HFONT font=nullptr;HBRUSH background=nullptr,fieldBrush=nullptr;
  dk::standalone::PasteTarget target,pasteTarget;
  std::unique_ptr<ClipboardListener> listener;bool hotkey=false,tray=false,exiting=false,menuOpen=false;
@@ -117,9 +125,14 @@ public:
   const DWORD rounded=2,dark=1;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
   HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,404,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
-  list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
+  list=CreateWindowExW(0,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
   status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,18,580,404,24,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
-  if(!title||!search||!list||!status)return false;
+  previewButton=CreateWindowExW(0,L"BUTTON",L"Preview",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,320,10,100,32,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PREVIEW)),GetModuleHandleW(nullptr),nullptr);
+  previewText=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,18,330,404,220,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+  previewImage=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,18,330,404,220,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_IMAGE)),GetModuleHandleW(nullptr),nullptr);
+  if(!title||!search||!list||!status||!previewButton||!previewText||!previewImage)return false;
+  SendMessageW(previewButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);SendMessageW(previewText,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+  SendMessageW(list,LB_SETITEMHEIGHT,0,MulDiv(94,GetDpiForWindow(hwnd),96));
   SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(search,EM_SETLIMITTEXT,256,0);
   SendMessageW(title,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -140,6 +153,7 @@ public:
   if(listener){listener->stop();listener.reset();}
   history.stop();
   if(hotkey){UnregisterHotKey(hwnd,ID_HOTKEY);hotkey=false;}
+  cards.reset();
   if(font){DeleteObject(font);font=nullptr;}
   if(background){DeleteObject(background);background=nullptr;}
   if(fieldBrush){DeleteObject(fieldBrush);fieldBrush=nullptr;}
@@ -157,18 +171,78 @@ public:
   const auto index=SendMessageW(list,LB_GETCURSEL,0,0);
   return index==LB_ERR?0:static_cast<std::int64_t>(SendMessageW(list,LB_GETITEMDATA,index,0));
  }
+ const dk::standalone::ClipSummary* selectedRow()const{
+  const auto id=selectedId();for(const auto& r:visibleRows)if(r.id==id)return &r;return nullptr;
+ }
+ void layout(){
+  RECT r{};GetClientRect(hwnd,&r);const int w=static_cast<int>(r.right),h=static_cast<int>(r.bottom);
+  const UINT dpi=GetDpiForWindow(hwnd);auto px=[&](int v){return MulDiv(v,dpi,96);};
+  const int left=px(14),width=(std::max)(1,w-2*left),top=px(94),bottom=(std::max)(top+1,h-px(40));
+  const int split=previewOpen?(std::max)(top+1,bottom-px(210)):bottom;
+  if(search)MoveWindow(search,left,px(50),width,px(34),TRUE);
+  if(previewButton)MoveWindow(previewButton,(std::max)(left,w-px(114)),px(12),px(100),px(30),TRUE);
+  if(list){MoveWindow(list,left,top,width,(std::max)(1,split-top),TRUE);SendMessageW(list,LB_SETITEMHEIGHT,0,px(94));}
+  if(previewText)MoveWindow(previewText,left,split+px(6),width,(std::max)(1,bottom-split-px(6)),TRUE);
+  if(previewImage)MoveWindow(previewImage,left,split+px(6),width,(std::max)(1,bottom-split-px(6)),TRUE);
+  if(status)MoveWindow(status,left,bottom+px(5),width,px(28),TRUE);
+ }
+ void clearPreview(){++previewToken;previewId=0;previewData={};if(previewText)SetWindowTextW(previewText,L"");if(previewImage)ShowWindow(previewImage,SW_HIDE);if(previewText)ShowWindow(previewText,SW_HIDE);}
+ void requestPreview(){
+  if(!previewOpen||!IsWindowVisible(hwnd))return;
+  const auto id=selectedId();if(id==previewId&&id>0)return;
+  clearPreview();previewId=id;
+  SetWindowTextW(previewText,id>0?L"Loading preview...":L"No item selected");ShowWindow(previewText,SW_SHOW);
+  if(id>0)history.preview(previewToken,id);
+ }
+ void togglePreview(){
+  if(pastePending)return;previewOpen=!previewOpen;
+  SetWindowTextW(previewButton,previewOpen?L"Close preview":L"Preview");
+  if(!previewOpen)clearPreview();layout();if(previewOpen)requestPreview();SetFocus(list);
+ }
+ void mutateSelected(dk::standalone::HistoryWorker::MutationKind kind){
+  if(queryPending||pastePending||mutationPending)return;const auto* row=selectedRow();if(!row)return;
+  const auto id=row->id;const bool value=kind==dk::standalone::HistoryWorker::MutationKind::pin?!row->pinned:!row->favorite;
+  if(kind==dk::standalone::HistoryWorker::MutationKind::remove){menuOpen=true;const auto result=MessageBoxW(hwnd,L"Delete this history item?",L"Daste",MB_YESNO|MB_ICONQUESTION);menuOpen=false;if(result!=IDYES)return;}
+  if(history.mutate(++mutationToken,id,kind,value)){mutationPending=true;notice(L"Saving change...");}
+ }
+ void cardMenu(POINT p){
+  const auto* row=selectedRow();if(!row||queryPending||pastePending||mutationPending)return;
+  HMENU m=CreatePopupMenu();if(!m)return;
+  AppendMenuW(m,MF_STRING,ID_PREVIEW,previewOpen?L"Close preview":L"Preview");
+  AppendMenuW(m,MF_STRING,ID_PIN,row->pinned?L"Unpin":L"Pin");
+  AppendMenuW(m,MF_STRING,ID_FAVORITE,row->favorite?L"Remove favorite":L"Favorite");
+  AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,ID_DELETE,L"Delete");
+  menuOpen=true;const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);menuOpen=false;DestroyMenu(m);
+  using K=dk::standalone::HistoryWorker::MutationKind;
+  if(command==ID_PREVIEW)togglePreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);
+ }
+ void drawCard(const DRAWITEMSTRUCT& item){
+  if(item.itemID==static_cast<UINT>(-1)||item.itemID>=visibleRows.size()){FillRect(item.hDC,&item.rcItem,background);return;}
+  const auto& row=visibleRows[item.itemID];const auto body=utf8ToWide(row.preview),source=utf8ToWide(row.source);
+  if(cards.draw(item.hDC,item.rcItem,GetDpiForWindow(hwnd),body,source,row.pinned,row.favorite,(item.itemState&ODS_SELECTED)!=0))return;
+  FillRect(item.hDC,&item.rcItem,fieldBrush);RECT r=item.rcItem;InflateRect(&r,-12,-6);SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,panelColor(dk::darkPanel.foreground));
+  DrawTextW(item.hDC,body.c_str(),static_cast<int>(body.size()),&r,DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+ }
+ void drawPreview(const DRAWITEMSTRUCT& item){
+  FillRect(item.hDC,&item.rcItem,fieldBrush);const auto& im=previewData.image;if(!im.width||!im.height||im.bgra.size()!=std::size_t(im.width)*im.height*4)return;
+  const int w=static_cast<int>(item.rcItem.right-item.rcItem.left),h=static_cast<int>(item.rcItem.bottom-item.rcItem.top);if(w<=0||h<=0)return;
+  const double scale=(std::min)(double(w)/im.width,double(h)/im.height);const int iw=(std::max)(1,static_cast<int>(im.width*scale)),ih=(std::max)(1,static_cast<int>(im.height*scale));
+  BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(im.width);bi.bmiHeader.biHeight=-static_cast<LONG>(im.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+  SetStretchBltMode(item.hDC,HALFTONE);StretchDIBits(item.hDC,item.rcItem.left+(w-iw)/2,item.rcItem.top+(h-ih)/2,iw,ih,0,0,im.width,im.height,im.bgra.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+ }
  void renderRows(const std::vector<dk::standalone::ClipSummary>& rows){
   const auto selected=selectedId();LRESULT restoreIndex=LB_ERR;
-  SendMessageW(list,LB_RESETCONTENT,0,0);
+  SendMessageW(list,WM_SETREDRAW,FALSE,0);SendMessageW(list,LB_RESETCONTENT,0,0);visibleRows.clear();
   for(const auto& row:rows){
    std::wstring label;
    if(row.pinned)label+=L"[PIN] ";
    if(row.favorite)label+=L"[STAR] ";
    label+=utf8ToWide(row.preview);
    const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-   if(index!=LB_ERR&&index!=LB_ERRSPACE){SendMessageW(list,LB_SETITEMDATA,index,static_cast<LPARAM>(row.id));if(row.id==selected)restoreIndex=index;}
+   if(index!=LB_ERR&&index!=LB_ERRSPACE){visibleRows.push_back(row);SendMessageW(list,LB_SETITEMDATA,index,static_cast<LPARAM>(row.id));if(row.id==selected)restoreIndex=index;}
   }
   if(SendMessageW(list,LB_GETCOUNT,0,0)>0)SendMessageW(list,LB_SETCURSEL,restoreIndex==LB_ERR?0:restoreIndex,0);
+  SendMessageW(list,WM_SETREDRAW,TRUE,0);InvalidateRect(list,nullptr,TRUE);requestPreview();
  }
  void show(){
   if(pastePending)cancelPaste();
@@ -180,11 +254,11 @@ public:
   int x=(std::min)(point.x,info.rcWork.right-width),y=(std::min)(point.y,info.rcWork.bottom-height);
   x=(std::max)(x,static_cast<int>(info.rcWork.left));y=(std::max)(y,static_cast<int>(info.rcWork.top));
   SetWindowPos(hwnd,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW);
-  SetForegroundWindow(hwnd);SetFocus(list);refresh();
+  layout();SetForegroundWindow(hwnd);SetFocus(list);refresh();
  }
- void hide(){cancelPaste();++queryToken;queryPending=false;ShowWindow(hwnd,SW_HIDE);}
+ void hide(){cancelPaste();clearPreview();++queryToken;queryPending=false;ShowWindow(hwnd,SW_HIDE);}
  void pasteSelected(){
-  if(pastePending||queryPending||!IsWindowVisible(hwnd))return;
+  if(pastePending||queryPending||mutationPending||!IsWindowVisible(hwnd))return;
   const auto id=selectedId();if(id<=0)return;
   if(!target.valid()){notice(L"No valid paste target. Open Daste from the target app.");return;}
   pasteTarget=target;pasteSequence=GetClipboardSequenceNumber();pasteStarted=GetTickCount64();
@@ -192,6 +266,20 @@ public:
   history.load(++pasteToken,id);notice(L"Preparing paste...");
  }
  void poll(){
+  if(auto result=history.takeMutation()){
+   if(result->token==mutationToken){mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");if(IsWindowVisible(hwnd))refresh();}
+  }
+  if(auto result=history.takePreview()){
+   if(previewOpen&&IsWindowVisible(hwnd)&&result->token==previewToken&&result->id==previewId&&result->id==selectedId()){
+    previewData=std::move(result->preview);
+    const bool image=previewData.image.width&&previewData.image.height;
+    if(image){ShowWindow(previewText,SW_HIDE);ShowWindow(previewImage,SW_SHOW);InvalidateRect(previewImage,nullptr,TRUE);}
+    else{
+     std::wstring text=previewData.text.empty()?utf8ToWide(previewData.utf8):std::wstring(previewData.text.begin(),previewData.text.end());
+     text=dk::previewNewlines(text);SetWindowTextW(previewText,text.c_str());ShowWindow(previewImage,SW_HIDE);ShowWindow(previewText,SW_SHOW);
+    }
+   }
+  }
   if(auto result=history.takeQuery()){
    if(result->token==queryToken&&IsWindowVisible(hwnd)){
     renderRows(result->rows);queryPending=false;seenRevision=queryRevision;
@@ -213,7 +301,7 @@ public:
   if(!pasteHidden&&GetForegroundWindow()!=hwnd){hide();return;}
   if(!pastePayload||!dk::standalone::pasteKeysReleased())return;
   if(!pasteHidden){
-   pasteHidden=true;ShowWindow(hwnd,SW_HIDE);pasteTarget.activate();return;
+   pasteHidden=true;clearPreview();ShowWindow(hwnd,SW_HIDE);pasteTarget.activate();return;
   }
   // Do not steal focus back after the user switches to a different app.
   if(GetForegroundWindow()!=pasteTarget.root){cancelPaste(L"Paste cancelled: focus changed.");return;}
@@ -229,7 +317,11 @@ public:
  }
  static LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
   auto* self=reinterpret_cast<App*>(data);
-  if(self&&m==WM_KEYDOWN){if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_ESCAPE){self->hide();return 0;}}
+  if(self&&m==WM_KEYDOWN){if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_SPACE){self->togglePreview();return 0;}}
+  if(self&&m==WM_CONTEXTMENU){
+   POINT p{};if(l==static_cast<LPARAM>(-1)){GetCursorPos(&p);}else{p.x=static_cast<short>(LOWORD(l));p.y=static_cast<short>(HIWORD(l));POINT local=p;ScreenToClient(h,&local);const auto hit=SendMessageW(h,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));if(HIWORD(hit))return 0;SendMessageW(h,LB_SETCURSEL,LOWORD(hit),0);self->requestPreview();}
+   self->cardMenu(p);return 0;
+  }
   return DefSubclassProc(h,m,w,l);
  }
  static LRESULT CALLBACK editProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
@@ -247,13 +339,10 @@ public:
   if(taskbarCreated&&m==taskbarCreated){self->tray=false;self->addTray();return 0;}
   switch(m){
   case WM_CREATE:if(!self->initialize(h)){self->shutdown();return -1;}return 0;
-  case WM_SIZE:{
-   const int width=LOWORD(l),height=HIWORD(l);
-   if(self->search)MoveWindow(self->search,18,54,width-36,36,TRUE);
-   if(self->list)MoveWindow(self->list,18,102,(std::max)(1,width-36),(std::max)(1,height-146),TRUE);
-   if(self->status)MoveWindow(self->status,18,(std::max)(102,height-35),(std::max)(1,width-36),24,TRUE);
-   return 0;
-  }
+  case WM_SIZE:self->layout();return 0;
+  case WM_DPICHANGED:{auto* r=reinterpret_cast<RECT*>(l);SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);self->layout();return 0;}
+  case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){item->itemHeight=MulDiv(94,GetDpiForWindow(h),96);return TRUE;}break;}
+  case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
   case WM_HOTKEY:if(w==ID_HOTKEY){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
   case WM_SHOW_INSTANCE:self->show();return 0;
   case WM_TIMER:if(w==UI_TIMER)self->poll();return 0;
@@ -266,7 +355,9 @@ public:
    return 0;
   case WM_COMMAND:
    if(LOWORD(w)==ID_SEARCH&&HIWORD(w)==EN_CHANGE)self->refresh();
+   if(LOWORD(w)==ID_LIST&&HIWORD(w)==LBN_SELCHANGE)self->requestPreview();
    if(LOWORD(w)==ID_LIST&&HIWORD(w)==LBN_DBLCLK)self->pasteSelected();
+   if(LOWORD(w)==ID_PREVIEW&&HIWORD(w)==BN_CLICKED)self->togglePreview();
    return 0;
 
   case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
@@ -333,7 +424,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
  taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES};InitCommonControlsEx(&controls);
  App app;const auto dbPath=databasePath();
- if(dbPath.empty()||!app.history.start(wideToUtf8(dbPath))){
+ if(dbPath.empty()||!app.history.start(wideToUtf8(dbPath),[](const std::uint8_t* data,std::size_t size,unsigned edge){return dk::pngThumbnail(data,size,edge);})){
   MessageBoxW(nullptr,L"Daste could not open its own history database.",L"Daste",MB_ICONERROR|MB_OK);CloseHandle(mutex);return 1;
  }
  WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=App::windowProc;wc.hInstance=instance;

@@ -1,5 +1,6 @@
 #pragma once
 #include "DasteStore.h"
+#include "ClipPreview.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -13,8 +14,14 @@ class HistoryWorker {
  struct Query {std::uint64_t token;std::string text;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
+ enum class MutationKind { pin,favorite,remove };
+private:
+ struct Mutation {std::uint64_t token;std::int64_t id;MutationKind kind;bool value;};
+public:
  struct QueryResult {std::uint64_t token;std::vector<ClipSummary> rows;};
  struct LoadResult {std::uint64_t token;std::optional<ClipboardPayload> payload;};
+ struct PreviewResult {std::uint64_t token;std::int64_t id;ClipPreview preview;};
+ struct MutationResult {std::uint64_t token;bool ok;};
 private:
  DasteStore store_;
  std::thread thread_;
@@ -23,22 +30,46 @@ private:
  std::deque<Capture> captures_;
  std::size_t captureBytes_=0;
  std::optional<Query> query_;
- std::optional<Load> load_;
+ std::optional<Load> load_,preview_;
+ std::optional<Mutation> mutation_;
+ std::optional<PreviewResult> previewResult_;
+ std::optional<MutationResult> mutationResult_;
+ bool mutationBusy_=false;
+ ImageDecoder pngDecoder_;
  std::optional<QueryResult> queryResult_;
  std::optional<LoadResult> loadResult_;
  std::atomic<std::uint64_t> revision_{0},dropped_{0};
  void run(){
   for(;;){
-   std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load;
+   std::optional<Capture> capture;std::optional<Query> query;std::optional<Load> load,preview;
+   std::optional<Mutation> mutation;
    {
     std::unique_lock<std::mutex> lock(mutex_);
-    cv_.wait(lock,[&]{return stopping_||query_||load_||!captures_.empty();});
-    if(stopping_&&captures_.empty())break;
-    if(!stopping_&&load_){load=std::move(load_);load_.reset();}
+    cv_.wait(lock,[&]{return stopping_||query_||load_||preview_||mutation_||!captures_.empty();});
+    if(stopping_&&captures_.empty()&&!mutation_)break;
+    if(mutation_){mutation=std::move(mutation_);mutation_.reset();}
+    else if(!stopping_&&load_){load=std::move(load_);load_.reset();}
     else if(!stopping_&&query_){query=std::move(query_);query_.reset();}
     else if(!captures_.empty()){
      capture=std::move(captures_.front());captureBytes_-=capture->payload.totalBytes();captures_.pop_front();
-    }
+    }else if(!stopping_&&preview_){preview=std::move(preview_);preview_.reset();}
+   }
+   if(mutation){
+    bool ok=false;try{
+     switch(mutation->kind){
+      case MutationKind::pin:ok=store_.setPinned(mutation->id,mutation->value);break;
+      case MutationKind::favorite:ok=store_.setFavorite(mutation->id,mutation->value);break;
+      case MutationKind::remove:ok=store_.remove(mutation->id);break;
+     }
+    }catch(...){}
+    if(ok)revision_.fetch_add(1);
+    std::lock_guard<std::mutex> lock(mutex_);mutationBusy_=false;
+    if(!stopping_)mutationResult_=MutationResult{mutation->token,ok};
+   }
+   if(preview){
+    ClipPreview data;try{if(auto p=store_.load(preview->id))data=makeClipPreview(*p,pngDecoder_);else data.text=u"[Item unavailable]";}catch(...){data.text=u"[Preview unavailable]";}
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!stopping_&&(!preview_||preview_->token<=preview->token))previewResult_=PreviewResult{preview->token,preview->id,std::move(data)};
    }
    if(load){
     std::optional<ClipboardPayload> payload;
@@ -60,8 +91,9 @@ private:
  }
 public:
  ~HistoryWorker(){stop();}
- bool start(std::string_view path){
+ bool start(std::string_view path,ImageDecoder png={}){
   if(running_||!store_.open(path))return false;
+  pngDecoder_=std::move(png);
   stopping_=false;running_=true;
   try{thread_=std::thread([this]{run();});}
   catch(...){running_=false;store_.close();return false;}
@@ -83,6 +115,21 @@ public:
   std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;
   load_=Load{token,id};loadResult_.reset();cv_.notify_one();
  }
+ void preview(std::uint64_t token,std::int64_t id){
+  std::lock_guard<std::mutex> lock(mutex_);if(!running_||stopping_)return;
+  preview_=Load{token,id};previewResult_.reset();cv_.notify_one();
+ }
+ bool mutate(std::uint64_t token,std::int64_t id,MutationKind kind,bool value=false){
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(!running_||stopping_||mutationBusy_||id<=0)return false;
+  mutationBusy_=true;mutation_=Mutation{token,id,kind,value};mutationResult_.reset();cv_.notify_one();return true;
+ }
+ std::optional<PreviewResult> takePreview(){
+  std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(previewResult_);previewResult_.reset();return result;
+ }
+ std::optional<MutationResult> takeMutation(){
+  std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(mutationResult_);mutationResult_.reset();return result;
+ }
  std::optional<QueryResult> takeQuery(){
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(queryResult_);queryResult_.reset();return result;
  }
@@ -93,7 +140,7 @@ public:
  std::uint64_t dropped()const noexcept{return dropped_.load();}
  // Stop capture first; drain accepted captures before closing the DB.
  void stop(){
-  {std::lock_guard<std::mutex> lock(mutex_);if(!running_)return;stopping_=true;query_.reset();load_.reset();queryResult_.reset();loadResult_.reset();}
+  {std::lock_guard<std::mutex> lock(mutex_);if(!running_)return;stopping_=true;query_.reset();load_.reset();preview_.reset();queryResult_.reset();loadResult_.reset();previewResult_.reset();mutationResult_.reset();}
   cv_.notify_one();if(thread_.joinable())thread_.join();
   std::lock_guard<std::mutex> lock(mutex_);running_=false;
  }

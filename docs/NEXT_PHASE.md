@@ -276,3 +276,8 @@ CI #326 passed the independent build and actual Windows clipboard capture withou
 
 
 Alpha 132 CI #327: all compilation succeeded; standalone native clipboard test failed after restore, at the committed-sequence/owner assertion. Correct restore to explicitly close the clipboard before reading the committed sequence, check owner and sequence again, and preserve stale-token rejection while open. Add diagnostic output and a second stale-token denial check. Full test gate remains enabled; rerun CI before release.
+
+
+## Alpha 133 — standalone card UI and preview
+
+CI #328 passed the independent build and native clipboard restoration after reading the committed clipboard sequence following CloseClipboard. The standalone Win32 history list now uses Direct2D/DirectWrite owner-drawn rounded cards (D2D DC target with native GDI fallback), preserving native list keyboard navigation and scrolling. Reuse the Daste palette; use the worker for explicit preview and pin/favorite/delete mutations, retain selection, generation-check preview results. Preview shows bounded selectable Unicode text, passive HTML projection, file-drop names without filesystem lookup, DIB and native WIC PNG thumbnails. No executing HTML/RTF or opening files. No Ditto/MFC or bridge imports. Actual glass/acrylic composition, accurate native app icons, separate settings, edit preview, pinned non-scrolling section, board layout, migration and sync integration remain pending. Physical appearance, cross-app paste and full UI interaction still require acceptance. CI pending.

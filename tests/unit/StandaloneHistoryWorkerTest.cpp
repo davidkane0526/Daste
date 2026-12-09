@@ -22,7 +22,16 @@ int main(){
  assert(until([&]{auto r=worker.takeLoad();if(r){loaded=std::move(r);return true;}return false;}));
  assert(loaded->token==7&&loaded->payload&&*loaded->payload==p);
  worker.load(8,-1);assert(until([&]{auto r=worker.takeLoad();return r&&r->token==8&&!r->payload;}));
+ const auto id=rows->rows.front().id;
+ worker.preview(15,id);
+ assert(until([&]{auto r=worker.takePreview();return r&&r->token==15&&r->id==id&&r->preview.text==u"A";}));
+ assert(worker.mutate(1,id,HistoryWorker::MutationKind::pin,true));
+ assert(until([&]{auto r=worker.takeMutation();return r&&r->token==1&&r->ok;}));
+ assert(worker.mutate(2,id,HistoryWorker::MutationKind::favorite,true));
+ assert(until([&]{auto r=worker.takeMutation();return r&&r->token==2&&r->ok;}));
+ worker.search(51,"A");
+ assert(until([&]{auto r=worker.takeQuery();return r&&r->token==51&&r->rows.size()==1&&r->rows[0].pinned&&r->rows[0].favorite;}));
  ClipboardPayload second;assert(second.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
- assert(worker.submit(second,"test.exe"));worker.stop();assert(worker.revision()==2);
+ assert(worker.submit(second,"test.exe"));worker.stop();assert(worker.revision()==4);
  assert(!worker.submit(p,"test.exe"));
 }
