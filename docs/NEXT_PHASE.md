@@ -302,3 +302,7 @@ The Favorites button filters both pinned and recent matches through the standalo
 ## Alpha 138 — clipboard text locale and shortcuts, first increment
 
 Preserve the Windows locale record alongside original ANSI bytes. The native clipboard test now reads back Unicode, ANSI, LCID, RTF and HTML together. Settings offers three global activation shortcuts. A conflicting shortcut leaves the previous registration and persisted settings intact. Settings v1 and v2 use the original Ctrl+Shift+V binding when read. General custom clipboard formats and cross-application acceptance remain open.
+
+## Alpha 139 — Ditto history assessment, first increment
+
+The tray command Check Ditto history opens a user-selected SQLite database read-only on a background task. It counts clips, boards, pinned items, favorites, and rows whose clipboard payload cannot fit the currently supported standalone format model. It does not copy or change history. This assessment precedes the transactional importer and does not qualify as a migration.

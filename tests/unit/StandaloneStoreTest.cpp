@@ -2,6 +2,7 @@
 #include <cassert>
 #include <filesystem>
 #include "../../DK/Standalone/PanelSettings.h"
+#include "../../DK/Standalone/LegacyImportScan.h"
 int main(){
  using namespace dk::standalone;
  const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica,PanelShortcut::ctrlAltV};
@@ -70,6 +71,20 @@ int main(){
  assert(sqlite3_step(query)==SQLITE_ROW&&sqlite3_column_int(query,0)==1&&sqlite3_column_int(query,1)==1);
  assert(sqlite3_finalize(query)==SQLITE_OK&&sqlite3_close(raw)==SQLITE_OK);
  assert(!std::filesystem::exists(backup.string()+"-wal")&&!std::filesystem::exists(backup.string()+"-shm"));
+ const auto legacyFile=(fixture/"legacy.db").string();
+ assert(sqlite3_open(legacyFile.c_str(),&raw)==SQLITE_OK);
+ assert(sqlite3_exec(raw,
+  "CREATE TABLE Main(lID INTEGER PRIMARY KEY,bIsGroup INTEGER,lDontAutoDelete INTEGER,"
+  "stickyClipOrder INTEGER,stickyClipGroupOrder INTEGER);"
+  "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
+  "INSERT INTO Main VALUES(1,1,0,NULL,NULL),(2,0,1,1,NULL),(3,0,0,NULL,NULL),(4,0,0,NULL,NULL);"
+  "INSERT INTO Data VALUES(1,2,'CF_UNICODETEXT',x'41000000'),(2,3,'Custom format',x'01');",
+  nullptr,nullptr,nullptr)==SQLITE_OK);
+ assert(sqlite3_close(raw)==SQLITE_OK);
+ const auto scan=inspectLegacyHistory(legacyFile);
+ assert(scan&&scan->clips==3&&scan->boards==1&&scan->pinned==1&&scan->favorites==1&&scan->unsupportedClips==2);
+ assert(!inspectLegacyHistory(file));
+ std::filesystem::remove(legacyFile);
  std::filesystem::remove(file+"-wal");std::filesystem::remove(file+"-shm");
  std::filesystem::remove(backup);std::filesystem::remove(file);std::filesystem::remove(fixture);
 }

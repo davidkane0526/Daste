@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 #include <algorithm>
 #include <condition_variable>
@@ -24,6 +25,7 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include "HistoryWorker.h"
+#include "LegacyImportScan.h"
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
 #include "CardRenderer.h"
@@ -32,6 +34,7 @@
 #include "SettingsResource.h"
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/PanelTheme.h"
+#include "../Services/BackgroundTask.h"
 namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
 constexpr int ID_HOTKEY=1,ID_ALTERNATE_HOTKEY=2;
@@ -41,6 +44,7 @@ constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114
 constexpr UINT ID_EDIT_PREVIEW=119;
 constexpr UINT ID_BOARDS=120,ID_NEW_BOARD=121,ID_RENAME_BOARD=122,ID_DELETE_BOARD=123;
 constexpr UINT ID_ALL_BOARDS=124,ID_REMOVE_FROM_BOARD=125,ID_FIRST_BOARD=1000;
+constexpr UINT ID_CHECK_LEGACY=126;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -100,6 +104,9 @@ public:
  std::vector<dk::standalone::ClipSummary> visibleRows,pinnedRows;
  std::vector<dk::standalone::BoardSummary> boards;
  std::int64_t activeBoard=0;
+ dk::BackgroundTaskGate legacyScanGate;
+ dk::BackgroundTaskSlot<std::optional<dk::standalone::LegacyImportScan>> legacyScan{legacyScanGate};
+ std::stop_source legacyScanStop;
  dk::standalone::ClipPreview previewData;
  bool previewOpen=false,mutationPending=false,favoritesOnly=false;
  std::uint64_t previewToken=0,mutationToken=0;
@@ -129,12 +136,42 @@ public:
   menuOpen=true;HMENU menu=CreatePopupMenu();if(menu){
    AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
    AppendMenuW(menu,MF_STRING,ID_SETTINGS,L"Settings");
+   AppendMenuW(menu,MF_STRING|(legacyScan.valid()?MF_GRAYED:0),ID_CHECK_LEGACY,L"Check Ditto history...");
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
    POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
    const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
    DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
-   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
+   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_CHECK_LEGACY)checkLegacyHistory();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
   }menuOpen=false;
+ }
+ void checkLegacyHistory(){
+  if(pastePending||legacyScan.valid())return;
+  wchar_t filename[4096]{};
+  OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
+  dialog.lpstrFilter=L"SQLite history files\0*.db;*.sqlite;*.sqlite3\0All files\0*.*\0";
+  dialog.lpstrFile=filename;dialog.nMaxFile=static_cast<DWORD>(std::size(filename));
+  dialog.lpstrTitle=L"Select an existing Ditto history database";
+  dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+  menuOpen=true;const bool chosen=GetOpenFileNameW(&dialog)!=FALSE;menuOpen=false;
+  if(!chosen)return;
+  legacyScanStop=std::stop_source{};
+  const auto token=legacyScanStop.get_token();
+  if(legacyScan.start([path=wideToUtf8(filename),token]{return dk::standalone::inspectLegacyHistory(path,token);}))
+   notice(L"Checking Ditto history...");
+  else MessageBoxW(hwnd,L"Could not start the history check.",L"Daste",MB_OK|MB_ICONERROR);
+ }
+ void showLegacyScanResult(){
+  std::optional<dk::standalone::LegacyImportScan> result;
+  try{result=legacyScan.get();}catch(...){}
+  std::wstring text=L"Could not read a compatible Ditto history database.";
+  if(result){
+   text=L"Clips: "+std::to_wstring(result->clips)+L"\nPinboards: "+std::to_wstring(result->boards)
+    +L"\nPinned clips: "+std::to_wstring(result->pinned)+L"\nFavorites: "+std::to_wstring(result->favorites)
+    +L"\nClips with unsupported or missing data: "+std::to_wstring(result->unsupportedClips)
+    +L"\n\nThis check did not import any clips.";
+  }
+  menuOpen=true;MessageBoxW(hwnd,text.c_str(),L"Ditto history check",MB_OK|(result?MB_ICONINFORMATION:MB_ICONWARNING));menuOpen=false;
+  notice(result?L"Ditto history check finished.":L"Ditto history check failed.");
  }
  void cancelPaste(const wchar_t* reason=nullptr){
   ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
@@ -313,6 +350,7 @@ public:
  }
  void shutdown(){
   KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
+  legacyScanStop.request_stop();legacyScan.drain();
   if(listener){listener->stop();listener.reset();}
   history.stop();
   if(hotkey){UnregisterHotKey(hwnd,hotkey);hotkey=0;}
@@ -574,6 +612,8 @@ public:
    MessageBoxW(hwnd,L"Daste could not open or upgrade its history database.",L"Daste",MB_ICONERROR|MB_OK);
    exiting=true;DestroyWindow(hwnd);return;
   }
+  if(!menuOpen&&!pastePending&&legacyScan.valid()&&legacyScan.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)
+   showLegacyScanResult();
   if(auto result=history.takeMutation()){
    if(result->token==mutationToken){
     mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");
