@@ -1,4 +1,5 @@
 #include "Win32ClipboardPayloadReader.h"
+#include "Win32PasteTarget.h"
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
@@ -97,6 +98,14 @@ HRESULT WINAPI openMock(IDataObject** out) {
 }
 
 int main() {
+    // Compiles and links without a vendor/MFC host; invalid native targets
+    // fail closed and cannot dispatch paste. Full focus/paste behavior is
+    // still exercised by the existing integrated cross-process UI gates.
+    dk::win32::PasteTarget unbound;
+    dk::IPasteTargetPort& target=unbound;
+    assert(!target.validTarget()&&!target.focusedTarget()&&!target.restoreFocus());
+    assert(!target.activateBoundTarget()&&!target.sendBoundPaste(0));
+
     const HRESULT initialized = ::OleInitialize(nullptr);
     assert(SUCCEEDED(initialized));
     Object object;

@@ -275,3 +275,8 @@ Enrollment uses a dedicated TLS-only listener, separate from the clipboard proto
 Alpha 131 candidate review: only display the invite once the exact listener is bound; require final encrypted READY, test invalid bearer and wrong inviter pin, and exclude UTF-16 invitation markers from automatic capture even when copied from an allowed app. Local clipboard history and manual sends are not a secret vault. No test success claimed before CI.
 
 Use separate adjacent ports for the pairing listener and persistent sync (defaults 42621 and 42620 respectively). Alpha 130 release passed all gates (run 48312994295); Alpha 131 candidate is rebased onto its metadata-only successor, preserving release index changes. Alpha 131 requests immutable prerelease only after all existing gates, including actual CNG/Schannel invitation and legacy synchronization tests, pass. Physical dual-PC acceptance is not yet performed.
+
+
+## Alpha 132 — incremental backend seam audit / first focus port extraction
+
+See [dependency audit and replacement contract](ARCHITECTURE_DECOUPLING_ALPHA132.md). Keep Alpha 131 integrated app and its working sync. First small change moves native focus/input from DittoOperations into Win32PasteTarget behind IPasteTargetPort. No release version bump; run existing CI, then continue application/settings/history seams in small verified changes. No standalone rewrite. Physical two-PC acceptance remains pending.

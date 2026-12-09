@@ -4,6 +4,7 @@
 #include "SyncSetup.h"
 #include "ClipboardCaptureCoordinator.h"
 #include "ClipboardLoadPort.h"
+#include "PasteTargetPort.h"
 #include "HistoryRepository.h"
 #include "CaptureMailbox.h"
 #include "CaptureQueuePump.h"

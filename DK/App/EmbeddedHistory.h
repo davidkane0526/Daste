@@ -53,6 +53,7 @@
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/DittoOperations.h"
+#include "../Adapters/Win32PasteTarget.h"
 #include "../Adapters/DittoClipboardLoadPort.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/FocusPastePolicy.h"
@@ -290,7 +291,8 @@ constexpr UINT_PTR searchCommitTimer=515,searchWatchTimer=516;
 constexpr DWORD searchImeEventMask=0x10000000u|0x20000000u; // ENM_STARTCOMPOSITION | ENM_ENDCOMPOSITION
 constexpr UINT searchImeStart=0x0713,searchImeEnd=0x0714;
 HWND panel=nullptr;
-dk::ditto::PasteTarget pasteTarget;
+dk::win32::PasteTarget pasteTarget;
+dk::IPasteTargetPort& pasteTargetPort=pasteTarget;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
 dk::FocusPastePolicy focusPastePolicy;
 std::int64_t refreshSelection=0;unsigned commitEvents=0;DWORD pasteSequence=0;
@@ -713,29 +715,29 @@ void finishFocusPaste(HWND hwnd){
  if(!pastePending)return;
  using Decision=dk::PasteDecision;using Outcome=dk::PasteOutcome;
  // Native target and clipboard identity are checked again on each timer tick.
- const bool targetValid=pasteTarget.validTarget();
+ const bool targetValid=pasteTargetPort.validTarget();
  const bool intact=GetClipboardSequenceNumber()==pasteSequence;
- const bool released=!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
+ const bool released=!dk::win32::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
  if(dk::FocusPastePolicy::mayHidePanel(targetValid,intact,released)&&IsWindowVisible(hwnd)){
    // Keep the second mouse-up in the panel.
-   if(foregroundBelongsToPanel(hwnd)||GetForegroundWindow()==host)pasteTarget.activateBoundTarget();
+   if(foregroundBelongsToPanel(hwnd)||GetForegroundWindow()==host)pasteTargetPort.activateBoundTarget();
    ShowWindow(hwnd,SW_HIDE);
  }
- const auto decision=focusPastePolicy.observe({targetValid&&pasteTarget.validTarget(),
+ const auto decision=focusPastePolicy.observe({targetValid&&pasteTargetPort.validTarget(),
    intact&&GetClipboardSequenceNumber()==pasteSequence,
-   released&&!dk::ditto::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000),
-   pasteTarget.focusedTarget(),GetTickCount64()});
+   released&&!dk::win32::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000),
+   pasteTargetPort.focusedTarget(),GetTickCount64()});
  if(decision==Decision::wait)return;
  if(decision==Decision::restoreTarget){
-   auto foreground=GetForegroundWindow();if(foreground==pasteTarget.hwnd)pasteTarget.restoreFocus();
-   else if(!foreground||foreground==hwnd||foreground==host)pasteTarget.activateBoundTarget();
+   auto foreground=GetForegroundWindow();if(foreground==pasteTarget.hwnd)pasteTargetPort.restoreFocus();
+   else if(!foreground||foreground==hwnd||foreground==host)pasteTargetPort.activateBoundTarget();
    return;
  }
  KillTimer(hwnd,pasteFocusTimer);pastePending=false;busy=false;
  Outcome outcome=Outcome::timedOut;
  if(decision==Decision::send){
    // Adapter revalidates sequence, focus and modifiers immediately before input.
-   if(pasteTarget.sendBoundPaste(pasteSequence)){
+   if(pasteTargetPort.sendBoundPaste(pasteSequence)){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),static_cast<int>(Outcome::sent));
      historyDirty=true;parkPanel(hwnd);return;
    }
@@ -832,7 +834,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
    const auto loaded=clipboard.load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
    if(!loaded.loaded())status=tr(L"Cannot load clip");
    else if(!CGetSetOptions::GetSendPasteAfterSelection()){status=tr(L"Copied without sending paste");}
-   else if(!pasteTarget.validTarget()){
+   else if(!pasteTargetPort.validTarget()){
      CGetSetOptions::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
      pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
@@ -4194,7 +4196,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,hasHidden?(std::max)(g.footerStatus.left,overflow.left-8):g.footerStatus.right,g.footerStatus.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+29,r.top,r.right-5,r.bottom),palette.foreground);}
      
-     if(g.showTarget)renderer.labelRight(tr(pasteTarget.validTarget()?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
+     if(g.showTarget)renderer.labelRight(tr(pasteTargetPort.validTarget()?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      for(int i=0;i<2;++i){auto r=i?g.next:g.prev;auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);bool enabled=i?page.more:cursors.size()>1;
        if(enabled)renderer.rounded(rect,7,palette.toolbar);
        renderer.chevron((r.left+r.right)/2,(r.top+r.bottom)/2,i!=0,enabled?palette.foreground:palette.muted);}
