@@ -1,5 +1,6 @@
 #include "SyncServiceFleet.h"
 #include "StartupSyncConfig.h"
+#include "SyncDeviceConfig.h"
 #include <cassert>
 #include <chrono>
 #include <thread>
@@ -32,5 +33,9 @@ int main(){
  assert(decodeStartupSync(encodeStartupSync({r,duplicate})).empty());
  SyncServiceFleet fleet;
  assert(fleet.start(r,run)&&fleet.start(other,run)&&!fleet.start(r,run)&&!fleet.start(duplicate,run));
+ assert(parsePairingCode(pairingCode(r.peer))==std::optional<dk::core::DeviceIdentity>(r.peer));
+ assert(!parsePairingCode(L"DASTE1:bad:short"));
+ assert(privateIpv4(L"192.168.1.2")&&!privateIpv4(L"8.8.8.8")&&!privateIpv4(L"192.168.01.2"));
+ assert(fleet.cancelPeer(r.peer)&&!fleet.cancelPeer({"unknown",std::string(64,'d')}));
  fleet.shutdown();assert(!fleet.active());
 }

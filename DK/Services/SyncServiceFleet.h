@@ -35,6 +35,8 @@ public:
   if(!w->start(r,run))return false;
   workers_.push_back(std::move(w));last_=SyncServicePhase::starting;return true;
  }
+ bool cancelPeer(const core::DeviceIdentity& peer)noexcept{for(const auto& w:workers_)if(w->request().peer==peer){w->cancel();return true;}return false;}
+ bool purgePeer(const core::DeviceIdentity& peer)noexcept{for(const auto& w:workers_)if(w->request().peer==peer&&(w->request().queueNewNotepadText||w->request().automaticTextTransfer)){w->purge();return true;}return false;}
  void cancel()noexcept{for(const auto& w:workers_)w->cancel();}
  void purge()noexcept{for(const auto& w:workers_)if(w->request().queueNewNotepadText||w->request().automaticTextTransfer)w->purge();}
  bool poll(){

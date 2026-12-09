@@ -299,6 +299,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
         if(fmt!=CF_UNICODETEXT&&fmt!=CF_TEXT&&fmt!=CF_LOCALE&&fmt!=CF_DIB&&fmt!=17&&(!dkPng||fmt!=dkPng))
             dkKnownFormats=false;
     }
+    if(dkAutoEpoch&&!dkKnownFormats)dk::sync::autoCaptureMailbox.record(dk::sync::CaptureIssue::unknownFormat);
     if(dkAutoEpoch&&dkKnownFormats&&
        dk::sync::autoCaptureMailbox.allows(dkAutoEpoch,pClip->m_dasteOwnerExe.GetString(),pClip->m_dastePayload,dkPrivate))
         pClip->m_dasteAutoEpoch=dkAutoEpoch;

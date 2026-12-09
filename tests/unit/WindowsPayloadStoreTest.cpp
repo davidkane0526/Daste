@@ -73,6 +73,12 @@ int main(){
   dk::sync::PayloadReceipt receipt{"auto-event","local","auto-object",automatic->sequence,true};
   assert(!outbox.finish(peer,receipt,true));
   assert(outbox.finish(peer,receipt,true,Scope::automatic));
+  const dk::core::DeviceIdentity revoked{"missing-peer",std::string(64,'b')};
+  assert(outbox.enqueueToPeers("fanout-auto","local","fanout-object",3,{peer,revoked},payload,true,true,true,Scope::automatic));
+  assert(outbox.pendingAutomatic(peer)==1);
+  auto stale=outbox.claim(peer,0,true,{},Scope::automatic);assert(stale&&stale->event=="fanout-auto");
+  assert(outbox.discardAutomatic(peer,*stale)&&outbox.pendingAutomatic(peer)==0);
+  assert(!outbox.enqueueToPeers("manual-denied","local","manual-object",4,{peer,revoked},payload,true,true,true));
  }
  const auto settingsPath=tempPath(L".settings-sync.db");
  auto firstSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"CI Desktop",{}});

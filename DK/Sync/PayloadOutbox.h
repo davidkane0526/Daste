@@ -125,8 +125,14 @@ public:
         auto protectedEnvelope=protector_.protect(*encoded);
         if(!protectedEnvelope||protectedEnvelope->empty()||protectedEnvelope->size()>storedPayloadLimit)return false;
         Tx tx(*this);
-        for(const auto& peer:peers)if(!trusted(peer))return false;
-        if(scope==PayloadQueueScope::automatic&&!autoSchema())return false;
+        // Manual requests retain all-or-nothing semantics. An automatic
+        // fanout must not lose eligible peers because another was revoked.
+        std::vector<core::DeviceIdentity> eligible;
+        for(const auto& peer:peers){
+            if(trusted(peer))eligible.push_back(peer);
+            else if(scope==PayloadQueueScope::manual)return false;
+        }
+        if(eligible.empty()||(scope==PayloadQueueScope::automatic&&!autoSchema()))return false;
         auto schema8=prepare("SELECT 1 FROM dk_schema_version WHERE version=8");
         const bool protectedInbox=row(schema8);schema8.reset();
         if(protectedInbox){
@@ -152,7 +158,7 @@ public:
         auto blob=prepare("INSERT INTO dk_payload_blobs(event_uuid,envelope) VALUES(?1,?2)");
         bind(blob,1,eventId);check(sqlite3_bind_blob(blob.get(),2,protectedEnvelope->data(),static_cast<int>(protectedEnvelope->size()),SQLITE_TRANSIENT));row(blob);
         auto out=prepare("INSERT INTO dk_payload_outbox(event_uuid,peer_id,peer_pin) VALUES(?1,?2,?3)");
-        for(const auto& peer:peers) {
+        for(const auto& peer:eligible) {
             sqlite3_reset(out.get());sqlite3_clear_bindings(out.get());
             bind(out,1,eventId);bind(out,2,peer.id);bind(out,3,peer.pin);row(out);
         }
@@ -209,6 +215,17 @@ public:
         tx.commit();return true;
     }
 
+    // Discard a stale local snapshot delivery without manufacturing an ACK.
+    // The exact event identity and automatic scope are required.
+    bool discardAutomatic(const core::DeviceIdentity& peer,const QueuedPayload& item){
+        if(!core::validIdentity(peer)||!core::validWireId(item.event)||!core::validWireId(item.origin)||!core::validWireId(item.object)||item.sequence<=0||!autoSchema())return false;
+        Tx tx(*this);if(!trusted(peer))return false;
+        auto q=prepare("DELETE FROM dk_payload_outbox WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND EXISTS(SELECT 1 FROM dk_auto_payload_events WHERE event_uuid=?1) AND EXISTS(SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 AND origin_device_id=?4 AND object_uuid=?5 AND origin_seq=?6 AND event_type=4)");
+        bind(q,1,item.event);bind(q,2,peer.id);bind(q,3,peer.pin);bind(q,4,item.origin);bind(q,5,item.object);bind(q,6,item.sequence);row(q);
+        if(sqlite3_changes(db_)!=1)return false;q.reset();
+        auto blob=prepare("DELETE FROM dk_payload_blobs WHERE event_uuid=?1 AND NOT EXISTS(SELECT 1 FROM dk_payload_outbox WHERE event_uuid=?1)");
+        bind(blob,1,item.event);row(blob);blob.reset();tx.commit();return true;
+    }
     std::int64_t pendingAutomatic(const core::DeviceIdentity& peer){
         if(!core::validIdentity(peer)||!autoSchema()||!trusted(peer))return 0;
         auto q=prepare("SELECT count(*) FROM dk_payload_outbox o JOIN dk_auto_payload_events a USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2");

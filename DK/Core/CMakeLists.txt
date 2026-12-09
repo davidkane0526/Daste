@@ -65,3 +65,5 @@ core_test(reconnect_backoff ReconnectBackoffTest)
 core_test(sync_service_owner SyncServiceOwnerTest)
 
 core_test(auto_capture_mailbox AutoCaptureMailboxTest)
+
+core_test(live_frame_port LiveFramePortTest)

@@ -41,4 +41,10 @@ int main(){
  auto image=box.take(la);assert(image&&image->targets.size()==1&&image->targets[0]==b);
  sb->store(true);assert(!box.submit(ticket,L"db",3,4,L"paint.exe",picture));
  box.end(lb);box.end(la);
+ auto d=box.diagnostic();assert(d.accepted>0&&d.rejected>0);
+ auto last=box.begin(L"db",std::make_shared<std::atomic_bool>(false));assert(last);
+ auto before=box.epoch();assert(box.submit(before,L"db",9,9,L"notepad.exe",p));
+ auto pending=box.take(last);assert(pending&&box.current(pending->generation));
+ box.invalidatePending();assert(!box.current(pending->generation)&&!box.withCurrent(pending->generation,[]{return true;}));
+ assert(!box.submit(before,L"db",10,10,L"notepad.exe",p));box.end(last);
 }

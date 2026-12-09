@@ -30,7 +30,7 @@ inline std::wstring encodeStartupSync(const std::vector<SyncServiceRequest>& req
  }
  return result;
 }
-inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s){
+inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s,bool allowPortReuse=false){
  if(s.empty()||s.size()>16384)return {};
  std::vector<std::wstring_view> fields;
  for(;;){const auto p=s.find(L'|');fields.push_back(s.substr(0,p));if(p==s.npos)break;s.remove_prefix(p+1);if(fields.size()>89)return {};}
@@ -52,7 +52,7 @@ inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s){
   if(!startupValid(r))return {};
   for(const auto& x:out){
    if(x.local!=r.local||x.historyDatabasePath!=r.historyDatabasePath||x.peer.id==r.peer.id||x.peer.pin==r.peer.pin||
-     (x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port))return {};
+     (!allowPortReuse&&x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port))return {};
   }
   out.push_back(std::move(r));
  }

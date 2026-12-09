@@ -2,6 +2,7 @@
 #include "../Sync/ProtectedTextInbox.h"
 #include "../Adapters/WindowsTextHistory.h"
 #include "HistoryCommitted.h"
+#include "LiveFramePort.h"
 
 namespace dk::sync::win {
 // LIVE/2 uses a fixed four-byte big-endian length followed by exactly one
@@ -18,33 +19,8 @@ template<class Channel> class AutoTextTurns {
  using Deadline=typename Channel::Deadline;
  bool images_;
  std::size_t maxFrame()const noexcept{return (images_?autoImageLimit+64:65536)+wire::header+wire::maxMeta+1;}
- bool readExact(wire::Bytes& dst,std::size_t n,Deadline end){
-  dst.clear();dst.reserve(n);
-  while(dst.size()<n){
-   auto part=channel_.receive(end);
-   if(!part||part->empty()||part->size()>n-dst.size())return false;
-   dst.insert(dst.end(),part->begin(),part->end());
-  }
-  return true;
- }
- bool sendFrame(const wire::Bytes& bytes,Deadline end){
-  if(bytes.size()>maxFrame()||!channel_.ready())return false;
-  wire::Bytes len;wire::put(len,bytes.size(),4);
-  if(!channel_.send(len,end))return false;
-  auto rest=std::span<const std::uint8_t>(bytes);
-  while(!rest.empty()){
-   const auto n=(std::min)(rest.size(),std::size_t(1024*1024));
-   if(!channel_.send(rest.first(n),end))return false;rest=rest.subspan(n);
-  }
-  return true;
- }
- std::optional<wire::Bytes> receiveFrame(Deadline end){
-  wire::Bytes len,data;
-  if(!readExact(len,4,end))return {};
-  const auto n=wire::get(len,0,4);if(n>maxFrame())return {};
-  if(!readExact(data,static_cast<std::size_t>(n),end))return {};
-  return data;
- }
+ bool sendFrame(const wire::Bytes& bytes,Deadline end){return LiveFramePort<Channel>(channel_,maxFrame()).send(bytes,end);}
+ std::optional<wire::Bytes> receiveFrame(Deadline end){return LiveFramePort<Channel>(channel_,maxFrame()).receive(end);}
  bool currentSnapshot(const QueuedPayload& item,const ClipboardPayload& payload){
   // Refuse a deleted/edited source record even if an old encrypted queue
   // entry remains. Never use a CRC alone as proof of identical content.
@@ -79,6 +55,12 @@ public:
    control_->issue.store(SyncIssue::unsupportedFormat);control_->skippedClips.fetch_add(1);return sendFrame({},end);
   }
   if(!currentSnapshot(*item,*payload)){
+   // Only discard if the history record is definitively absent, not if a
+   // transient SQLite read/format check failed.
+   auto q=dk::sqlite_write::prepare(history_,"SELECT 1 FROM Main WHERE lID=?");
+   dk::sqlite_write::integer(q.get(),1,item->localClipId);
+   const auto rc=sqlite3_step(q.get());q.reset();
+   if(rc==SQLITE_DONE)out.discardAutomatic(peer_,*item);
    control_->issue.store(SyncIssue::sourceChanged);control_->skippedClips.fetch_add(1);return sendFrame({},end);
   }
   wire::Message m{text?wire::Kind::Create:wire::Kind::PayloadCreate,item->event,item->origin,item->object,static_cast<std::uint64_t>(item->sequence),text?text->bytes:item->envelope};

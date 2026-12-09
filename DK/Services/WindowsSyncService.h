@@ -4,16 +4,14 @@
 #include "AutoCaptureMailbox.h"
 #include "WindowsPeerConnectionJob.h"
 #include "AutoTextTurns.h"
+#include "SyncDeviceConfig.h"
 #include <thread>
 
 namespace dk::sync::win {
 // Private IPv4 only for the initial persistent LAN service. Loopback is
 // permitted for local tests. No discovery, DNS, wildcard or public endpoint.
 inline bool privateSyncAddress(const std::wstring& address){
- if(address.empty()||address.size()>15||address.find(L'\0')!=std::wstring::npos)return false;
- in_addr a{};if(InetPtonW(AF_INET,address.c_str(),&a)!=1)return false;
- const auto n=ntohl(a.s_addr),first=n>>24,second=(n>>16)&255u;
- return first==10||first==127||(first==172&&second>=16&&second<=31)||(first==192&&second==168);
+ return privateIpv4(address);
 }
 inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request,const std::shared_ptr<SyncServiceControl>& control) noexcept {
  using Phase=SyncServicePhase;using Clock=std::chrono::steady_clock;
@@ -60,7 +58,11 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
    if(request.queueNewNotepadText||request.automaticTextTransfer){
     try{
      PayloadOutbox queue(store.database(),protector);
-     if(control->purgeAutomatic.exchange(false)){queue.purgeAutomatic(request.peer);lastStats={};}
+     if(control->purgeAutomatic.exchange(false)){
+      try{if(!autoCaptureMailbox.serializeCommit([&]{return queue.purgeAutomatic(request.peer);}))throw std::runtime_error("Queue purge refused");}
+      catch(...){control->issue.store(SyncIssue::storageError);if(gate())control->purgeAutomatic.store(true);}
+      lastStats={};
+     }
      if(Clock::now()-lastStats>=std::chrono::seconds(1)){control->pendingClips.store(queue.pendingAutomatic(request.peer));lastStats=Clock::now();}
     }catch(...){control->issue.store(SyncIssue::storageError);control->skippedClips.fetch_add(1);}
    }
@@ -76,7 +78,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
    const auto event=randomId(),object=randomId();if(!event||!object)return;
    try{
     PayloadOutbox queue(store.database(),protector);
-    if(!queue.enqueueToPeers(*event,request.local.id,*object,item->id,targets,*saved,true,true,true,PayloadQueueScope::automatic)){control->issue.store(SyncIssue::queueRejected);control->skippedClips.fetch_add(1);}
+    if(!autoCaptureMailbox.withCurrent(item->generation,[&]{return queue.enqueueToPeers(*event,request.local.id,*object,item->id,targets,*saved,true,true,true,PayloadQueueScope::automatic);})){control->issue.store(SyncIssue::queueRejected);control->skippedClips.fetch_add(1);}
    }catch(...){control->issue.store(SyncIssue::storageError);control->skippedClips.fetch_add(1);}
   };
   const bool server=request.role==PeerConnectionRole::listen;

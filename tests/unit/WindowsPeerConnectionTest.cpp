@@ -395,6 +395,48 @@ int main(){
    PayloadStore store(aPath,source);auto q=dk::sqlite_write::prepare(store.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='auto-event-301'");
    assert(sqlite3_step(q.get())==SQLITE_ROW&&sqlite3_column_int(q.get(),0)==1);
   }
+  // Three physical history files, two real independent TLS sessions.
+  // Cancel one peer and verify the other still receives a subsequent event.
+  {
+   using S=SyncServicePhase;using Scope=PayloadQueueScope;
+   const auto third=tempPath(),cPath=tempPath();setup(third,false);
+   const auto c=runWindowsSyncSettingsJob({third,cPath,"Fixture C",{}});assert(c.ready);
+   const dk::core::DeviceIdentity C{c.deviceId,c.certificatePin};
+   approve(source,aPath,A,C);approve(third,cPath,C,A);
+   SyncServiceRequest ab{source,aPath,L"127.0.0.1",0,PeerConnectionRole::listen,A,B,true,false,true};
+   auto ac=ab;ac.peer=C;
+   SyncServiceRequest ba{destination,bPath,L"127.0.0.1",1,PeerConnectionRole::connect,B,A,true,false,true};
+   auto ca=ba;ca.historyDatabasePath=third;ca.sidecarDatabasePath=cPath;ca.local=C;
+   auto x=std::make_shared<SyncServiceControl>(),y=std::make_shared<SyncServiceControl>(),z=std::make_shared<SyncServiceControl>(),w=std::make_shared<SyncServiceControl>();
+   auto wait=[&](auto predicate){const auto end=std::chrono::steady_clock::now()+15s;while(!predicate()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(10ms);assert(predicate());};
+   auto f1=std::async(std::launch::async,[&]{return runSyncService(ab,x);});
+   auto f2=std::async(std::launch::async,[&]{return runSyncService(ac,y);});
+   wait([&]{return x->phase.load()==S::listening&&y->phase.load()==S::listening&&x->boundPort.load()&&y->boundPort.load();});
+   ba.port=x->boundPort.load();ca.port=y->boundPort.load();
+   auto f3=std::async(std::launch::async,[&]{return runSyncService(ba,z);});
+   auto f4=std::async(std::launch::async,[&]{return runSyncService(ca,w);});
+   wait([&]{return z->phase.load()==S::online&&w->phase.load()==S::online;});
+   auto seed=[&](int id,const char* event,const char* object,std::vector<dk::core::DeviceIdentity> peers){
+    HistoryFile file(source);auto db=openTextHistory(file);assert(db);
+    auto m=dk::sqlite_write::prepare(db.get(),"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(?,'fanout',0,?,20)");
+    dk::sqlite_write::integer(m.get(),1,id);dk::sqlite_write::integer(m.get(),2,id);dk::sqlite_write::changed(db.get(),m.get(),1);m.reset();
+    assert(sqlite3_exec(db.get(),("INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES("+std::to_string(id)+",'CF_UNICODETEXT',X'46000000')").c_str(),nullptr,nullptr,nullptr)==SQLITE_OK);
+    dk::ClipboardPayload p;assert(p.add(dk::ClipboardFormatId::unicodeText,{70,0,0,0})==dk::ClipboardPayloadStatus::ok);
+    PayloadStore store(aPath,source);WindowsPayloadProtector protector;
+    assert(PayloadOutbox(store.database(),protector).enqueueToPeers(event,A.id,object,id,peers,p,true,true,true,Scope::automatic));
+   };
+   seed(801,"fanout-one","fanout-object-one",{B,C});
+   wait([&]{return z->receivedClips.load()==1&&w->receivedClips.load()==1&&x->sentClips.load()==1&&y->sentClips.load()==1;});
+   z->cancel();assert(f3.wait_for(5s)==std::future_status::ready&&f3.get().phase==S::stopped);
+   seed(802,"fanout-two","fanout-object-two",{B,C});
+   wait([&]{return w->receivedClips.load()==2&&y->sentClips.load()==2;});
+   x->cancel();y->cancel();w->cancel();
+   assert(f1.wait_for(5s)==std::future_status::ready&&f1.get().phase==S::stopped);
+   assert(f2.wait_for(5s)==std::future_status::ready&&f2.get().phase==S::stopped);
+   assert(f4.wait_for(5s)==std::future_status::ready&&f4.get().phase==S::stopped);
+   {PayloadStore store(aPath,source);WindowsPayloadProtector protector;PayloadOutbox queue(store.database(),protector);assert(queue.pendingAutomatic(B)==1&&queue.pendingAutomatic(C)==0);assert(queue.purgeAutomatic(B));}
+   cleanup(cPath,C);DeleteFileW(third.c_str());
+  }
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
  }
  {
