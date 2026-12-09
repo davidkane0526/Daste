@@ -24,6 +24,12 @@ public:
  const SyncServiceRequest& request()const noexcept{return request_;}
  std::uint16_t boundPort()const noexcept{return control_?control_->boundPort.load():0;}
  std::uint64_t heartbeats()const noexcept{return control_?control_->heartbeats.load():0;}
+ std::uint64_t pending()const noexcept{return control_?control_->pendingClips.load():0;}
+ std::uint64_t sent()const noexcept{return control_?control_->sentClips.load():0;}
+ std::uint64_t received()const noexcept{return control_?control_->receivedClips.load():0;}
+ std::uint64_t skipped()const noexcept{return control_?control_->skippedClips.load():0;}
+ SyncIssue issue()const noexcept{return control_?control_->issue.load():SyncIssue::none;}
+ void purge()noexcept{if(control_)control_->purgeAutomatic.store(true);}
  template<class Run> bool start(const SyncServiceRequest& request,Run run){
   if(active()||!request.explicitlyConfirmed)return false;
   auto c=std::make_shared<SyncServiceControl>();

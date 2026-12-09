@@ -48,24 +48,36 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
    HistoryFile sidecar(path);
    if(!*captureFile||!sidecar||captureFile->identity()==sidecar.identity())return finish(Phase::denied);
    captureDb=openTextHistory(*captureFile);
-   if(!captureDb||!bindTextHistory(store.database(),*captureFile)||!gate())return finish(Phase::denied);
+   if(!captureDb||!(request.startupRestore?matchesTextHistoryBinding(store.database(),*captureFile):bindTextHistory(store.database(),*captureFile))||!gate())return finish(Phase::denied);
    if(request.queueNewNotepadText){
-    capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop);
+    capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop,request.capturePolicy,request.peer,request.local.id+":"+request.local.pin+":"+captureFile->identity()+":"+sidecar.identity());
     if(!capture.epoch)return finish(Phase::denied);
    }
   }
+  auto lastStats=Clock::time_point{};
   auto pump=[&]{
-   if(!capture.epoch||!gate())return;
+   if(!gate())return;
+   if(request.queueNewNotepadText||request.automaticTextTransfer){
+    try{
+     PayloadOutbox queue(store.database(),protector);
+     if(control->purgeAutomatic.exchange(false)){queue.purgeAutomatic(request.peer);lastStats={};}
+     if(Clock::now()-lastStats>=std::chrono::seconds(1)){control->pendingClips.store(queue.pendingAutomatic(request.peer));lastStats=Clock::now();}
+    }catch(...){control->issue.store(SyncIssue::storageError);control->skippedClips.fetch_add(1);}
+   }
+   if(!capture.epoch)return;
    auto item=autoCaptureMailbox.take(capture.epoch);if(!item)return;
    // Re-read the exact committed record from the pinned file, refuse remote
    // receipts, stale CRC, changed bytes and mixed or invalid formats.
-   auto saved=selectedText(captureDb.get(),item->id,item->crc);
-   if(!saved||!(*saved==item->payload)||!gate())return;
+   auto saved=selectedText(captureDb.get(),item->id,item->crc,false,true,autoImagePayload(item->payload));
+   if(!saved||!(*saved==item->payload)||!gate()){control->issue.store(SyncIssue::sourceChanged);control->skippedClips.fetch_add(1);return;}
+   auto targets=std::move(item->targets);
+   targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const core::DeviceIdentity& p){return !currentProbeTrust(store.database(),request.local,p);}),targets.end());
+   if(targets.empty())return;
    const auto event=randomId(),object=randomId();if(!event||!object)return;
    try{
     PayloadOutbox queue(store.database(),protector);
-    queue.enqueueToPeers(*event,request.local.id,*object,item->id,{request.peer},*saved,true,true,true,PayloadQueueScope::automatic);
-   }catch(...){/* local history remains authoritative; fail closed */}
+    if(!queue.enqueueToPeers(*event,request.local.id,*object,item->id,targets,*saved,true,true,true,PayloadQueueScope::automatic)){control->issue.store(SyncIssue::queueRejected);control->skippedClips.fetch_add(1);}
+   }catch(...){control->issue.store(SyncIssue::storageError);control->skippedClips.fetch_add(1);}
   };
   const bool server=request.role==PeerConnectionRole::listen;
   ReconnectBackoff retry;
@@ -105,7 +117,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     // LIVE/1 is connectivity only; LIVE/2 requires mutual runtime consent.
     const auto& initiator=server?request.peer:request.local;
     const auto& responder=server?request.local:request.peer;
-    const auto context=std::string(request.automaticTextTransfer?"DASTE-LIVE/2 ":"DASTE-LIVE/1 ")+initiator.id+" "+responder.id+" ";
+    const auto context=std::string(request.automaticTextTransfer?(request.capturePolicy.images?"DASTE-LIVE/3 ":"DASTE-LIVE/2 "):"DASTE-LIVE/1 ")+initiator.id+" "+responder.id+" ";
     auto send=[&](const std::string& s,Clock::time_point deadline){
      return channel.send(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(s.data()),s.size()),deadline);
     };
@@ -133,8 +145,8 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
       if(request.automaticTextTransfer){
        // Matching heartbeat contexts prove that both ends selected LIVE/2.
        // Initiator sends then receives; responder receives then sends.
-       AutoTextTurns<decltype(channel)> turns(channel,store.database(),captureDb.get(),protector,request.local,request.peer,control);
-       const auto turnEnd=Clock::now()+std::chrono::seconds(10);
+       AutoTextTurns<decltype(channel)> turns(channel,store.database(),captureDb.get(),protector,request.local,request.peer,control,request.capturePolicy.images);
+       const auto turnEnd=Clock::now()+std::chrono::seconds(request.capturePolicy.images?30:10);
        const bool delivered=server?(turns.receiveTurn(turnEnd)&&turns.sendTurn(turnEnd)):
                                   (turns.sendTurn(turnEnd)&&turns.receiveTurn(turnEnd));
        if(!delivered)break;
@@ -147,7 +159,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     channel.close();
    }
    if(!gate())break;
-   control->phase.store(Phase::backoff);
+   control->issue.store(SyncIssue::transport);control->phase.store(Phase::backoff);
    if(!pause(retry.failed()))break;
   }
   return finish(control->stop.load()?Phase::stopped:Phase::denied);

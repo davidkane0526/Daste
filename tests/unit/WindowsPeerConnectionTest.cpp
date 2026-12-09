@@ -357,6 +357,15 @@ int main(){
    seed(source,aPath,A,B,301,'M',false);
    SyncServiceRequest lr{destination,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true,false,true};
    SyncServiceRequest cr{source,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true,false,true};
+   lr.capturePolicy.images=true;cr.capturePolicy.images=true;
+   // Queue a valid 1x1 24-bit DIB through the automatic scope.
+   {
+    HistoryFile file(source);auto db=openTextHistory(file);assert(db);
+    assert(sqlite3_exec(db.get(),"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(501,'image',0,501,11); INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(501,'CF_DIB',X'2800000001000000010000000100180000000000000000000000000000000000000000000000000000000000');",nullptr,nullptr,nullptr)==SQLITE_OK);
+    auto payload=selectedText(db.get(),501,501,false,true,true);assert(payload&&autoImagePayload(*payload));
+    PayloadStore store(aPath,source);WindowsPayloadProtector protector;
+    assert(PayloadOutbox(store.database(),protector).enqueueToPeers("image-auto",A.id,"image-object",501,{B},*payload,true,true,true,Scope::automatic));
+   }
    auto lc=std::make_shared<SyncServiceControl>(),cc=std::make_shared<SyncServiceControl>();
    auto await=[&](auto pred){
     const auto end=std::chrono::steady_clock::now()+15s;
@@ -367,7 +376,7 @@ int main(){
    await([&]{return lc->phase.load()==S::listening&&lc->boundPort.load();});
    cr.port=lc->boundPort.load();
    auto sender=std::async(std::launch::async,[&]{return runSyncService(cr,cc);});
-   await([&]{return lc->sentClips.load()==1&&cc->sentClips.load()==1&&lc->receivedClips.load()==1&&cc->receivedClips.load()==1;});
+   await([&]{return lc->sentClips.load()==1&&cc->sentClips.load()==2&&lc->receivedClips.load()==2&&cc->receivedClips.load()==1;});
    cc->cancel();assert(sender.wait_for(5s)==std::future_status::ready&&sender.get().phase==S::stopped);
    await([&]{return lc->phase.load()==S::listening;});
    seed(destination,bPath,B,A,401,'Z',true);
@@ -382,6 +391,7 @@ int main(){
    assert(count(source,"SELECT count(*) FROM Data WHERE ooData=X'59000000'")==1);
    assert(count(source,"SELECT count(*) FROM Data WHERE ooData=X'5A000000'")==1);
    assert(count(destination,"SELECT count(*) FROM Data WHERE ooData=X'4D000000'")==0);
+   assert(count(destination,"SELECT count(*) FROM Data WHERE strClipBoardFormat='CF_DIB' AND length(ooData)=44")==2);
    PayloadStore store(aPath,source);auto q=dk::sqlite_write::prepare(store.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='auto-event-301'");
    assert(sqlite3_step(q.get())==SQLITE_ROW&&sqlite3_column_int(q.get(),0)==1);
   }

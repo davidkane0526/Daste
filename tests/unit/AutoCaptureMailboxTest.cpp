@@ -18,4 +18,27 @@ int main(){
  box.end(epoch);auto next=box.begin(L"db",std::make_shared<std::atomic_bool>(false));assert(next&&next!=epoch);
  assert(!box.submit(epoch,L"db",1,3,L"notepad.exe",p)&&!box.take(next));
  box.end(next);
+ AutoCapturePolicy policy{L"notepad.exe;paint.exe",L"notepad.exe",true};
+ assert(autoPolicyValid(policy)&&autoOwnerAllowed(policy,L"PAINT.EXE")&&!autoOwnerAllowed(policy,L"notepad.exe"));
+ assert(!autoPolicyValid({L"*.exe",L"",false}));
+ ClipboardPayload mixed=p;
+ assert(mixed.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
+ assert(projectAutoPayload(mixed,false)==std::optional<ClipboardPayload>(p));
+ ClipboardPayload picture;assert(picture.add(ClipboardFormatId::dib,{1,2,3,4})==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(picture,false)&&projectAutoPayload(picture,true));
+ auto e=box.begin(L"db",std::make_shared<std::atomic_bool>(false),policy);assert(e);
+ assert(box.allows(e,L"paint.exe",picture,false)&&!box.allows(e,L"paint.exe",picture,true));
+ assert(box.submit(e,L"db",1,3,L"paint.exe",picture));
+ assert(box.take(e)->payload==picture);box.end(e);
+ dk::core::DeviceIdentity a{"a",std::string(64,'a')},b{"b",std::string(64,'b')};
+ auto sa=std::make_shared<std::atomic_bool>(false),sb=std::make_shared<std::atomic_bool>(false);
+ auto la=box.begin(L"db",sa,{L"notepad.exe",L"",false},a,"profile");
+ auto lb=box.begin(L"db",sb,{L"notepad.exe;paint.exe",L"",true},b,"profile");
+ assert(la&&lb&&la!=lb&&!box.submit(la,L"db",1,3,L"notepad.exe",p));
+ auto ticket=box.epoch();assert(box.submit(ticket,L"db",1,3,L"notepad.exe",p));
+ auto fanout=box.take(la);assert(fanout&&fanout->targets.size()==2&&!box.take(lb));
+ assert(box.submit(ticket,L"db",2,4,L"paint.exe",picture));
+ auto image=box.take(la);assert(image&&image->targets.size()==1&&image->targets[0]==b);
+ sb->store(true);assert(!box.submit(ticket,L"db",3,4,L"paint.exe",picture));
+ box.end(lb);box.end(la);
 }

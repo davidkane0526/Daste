@@ -209,6 +209,20 @@ public:
         tx.commit();return true;
     }
 
+    std::int64_t pendingAutomatic(const core::DeviceIdentity& peer){
+        if(!core::validIdentity(peer)||!autoSchema()||!trusted(peer))return 0;
+        auto q=prepare("SELECT count(*) FROM dk_payload_outbox o JOIN dk_auto_payload_events a USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2");
+        bind(q,1,peer.id);bind(q,2,peer.pin);return row(q)?sqlite3_column_int64(q.get(),0):0;
+    }
+    bool purgeAutomatic(const core::DeviceIdentity& peer){
+        if(!core::validIdentity(peer)||!autoSchema())return false;
+        Tx tx(*this);if(!trusted(peer))return false;
+        auto q=prepare("DELETE FROM dk_payload_outbox WHERE peer_id=?1 AND peer_pin=?2 AND EXISTS(SELECT 1 FROM dk_auto_payload_events a WHERE a.event_uuid=dk_payload_outbox.event_uuid)");
+        bind(q,1,peer.id);bind(q,2,peer.pin);row(q);q.reset();
+        exec("DELETE FROM dk_payload_blobs WHERE NOT EXISTS(SELECT 1 FROM dk_payload_outbox WHERE dk_payload_outbox.event_uuid=dk_payload_blobs.event_uuid)");
+        tx.commit();return true;
+    }
+
     void cleanupUntrusted() {
         Tx tx(*this);
         exec("DELETE FROM dk_payload_outbox WHERE NOT EXISTS(SELECT 1 FROM dk_devices d WHERE d.device_uuid=dk_payload_outbox.peer_id AND d.public_key_fingerprint=dk_payload_outbox.peer_pin AND d.trust_state=1)");

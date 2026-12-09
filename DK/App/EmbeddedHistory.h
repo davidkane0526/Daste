@@ -59,7 +59,8 @@
 #include "../Services/BackgroundTask.h"
 #include "../Services/WindowsSyncSettingsJob.h"
 #include "../Services/PeerConnectionContract.h"
-#include "../Services/SyncServiceOwner.h"
+#include "../Services/SyncServiceFleet.h"
+#include "../Services/StartupSyncConfig.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
 #include "../Adapters/ClipMutationJob.h"
@@ -235,7 +236,7 @@ std::uint16_t peerConnectionPort=0;
 std::wstring peerConnectionAddress;
 dk::sync::PeerConnectionMode peerConnectionMode=dk::sync::PeerConnectionMode::probe;
 // Application lifetime owner. Panel WM_DESTROY must not drain this service.
-dk::sync::SyncServiceOwner liveSync;
+dk::sync::SyncServiceFleet liveSync;
 HWND liveSyncHost=nullptr;
 UINT_PTR liveSyncTimer=0;
 
@@ -2307,14 +2308,14 @@ bool syncReadOnly(int i){
  if(settingsPage==syncDevicesPage)return i==0;
  return false;
 }
-std::wstring liveSyncStatus(){
+std::wstring livePhaseText(dk::sync::SyncServicePhase phase){
  using S=dk::sync::SyncServicePhase;
- switch(liveSync.phase()){
+ switch(phase){
  case S::starting:return tr(L"Preparing connection...");
- case S::listening:return std::wstring(tr(L"Listening"))+L" : "+std::to_wstring(liveSync.boundPort());
+ case S::listening:return tr(L"Listening");
  case S::connecting:return tr(L"Connecting...");
  case S::authenticating:return tr(L"Authenticating device...");
- case S::online:return tr(liveSync.request().automaticTextTransfer?L"Online (automatic text sync)":L"Online (connection only)");
+ case S::online:return tr(L"Online");
  case S::backoff:return tr(L"Reconnecting...");
  case S::stopping:return tr(L"Stopping background connection...");
  case S::stopped:return tr(L"Background connection stopped");
@@ -2323,6 +2324,44 @@ std::wstring liveSyncStatus(){
  default:return tr(L"Off");
  }
 }
+std::wstring liveSyncStatus(){
+ if(!liveSync.active())return livePhaseText(liveSync.phase());
+ std::uint64_t pending=0;for(const auto& w:liveSync.workers())pending+=w->pending();
+ return std::wstring(tr(L"Online"))+L" "+std::to_wstring(liveSync.online())+L"/"+std::to_wstring(liveSync.workers().size())+
+        L" · "+tr(L"Pending")+L" "+std::to_wstring(pending);
+}
+std::wstring liveIssueText(dk::sync::SyncIssue issue){
+ using I=dk::sync::SyncIssue;
+ switch(issue){
+ case I::sourceChanged:return tr(L"Source record changed or unavailable");
+ case I::queueRejected:return tr(L"Queue rejected or full");
+ case I::unsupportedFormat:return tr(L"Unsupported automatic format");
+ case I::quarantined:return tr(L"Waiting for history commit");
+ case I::storageError:return tr(L"Local storage error");
+ case I::transport:return tr(L"Connection interrupted");
+ default:return tr(L"None");
+ }
+}
+std::wstring liveSyncDetails(){
+ std::wstring result;
+ for(const auto& w:liveSync.workers()){
+  const auto& r=w->request();
+  result+=wide(r.peer.id)+L" / "+r.address+L":"+std::to_wstring(r.port)+L"\n"+livePhaseText(w->phase())+
+   L" · "+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+tr(L"Sent")+L" "+std::to_wstring(w->sent())+
+   L" · "+tr(L"Received")+L" "+std::to_wstring(w->received())+L"\n"+tr(L"Skipped")+L" "+std::to_wstring(w->skipped())+
+   L" · "+liveIssueText(w->issue())+L"\n\n";
+ }
+ return result;
+}
+std::vector<dk::sync::SyncServiceRequest> loadStartupSync(){
+ const auto value=CGetSetOptions::GetProfileString(_T("DasteSyncStartupV1"),_T(""));
+ return dk::sync::decodeStartupSync(std::wstring_view(value.GetString(),value.GetLength()));
+}
+void saveStartupSync(const std::vector<dk::sync::SyncServiceRequest>& entries){
+ const auto value=dk::sync::encodeStartupSync(entries);
+ CGetSetOptions::SetProfileString(_T("DasteSyncStartupV1"),CString(value.c_str()));
+}
+void clearStartupSync(){saveStartupSync({});}
 void stopLiveSync(){
  if(liveSyncTimer&&liveSyncHost)KillTimer(liveSyncHost,liveSyncTimer);
  liveSyncTimer=0;liveSyncHost=nullptr;liveSync.shutdown();
@@ -2330,9 +2369,30 @@ void stopLiveSync(){
 void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
  CString db=CGetSetOptions::GetDBPath();
- if(!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),liveSync.request().historyDatabasePath))liveSync.cancel();
+ for(const auto& w:liveSync.workers())if(!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),w->request().historyDatabasePath))w->cancel();
  if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;}
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
+}
+bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request){
+ if(!owner||!IsWindow(owner))return false;
+ const bool fresh=!liveSync.active();
+ if(!fresh&&owner!=liveSyncHost)return false;
+ constexpr UINT_PTR timerId=0xDA57;
+ if(fresh){
+  if(!SetTimer(owner,timerId,250,liveSyncTick))return false;
+  liveSyncHost=owner;liveSyncTimer=timerId;
+ }
+ if(!liveSync.start(request,dk::sync::runSyncService)){
+  if(fresh){KillTimer(owner,timerId);liveSyncTimer=0;liveSyncHost=nullptr;}
+  return false;
+ }
+ return true;
+}
+void restoreSyncService(HWND owner){
+ try{
+  const auto db=CGetSetOptions::GetDBPath();const std::wstring path(db.GetString(),db.GetLength());
+  for(const auto& request:loadStartupSync())if(request.historyDatabasePath==path)startLiveRequest(owner,request);
+ }catch(...){/* Fail closed; application still starts. */}
 }
 std::wstring peerConnectionStatus(){
  using Phase=dk::sync::PeerConnectionPhase;
@@ -2435,7 +2495,11 @@ void completeSyncSettings(HWND hwnd){
    if(result.trustChangeRequested&&result.trustChangeSucceeded){
     bool stillTrusted=false;for(const auto& entry:syncTrustedPeers)if(entry.device==peerConnectionPeer)stillTrusted=true;
     if(!stillTrusted){if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;}
-    if(liveSync.active()&&std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[](const auto& p){return p.device==liveSync.request().peer;}))liveSync.cancel();
+    for(const auto& w:liveSync.workers())
+     if(std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==w->request().peer;}))w->cancel();
+    auto startup=loadStartupSync();
+    startup.erase(std::remove_if(startup.begin(),startup.end(),[&](const auto& r){return std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==r.peer;});}),startup.end());
+    saveStartupSync(startup);
    }
    if(result.trustChangeRequested)prompt(hwnd,tr(result.trustChangeSucceeded?L"Device trust updated. Transport remains disconnected.":L"Device trust change rejected."),L"Daste",MB_OK);
   }
@@ -2494,12 +2558,12 @@ void pollPeerConnection(HWND hwnd){
  if(IsWindowVisible(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
-                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false){
+                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false,bool autoImages=false){
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
  const bool rich=mode==PeerConnectionMode::sendPayload||mode==PeerConnectionMode::receivePayload;
- if(liveSync.active()){
+ if(liveSync.active()&&!persistent){
   prompt(hwnd,tr(L"Stop the background connection before manual transfer."),L"Daste",MB_OK);return;
  }
  if(peerConnectionTask.valid()){
@@ -2561,7 +2625,17 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   port=port*10+static_cast<unsigned int>(ch-L'0');
  }
  if(!port||port>65535||address.empty()||address.size()>64){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
- const auto* title=autoTransfer?L"Start automatic text sync":autoQueue?L"Queue new Notepad text":persistent?L"Start background connection":rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
+ AutoCapturePolicy capturePolicy;
+ if(autoQueue){
+  std::wstring allow,exclude;
+  const auto savedAllow=CGetSetOptions::GetProfileString(_T("DasteAutoAllowedApps"),_T("notepad.exe"));
+  const auto savedExclude=CGetSetOptions::GetProfileString(_T("DasteAutoExcludedApps"),_T(""));
+  if(!syncInput(hwnd,L"Automatic sync allowed apps",L"Exact executable names separated by semicolons, e.g. notepad.exe;wordpad.exe",savedAllow.GetString(),allow))return;
+  if(!syncInput(hwnd,L"Automatic sync excluded apps",L"Excluded executable names separated by semicolons. Exclusions override allowed apps.",savedExclude.GetString(),exclude))return;
+  capturePolicy={allow,exclude,autoImages};
+  if(!autoPolicyValid(capturePolicy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
+ }
+ const auto* title=autoImages?L"Start automatic text and image sync":autoTransfer?L"Start automatic text sync":autoQueue?L"Queue new Notepad text":persistent?L"Start background connection":rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
  // The visible summary may be truncated; explicitly say this is the full
  // selected text record, not merely the summary shown in the confirmation.
  std::wstring message=std::wstring(tr(title))+L": "+peerName+L"\n"+address+L":"+std::to_wstring(port)+L"\n";
@@ -2570,9 +2644,10 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   message+=excerpt+L"\n"+tr(rich?L"Send all supported formats of this clip? Choose Receive one rich clip on the other device. Unsupported formats are rejected; no automatic conversion.":L"Send the entire selected plain-text clip to this trusted device? Do not send passwords or sensitive text.");
  }else if(receiving){
   message+=tr(rich?L"Allow one image or rich-text clip from this trusted device? It will be saved to history only, without changing your system clipboard.":L"Allow one text clip from this trusted device to be saved in your history? Your system clipboard will not change.");
- }else message+=tr(autoTransfer?L"Automatically send new Notepad plain text and pending automatic text for this trusted device, and receive its text into local history until stopped? Both devices must choose automatic text sync. Do not copy secrets in Notepad.":autoQueue?L"While this service runs, allow new plain-text clips from Notepad to be saved in an encrypted automatic queue for this device? Do not copy secrets in Notepad. No automatic transfer is enabled in this mode.":persistent?L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.":L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
+ }else message+=tr(autoImages?L"Automatically send supported text and images from allowed apps and receive them into history? Both devices must select this mode. Previously queued automatic clips may be sent.":autoTransfer?L"Automatically send plain text from allowed apps and pending automatic text for this device, and receive text into history? Do not copy secrets.":autoQueue?L"Queue new text from allowed apps for this device? No automatic transfer in this mode.":persistent?L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.":L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
+ if(autoQueue)message+=L"\n"+std::wstring(tr(L"Automatic sync allowed apps"))+L": "+capturePolicy.allowed+L"\n"+tr(L"Automatic sync excluded apps")+L": "+capturePolicy.excluded;
  if(prompt(hwnd,message.c_str(),tr(title),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
- if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid()||liveSync.active())return;
+ if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid()||(!persistent&&liveSync.active()))return;
  if(local.id!=syncDeviceId||local.pin!=syncCertificatePin||
     std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==peer;}))return;
  CString active=CGetSetOptions::GetDBPath();
@@ -2587,16 +2662,20 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
  if(persistent){
   if(!host||!IsWindow(host))return;
-  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer};
-  // SetTimer with an application HWND callback, not the transient panel.
-  constexpr UINT_PTR liveTimerId=0xDA57;
-  if(!SetTimer(host,liveTimerId,250,liveSyncTick)){
-   prompt(hwnd,tr(L"Could not start background connection."),L"Daste",MB_OK);return;
+  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer,capturePolicy};
+  if(!startLiveRequest(host,live)){
+   prompt(hwnd,tr(L"Could not start background connection. Check duplicate peer or listener port."),L"Daste",MB_OK);return;
   }
-  liveSyncHost=host;liveSyncTimer=liveTimerId;
-  if(!liveSync.start(live,runSyncService)){
-   KillTimer(host,liveTimerId);liveSyncHost=nullptr;liveSyncTimer=0;
-   prompt(hwnd,tr(L"Could not start background connection."),L"Daste",MB_OK);return;
+  if(autoTransfer){
+   const bool resume=prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+   auto saved=loadStartupSync();
+   saved.erase(std::remove_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),saved.end());
+   if(resume&&startupValid(live)&&saved.size()<8)saved.push_back(live);
+   saveStartupSync(saved);
+  }
+  if(autoQueue){
+   CGetSetOptions::SetProfileString(_T("DasteAutoAllowedApps"),CString(capturePolicy.allowed.c_str()));
+   CGetSetOptions::SetProfileString(_T("DasteAutoExcludedApps"),CString(capturePolicy.excluded.c_str()));
   }
   CGetSetOptions::SetProfileString(_T("DasteLiveEndpointAddress"),CString(address.c_str()));
   CGetSetOptions::SetProfileString(_T("DasteLiveEndpointPort"),CString(portText.c_str()));
@@ -2620,21 +2699,24 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
 }
 void chooseDeviceTransfer(HWND hwnd){
  using namespace dk::sync;
- if(liveSync.active()){
-  if(prompt(hwnd,tr(L"Stop the background connection?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)liveSync.cancel();
-  InvalidateRect(hwnd,nullptr,FALSE);return;
- }
  if(peerConnectionTask.valid()){
   if(peerConnectionControl)peerConnectionControl->cancel();
   InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  HMENU menu=CreatePopupMenu();if(!menu)return;
- AppendMenuW(menu,MF_STRING,6970,tr(L"Connection test"));
- AppendMenuW(menu,MF_STRING,6971,tr(L"Receive one text clip"));
- AppendMenuW(menu,MF_STRING,6972,tr(L"Receive one rich clip"));
+ const bool active=liveSync.active();
+ AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6970,tr(L"Connection test"));
+ AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6971,tr(L"Receive one text clip"));
+ AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6972,tr(L"Receive one rich clip"));
  AppendMenuW(menu,MF_STRING,6973,tr(L"Start background connection"));
  AppendMenuW(menu,MF_STRING,6974,tr(L"Queue new Notepad text"));
  AppendMenuW(menu,MF_STRING,6975,tr(L"Start automatic text sync"));
+ AppendMenuW(menu,MF_STRING,6976,tr(L"Start automatic text and image sync"));
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6977,tr(L"Sync status and queue"));
+ AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6978,tr(L"Clear pending automatic queues"));
+ AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6979,tr(L"Stop all background connections"));
+ AppendMenuW(menu,MF_STRING,6980,tr(L"Disable sync on startup"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
@@ -2644,6 +2726,14 @@ void chooseDeviceTransfer(HWND hwnd){
  else if(selected==6973)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true);
  else if(selected==6974)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true,true);
  else if(selected==6975)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true,true,true);
+ else if(selected==6976)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true,true,true,true);
+ else if(selected==6977&&liveSync.active())prompt(hwnd,liveSyncDetails().c_str(),tr(L"Sync status and queue"),MB_OK);
+ else if(selected==6978&&liveSync.active()){
+  if(prompt(hwnd,tr(L"Clear pending automatic deliveries for active peers? Local history and manual queues are unchanged. New copies may still be queued."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)liveSync.purge();
+ }else if(selected==6979&&liveSync.active()){
+  if(prompt(hwnd,tr(L"Stop all background connections and disable sync on startup?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){clearStartupSync();liveSync.cancel();}
+ }else if(selected==6980){clearStartupSync();prompt(hwnd,tr(L"Sync on startup disabled."),L"Daste",MB_OK);}
+ InvalidateRect(hwnd,nullptr,FALSE);
 }
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;

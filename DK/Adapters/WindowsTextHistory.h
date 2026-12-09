@@ -3,6 +3,7 @@
 #include "../Core/TextModel.h"
 #include "../Sync/WindowsIdentity.h"
 #include "ReceivedTextHistory.h"
+#include "../Services/AutoCapturePolicy.h"
 #include <climits>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -90,6 +91,13 @@ inline bool bindTextHistory(sqlite3* sidecar,const HistoryFile& file){
   require(sqlite3_exec(sidecar,"COMMIT",nullptr,nullptr,nullptr)==SQLITE_OK);return true;
  }catch(...){sqlite3_exec(sidecar,"ROLLBACK",nullptr,nullptr,nullptr);return false;}
 }
+inline bool matchesTextHistoryBinding(sqlite3* sidecar,const HistoryFile& file){
+ if(!sidecar||!file)return false;
+ try{
+  auto q=dk::sqlite_write::prepare(sidecar,"SELECT 1 FROM dk_text_history_binding WHERE singleton=1 AND file_identity=?");
+  return sqlite3_bind_text(q.get(),1,file.identity().c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK&&sqlite3_step(q.get())==SQLITE_ROW;
+ }catch(...){return false;}
+}
 // Decode every PNG pixel on the owning worker before history insertion.
 // The structural admission policy bounds dimensions and compressed bytes.
 inline bool decodeHistoryPng(const wire::Bytes& b){
@@ -115,7 +123,7 @@ inline bool decodeHistoryPng(const wire::Bytes& b){
 }
 // Explicitly selected single-format snapshot. Refuse imported IDs, changed CRC,
 // groups, mixed formats, invalid UTF-16 and unknown provenance from this importer.
-inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false){
+inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false,bool automatic=false,bool images=false){
  using namespace dk::sqlite_write;
  if(!history||id<=0||id>INT_MAX||!sqlite3_get_autocommit(history))return {};
  if(sqlite3_exec(history,"BEGIN",nullptr,nullptr,nullptr)!=SQLITE_OK)return {};
@@ -130,7 +138,7 @@ inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_
     integer(remote.get(),1,id);if(sqlite3_step(remote.get())!=SQLITE_DONE)return {};
    }
   }
-  if(rich){
+  if(rich||automatic){
    auto q=prepare(history,"SELECT d.strClipBoardFormat,d.ooData FROM Main m JOIN Data d ON d.lParentID=m.lID WHERE m.lID=?1 AND m.CRC=?2 AND m.bIsGroup=0 ORDER BY d.lID");
    integer(q.get(),1,id);integer(q.get(),2,expectedCrc);
    ClipboardPayload payload;int rc=SQLITE_OK;
@@ -138,13 +146,22 @@ inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_
     const auto* name=sqlite3_column_text(q.get(),0);
     if(!name||sqlite3_column_type(q.get(),1)!=SQLITE_BLOB)return {};
     const std::string_view fmt(reinterpret_cast<const char*>(name),sqlite3_column_bytes(q.get(),0));
+    if(automatic&&fmt=="CF_LOCALE")continue;
     std::optional<ClipboardFormatId> format;
     for(auto candidate:{ClipboardFormatId::unicodeText,ClipboardFormatId::dib,ClipboardFormatId::png,ClipboardFormatId::html,ClipboardFormatId::richText})
      if(fmt==nativeHistoryFormat(candidate)){format=candidate;break;}
+    if(automatic&&fmt=="CF_TEXT")format=ClipboardFormatId::ansiText;
+    if(automatic&&fmt=="CF_DIBV5")format=ClipboardFormatId::dibV5;
     if(!format)return {};
     const auto n=sqlite3_column_bytes(q.get(),1);
     const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
     if(n<=0||!p||payload.addCopy(*format,p,n)!=ClipboardPayloadStatus::ok)return {};
+   }
+   if(automatic){
+    if(rc!=SQLITE_DONE)return {};
+    auto projected=projectAutoPayload(payload,images);
+    if(!projected||!safeHistoryPayload(*projected,decodeHistoryPng))return {};
+    return projected;
    }
    // Pure Unicode keeps the original TextV1 identity/protocol. Do not switch
    // an existing pending text event between protocols.

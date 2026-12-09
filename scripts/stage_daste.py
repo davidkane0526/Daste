@@ -178,7 +178,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
     edit('src/MainFrm.cpp','else if(lParam)\n\t{\n\t\tm_quickPaste.HideQPasteWnd();','else if(lParam)\n\t{\n        dk_native::close();\n\t\tm_quickPaste.HideQPasteWnd();')
-    edit('src/MainFrm.cpp','m_thread.Start(this);\n\n    return 0;','m_thread.Start(this);\n    ::SetPropW(m_hWnd,L"Daste.ProgramVersion",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::programVersion)));\n    wchar_t previewOpen[4] = {};\n    if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\') {\n        ::SetPropW(m_hWnd,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(10)));\n        ::PostMessageW(m_hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n    }\n\n    return 0;')
+    edit('src/MainFrm.cpp','m_thread.Start(this);\n\n    return 0;','m_thread.Start(this);\n    dk_native::restoreSyncService(m_hWnd);\n    ::SetPropW(m_hWnd,L"Daste.ProgramVersion",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::programVersion)));\n    wchar_t previewOpen[4] = {};\n    if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\') {\n        ::SetPropW(m_hWnd,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(10)));\n        ::PostMessageW(m_hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n    }\n\n    return 0;')
     edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{\n        if(dk_native::show(m_hWnd,lParam==dk::DasteHotkeyManager::activationTag)) { m_quickPaste.HideQPasteWnd(); return TRUE; }')
     edit('src/CP_Main.cpp','::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);','{\n            wchar_t previewOpen[4] = {};\n            if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\')\n                ::PostMessageW(hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n            else ::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);\n        }')
     edit('src/MainFrm.cpp','void CMainFrame::OnDestroy()\n{','void CMainFrame::OnDestroy()\n{\n    dk::primaryHotkey.stop();\n    dk_native::shutdownSyncService();\n    dk_native::close();')
@@ -292,8 +292,15 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     };
     const bool dkPrivate=dkPrivateFormat(L"CanIncludeInClipboardHistory")||
         dkPrivateFormat(L"CanUploadToCloudClipboard")||dkPrivateFormat(L"ExcludeClipboardContentFromMonitorProcessing");
-    if(dkAutoEpoch&&pClip->m_Formats.GetSize()==1&&
-       dk::sync::autoCaptureAllowed(pClip->m_dasteOwnerExe.GetString(),pClip->m_dastePayload,dkPrivate))
+    bool dkKnownFormats=true;
+    const UINT dkPng=::RegisterClipboardFormatW(L"PNG");
+    for(INT_PTR i=0;i<pClip->m_Formats.GetSize();++i) {
+        const auto fmt=pClip->m_Formats.ElementAt(i).m_cfType;
+        if(fmt!=CF_UNICODETEXT&&fmt!=CF_TEXT&&fmt!=CF_LOCALE&&fmt!=CF_DIB&&fmt!=17&&(!dkPng||fmt!=dkPng))
+            dkKnownFormats=false;
+    }
+    if(dkAutoEpoch&&dkKnownFormats&&
+       dk::sync::autoCaptureMailbox.allows(dkAutoEpoch,pClip->m_dasteOwnerExe.GetString(),pClip->m_dastePayload,dkPrivate))
         pClip->m_dasteAutoEpoch=dkAutoEpoch;
     if(!dkSameClipboard()) { delete pClip; return; }
 \tif(m_LocalConfig.m_bAsyncCopy)''')
