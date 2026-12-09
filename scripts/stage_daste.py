@@ -66,11 +66,11 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
     ::RemovePropW(owner,L"Daste.MenuFallbackReason");
     // Ask MFC to refresh each command before copying its state into the menu.
     ::SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(menu),0);
-    const long appearanceMode=CGetSetOptions::GetProfileLong(_T("DasteAppearance"),0);
+    const long appearanceMode=dk::app::Profile::GetProfileLong(_T("DasteAppearance"),0);
     const bool dark=appearanceMode==2||(appearanceMode==0&&DarkAppWindows10Setting());
-    const bool material=CGetSetOptions::GetProfileLong(_T("DasteAcrylic"),1)!=0;
-    const int backdropMode=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteMaterialMode"),3));
-    const int opacity=static_cast<int>(CGetSetOptions::GetProfileLong(_T("DasteAcrylicTint"),12));
+    const bool material=dk::app::Profile::GetProfileLong(_T("DasteAcrylic"),1)!=0;
+    const int backdropMode=static_cast<int>(dk::app::Profile::GetProfileLong(_T("DasteMaterialMode"),3));
+    const int opacity=static_cast<int>(dk::app::Profile::GetProfileLong(_T("DasteAcrylicTint"),12));
     if(!dk_native::panel)dk_native::loadPersistentGlassParameters();
     const auto& style=dk_native::uiStyle;
     try{
@@ -178,10 +178,10 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/MainFrm.cpp','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{','void CMainFrame::ShowQPasteWithActiveWindowCheck()\n{\n    theApp.m_activeWnd.TrackActiveWnd(true);\n    if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return; }')
     edit('src/MainFrm.cpp','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tm_quickPaste.ShowQPasteWnd(this, false, false, FALSE);','KillTimer(DELAYED_SHOW_DITTO_TIMER);\n\t\t\tif(!dk_native::show(m_hWnd)) m_quickPaste.ShowQPasteWnd(this, false, false, FALSE);')
     edit('src/MainFrm.cpp','else if(lParam)\n\t{\n\t\tm_quickPaste.HideQPasteWnd();','else if(lParam)\n\t{\n        dk_native::close();\n\t\tm_quickPaste.HideQPasteWnd();')
-    edit('src/MainFrm.cpp','m_thread.Start(this);\n\n    return 0;','m_thread.Start(this);\n    dk_native::restoreSyncService(m_hWnd);\n    ::SetPropW(m_hWnd,L"Daste.ProgramVersion",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::programVersion)));\n    wchar_t previewOpen[4] = {};\n    if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\') {\n        ::SetPropW(m_hWnd,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(10)));\n        ::PostMessageW(m_hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n    }\n\n    return 0;')
+    edit('src/MainFrm.cpp','m_thread.Start(this);\n\n    return 0;','m_thread.Start(this);\n    dk_native::startApplicationHost(m_hWnd);\n    ::SetPropW(m_hWnd,L"Daste.ProgramVersion",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::programVersion)));\n    wchar_t previewOpen[4] = {};\n    if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\') {\n        ::SetPropW(m_hWnd,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(10)));\n        ::PostMessageW(m_hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n    }\n\n    return 0;')
     edit('src/MainFrm.cpp','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{','LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)\n{\n\tif(wParam)\n\t{\n        if(dk_native::show(m_hWnd,lParam==dk::DasteHotkeyManager::activationTag)) { m_quickPaste.HideQPasteWnd(); return TRUE; }')
     edit('src/CP_Main.cpp','::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);','{\n            wchar_t previewOpen[4] = {};\n            if(::GetEnvironmentVariableW(L"DASTE_OPEN_ON_START",previewOpen,4)==1 && previewOpen[0]==L\'1\')\n                ::PostMessageW(hWnd, WM_OPEN_CLOSE_WINDOW, TRUE, FALSE);\n            else ::SendMessage(hWnd, WM_SHOW_TRAY_ICON, TRUE, TRUE);\n        }')
-    edit('src/MainFrm.cpp','void CMainFrame::OnDestroy()\n{','void CMainFrame::OnDestroy()\n{\n    dk::primaryHotkey.stop();\n    dk_native::shutdownSyncService();\n    dk_native::close();')
+    edit('src/MainFrm.cpp','void CMainFrame::OnDestroy()\n{','void CMainFrame::OnDestroy()\n{\n    dk_native::stopApplicationHost();')
     edit('src/ExternalWindowTracker.h','void SendPaste(bool activateTarget);','void SendPaste(bool activateTarget, HWND expectedTarget = NULL, HWND expectedFocus = NULL);')
     edit('src/ExternalWindowTracker.cpp','void ExternalWindowTracker::SendPaste(bool activateTarget)\n{','void ExternalWindowTracker::SendPaste(bool activateTarget, HWND expectedTarget, HWND expectedFocus)\n{\n    auto stillFocused = [&]() {\n        if(!expectedTarget) return true;\n        GUITHREADINFO info = {}; info.cbSize = sizeof(info);\n        return IsWindow(expectedTarget) && IsWindow(expectedFocus) && ::GetForegroundWindow()==expectedTarget && GetGUIThreadInfo(GetWindowThreadProcessId(expectedTarget,NULL), &info) && info.hwndFocus==expectedFocus;\n    };\n    if(!stillFocused()) return;')
     edit('src/ExternalWindowTracker.cpp',"//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));","if(expectedTarget && pasteAsAdmin) return;\n\t//can't run an elevated app when running windows app\n\tif(CGetSetOptions::GetIsWindowsApp() == FALSE &&\n\t\tpasteAsAdmin &&\n\t\ttheApp.UACThreadRunning() == false)\n\t{\n\t\tLog(StrF(_T(\"Passing paste off to uac aware app\")));")

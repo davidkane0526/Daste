@@ -1,0 +1,37 @@
+#pragma once
+#include "ShortcutPolicy.h"
+#include <string>
+#include <vector>
+namespace dk {
+// Logical slots are stable; encoded chords are backend-specific. Never
+// persist a native handle or a list index into a vendor hotkey collection.
+enum class ShortcutGroup { primary, activation, position, save, buffer, textOnly };
+struct ShortcutSlot{ShortcutGroup group=ShortcutGroup::primary;unsigned index=0;};
+inline unsigned shortcutSlotCount(ShortcutGroup g)noexcept{
+ switch(g){case ShortcutGroup::primary:case ShortcutGroup::textOnly:return 1;
+ case ShortcutGroup::activation:case ShortcutGroup::save:return 2;
+ case ShortcutGroup::position:return 10;case ShortcutGroup::buffer:return 15;}return 0;
+}
+inline bool validShortcutSlot(ShortcutSlot s)noexcept{return s.index<shortcutSlotCount(s.group);}
+struct ShortcutBinding{
+ bool available=false;
+ std::uint32_t code=0;
+ std::u16string display;
+ ShortcutReport report;
+};
+enum class ShortcutEditStatus{applied,unchanged,conflict,unavailable,failed};
+struct ShortcutEditResult{ShortcutEditStatus status=ShortcutEditStatus::failed;std::uint32_t nativeError=0;};
+struct ShortcutDiagnostic{
+ std::u16string name,chord;
+ ShortcutReport report;
+ bool disabled=false;
+};
+class IShortcutRegistry{
+public:
+ virtual ~IShortcutRegistry()=default;
+ virtual ShortcutBinding binding(ShortcutSlot)=0;
+ virtual std::u16string describe(std::uint32_t code)=0;
+ virtual ShortcutEditResult change(ShortcutSlot,std::uint32_t code)=0;
+ virtual std::vector<ShortcutDiagnostic> diagnostics(bool chinese)=0;
+};
+}

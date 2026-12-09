@@ -1,5 +1,7 @@
 #pragma once
 #include "SettingsStore.h"
+#include "ShortcutRegistry.h"
+#include "ApplicationHost.h"
 #include "ClipboardLoadPort.h"
 #include "../Storage/HistoryViewRepository.h"
 #include <atomic>
@@ -25,6 +27,9 @@ public:
  virtual ~IApplicationBackend()=default;
  virtual ISettingsStore& settings()noexcept=0;
  virtual IHistoryLocation& historyLocation()noexcept=0;
+ virtual IShortcutRegistry& shortcuts()noexcept=0;
+ virtual IStartupPort& startup()noexcept=0;
+ virtual ICaptureControl& captureControl()noexcept=0;
  virtual std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)=0;
  virtual std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)=0;
  virtual std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)=0;

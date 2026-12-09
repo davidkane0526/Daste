@@ -702,7 +702,7 @@ void editClip(HWND hwnd){
  try{if(!dk::ditto::exists(id))return;}catch(...){return;}
  auto owner=host;DestroyWindow(hwnd);
  // The existing Ditto editor handles original formats and persistence.
- PostMessageW(owner,WM_EDIT_CLIP,static_cast<WPARAM>(id),0);
+ dk::app::requestLegacyEdit(owner,id);
 }
 void showProperties(HWND hwnd){
  if(busy||loading||settingsOpen||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected))return;
@@ -780,7 +780,7 @@ void completeClipMutation(HWND hwnd){
   return;
  }
  const auto id=request.ids.empty()?result.createdId:request.ids.front();
- if(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard)theApp.OnDeleteID(static_cast<long>(id));
+ if(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard)dk::app::notifyHistoryDeleted(id);
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
@@ -1564,27 +1564,12 @@ const wchar_t* settingName(int i){
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
 }
-std::wstring startupCommand(){
- wchar_t exe[32768]{};DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
- if(!n||n>=std::size(exe))return {};
- return std::wstring(L"\"")+exe+L"\"";
-}
-int startupState(){
- wchar_t value[32768]{};DWORD size=sizeof(value);
- auto rc=RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"Daste",RRF_RT_REG_SZ,nullptr,value,&size);
- if(rc==ERROR_FILE_NOT_FOUND||rc==ERROR_PATH_NOT_FOUND)return 0;
- if(rc!=ERROR_SUCCESS)return 2;
- auto cmd=startupCommand();return !cmd.empty()&&cmd==value?1:2;
-}
+int startupState(){return static_cast<int>(dk::app::backend().startup().state());}
 void toggleStartup(HWND hwnd){
  wchar_t debug[4]{};if(GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1'){prompt(hwnd,tr(L"Startup changes are disabled in debug sessions."),L"Daste",MB_OK);return;}
- auto state=startupState();auto cmd=startupCommand();
- if(cmd.empty())return;
- if(state==2){if(prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;}
- HKEY key=nullptr;
- if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS)return;
- LONG rc=state!=0?RegDeleteValueW(key,L"Daste"):RegSetValueExW(key,L"Daste",0,REG_SZ,reinterpret_cast<const BYTE*>(cmd.c_str()),static_cast<DWORD>((cmd.size()+1)*sizeof(wchar_t)));
- RegCloseKey(key);if(rc!=ERROR_SUCCESS)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
+ auto& startup=dk::app::backend().startup();const auto state=startup.state();
+ if(state==dk::StartupState::otherOrUnavailable&&prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+ if(startup.setEnabled(state==dk::StartupState::disabled)==dk::StartupChange::failed)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void resizePanelWidth(HWND hwnd){
  if(transition.active())settleTransition(hwnd);
@@ -1654,37 +1639,37 @@ void captureRules(HWND hwnd){
 }
 void changePrimaryHotkey(HWND hwnd){
  if(busy)return;
- auto& key=dk::primaryHotkey;
+ auto& registry=dk::app::backend().shortcuts();
+ const auto key=registry.binding({dk::ShortcutGroup::primary,0});
  const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0,MAKEWORD(VK_OEM_3,HOTKEYF_ALT)};
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<static_cast<int>(std::size(presets));++i){
-   auto label=CHotKey::GetHotKeyDisplayStatic(presets[i]);
-   const bool checked=key.key()==presets[i]||(i==0&&key.key()==dk::DasteHotkeyManager::physicalGrave);
-   AppendMenuW(menu,MF_STRING|(checked?MF_CHECKED:0),3000+i,i==4?tr(L"Disabled"):label.GetString());
+   auto label=dk::app::nativeText(registry.describe(presets[i]));
+   const bool checked=key.code==presets[i]||(i==0&&key.code==dk::DasteHotkeyManager::physicalGrave);
+   AppendMenuW(menu,MF_STRING|(checked?MF_CHECKED:0),3000+i,i==4?tr(L"Disabled"):label.c_str());
  }
  RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
  busy=false;if(selected<3000||selected>3005)return;
- DWORD proposed=presets[selected-3000],failure=0;
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto* other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=theApp.m_pDittoHotKey&&other->GetKey()==LOWORD(proposed)){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
- if(key.change(proposed,failure)){
-   dk::app::Profile::SetProfileLong(_T("DastePrimaryHotkey"),proposed);
-   if(theApp.m_pDittoHotKey)theApp.m_pDittoHotKey->SetKey(LOWORD(proposed),true);
- }else{
+ const DWORD proposed=presets[selected-3000];
+ const auto result=registry.change({dk::ShortcutGroup::primary,0},proposed);
+ if(result.status==dk::ShortcutEditStatus::conflict&&!result.nativeError){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged){
+   const auto failure=result.nativeError;
    std::wstring message=language?L"\u65e0\u6cd5\u6ce8\u518c\u70ed\u952e\uff0c\u4fdd\u7559\u539f\u8bbe\u7f6e\u3002 Windows \u9519\u8bef\u7801\uff1a":L"Shortcut unavailable; previous setting retained. Windows error: ";
    message+=std::to_wstring(failure);
    if(dk::DasteHotkeyManager::classifyFailure(failure)==dk::ShortcutFailure::conflict)message+=language?L"\n\u70ed\u952e\u5df2\u88ab\u5360\u7528\u3002":L"\nShortcut is already owned by another registration.";
    if(dk::DasteHotkeyManager::classifyFailure(failure)==dk::ShortcutFailure::denied)message+=language?L"\n\u7cfb\u7edf\u62d2\u7edd\u5feb\u6377\u952e\u6743\u9650\u3002":L"\nThe system denied shortcut permission.";
-   if(key.key()&&!key.bound())message+=language?L"\n\u539f\u70ed\u952e\u6682\u65f6\u65e0\u6cd5\u6062\u590d\uff0c\u5c06\u81ea\u52a8\u91cd\u8bd5\u3002":L"\nThe previous shortcut is temporarily unavailable; retry is scheduled.";
+   const auto after=registry.binding({dk::ShortcutGroup::primary,0});if(after.code&&!after.report.bound())message+=language?L"\n\u539f\u70ed\u952e\u6682\u65f6\u65e0\u6cd5\u6062\u590d\uff0c\u5c06\u81ea\u52a8\u91cd\u8bd5\u3002":L"\nThe previous shortcut is temporarily unavailable; retry is scheduled.";
    busy=true;prompt(hwnd,message.c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;
  }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void toggleCapture(HWND hwnd){
  if(busy)return;
- const bool enable=!theApp.GetConnectCV();busy=true;
+ const bool enable=!dk::app::backend().captureControl().requested();busy=true;
  auto message=enable?L"Resume saving new clipboard content on this device?":L"Pause clipboard capture? Existing history is retained.";
- if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)theApp.SetConnectCV(enable);
+ if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)dk::app::backend().captureControl().setRequested(enable);
  busy=false;
 }
 std::wstring pickDittoDatabase(HWND hwnd,bool active=false){
@@ -1994,30 +1979,23 @@ void editFormats(HWND hwnd){
   theApp.ReloadTypes();
  }catch(...){busy=false;prompt(hwnd,tr(L"Could not update clipboard formats."),L"Daste",MB_OK|MB_ICONWARNING);}
 }
-std::wstring hotkeyDisplay(CHotKey* key){
- if(!key||!key->GetKey())return tr(L"Disabled");
- auto name=key->GetHotKeyDisplay();return name.GetString();
+std::wstring hotkeyDisplay(dk::ShortcutSlot slot){
+ const auto key=dk::app::backend().shortcuts().binding(slot);
+ return key.code?dk::app::nativeText(key.display):std::wstring(tr(L"Disabled"));
 }
-void editSecondaryKey(HWND hwnd,CHotKey* key){
- if(!key)return;
- dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=key->GetKey();
+void editSecondaryKey(HWND hwnd,dk::ShortcutSlot slot){
+ auto& registry=dk::app::backend().shortcuts();const auto key=registry.binding(slot);
+ if(!key.available)return;
+ dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=key.code;
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;
- DWORD proposed=editor.key,old=key->GetKey();if(old==proposed)return;
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){auto other=g_HotKeys.ElementAt(i);if(proposed&&other&&other!=key&&other->GetKey()==proposed){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}}
- if(key->IsRegistered()&&!key->Unregister()){prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);return;}
- key->SetKey(proposed);
- if((proposed&&!key->Register())||!key->SaveKey()){
-  key->SetKey(old);if(old)key->Register();key->SaveKey();
-  prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
- }
+ const auto result=registry.change(slot,editor.key);
+ if(result.status==dk::ShortcutEditStatus::conflict)prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);
+ else if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged)prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void selectShortcut(HWND hwnd,int group){
- CHotKey* activation[]={theApp.m_pDittoHotKey2,theApp.m_pDittoHotKey3};
- CHotKey* positions[]={theApp.m_pPosOne,theApp.m_pPosTwo,theApp.m_pPosThree,theApp.m_pPosFour,theApp.m_pPosFive,theApp.m_pPosSix,theApp.m_pPosSeven,theApp.m_pPosEight,theApp.m_pPosNine,theApp.m_pPosTen};
- CHotKey* saves[]={theApp.m_pSaveClipboard,theApp.m_pCopyAndSaveClipboard};
- CHotKey* buffers[]={theApp.m_pCopyBuffer1,theApp.m_pPasteBuffer1,theApp.m_pCutBuffer1,theApp.m_pCopyBuffer2,theApp.m_pPasteBuffer2,theApp.m_pCutBuffer2,theApp.m_pCopyBuffer3,theApp.m_pPasteBuffer3,theApp.m_pCutBuffer3,theApp.m_pCopyBuffer4,theApp.m_pPasteBuffer4,theApp.m_pCutBuffer4,theApp.m_pCopyBuffer5,theApp.m_pPasteBuffer5,theApp.m_pCutBuffer5};
- CHotKey** list=group==0?activation:group==1?positions:group==2?saves:buffers;
- int count=group==0?2:group==1?10:group==2?2:15;
+ if(group<0||group>3)return;
+ const dk::ShortcutGroup groups[]={dk::ShortcutGroup::activation,dk::ShortcutGroup::position,dk::ShortcutGroup::save,dk::ShortcutGroup::buffer};
+ const auto selectedGroup=groups[group];const int count=static_cast<int>(dk::shortcutSlotCount(selectedGroup));
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<count;++i){
   std::wstring label;
@@ -2025,11 +2003,12 @@ void selectShortcut(HWND hwnd,int group){
   else if(group==1)label=std::wstring(tr(L"History position"))+L" "+std::to_wstring(i+1);
   else if(group==2)label=tr(i==0?L"Save clipboard":L"Copy and save clipboard");
   else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut");
-  label+=L"    "+hotkeyDisplay(list[i]);AppendMenuW(menu,MF_STRING|(list[i]?0:MF_GRAYED),5800+i,label.c_str());
+  const dk::ShortcutSlot slot{selectedGroup,static_cast<unsigned>(i)};
+  label+=L"    "+hotkeyDisplay(slot);AppendMenuW(menu,MF_STRING|(dk::app::backend().shortcuts().binding(slot).available?0:MF_GRAYED),5800+i,label.c_str());
  }
  if(group==3){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);for(int i=0;i<5;++i){CCopyBufferItem item;CGetSetOptions::GetCopyBufferItem(i,item);auto label=std::wstring(tr(L"Buffer copy sound"))+L" "+std::to_wstring(i+1);AppendMenuW(menu,MF_STRING|(item.m_bPlaySoundOnCopy?MF_CHECKED:0),5900+i,label.c_str());}}
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
- if(id>=5800&&id<5800+count)editSecondaryKey(hwnd,list[id-5800]);
+ if(id>=5800&&id<5800+count)editSecondaryKey(hwnd,{selectedGroup,static_cast<unsigned>(id-5800)});
  if(group==3&&id>=5900&&id<5905){CCopyBufferItem item;CGetSetOptions::GetCopyBufferItem(id-5900,item);item.m_bPlaySoundOnCopy=!item.m_bPlaySoundOnCopy;CGetSetOptions::SetCopyBufferItem(id-5900,item);}
 }
 void editSeparator(HWND hwnd){
@@ -2179,7 +2158,7 @@ void editScriptList(HWND hwnd,bool paste,bool add){
 bool lastToggle(int i,bool& on){
  if(settingsPage==networkDetailsPage){switch(i){case 2:on=CGetSetOptions::GetRequestFilesUsingIP()!=0;return true;case 3:on=CGetSetOptions::GetShowMsgWhenReceivingManualSentClip();return true;case 4:on=CGetSetOptions::GetAppendRemoveComputerNameAndIPToDescription();return true;}}
  if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=CGetSetOptions::GetMoveClipsOnGlobal10();return true;case 1:on=CGetSetOptions::GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=CGetSetOptions::GetSendPasteAfterSelection();return true;}}
- if(settingsPage==behaviorPage){switch(i){case 0:on=CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=CGetSetOptions::GetSendPasteAfterSelection();return true;case 2:on=CGetSetOptions::GetPromptWhenDeletingClips();return true;case 3:on=CGetSetOptions::GetUpdateTimeOnPaste();return true;case 4:on=theApp.GetConnectCV();return true;case 5:on=CGetSetOptions::GetShowIconInSysTray();return true;case 6:on=CGetSetOptions::GetShowStartupMessage();return true;}}
+ if(settingsPage==behaviorPage){switch(i){case 0:on=CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=CGetSetOptions::GetSendPasteAfterSelection();return true;case 2:on=CGetSetOptions::GetPromptWhenDeletingClips();return true;case 3:on=CGetSetOptions::GetUpdateTimeOnPaste();return true;case 4:on=dk::app::backend().captureControl().requested();return true;case 5:on=CGetSetOptions::GetShowIconInSysTray();return true;case 6:on=CGetSetOptions::GetShowStartupMessage();return true;}}
  return false;
 }
 std::wstring lastValue(int i){
@@ -2288,7 +2267,7 @@ void advancedSetting(HWND hwnd,int choice){
    case 6:{auto v=editCoreNumber(hwnd,L"Send paste key delay (ms)",CGetSetOptions::RealSendKeysDelay(),600000);if(v>=0)CGetSetOptions::SetRealSendKeysDelay(v);break;}
   }
  }else if(settingsPage==shortcutsPage){
-  switch(choice){case 0:changePrimaryHotkey(hwnd);break;case 1:selectShortcut(hwnd,0);break;case 2:selectShortcut(hwnd,1);break;case 3:editSecondaryKey(hwnd,theApp.m_pTextOnlyPaste);break;case 4:selectShortcut(hwnd,2);break;case 5:selectShortcut(hwnd,3);break;case 6:CGetSetOptions::SetSendPasteOnFirstTenHotKeys(!CGetSetOptions::GetSendPasteOnFirstTenHotKeys());break;}
+  switch(choice){case 0:changePrimaryHotkey(hwnd);break;case 1:selectShortcut(hwnd,0);break;case 2:selectShortcut(hwnd,1);break;case 3:editSecondaryKey(hwnd,{dk::ShortcutGroup::textOnly,0});break;case 4:selectShortcut(hwnd,2);break;case 5:selectShortcut(hwnd,3);break;case 6:CGetSetOptions::SetSendPasteOnFirstTenHotKeys(!CGetSetOptions::GetSendPasteOnFirstTenHotKeys());break;}
  }else if(settingsPage==statsPage){
   if(choice==5){busy=true;auto yes=prompt(hwnd,tr(L"Reset session counters? History will be kept."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;if(yes==IDYES){CGetSetOptions::SetTripCopyCount(0);CGetSetOptions::SetTripPasteCount(0);CGetSetOptions::SetTripDate(0);}}
   if(choice==6){auto text=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\nhttps://github.com/davidkane0526/Daste\n\n"+tr(L"Clipboard engine based on Ditto (GPL).");busy=true;prompt(hwnd,text.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;}
@@ -2306,7 +2285,7 @@ std::wstring advancedValue(int i){
  if(i==7)return tr(L"Open basic settings");
  if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(CGetSetOptions::GetMaxClipSizeInBytes());case 4:return std::to_wstring(CGetSetOptions::GetSaveClipDelay());case 5:return std::to_wstring(CGetSetOptions::GetProcessDrawClipboardDelay());case 6:return tr(L"Engine / network / filters / tools");}}
  if(settingsPage==pastePage){switch(i){case 2:{auto s=CGetSetOptions::GetMultiPasteSeparator(false);return s.IsEmpty()?tr(L"Empty"):s.GetString();}case 3:return std::to_wstring(CGetSetOptions::GetDittoRestoreClipboardDelay());case 6:return std::to_wstring(CGetSetOptions::RealSendKeysDelay());}}
- if(settingsPage==shortcutsPage){if(i==0)return hotkeyDisplay(theApp.m_pDittoHotKey);if(i==3)return hotkeyDisplay(theApp.m_pTextOnlyPaste);return tr(L"Configure");}
+ if(settingsPage==shortcutsPage){if(i==0)return hotkeyDisplay({dk::ShortcutGroup::primary,0});if(i==3)return hotkeyDisplay({dk::ShortcutGroup::textOnly,0});return tr(L"Configure");}
  if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(CGetSetOptions::GetTotalCopyCount());case 1:return std::to_wstring(CGetSetOptions::GetTotalPasteCount());case 2:return std::to_wstring(CGetSetOptions::GetTripCopyCount());case 3:return std::to_wstring(CGetSetOptions::GetTripPasteCount());case 4:try{return std::to_wstring(theApp.m_db.execScalar(_T("SELECT COUNT(lID) FROM Main WHERE bIsGroup=0")));}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
  return {};
 }
@@ -3086,7 +3065,7 @@ std::wstring settingValue(int i){
    switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");case 6:return tr(L"Open");case 7:return tr(L"Open");}
  }else if(settingsPage==systemPage){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.bound()&&!key.registered())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
-   case 2:return theApp.GetConnectCV()?tr(theApp.IsClipboardViewerConnected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
+   case 2:return dk::app::backend().captureControl().requested()?tr(dk::app::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return protectedImport.valid()? (language==1?L"\u6b63\u5728\u5904\u7406\u6570\u636e\u5e93...":L"Working on database..."):tr(L"View / switch / import database");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
@@ -3246,7 +3225,7 @@ void drawSettings(float w,float h){
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
    bool toggle=(settingsPage==appearancePage&&i==2)||(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
-   bool on=settingsPage==appearancePage?animationPreference:settingsPage==historyPage?(i==0?CGetSetOptions::GetCheckForMaxEntries()!=0:CGetSetOptions::GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:theApp.GetConnectCV());
+   bool on=settingsPage==appearancePage?animationPreference:settingsPage==historyPage?(i==0?CGetSetOptions::GetCheckForMaxEntries()!=0:CGetSetOptions::GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:dk::app::backend().captureControl().requested());
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
    if(settingsPage>=syncPage)toggle=false;else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
@@ -4329,21 +4308,11 @@ bool showGlobalHotkeys(HWND owner){
  if(!panel)loadPersistentGlassParameters();
  // Always show Daste's primary activation, even when disabled or
  // when the legacy hotkey list has not yet populated its primary object.
- const DWORD primaryKey=dk::primaryHotkey.active()?dk::primaryHotkey.key():(theApp.m_pDittoHotKey?theApp.m_pDittoHotKey->GetKey():0);
- const auto nativeReport=dk::primaryHotkey.report();
- const bool primaryRegistered=primaryKey&&(dk::primaryHotkey.active()?nativeReport.state==dk::ShortcutState::registered:(theApp.m_pDittoHotKey&&theApp.m_pDittoHotKey->IsRegistered()));
- const bool physical=primaryKey&&dk::primaryHotkey.active()&&nativeReport.state==dk::ShortcutState::physicalFallback;
  const wchar_t* disabled=d.chinese?L"\u5df2\u7981\u7528":L"Disabled";
- auto primaryChord=primaryKey?CHotKey::GetHotKeyDisplayStatic(LOWORD(primaryKey)):CString(disabled);
- d.rows.push_back({L"Daste",primaryChord.GetString(),!primaryKey?disabled:physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):primaryRegistered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),primaryRegistered||physical,!primaryKey});
- for(INT_PTR i=0;i<g_HotKeys.GetSize();++i){
-  auto* k=g_HotKeys.ElementAt(i);if(!k||k==theApp.m_pDittoHotKey)continue;
-  const DWORD key=k->GetKey();if(!key)continue;
-  auto label=k->m_Name;
-  if(k->m_clipId>0){label=k->m_description;label.Insert(0,k->m_hkType==CHotKey::PASTE_OPEN_CLIP?(d.chinese?L"\u526a\u8d34\u6761\u76ee / ":L"Clip / "):(d.chinese?L"\u79fb\u52a8\u5230\u7ec4 / ":L"Move to group / "));}
-  const bool registered=k->IsRegistered();
-  auto chord=CHotKey::GetHotKeyDisplayStatic(key);
-  d.rows.push_back({label.GetString(),chord.GetString(),registered?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),registered,false});
+ for(const auto& item:dk::app::backend().shortcuts().diagnostics(d.chinese)){
+  const bool physical=item.report.state==dk::ShortcutState::physicalFallback;
+  auto name=dk::app::nativeText(item.name);auto chord=dk::app::nativeText(item.chord);
+  d.rows.push_back({name.c_str(),item.disabled?disabled:chord.c_str(),item.disabled?disabled:physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):item.report.bound()?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),item.report.bound(),item.disabled});
  }
  busy=true;const bool shown=d.run(owner);busy=false;return shown;
 }
@@ -4355,4 +4324,10 @@ bool showSettings(HWND owner){
 }
 void shutdownSyncService(){stopLiveSync();}
 void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWindow(host))RemovePropW(host,L"Daste.UiStage");host=nullptr; }
+// Host lifetime is separate from visibility: hiding/closing the panel must
+// never stop a paired background service. Keep the native shutdown order.
+inline dk::HostLifecycle appLifecycle;
+void startApplicationHost(HWND owner){appLifecycle.start([&]{restoreSyncService(owner);});}
+void stopApplicationHost(){appLifecycle.stop([]{dk::primaryHotkey.stop();shutdownSyncService();close();});}
 }
+
