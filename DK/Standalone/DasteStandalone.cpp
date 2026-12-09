@@ -27,13 +27,15 @@
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
 #include "CardRenderer.h"
+#include "Win32PanelSettings.h"
+#include "SettingsResource.h"
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/PanelTheme.h"
 namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
 constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
-constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116;
+constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -80,6 +82,8 @@ public:
  dk::standalone::HistoryWorker history;
  HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  dk::standalone::CardRenderer cards;
+ dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
+ const dk::PanelTheme& theme()const noexcept{return settings.color==dk::standalone::PanelColorMode::light?dk::lightPanel:dk::darkPanel;}
  std::vector<dk::standalone::ClipSummary> visibleRows;
  dk::standalone::ClipPreview previewData;
  bool previewOpen=false,mutationPending=false;
@@ -108,21 +112,69 @@ public:
  void trayMenu(){
   menuOpen=true;HMENU menu=CreatePopupMenu();if(menu){
    AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
+   AppendMenuW(menu,MF_STRING,ID_SETTINGS,L"Settings");
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
    POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
    const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
    DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
-   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
+   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
   }menuOpen=false;
  }
  void cancelPaste(const wchar_t* reason=nullptr){
   ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
  }
+ static INT_PTR CALLBACK settingsProc(HWND d,UINT m,WPARAM w,LPARAM l){
+  using namespace dk::standalone;
+  auto* draft=reinterpret_cast<PanelSettings*>(GetWindowLongPtrW(d,DWLP_USER));
+  if(m==WM_INITDIALOG){
+   draft=reinterpret_cast<PanelSettings*>(l);SetWindowLongPtrW(d,DWLP_USER,reinterpret_cast<LONG_PTR>(draft));
+   CheckRadioButton(d,IDC_THEME_DARK,IDC_THEME_LIGHT,draft->color==PanelColorMode::light?IDC_THEME_LIGHT:IDC_THEME_DARK);
+   for(const auto* s:{L"360",L"460",L"560"})SendDlgItemMessageW(d,IDC_WIDTH,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
+   SendDlgItemMessageW(d,IDC_WIDTH,CB_SETCURSEL,draft->width==360?0:draft->width==560?2:1,0);
+   CheckDlgButton(d,IDC_AUTOHIDE,draft->hideOnDeactivate?BST_CHECKED:BST_UNCHECKED);return TRUE;
+  }
+  if(m==WM_COMMAND&&draft){
+   if(LOWORD(w)==IDCANCEL){EndDialog(d,IDCANCEL);return TRUE;}
+   if(LOWORD(w)==IDOK){
+    const auto i=SendDlgItemMessageW(d,IDC_WIDTH,CB_GETCURSEL,0,0);if(i<0||i>2)return TRUE;
+    draft->width=i==0?360u:i==2?560u:460u;
+    draft->color=IsDlgButtonChecked(d,IDC_THEME_LIGHT)==BST_CHECKED?PanelColorMode::light:PanelColorMode::dark;
+    draft->hideOnDeactivate=IsDlgButtonChecked(d,IDC_AUTOHIDE)==BST_CHECKED;
+    if(!writePanelSettings(*draft)){MessageBoxW(d,L"Could not save settings.",L"Daste",MB_OK|MB_ICONERROR);return TRUE;}
+    EndDialog(d,IDOK);return TRUE;
+   }
+  }
+  return FALSE;
+ }
+ void applyTheme(){
+  HBRUSH bg=CreateSolidBrush(panelColor(theme().bg)),field=CreateSolidBrush(panelColor(theme().search));
+  if(bg&&field){if(background)DeleteObject(background);if(fieldBrush)DeleteObject(fieldBrush);background=bg;fieldBrush=field;}
+  else {if(bg)DeleteObject(bg);if(field)DeleteObject(field);}
+  const DWORD dark=settings.color==dk::standalone::PanelColorMode::dark?1u:0u;
+  DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+  RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+ }
+ void openSettings(){
+  if(pastePending||menuOpen)return;
+  auto draft=settings;menuOpen=true;
+  const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PANEL_SETTINGS),hwnd,settingsProc,reinterpret_cast<LPARAM>(&draft));
+  menuOpen=false;
+  if(result!=IDOK)return;
+  settings=draft;applyTheme();
+  if(IsWindowVisible(hwnd)){
+   const int width=MulDiv(static_cast<int>(settings.width),GetDpiForWindow(hwnd),96);
+   RECT r{};GetWindowRect(hwnd,&r);MONITORINFO mi{};mi.cbSize=sizeof(mi);
+   int x=r.left;
+   if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))
+    x=(std::max)(static_cast<int>(mi.rcWork.left),(std::min)(x,static_cast<int>(mi.rcWork.right)-width));
+   SetWindowPos(hwnd,nullptr,x,r.top,width,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);layout();
+  }
+ }
  bool initialize(HWND window){
   hwnd=window;
   font=CreateFontW(-17,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
-  background=CreateSolidBrush(panelColor(dk::darkPanel.bg));fieldBrush=CreateSolidBrush(panelColor(dk::darkPanel.search));
-  const DWORD rounded=2,dark=1;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+  applyTheme();if(!background||!fieldBrush)return false;
+  const DWORD rounded=2;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));
   HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,404,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
   list=CreateWindowExW(0,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
@@ -212,15 +264,16 @@ public:
   AppendMenuW(m,MF_STRING,ID_PIN,row->pinned?L"Unpin":L"Pin");
   AppendMenuW(m,MF_STRING,ID_FAVORITE,row->favorite?L"Remove favorite":L"Favorite");
   AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,ID_DELETE,L"Delete");
+  AppendMenuW(m,MF_STRING,ID_SETTINGS,L"Settings");
   menuOpen=true;const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);menuOpen=false;DestroyMenu(m);
   using K=dk::standalone::HistoryWorker::MutationKind;
-  if(command==ID_PREVIEW)togglePreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);
+  if(command==ID_PREVIEW)togglePreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);else if(command==ID_SETTINGS)openSettings();
  }
  void drawCard(const DRAWITEMSTRUCT& item){
   if(item.itemID==static_cast<UINT>(-1)||item.itemID>=visibleRows.size()){FillRect(item.hDC,&item.rcItem,background);return;}
   const auto& row=visibleRows[item.itemID];const auto body=utf8ToWide(row.preview),source=utf8ToWide(row.source);
-  if(cards.draw(item.hDC,item.rcItem,GetDpiForWindow(hwnd),body,source,row.pinned,row.favorite,(item.itemState&ODS_SELECTED)!=0))return;
-  FillRect(item.hDC,&item.rcItem,fieldBrush);RECT r=item.rcItem;InflateRect(&r,-12,-6);SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,panelColor(dk::darkPanel.foreground));
+  if(cards.draw(item.hDC,item.rcItem,GetDpiForWindow(hwnd),body,source,row.pinned,row.favorite,(item.itemState&ODS_SELECTED)!=0,theme()))return;
+  FillRect(item.hDC,&item.rcItem,fieldBrush);RECT r=item.rcItem;InflateRect(&r,-12,-6);SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,panelColor(theme().foreground));
   DrawTextW(item.hDC,body.c_str(),static_cast<int>(body.size()),&r,DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
  }
  void drawPreview(const DRAWITEMSTRUCT& item){
@@ -250,7 +303,7 @@ public:
   POINT point{};GetCursorPos(&point);
   HMONITOR monitor=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};info.cbSize=sizeof(info);GetMonitorInfoW(monitor,&info);
-  const UINT dpi=GetDpiForWindow(hwnd);const int width=MulDiv(460,dpi,96),height=MulDiv(620,dpi,96);
+  const UINT dpi=GetDpiForWindow(hwnd);const int width=MulDiv(static_cast<int>(settings.width),dpi,96),height=MulDiv(620,dpi,96);
   int x=(std::min)(point.x,info.rcWork.right-width),y=(std::min)(point.y,info.rcWork.bottom-height);
   x=(std::max)(x,static_cast<int>(info.rcWork.left));y=(std::max)(y,static_cast<int>(info.rcWork.top));
   SetWindowPos(hwnd,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW);
@@ -351,7 +404,7 @@ public:
    else if(LOWORD(l)==WM_CONTEXTMENU||LOWORD(l)==WM_RBUTTONUP)self->trayMenu();
    return 0;
   case WM_ACTIVATE:
-   if(LOWORD(w)==WA_INACTIVE&&!self->menuOpen&&!self->pasteHidden&&IsWindowVisible(h))self->hide();
+   if(LOWORD(w)==WA_INACTIVE&&self->settings.hideOnDeactivate&&!self->menuOpen&&!self->pasteHidden&&IsWindowVisible(h))self->hide();
    return 0;
   case WM_COMMAND:
    if(LOWORD(w)==ID_SEARCH&&HIWORD(w)==EN_CHANGE)self->refresh();
@@ -361,7 +414,7 @@ public:
    return 0;
 
   case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
-   HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,panelColor(dk::darkPanel.foreground));SetBkColor(dc,panelColor(dk::darkPanel.search));
+   HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,panelColor(self->theme().foreground));SetBkColor(dc,panelColor(self->theme().search));
    return reinterpret_cast<LRESULT>(self->fieldBrush);
   }
   case WM_ERASEBKGND:{RECT r{};GetClientRect(h,&r);FillRect(reinterpret_cast<HDC>(w),&r,self->background);return 1;}

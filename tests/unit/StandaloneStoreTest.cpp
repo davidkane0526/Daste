@@ -1,6 +1,16 @@
 #include "../../DK/Standalone/DasteStore.h"
 #include <cassert>
+#include "../../DK/Standalone/PanelSettings.h"
 int main(){
+ using namespace dk::standalone;
+ const PanelSettings custom{PanelColorMode::light,360,false};
+ const auto decoded=decodePanelSettings(encodePanelSettings(custom));
+ assert(decoded.color==PanelColorMode::light&&decoded.width==360&&!decoded.hideOnDeactivate);
+ assert(decodePanelSettings({2,1,360,0}).width==460);
+ assert(decodePanelSettings({1,9,360,0}).color==PanelColorMode::dark);
+ assert(decodePanelSettings({1,1,999,0}).width==460);
+ assert(decodePanelSettings({1,1,360,2}).hideOnDeactivate);
+
  using namespace dk;using namespace dk::standalone;DasteStore store;assert(store.open(":memory:"));assert(store.ready());
  ClipboardPayload text;const std::uint8_t bytes[]={0x44,0x00,0x61,0x00,0x73,0x00,0x74,0x00,0x65,0x00,0x00,0x00};
  assert(text.addCopy(ClipboardFormatId::unicodeText,bytes,sizeof(bytes))==ClipboardPayloadStatus::ok);

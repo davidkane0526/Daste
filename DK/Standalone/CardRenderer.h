@@ -45,18 +45,18 @@ class CardRenderer {
  }
 public:
  void reset(){brush_.Reset();target_.Reset();}
- bool draw(HDC dc,const RECT& rect,UINT dpi,std::wstring_view body,std::wstring_view source,bool pin,bool star,bool selected){
+ bool draw(HDC dc,const RECT& rect,UINT dpi,std::wstring_view body,std::wstring_view source,bool pin,bool star,bool selected,const dk::PanelTheme& theme){
   if(rect.right<=rect.left||rect.bottom<=rect.top||!ensure(dpi)||FAILED(target_->BindDC(dc,&rect)))return false;
   const float k=dpi/96.f,w=static_cast<float>(rect.right-rect.left),h=static_cast<float>(rect.bottom-rect.top);
   const auto r=D2D1::RoundedRect(D2D1::RectF(4*k,3*k,w-4*k,h-3*k),9*k,9*k);
   if(w<60*k||h<45*k)return false;
-  target_->BeginDraw();target_->Clear(D2D1::ColorF(darkPanel.bg));
-  color(selected?darkPanel.active:darkPanel.card);target_->FillRoundedRectangle(r,brush_.Get());
-  color(selected?darkPanel.selection:darkPanel.line);target_->DrawRoundedRectangle(r,brush_.Get(),selected?1.5f*k:0.8f*k);
-  text(source.empty()?L"Clipboard":source,small_.Get(),D2D1::RectF(15*k,9*k,w-78*k,26*k),darkPanel.muted);
-  text(pin?L"\u25c6":L"\u25c7",small_.Get(),D2D1::RectF(w-58*k,8*k,w-38*k,28*k),pin?0xff5059:darkPanel.muted);
-  text(star?L"\u2605":L"\u2606",small_.Get(),D2D1::RectF(w-34*k,8*k,w-12*k,28*k),star?0x46d8bc:darkPanel.muted);
-  text(body,body_.Get(),D2D1::RectF(15*k,29*k,w-15*k,h-10*k),darkPanel.ink);
+  target_->BeginDraw();target_->Clear(D2D1::ColorF(theme.bg));
+  color(selected?theme.active:theme.card);target_->FillRoundedRectangle(r,brush_.Get());
+  color(selected?theme.selection:theme.line);target_->DrawRoundedRectangle(r,brush_.Get(),selected?1.5f*k:0.8f*k);
+  text(source.empty()?L"Clipboard":source,small_.Get(),D2D1::RectF(15*k,9*k,w-78*k,26*k),theme.muted);
+  text(pin?L"\u25c6":L"\u25c7",small_.Get(),D2D1::RectF(w-58*k,8*k,w-38*k,28*k),pin?0xff5059:theme.muted);
+  text(star?L"\u2605":L"\u2606",small_.Get(),D2D1::RectF(w-34*k,8*k,w-12*k,28*k),star?0x46d8bc:theme.muted);
+  text(body,body_.Get(),D2D1::RectF(15*k,29*k,w-15*k,h-10*k),theme.ink);
   const auto hr=target_->EndDraw();if(FAILED(hr)){reset();return false;}return true;
  }
 };

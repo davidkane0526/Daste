@@ -281,3 +281,8 @@ Alpha 132 CI #327: all compilation succeeded; standalone native clipboard test f
 ## Alpha 133 — standalone card UI and preview
 
 CI #328 passed the independent build and native clipboard restoration after reading the committed clipboard sequence following CloseClipboard. The standalone Win32 history list now uses Direct2D/DirectWrite owner-drawn rounded cards (D2D DC target with native GDI fallback), preserving native list keyboard navigation and scrolling. Reuse the Daste palette; use the worker for explicit preview and pin/favorite/delete mutations, retain selection, generation-check preview results. Preview shows bounded selectable Unicode text, passive HTML projection, file-drop names without filesystem lookup, DIB and native WIC PNG thumbnails. No executing HTML/RTF or opening files. No Ditto/MFC or bridge imports. Actual glass/acrylic composition, accurate native app icons, separate settings, edit preview, pinned non-scrolling section, board layout, migration and sync integration remain pending. Physical appearance, cross-app paste and full UI interaction still require acceptance. CI pending.
+
+
+## Alpha 134 — standalone settings and live palette
+
+Alpha 133 CI run 48289858336 passed. Add independent native settings dialog, versioned per-user Daste-only registry record, dark/light card and panel palette applied after Save without restart, 360/460/560 DIP panel widths and optional deactivate hiding. Cancel leaves settings unchanged; malformed records fall back safely. Portable settings validation covered by standalone store test. Native settings interaction, glass/composition and visual parity remain pending. No Ditto dependency, new workflow, new branch, or publication. CI pending.

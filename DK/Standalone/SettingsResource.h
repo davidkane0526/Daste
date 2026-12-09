@@ -1,0 +1,6 @@
+#pragma once
+#define IDD_PANEL_SETTINGS 201
+#define IDC_THEME_DARK 202
+#define IDC_THEME_LIGHT 203
+#define IDC_WIDTH 204
+#define IDC_AUTOHIDE 205
