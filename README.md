@@ -2,14 +2,17 @@
 
 **[版本下载（按数字版本排序）](docs/RELEASES.md)** · [所有 GitHub Releases](https://github.com/davidkane0526/Daste/releases)
 
-轻量级 Windows 原生剪贴板管理器（初期开发）。
+轻量级 Windows 原生剪贴板管理器。
 
-Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪贴板引擎，以 [Paste](https://pasteapp.io/) 的卡片式交互为设计参考，使用 Direct2D 重构 UI，并支持多台 Windows 设备之间的安全剪贴板同步。
+当前开发版本 Alpha 142 采用独立 Win32、Direct2D/DirectWrite 和 SQLite 运行时。项目保留 Ditto 上游历史与 GPL-3.0 许可证，旧版仍可并行使用。独立版的构建方法、开发阶段和验收结果见下方文档。
+
+- [独立版本构建与运行](DK/Standalone/README.md)
+- [Alpha 142 开发状态与 V1.0 剩余验收](docs/NEXT_PHASE.md)
 
 ## 项目目标
 
 - Windows 10/11 x64；优先验证 Windows 11。
-- C++20（新增模块）、Win32/MFC、Direct2D、DirectWrite、D3D11/DXGI、WIC。
+- C++20、Win32、Direct2D、DirectWrite、DWM、WIC。
 - 本地 SQLite 历史记录，多格式无损粘贴，快速搜索、收藏、预览。
 - LAN / Tailscale 双向增量同步；离线可用；自建中继为后续可选项。
 - 不引入 Electron、WebView2、Qt 或 .NET UI 运行时。
@@ -26,6 +29,13 @@ Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪
 - [开发代理规范](AGENTS.md)
 
 ## 当前状态
+
+Alpha 142 独立候选版包含历史、置顶、收藏、Pinboard、Unicode 文本编辑、兼容 Ditto 历史导入，以及需用户授权的加密同步。V1.0 仍需完整迁移、跨设备与长期运行验收。正式下载与本地候选包分别记录在版本索引和开发路线中。
+
+- [当前开发状态](docs/NEXT_PHASE.md)
+- [逐项验收记录](docs/ACCEPTANCE_TEST.md)
+
+## 旧版开发记录
 
 最新已发布版本为 Alpha 122（剪贴板捕获边界）。Alpha 123 正在开发：已完成离线 outbox、DPAPI 保护、独立 sidecar、持久化设备身份和默认关闭授权；Secure Sync 设置页正在接入本地身份。设备配对、自动捕获和真实网络传输尚未启用。
 

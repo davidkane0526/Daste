@@ -97,7 +97,10 @@ int wmain(int argc,wchar_t** argv) {
         const HWND candidate=FindWindowW(L"Daste.Standalone.Main.1",L"Daste");
         DWORD owner=0;
         if(!candidate||!GetWindowThreadProcessId(candidate,&owner)||owner!=child.process.dwProcessId)return false;
-        child.window=candidate;return true;
+        child.window=candidate;
+        DWORD_PTR ready=0;
+        return SendMessageTimeoutW(candidate,WM_NULL,0,0,SMTO_ABORTIFHUNG,200,&ready)&&
+            GetFileAttributesW(profile.c_str())!=INVALID_FILE_ATTRIBUTES;
     }))return fail("standalone window did not start");
 
     dk::ClipboardPayload payload;
