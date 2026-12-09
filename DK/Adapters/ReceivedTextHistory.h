@@ -2,6 +2,7 @@
 #include "../Sync/ProtectedTextInbox.h"
 #include "SqliteWrite.h"
 #include "RichHistoryPolicy.h"
+#include "../Services/SyncHistoryStore.h"
 #include <climits>
 #include <cmath>
 #include <ctime>
@@ -11,7 +12,6 @@ namespace dk::sync {
 // Worker-owned existing Ditto history connection. Explicit receive approval
 // is mandatory. Main, Data and a Daste-only replay receipt share one commit.
 // The caller must hold current sidecar trust across this transaction.
-enum class HistoryApplyResult { rejected, applied, duplicate };
 class ReceivedTextHistory {
  sqlite3* db_;
  const PayloadProtector& protector_;

@@ -700,7 +700,7 @@ void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
  if(!currentSearchForAction(hwnd))return;
  auto id=page.rows[layout.selected].id;
- try{if(!dk::ditto::exists(id))return;}catch(...){return;}
+ try{if(!dk::app::engineCompatibility().historyContains(id))return;}catch(...){return;}
  auto owner=host;DestroyWindow(hwnd);
  // The existing Ditto editor handles original formats and persistence.
  dk::app::requestLegacyEdit(owner,id);
@@ -1172,8 +1172,7 @@ void completePreviewSave(HWND hwnd){
  previewSaveWasEditing=true;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveIsNew=false;
  RemovePropW(hwnd,L"Daste.PreviewSavePending");busy=false;
  if(result.saved&&isNew&&path==savedPath&&sameDatabase()){
-  CClip::m_LastAddedCRC=static_cast<DWORD>(result.crc);CClip::m_lastAddedID=static_cast<int>(result.saved);
-  if(!CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty())PlaySound(CGetSetOptions::m_csPlaySoundOnCopy,NULL,SND_FILENAME|SND_ASYNC);
+  dk::app::engineCompatibility().previewCreated(result.saved,result.crc);
  }
  if(!previewing||!previewEdit||(!wasEditing&&!aiResult)||detail.id!=source||path!=savedPath||!sameDatabase()){
   if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
@@ -1592,8 +1591,7 @@ void endHeightResize(HWND hwnd){
 void updateLanguage(HWND hwnd){
  renderer.typography(language==1,uiStyle);rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
  SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
- CString desired=language==1?_T("Chinese Simplified"):_T("English");
- if(theApp.m_Language.LoadLanguageFile(desired))CGetSetOptions::SetLanguageFile(desired);
+ dk::app::engineCompatibility().setLanguage(language==1);
  if(host&&IsWindow(host))PostMessageW(host,WM_APP+0x53,0,0);
  refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -1944,9 +1942,7 @@ long editCoreNumber(HWND hwnd,const wchar_t* label,long current,long maximum){
 }
 std::vector<std::wstring> captureFormats(){
  std::vector<std::wstring> result;
- auto q=theApp.m_db.execQuery(_T("SELECT TypeText FROM Types"));
- while(!q.eof()){CString s=q.getStringField(0);result.emplace_back(s.GetString(),s.GetLength());q.nextRow();}
- if(result.empty())result={L"CF_TEXT",L"Rich Text Format",L"CF_UNICODETEXT",L"CF_HDROP",L"CF_DIB",L"HTML Format",L"PNG"};
+ for(const auto& value:dk::app::engineCompatibility().captureFormats())result.push_back(dk::app::nativeText(value));
  return result;
 }
 void editFormats(HWND hwnd){
@@ -1971,13 +1967,8 @@ void editFormats(HWND hwnd){
    if(at==formats.end())formats.push_back(name);else{if(formats.size()==1){prompt(hwnd,tr(L"Keep at least one clipboard format."),L"Daste",MB_OK);return;}formats.erase(at);}
   }else return;
   if(!sameDatabase())return;
-  theApp.m_db.execDML(_T("BEGIN IMMEDIATE TRANSACTION"));
-  try{
-   theApp.m_db.execDML(_T("DELETE FROM Types"));
-   for(auto& name:formats){CString escaped(name.c_str());escaped.Replace(_T("'"),_T("''"));CString sql;sql.Format(_T("INSERT INTO Types VALUES(NULL, '%s')"),escaped.GetString());theApp.m_db.execDML(sql);}
-   theApp.m_db.execDML(_T("COMMIT"));
-  }catch(...){try{theApp.m_db.execDML(_T("ROLLBACK"));}catch(...){}throw;}
-  theApp.ReloadTypes();
+  std::vector<std::u16string> names;for(const auto& name:formats)names.emplace_back(name.begin(),name.end());
+  dk::app::engineCompatibility().replaceCaptureFormats(names);
  }catch(...){busy=false;prompt(hwnd,tr(L"Could not update clipboard formats."),L"Daste",MB_OK|MB_ICONWARNING);}
 }
 std::wstring hotkeyDisplay(dk::ShortcutSlot slot){
@@ -2166,7 +2157,7 @@ std::wstring lastValue(int i){
  bool on=false;if(lastToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(L"Open advanced settings");
  if(settingsPage==scriptsPage){if(i==0||i==1||i==4||i==5){auto xml=readScriptSettings(i==1||i==5);auto n=xml.m_list.size();if(i>=4)n=std::count_if(xml.m_list.begin(),xml.m_list.end(),[](const CDittoChaiScriptXmlItem& item){return item.m_active!=FALSE;});return std::to_wstring(n);}if(i==6)return tr(L"Restart to apply");return tr(L"Add");}
- if(settingsPage==networkDetailsPage){if(i==0)return optionText(CGetSetOptions::GetListToPutOnClipboard());if(i==1)return tr(L"Change passwords");if(i==5)return std::to_wstring(theApp.m_lClipsRecieved);if(i==6)return std::to_wstring(theApp.m_lClipsSent);}
+ if(settingsPage==networkDetailsPage){if(i==0)return optionText(CGetSetOptions::GetListToPutOnClipboard());if(i==1)return tr(L"Change passwords");if(i==5)return std::to_wstring(dk::app::engineCompatibility().legacyReceivedCount());if(i==6)return std::to_wstring(dk::app::engineCompatibility().legacySentCount());}
  if(settingsPage==hotkeyDetailsPage){switch(i){case 2:return std::to_wstring(CGetSetOptions::GetFirstTenHotKeysStart());case 3:return optionText(CGetSetOptions::GetDefaultCutString());case 4:return std::to_wstring(CGetSetOptions::GetDoubleKeyStrokeTimeout());case 5:return std::to_wstring(CGetSetOptions::SendKeysDelay());}}
  return {};
 }
@@ -2206,7 +2197,7 @@ void extraSetting(HWND hwnd,int choice){
  CString value;
  if(settingsPage==enginePage){
   switch(choice){
-   case 0:CGetSetOptions::SetSupportAllTypes(!CGetSetOptions::GetSupportAllTypes());theApp.ReloadTypes();break;
+   case 0:CGetSetOptions::SetSupportAllTypes(!CGetSetOptions::GetSupportAllTypes());dk::app::engineCompatibility().reloadCaptureFormats();break;
    case 1:if(CGetSetOptions::GetEnforceClipboardIgnoreFormats()&&!confirmOption(hwnd,L"Disable clipboard ignore formats? Sensitive apps may no longer be excluded."))return;CGetSetOptions::SetEnforceClipboardIgnoreFormats(!CGetSetOptions::GetEnforceClipboardIgnoreFormats());break;
    case 2:CGetSetOptions::SetEnsureConnectToClipboard(!CGetSetOptions::GetEnsureConnectToClipboard());break;
    case 3:CGetSetOptions::SetUpdateDescWhenSavingClip(!CGetSetOptions::GetUpdateDescWhenSavingClip());break;
@@ -2216,8 +2207,8 @@ void extraSetting(HWND hwnd,int choice){
   }
  }else if(settingsPage==networkPage){
   switch(choice){
-   case 0:{bool enable=!CGetSetOptions::GetAllowFriends();if(enable&&!confirmOption(hwnd,L"Enable network clipboard sharing? Existing automatic-send rules may resume."))return;CGetSetOptions::SetAllowFriends(enable);if(!enable)theApp.StopServerThread();restartNetworkNotice(hwnd);break;}
-   case 1:{bool enable=CGetSetOptions::GetDisableRecieve()!=FALSE;if(enable&&!confirmOption(hwnd,L"Allow incoming clipboard connections on trusted networks?"))return;CGetSetOptions::SetDisableRecieve(!enable);if(!enable)theApp.StopServerThread();restartNetworkNotice(hwnd);break;}
+   case 0:{bool enable=!CGetSetOptions::GetAllowFriends();if(enable&&!confirmOption(hwnd,L"Enable network clipboard sharing? Existing automatic-send rules may resume."))return;CGetSetOptions::SetAllowFriends(enable);if(!enable)dk::app::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
+   case 1:{bool enable=CGetSetOptions::GetDisableRecieve()!=FALSE;if(enable&&!confirmOption(hwnd,L"Allow incoming clipboard connections on trusted networks?"))return;CGetSetOptions::SetDisableRecieve(!enable);if(!enable)dk::app::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
    case 2:editFriend(hwnd);break;
    case 3:{auto v=editCoreNumber(hwnd,L"Network port",CGetSetOptions::GetPort(),65535);if(v>0){CGetSetOptions::SetPort(v);restartNetworkNotice(hwnd);}else if(v==0)prompt(hwnd,tr(L"Value is out of range."),L"Daste",MB_OK);break;}
    case 4:if(editOptionText(hwnd,L"Network bind address",L"Use * for all interfaces, or a local IP address.",CGetSetOptions::GetNetworkBindIPAddress(),value)){CGetSetOptions::SetNetworkBindIPAddress(value.IsEmpty()?CString(_T("*")):value);restartNetworkNotice(hwnd);}break;
@@ -2287,7 +2278,7 @@ std::wstring advancedValue(int i){
  if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(CGetSetOptions::GetMaxClipSizeInBytes());case 4:return std::to_wstring(CGetSetOptions::GetSaveClipDelay());case 5:return std::to_wstring(CGetSetOptions::GetProcessDrawClipboardDelay());case 6:return tr(L"Engine / network / filters / tools");}}
  if(settingsPage==pastePage){switch(i){case 2:{auto s=CGetSetOptions::GetMultiPasteSeparator(false);return s.IsEmpty()?tr(L"Empty"):s.GetString();}case 3:return std::to_wstring(CGetSetOptions::GetDittoRestoreClipboardDelay());case 6:return std::to_wstring(CGetSetOptions::RealSendKeysDelay());}}
  if(settingsPage==shortcutsPage){if(i==0)return hotkeyDisplay({dk::ShortcutGroup::primary,0});if(i==3)return hotkeyDisplay({dk::ShortcutGroup::textOnly,0});return tr(L"Configure");}
- if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(CGetSetOptions::GetTotalCopyCount());case 1:return std::to_wstring(CGetSetOptions::GetTotalPasteCount());case 2:return std::to_wstring(CGetSetOptions::GetTripCopyCount());case 3:return std::to_wstring(CGetSetOptions::GetTripPasteCount());case 4:try{return std::to_wstring(theApp.m_db.execScalar(_T("SELECT COUNT(lID) FROM Main WHERE bIsGroup=0")));}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
+ if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(CGetSetOptions::GetTotalCopyCount());case 1:return std::to_wstring(CGetSetOptions::GetTotalPasteCount());case 2:return std::to_wstring(CGetSetOptions::GetTripCopyCount());case 3:return std::to_wstring(CGetSetOptions::GetTripPasteCount());case 4:try{return std::to_wstring(dk::app::engineCompatibility().clipCount());}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
  return {};
 }
 // Native setup-only UI. Do not connect to legacy network friends or mutate live history.
@@ -3296,7 +3287,7 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  busy=true;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     const bool protectedBoard=id==theApp.m_GroupID||id==theApp.m_GroupDefaultID||id==theApp.GetActiveGroupId();
+     const bool protectedBoard=dk::app::engineCompatibility().protectedBoard(id);
      if(protectedBoard)operationNotice=tr(L"Pinboard is in use and cannot be removed");
      else if(startClipMutation(hwnd,dk::ClipMutationKind::removeBoard,{id}))return;
      else operationNotice=tr(L"Pinboard is not empty, in use, or unavailable");
@@ -4229,9 +4220,7 @@ bool show(HWND owner,bool toggle=true) {
    const auto thread=GetWindowThreadProcessId(root,&pid);
    GUITHREADINFO info{sizeof(info)};
    HWND child=thread&&GetGUIThreadInfo(thread,&info)?info.hwndFocus:nullptr;
-   if(!root||pid==GetCurrentProcessId()||theApp.m_activeWnd.NotifyTrayhWnd(root)){
-     root=theApp.m_activeWnd.ActiveWnd();child=theApp.m_activeWnd.FocusWnd();
-   }
+   dk::app::resolvePasteTarget(root,child,pid);
    pasteTarget.bind(root,child?child:root);
    auto dbPath=dk::app::Profile::GetDBPath();
    auto newPath=utf8(std::wstring_view(dbPath.GetString(),dbPath.GetLength()));

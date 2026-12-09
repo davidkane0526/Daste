@@ -6,6 +6,7 @@
 #include "../Adapters/DittoHistoryRepository.h"
 #include "../Adapters/DittoClipboardLoadPort.h"
 #include "../Adapters/DittoShortcutRegistry.h"
+#include "../Adapters/DittoEngineCompatibility.h"
 #include "../Adapters/Win32StartupPort.h"
 #include "../Services/BackendOwner.h"
 namespace dk::app {
@@ -64,6 +65,8 @@ public:
 // providers implement IApplicationBackend; UI workers don't own vendor objects.
 inline IApplicationBackend& backend(){static BackendOwner owner(std::make_unique<DittoBackend>());return owner.backend();}
 inline std::wstring nativeText(std::u16string_view text){return {text.begin(),text.end()};}
+inline IEngineCompatibility& engineCompatibility(){static ditto::EngineCompatibility port;return port;}
+inline void resolvePasteTarget(HWND& root,HWND& child,DWORD pid){ditto::resolvePasteTarget(root,child,pid);}
 inline void notifyHistoryDeleted(std::int64_t id){theApp.OnDeleteID(static_cast<long>(id));}
 inline void requestLegacyEdit(HWND owner,std::int64_t id){PostMessageW(owner,WM_EDIT_CLIP,static_cast<WPARAM>(id),0);}
 // Transitional MFC string bridge; keep profile keys and defaults unchanged.

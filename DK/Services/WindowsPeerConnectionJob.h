@@ -11,7 +11,7 @@
 #include "../Sync/WindowsTextSession.h"
 #include "../Sync/WindowsPayloadProtector.h"
 #include "../Sync/ProtectedTextExchange.h"
-#include "../Adapters/WindowsTextHistory.h"
+#include "../Adapters/DittoSyncHistoryStore.h"
 #include <memory>
 #include <chrono>
 
@@ -76,13 +76,11 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
   }
   // Enrollment must already exist; a connectivity probe never provisions trust.
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
-  std::unique_ptr<HistoryFile> historyFile;
-  HistoryDb history(nullptr,sqlite3_close);
+  WindowsPayloadProtector protector;
+  std::unique_ptr<DittoSyncHistoryStore> history;
   if(request.mode!=PeerConnectionMode::probe){
-   historyFile=std::make_unique<HistoryFile>(request.historyDatabasePath);
-   HistoryFile sidecarFile(path);
-   if(!*historyFile||!sidecarFile||historyFile->identity()==sidecarFile.identity())return finish(Phase::denied);
-   history=openTextHistory(*historyFile);if(!history)return finish(Phase::denied);
+   history=std::make_unique<DittoSyncHistoryStore>(request.historyDatabasePath,path,protector);
+   if(!history->ready())return finish(Phase::denied);
   }
   PayloadStore store(path,request.historyDatabasePath);
   sqlite3_busy_timeout(store.database(),200);
@@ -91,12 +89,11 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
           currentProbeTrust(store.database(),request.local,peer);
   };
   if(!gate(request.peer))return finish(Phase::denied);
-  WindowsPayloadProtector protector;
   std::optional<std::string> event;
   if(history){
-   if(!bindTextHistory(store.database(),*historyFile))return finish(Phase::denied);
+   if(!history->bind(store.database(),false))return finish(Phase::denied);
    if(sending){
-    auto payload=selectedText(history.get(),request.selectedClipId,request.expectedCrc,rich);
+    auto payload=history->select(request.selectedClipId,request.expectedCrc,rich?HistorySelection::rich:HistorySelection::text);
     if(!payload||!gate(request.peer))return finish(Phase::denied);
     event=queueSelectedText(store.database(),protector,*payload,request.selectedClipId,request.local,request.peer);
     if(!event)return finish(Phase::denied);
@@ -141,7 +138,7 @@ inline PeerConnectionResult runWindowsPeerConnectionJob(
    }else if(receiving){
     result=exchange.receiveOne(transferEnd,true,[&](const wire::Message& m,const core::DeviceIdentity& peer){
      if(control->stop.load())return false;
-     const auto applied=ReceivedTextHistory(history.get(),protector).apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol,decodeHistoryPng);
+     const auto applied=history->apply(m,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol);
      return applied!=HistoryApplyResult::rejected;
     });
    }
