@@ -1,5 +1,6 @@
 #include <sqlite3.h>
 #include "WindowsPeerConnectionJob.h"
+#include "WindowsSyncService.h"
 #include "WindowsTextSession.h"
 #include "WindowsPayloadProtector.h"
 #include "ProtectedTextExchange.h"
@@ -114,6 +115,40 @@ int main(){
   std::fprintf(stderr,"Connection result client=%d server=%d\n",static_cast<int>(result.phase),static_cast<int>(serverResult.phase));
   std::fflush(stderr);
   assert(result.phase==Phase::authenticated&&serverResult.phase==Phase::authenticated);
+ }
+ // Alpha 127 runtime-only persistent authenticated connection: repeated
+ // heartbeats on one socket, reconnect to the same listener, cancellation.
+ {
+  using S=SyncServicePhase;
+  SyncServiceRequest listen{history,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true};
+  SyncServiceRequest connect{history,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true};
+  auto unapproved=listen;unapproved.explicitlyConfirmed=false;
+  assert(runSyncService(unapproved,std::make_shared<SyncServiceControl>()).phase==S::denied);
+  auto publicEndpoint=connect;publicEndpoint.address=L"8.8.8.8";
+  assert(runSyncService(publicEndpoint,std::make_shared<SyncServiceControl>()).phase==S::denied);
+  auto lc=std::make_shared<SyncServiceControl>();
+  auto await=[&](auto pred,std::chrono::seconds limit=12s){
+   const auto end=std::chrono::steady_clock::now()+limit;
+   while(!pred()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(10ms);
+   assert(pred());
+  };
+  auto receiver=std::async(std::launch::async,[&]{return runSyncService(listen,lc);});
+  await([&]{return lc->phase.load()==S::listening&&lc->boundPort.load()!=0;});
+  connect.port=lc->boundPort.load();
+  auto cc=std::make_shared<SyncServiceControl>();
+  auto sender=std::async(std::launch::async,[&]{return runSyncService(connect,cc);});
+  await([&]{return lc->heartbeats.load()>=2&&cc->heartbeats.load()>=2;});
+  assert(lc->authenticatedSessions.load()==1&&cc->authenticatedSessions.load()==1);
+  cc->cancel();assert(sender.wait_for(5s)==std::future_status::ready&&sender.get().phase==S::stopped);
+  await([&]{return lc->phase.load()==S::listening;});
+  assert(lc->boundPort.load()==connect.port);
+  auto again=std::make_shared<SyncServiceControl>();
+  auto second=std::async(std::launch::async,[&]{return runSyncService(connect,again);});
+  await([&]{return lc->authenticatedSessions.load()>=2&&again->heartbeats.load()>=1;});
+  again->cancel();lc->cancel();
+  assert(second.wait_for(5s)==std::future_status::ready&&second.get().phase==S::stopped);
+  assert(receiver.wait_for(5s)==std::future_status::ready&&receiver.get().phase==S::stopped);
+  assert(!lc->boundPort.load());
  }
  // Alpha 126 opt-in payload protocol over the real CNG/Schannel channel.
  // These bytes test transport only; no image decoder or history import runs.
