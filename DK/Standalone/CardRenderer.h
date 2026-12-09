@@ -53,9 +53,10 @@ public:
   target_->BeginDraw();target_->Clear(D2D1::ColorF(theme.bg));
   color(selected?theme.active:theme.card);target_->FillRoundedRectangle(r,brush_.Get());
   color(selected?theme.selection:theme.line);target_->DrawRoundedRectangle(r,brush_.Get(),selected?1.5f*k:0.8f*k);
-  text(source.empty()?L"Clipboard":source,small_.Get(),D2D1::RectF(15*k,9*k,w-78*k,26*k),theme.muted);
-  text(pin?L"\u25c6":L"\u25c7",small_.Get(),D2D1::RectF(w-58*k,8*k,w-38*k,28*k),pin?0xff5059:theme.muted);
-  text(star?L"\u2605":L"\u2606",small_.Get(),D2D1::RectF(w-34*k,8*k,w-12*k,28*k),star?0x46d8bc:theme.muted);
+  const bool light=theme.bg==dk::lightPanel.bg;
+  text(source.empty()?L"Clipboard":source,small_.Get(),D2D1::RectF(15*k,9*k,w-78*k,26*k),theme.cardMuted);
+  text(pin?L"\u25c6":L"\u25c7",small_.Get(),D2D1::RectF(w-58*k,8*k,w-38*k,28*k),pin?(light?0xb32236:0xff737a):theme.cardMuted);
+  text(star?L"\u2605":L"\u2606",small_.Get(),D2D1::RectF(w-34*k,8*k,w-12*k,28*k),star?(light?0x087869:0x46d8bc):theme.cardMuted);
   text(body,body_.Get(),D2D1::RectF(15*k,29*k,w-15*k,h-10*k),theme.ink);
   const auto hr=target_->EndDraw();if(FAILED(hr)){reset();return false;}return true;
  }

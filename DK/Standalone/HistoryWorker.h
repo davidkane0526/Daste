@@ -78,7 +78,12 @@ private:
    }
    if(query){
     std::vector<ClipSummary> rows;
-    try{rows=store_.list(query->text,150);}catch(...){}
+     try{
+      rows=store_.list(query->text,150,true);
+      auto recent=store_.list(query->text,150,false);
+      rows.reserve(rows.size()+recent.size());
+      for(auto& row:recent)rows.push_back(std::move(row));
+     }catch(...){}
     std::lock_guard<std::mutex> lock(mutex_);
     if(!stopping_&&(!query_||query_->token<=query->token))queryResult_=QueryResult{query->token,std::move(rows)};
    }

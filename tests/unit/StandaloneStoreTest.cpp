@@ -24,5 +24,9 @@ int main(){
  auto duplicate=store.save(text,"test.exe");assert(duplicate&&*duplicate==*first);assert(store.list().size()==1);
  ClipboardPayload image;assert(image.add(ClipboardFormatId::png,std::vector<std::uint8_t>{1,2,3,4})==ClipboardPayloadStatus::ok);
  auto second=store.save(image,"paint.exe");assert(second&&*second!=*first);auto imageData=store.load(*second);assert(imageData&&*imageData==image);
+ const auto pinned=store.list({},1,true),recent=store.list({},1,false);
+ assert(pinned.size()==1&&pinned.front().id==*first);
+ assert(recent.size()==1&&recent.front().id==*second);
+ assert(store.list("Daste",1,false).empty());
  assert(store.remove(*first));assert(store.list().size()==1);assert(store.integrityCheck());store.close();assert(!store.ready());
 }

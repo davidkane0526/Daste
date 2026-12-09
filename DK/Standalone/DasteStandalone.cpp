@@ -34,7 +34,7 @@
 #include "../UI/Renderer/PanelTheme.h"
 namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
-constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103;
+constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
 constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117;
 UINT taskbarCreated=0;
@@ -81,12 +81,13 @@ public:
 class App{
 public:
  dk::standalone::HistoryWorker history;
- HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
+ HWND hwnd=nullptr,search=nullptr,list=nullptr,pinnedList=nullptr,pinnedTitle=nullptr,activeList=nullptr;
+ HWND status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  dk::standalone::CardRenderer cards;
  dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
  bool backdropActive=false;
  const dk::PanelTheme& theme()const noexcept{return settings.color==dk::standalone::PanelColorMode::light?dk::lightPanel:dk::darkPanel;}
- std::vector<dk::standalone::ClipSummary> visibleRows;
+ std::vector<dk::standalone::ClipSummary> visibleRows,pinnedRows;
  dk::standalone::ClipPreview previewData;
  bool previewOpen=false,mutationPending=false;
  std::uint64_t previewToken=0,mutationToken=0;
@@ -187,12 +188,20 @@ public:
   const DWORD rounded=2;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));
   HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,90,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
-  list=CreateWindowExW(0,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
+  const auto listStyle=WS_CHILD|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT;
+  auto makeList=[&](UINT id,DWORD style){
+   return CreateWindowExW(0,L"LISTBOX",L"",listStyle|style,18,102,404,460,hwnd,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
+  };
+  list=makeList(ID_LIST,WS_VISIBLE);
+  pinnedList=makeList(ID_PINNED_LIST,0);
+  pinnedTitle=CreateWindowExW(0,L"STATIC",L"Pinned",WS_CHILD,0,0,0,0,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+  activeList=list;
   status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,18,580,404,24,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   previewButton=CreateWindowExW(0,L"BUTTON",L"Preview",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,320,10,100,32,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PREVIEW)),GetModuleHandleW(nullptr),nullptr);
   previewText=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL,18,330,404,220,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   previewImage=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,18,330,404,220,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_IMAGE)),GetModuleHandleW(nullptr),nullptr);
-  if(!title||!search||!list||!status||!previewButton||!previewText||!previewImage)return false;
+  if(!title||!search||!list||!pinnedList||!pinnedTitle||!status||!previewButton||!previewText||!previewImage)return false;
   SendMessageW(previewButton,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);SendMessageW(previewText,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(list,LB_SETITEMHEIGHT,0,MulDiv(94,GetDpiForWindow(hwnd),96));
   SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -200,7 +209,9 @@ public:
   SendMessageW(title,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(list,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+  SendMessageW(pinnedTitle,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SetWindowSubclass(list,listProc,1,reinterpret_cast<DWORD_PTR>(this));
+  SetWindowSubclass(pinnedList,listProc,1,reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(search,editProc,2,reinterpret_cast<DWORD_PTR>(this));
   hotkey=RegisterHotKey(hwnd,ID_HOTKEY,MOD_CONTROL|MOD_SHIFT|MOD_NOREPEAT,'V')!=FALSE;
   addTray();if(!hotkey&&!tray)return false;
@@ -230,11 +241,19 @@ public:
   history.search(++queryToken,wideToUtf8(q));
  }
  std::int64_t selectedId()const{
-  const auto index=SendMessageW(list,LB_GETCURSEL,0,0);
-  return index==LB_ERR?0:static_cast<std::int64_t>(SendMessageW(list,LB_GETITEMDATA,index,0));
+  const auto* row=selectedRow();return row?row->id:0;
  }
  const dk::standalone::ClipSummary* selectedRow()const{
-  const auto id=selectedId();for(const auto& r:visibleRows)if(r.id==id)return &r;return nullptr;
+  const auto index=SendMessageW(activeList,LB_GETCURSEL,0,0);
+  const auto& rows=activeList==pinnedList?pinnedRows:visibleRows;
+  return index>=0&&static_cast<std::size_t>(index)<rows.size()?&rows[index]:nullptr;
+ }
+ void activateList(HWND control){
+  if(activeList!=control){
+   SendMessageW(activeList,LB_SETCURSEL,static_cast<WPARAM>(-1),0);activeList=control;
+  }
+  if(SendMessageW(control,LB_GETCURSEL,0,0)==LB_ERR)SendMessageW(control,LB_SETCURSEL,0,0);
+  requestPreview();
  }
  void layout(){
   RECT r{};GetClientRect(hwnd,&r);const int w=static_cast<int>(r.right),h=static_cast<int>(r.bottom);
@@ -243,7 +262,20 @@ public:
   const int split=previewOpen?(std::max)(top+1,bottom-px(210)):bottom;
   if(search)MoveWindow(search,left,px(50),width,px(34),TRUE);
   if(previewButton)MoveWindow(previewButton,(std::max)(left,w-px(114)),px(12),px(100),px(30),TRUE);
-  if(list){MoveWindow(list,left,top,width,(std::max)(1,split-top),TRUE);SendMessageW(list,LB_SETITEMHEIGHT,0,px(94));}
+  int historyTop=top;
+  if(pinnedList){
+   const int pinnedHeight=px(72)*static_cast<int>((std::min)(pinnedRows.size(),std::size_t{2}));
+   const bool showPins=pinnedHeight>0;
+   if(showPins){
+    MoveWindow(pinnedTitle,left,top,px(90),px(22),TRUE);
+    MoveWindow(pinnedList,left,top+px(24),width,pinnedHeight,TRUE);
+    SendMessageW(pinnedList,LB_SETITEMHEIGHT,0,px(72));
+    historyTop=top+px(30)+pinnedHeight;
+   }
+   ShowWindow(pinnedTitle,showPins?SW_SHOWNA:SW_HIDE);
+   ShowWindow(pinnedList,showPins?SW_SHOWNA:SW_HIDE);
+  }
+  if(list){MoveWindow(list,left,historyTop,width,(std::max)(1,split-historyTop),TRUE);SendMessageW(list,LB_SETITEMHEIGHT,0,px(94));}
   if(previewText)MoveWindow(previewText,left,split+px(6),width,(std::max)(1,bottom-split-px(6)),TRUE);
   if(previewImage)MoveWindow(previewImage,left,split+px(6),width,(std::max)(1,bottom-split-px(6)),TRUE);
   if(status)MoveWindow(status,left,bottom+px(5),width,px(28),TRUE);
@@ -259,7 +291,7 @@ public:
  void togglePreview(){
   if(pastePending)return;previewOpen=!previewOpen;
   SetWindowTextW(previewButton,previewOpen?L"Close preview":L"Preview");
-  if(!previewOpen)clearPreview();layout();if(previewOpen)requestPreview();SetFocus(list);
+  if(!previewOpen)clearPreview();layout();if(previewOpen)requestPreview();SetFocus(activeList);
  }
  void mutateSelected(dk::standalone::HistoryWorker::MutationKind kind){
   if(queryPending||pastePending||mutationPending)return;const auto* row=selectedRow();if(!row)return;
@@ -280,8 +312,9 @@ public:
   if(command==ID_PREVIEW)togglePreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);else if(command==ID_SETTINGS)openSettings();
  }
  void drawCard(const DRAWITEMSTRUCT& item){
-  if(item.itemID==static_cast<UINT>(-1)||item.itemID>=visibleRows.size()){FillRect(item.hDC,&item.rcItem,background);return;}
-  const auto& row=visibleRows[item.itemID];const auto body=utf8ToWide(row.preview),source=utf8ToWide(row.source);
+  const auto& rows=item.hwndItem==pinnedList?pinnedRows:visibleRows;
+  if(item.itemID>=rows.size()){FillRect(item.hDC,&item.rcItem,background);return;}
+  const auto& row=rows[item.itemID];const auto body=utf8ToWide(row.preview),source=utf8ToWide(row.source);
   if(cards.draw(item.hDC,item.rcItem,GetDpiForWindow(hwnd),body,source,row.pinned,row.favorite,(item.itemState&ODS_SELECTED)!=0,theme()))return;
   FillRect(item.hDC,&item.rcItem,fieldBrush);RECT r=item.rcItem;InflateRect(&r,-12,-6);SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,panelColor(theme().foreground));
   DrawTextW(item.hDC,body.c_str(),static_cast<int>(body.size()),&r,DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
@@ -295,17 +328,44 @@ public:
  }
  void renderRows(const std::vector<dk::standalone::ClipSummary>& rows){
   const auto selected=selectedId();LRESULT restoreIndex=LB_ERR;
-  SendMessageW(list,WM_SETREDRAW,FALSE,0);SendMessageW(list,LB_RESETCONTENT,0,0);visibleRows.clear();
+  const bool listFocused=GetFocus()==list||GetFocus()==pinnedList;
+  const auto topId=[](HWND control,const auto& previous){
+   const auto top=SendMessageW(control,LB_GETTOPINDEX,0,0);
+   return top>0&&static_cast<std::size_t>(top)<previous.size()?previous[top].id:0;
+  };
+  const auto pinnedTop=topId(pinnedList,pinnedRows),historyTop=topId(list,visibleRows);
+  for(HWND control:{list,pinnedList}){
+   SendMessageW(control,WM_SETREDRAW,FALSE,0);
+   SendMessageW(control,LB_RESETCONTENT,0,0);
+  }
+  visibleRows.clear();pinnedRows.clear();
   for(const auto& row:rows){
    std::wstring label;
    if(row.pinned)label+=L"[PIN] ";
    if(row.favorite)label+=L"[STAR] ";
    label+=utf8ToWide(row.preview);
-   const auto index=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-   if(index!=LB_ERR&&index!=LB_ERRSPACE){visibleRows.push_back(row);SendMessageW(list,LB_SETITEMDATA,index,static_cast<LPARAM>(row.id));if(row.id==selected)restoreIndex=index;}
+   const HWND control=row.pinned?pinnedList:list;
+   const auto index=SendMessageW(control,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+   if(index!=LB_ERR&&index!=LB_ERRSPACE){
+    (row.pinned?pinnedRows:visibleRows).push_back(row);
+    if(row.id==selected){restoreIndex=index;activeList=control;}
+   }
   }
-  if(SendMessageW(list,LB_GETCOUNT,0,0)>0)SendMessageW(list,LB_SETCURSEL,restoreIndex==LB_ERR?0:restoreIndex,0);
-  SendMessageW(list,WM_SETREDRAW,TRUE,0);InvalidateRect(list,nullptr,TRUE);requestPreview();
+  if(restoreIndex==LB_ERR)activeList=pinnedRows.empty()?list:pinnedList;
+  SendMessageW(activeList,LB_SETCURSEL,restoreIndex==LB_ERR?0:restoreIndex,0);
+  const auto restoreTop=[](HWND control,const auto& current,std::int64_t id){
+   const auto row=std::find_if(current.begin(),current.end(),[id](const auto& clip){return clip.id==id;});
+   if(row!=current.end())SendMessageW(control,LB_SETTOPINDEX,static_cast<WPARAM>(row-current.begin()),0);
+  };
+  restoreTop(pinnedList,pinnedRows,pinnedTop);
+  restoreTop(list,visibleRows,historyTop);
+  for(HWND control:{list,pinnedList}){
+   SendMessageW(control,WM_SETREDRAW,TRUE,0);
+   InvalidateRect(control,nullptr,TRUE);
+  }
+  layout();
+  if(listFocused)SetFocus(activeList);
+  requestPreview();
  }
  void show(){
   if(pastePending)cancelPaste();
@@ -317,7 +377,7 @@ public:
   int x=(std::min)(point.x,info.rcWork.right-width),y=(std::min)(point.y,info.rcWork.bottom-height);
   x=(std::max)(x,static_cast<int>(info.rcWork.left));y=(std::max)(y,static_cast<int>(info.rcWork.top));
   SetWindowPos(hwnd,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW);
-  layout();SetForegroundWindow(hwnd);SetFocus(list);refresh();
+  layout();SetForegroundWindow(hwnd);SetFocus(activeList);refresh();
  }
  void hide(){cancelPaste();clearPreview();++queryToken;queryPending=false;ShowWindow(hwnd,SW_HIDE);}
  void pasteSelected(){
@@ -380,16 +440,28 @@ public:
  }
  static LRESULT CALLBACK listProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
   auto* self=reinterpret_cast<App*>(data);
-  if(self&&m==WM_KEYDOWN){if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_SPACE){self->togglePreview();return 0;}}
+  if(self&&m==WM_KEYDOWN){
+   if(w==VK_RETURN){self->pasteSelected();return 0;}
+   if(w==VK_ESCAPE){self->hide();return 0;}
+   if(w==VK_SPACE){self->togglePreview();return 0;}
+   const auto index=SendMessageW(h,LB_GETCURSEL,0,0);
+   if(w==VK_UP&&h==self->list&&index<=0&&!self->pinnedRows.empty()){
+    SetFocus(self->pinnedList);
+    SendMessageW(self->pinnedList,LB_SETCURSEL,self->pinnedRows.size()-1,0);self->requestPreview();return 0;
+   }
+   if(w==VK_DOWN&&h==self->pinnedList&&!self->visibleRows.empty()&&index+1==static_cast<LRESULT>(self->pinnedRows.size())){
+    SetFocus(self->list);return 0;
+   }
+  }
   if(self&&m==WM_CONTEXTMENU){
-   POINT p{};if(l==static_cast<LPARAM>(-1)){GetCursorPos(&p);}else{p.x=static_cast<short>(LOWORD(l));p.y=static_cast<short>(HIWORD(l));POINT local=p;ScreenToClient(h,&local);const auto hit=SendMessageW(h,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));if(HIWORD(hit))return 0;SendMessageW(h,LB_SETCURSEL,LOWORD(hit),0);self->requestPreview();}
-   self->cardMenu(p);return 0;
+   POINT p{};if(l==static_cast<LPARAM>(-1)){GetCursorPos(&p);}else{p.x=static_cast<short>(LOWORD(l));p.y=static_cast<short>(HIWORD(l));POINT local=p;ScreenToClient(h,&local);const auto hit=SendMessageW(h,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));if(HIWORD(hit))return 0;SendMessageW(h,LB_SETCURSEL,LOWORD(hit),0);}
+   self->activateList(h);self->cardMenu(p);return 0;
   }
   return DefSubclassProc(h,m,w,l);
  }
  static LRESULT CALLBACK editProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
   auto* self=reinterpret_cast<App*>(data);
-  if(self&&m==WM_KEYDOWN){if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_DOWN){SetFocus(self->list);return 0;}}
+  if(self&&m==WM_KEYDOWN){if(w==VK_ESCAPE){self->hide();return 0;}if(w==VK_RETURN){self->pasteSelected();return 0;}if(w==VK_DOWN){SetFocus(self->activeList);return 0;}}
   return DefSubclassProc(h,m,w,l);
  }
  static LRESULT CALLBACK windowProc(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -406,8 +478,8 @@ public:
   case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:
    self->refreshBackdrop();break;
   case WM_DPICHANGED:{auto* r=reinterpret_cast<RECT*>(l);SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);self->layout();return 0;}
-  case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){item->itemHeight=MulDiv(94,GetDpiForWindow(h),96);return TRUE;}break;}
-  case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
+  case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item&&(item->CtlID==ID_LIST||item->CtlID==ID_PINNED_LIST)){item->itemHeight=MulDiv(item->CtlID==ID_PINNED_LIST?72:94,GetDpiForWindow(h),96);return TRUE;}break;}
+  case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&(item->CtlID==ID_LIST||item->CtlID==ID_PINNED_LIST)){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
   case WM_HOTKEY:if(w==ID_HOTKEY){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
   case WM_SHOW_INSTANCE:self->show();return 0;
   case WM_TIMER:if(w==UI_TIMER)self->poll();return 0;
@@ -420,8 +492,11 @@ public:
    return 0;
   case WM_COMMAND:
    if(LOWORD(w)==ID_SEARCH&&HIWORD(w)==EN_CHANGE)self->refresh();
-   if(LOWORD(w)==ID_LIST&&HIWORD(w)==LBN_SELCHANGE)self->requestPreview();
-   if(LOWORD(w)==ID_LIST&&HIWORD(w)==LBN_DBLCLK)self->pasteSelected();
+   if(LOWORD(w)==ID_LIST||LOWORD(w)==ID_PINNED_LIST){
+    if(HIWORD(w)==LBN_SELCHANGE||HIWORD(w)==LBN_SETFOCUS||HIWORD(w)==LBN_DBLCLK)
+     self->activateList(reinterpret_cast<HWND>(l));
+    if(HIWORD(w)==LBN_DBLCLK)self->pasteSelected();
+   }
    if(LOWORD(w)==ID_PREVIEW&&HIWORD(w)==BN_CLICKED)self->togglePreview();
    return 0;
 
