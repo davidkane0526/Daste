@@ -9,7 +9,7 @@ int main() {
     using namespace dk;
 
     static_assert(ClipboardPayload::maxBytes == 16u * 1024u * 1024u);
-    assert(clipboardFormatDescriptors.size() == 7);
+    assert(clipboardFormatDescriptors.size() == 8);
     assert(clipboardFormatDescriptor(ClipboardFormatId::unicodeText)->mediaType == "text/plain");
     assert(clipboardFormatDescriptor("image.png")->id == ClipboardFormatId::png);
     assert(clipboardFormatDescriptor("file.path") == nullptr);
@@ -66,9 +66,9 @@ int main() {
     assert(aggregate.valid());
 
     ClipboardPayload allFormats;
-    const std::array<ClipboardFormatId, 7> ids{{
+    const std::array<ClipboardFormatId, 8> ids{{
         ClipboardFormatId::unicodeText, ClipboardFormatId::ansiText, ClipboardFormatId::richText,
-        ClipboardFormatId::html, ClipboardFormatId::png, ClipboardFormatId::dib, ClipboardFormatId::dibV5}};
+        ClipboardFormatId::html, ClipboardFormatId::png, ClipboardFormatId::dib, ClipboardFormatId::dibV5, ClipboardFormatId::fileDrop}};
     for (const auto id : ids)
         assert(allFormats.add(id, std::vector<std::uint8_t>{1, 2}) == ClipboardPayloadStatus::ok);
     assert(allFormats.formatCount() == ids.size() && allFormats.valid());

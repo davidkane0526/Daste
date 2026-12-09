@@ -23,6 +23,8 @@ inline std::optional<ClipboardFormatMapping> mapClipboardFormat(CLIPFORMAT nativ
         return ClipboardFormatMapping{ClipboardFormatId::unicodeText, ClipboardDataEncoding::utf16LittleEndian, 0};
     if (nativeFormat == CF_TEXT)
         return ClipboardFormatMapping{ClipboardFormatId::ansiText, ClipboardDataEncoding::legacyCodePage, 0};
+    if (nativeFormat == CF_HDROP)
+        return ClipboardFormatMapping{ClipboardFormatId::fileDrop, ClipboardDataEncoding::fileDrop, 0};
     if (nativeFormat == CF_DIB)
         return ClipboardFormatMapping{ClipboardFormatId::dib, ClipboardDataEncoding::dib, 0};
     if (nativeFormat == static_cast<CLIPFORMAT>(17))

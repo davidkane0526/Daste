@@ -3,6 +3,9 @@
 #include "HistoryViewRepository.h"
 #include "PinnedOrderStore.h"
 #include "../Core/TextModel.h"
+#include "../UI/Renderer/DibThumbnail.h"
+#include "../UI/Renderer/PngThumbnail.h"
+#include "../UI/Renderer/SafeTextRtf.h"
 #include <ctime>
 namespace dk {
 // Independent repository; no vendor table names. One worker owns the
@@ -15,6 +18,14 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  static std::string_view revisionName(ClipboardFormatId f){
   switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";default:return {};}
  }
+ static Thumbnail thumbnail(const ClipboardPayload& p,unsigned edge){
+#ifdef _WIN32
+  if(auto* item=p.find(ClipboardFormatId::png)){auto image=pngThumbnail(item->bytes.data(),item->bytes.size(),edge);if(image.width)return image;}
+#endif
+  for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge);if(image.width)return image;}
+  return {};
+ }
+ static bool editable(const ClipboardPayload& p){return p.contains(ClipboardFormatId::unicodeText)&&(p.formatCount()==1||(p.formatCount()==2&&p.contains(ClipboardFormatId::richText)));}
  static PreviewSnapshot revision(const ClipboardPayload& p,int crc){
   PreviewSnapshot r;r.crc=crc;r.complete=true;
   for(const auto& item:p.formats()){
@@ -41,7 +52,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());p.rows.push_back(std::move(r));
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2){auto data=store_.readPayload(r.id);if(data.status==ClipboardLoadStatus::loaded)r.preview=thumbnail(data.payload,160);}p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:
@@ -62,7 +73,8 @@ public:
   using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
   auto q=prepare(db(),"SELECT title,legacy_crc,payload IS NOT NULL FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
   auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::loaded){
-   d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||data.payload.formatCount()!=1||!data.payload.contains(ClipboardFormatId::unicodeText))d.revision.complete=false;
+   d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
+   d.image=thumbnail(data.payload,640);if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
    if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
   }
@@ -111,16 +123,17 @@ public:
   using namespace sqlite_write;
   // Safe text-only editing initially. Rich edits require complete format
   // parity; never silently discard RTF/ANSI or archive-only raw bytes.
-  if(edit.source<=0||edit.text.empty()||edit.text.size()>32768||!edit.rtf.empty())return {};
+  if(edit.source<=0||edit.text.empty()||edit.text.size()>32768||edit.rtf.size()>65536||(!edit.rtf.empty()&&!safeTextRtf(edit.rtf)))return {};
   ClipboardPayload p;std::vector<std::uint8_t> bytes;for(auto c:edit.text){bytes.push_back(static_cast<std::uint8_t>(c));bytes.push_back(static_cast<std::uint8_t>(c>>8));}bytes.insert(bytes.end(),{0,0});
   if(!core::validText(bytes)||p.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {};
+  if(!edit.rtf.empty()){std::vector<std::uint8_t> rich(edit.rtf.begin(),edit.rtf.end());rich.push_back(0);if(p.add(ClipboardFormatId::richText,std::move(rich))!=ClipboardPayloadStatus::ok)return {};}
   auto encoded=sync::encodeClip(p);if(!encoded)return {};
   try{
    S::Tx tx(db());if(!exists(edit.source,false))return {};
    if(!overwrite){auto id=S::insertPayload(db(),p,*encoded,1,"",now());tx.commit();return {id,0,false,1};}
    auto q=prepare(db(),"SELECT legacy_crc,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,edit.source);require(sqlite3_step(q.get())==SQLITE_ROW);int crc=sqlite3_column_int(q.get(),0);bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
    auto old=store_.readPayload(edit.source);
-   if(!native||old.status!=ClipboardLoadStatus::loaded||old.payload.formatCount()!=1||!old.payload.contains(ClipboardFormatId::unicodeText)||!sameRevision(edit.revision,revision(old.payload,crc)))return {0,0,true,0};
+   if(!native||old.status!=ClipboardLoadStatus::loaded||!editable(old.payload)||(old.payload.contains(ClipboardFormatId::richText)&&edit.rtf.empty())||!sameRevision(edit.revision,revision(old.payload,crc)))return {0,0,true,0};
    require(crc<INT32_MAX);auto oldBytes=sync::encodeClip(old.payload);require(oldBytes.has_value());
    auto backup=S::insertPayload(db(),old.payload,*oldBytes,1,"",now());
    auto protect=prepare(db(),"UPDATE clips SET favorite=1 WHERE id=?");integer(protect.get(),1,backup);changed(db(),protect.get(),1);

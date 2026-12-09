@@ -21,7 +21,7 @@ inline bool isAck(Kind kind,Protocol protocol){return kind==(protocol==Protocol:
 inline unsigned version(Protocol protocol){return protocol==Protocol::PayloadV2?2:1;}
 inline std::size_t dataLimit(Protocol protocol){return protocol==Protocol::PayloadV2?maxPayload:maxText;}
 inline bool validPayload(std::span<const std::uint8_t> b){
- return b.size()<=maxPayload&&decodeClip(b.data(),b.size()).has_value();
+ if(b.size()>maxPayload)return false;auto p=decodeClip(b.data(),b.size());return p&&!p->contains(ClipboardFormatId::fileDrop);
 }
 inline bool validData(std::span<const std::uint8_t> b,Protocol protocol){
  return protocol==Protocol::PayloadV2?validPayload(b):core::validText(b);

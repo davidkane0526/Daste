@@ -76,6 +76,7 @@ public:
                 if(strict_&&f.cfFormat!=CF_LOCALE)return {S::unsupported,{}};
                 continue;
             }
+            if(mapping->format==ClipboardFormatId::fileDrop&&!strict_)continue; // do not expand the legacy capture path
             if(payload.contains(mapping->format))continue;
             f.tymed &= (TYMED_HGLOBAL | TYMED_ISTREAM);
             if (!f.tymed){if(strict_)return {S::unsupported,{}};continue;}

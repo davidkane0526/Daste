@@ -14,7 +14,7 @@ public:
  }
  void previewCreated(std::int64_t,std::int32_t)override{}
  void setLanguage(bool chinese)override{if(!settings_.setInteger(u"DasteLanguage",chinese?1:0))throw std::runtime_error("settings write");}
- std::vector<std::u16string> captureFormats()override{return {u"CF_UNICODETEXT",u"CF_TEXT",u"Rich Text Format",u"HTML Format",u"PNG",u"CF_DIB",u"CF_DIBV5"};}
+ std::vector<std::u16string> captureFormats()override{return {u"CF_UNICODETEXT",u"CF_TEXT",u"Rich Text Format",u"HTML Format",u"PNG",u"CF_DIB",u"CF_DIBV5",u"CF_HDROP"};}
  void replaceCaptureFormats(const std::vector<std::u16string>& requested)override{if(requested!=captureFormats())throw std::invalid_argument("native format filtering not supported");}
  void reloadCaptureFormats()override{}
  std::int64_t clipCount()override{S store(path_,false);return S::scalar(store.db_.get(),"SELECT count(*) FROM clips WHERE is_group=0");}

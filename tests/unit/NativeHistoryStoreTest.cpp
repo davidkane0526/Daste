@@ -130,6 +130,23 @@ int main(int argc,char** argv){
   assert(selectNativeAtStartup(afterCrash.phase(),gates)&&!selectNativeAtStartup(afterCrash.phase(),incomplete));
   bool mismatch=false;try{NativeTrialJournal wrong(local,"other-source");}catch(...){mismatch=true;}assert(mismatch);
  }
+ {
+  NativeHistoryStore store(local);NativeHistoryRepository repo(local);
+  std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
+  for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
+  ClipboardPayload files;assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok);
+  auto saved=store.saveLocal({files,"win32:explorer.exe",2000});assert(saved.status==LocalSaveStatus::inserted);
+  assert(repo.detail(saved.id).files.names==std::vector<std::u16string>{u"C:\\sample.txt"});
+  assert(store.readPayload(saved.id).payload==files&&!sync::projectAutoPayload(files,true));
+  auto encoded=sync::encodeClip(files);assert(encoded&&!sync::wire::validPayload(*encoded));
+  ClipboardPayload malformed;assert(malformed.add(ClipboardFormatId::fileDrop,{1,2,3})==ClipboardPayloadStatus::ok);
+  assert(store.saveLocal({malformed,"win32:explorer.exe",2000}).status==LocalSaveStatus::rejected);
+  HistoryEditRequest rich;rich.source=1;rich.text=u"Bold";rich.rtf="{\\rtf1\\b Bold}";
+  auto newRich=repo.saveEdit(rich,false);assert(newRich.saved>0);
+  auto detail=repo.detail(newRich.saved);assert(detail.text==u"Bold"&&detail.revision.complete);
+  rich.source=newRich.saved;rich.revision=detail.revision;rich.text=u"New";rich.rtf="{\\rtf1 New}";
+  assert(repo.saveEdit(rich,true).saved==newRich.saved);
+ }
  const auto original=bytes(legacy);
  bool refused=false;try{NativeHistoryStore foreign(legacy);}catch(...){refused=true;}assert(refused&&bytes(legacy)==original);
  {

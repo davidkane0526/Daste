@@ -165,6 +165,10 @@ int main() {
     FORMATETC entry{};ULONG fetched=0;assert(enumeration->Next(1,&entry,&fetched)==S_OK&&fetched==1);CoTaskMemFree(entry.ptd);enumeration->Release();
     ClipboardPayload unsupported;assert(unsupported.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
     assert(writer.write(unsupported).status==ClipboardWriteStatus::unsupported);
+    ClipboardPayload files;std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
+    for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
+    assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok&&writer.write(files).written());
+    FORMATETC fileFormat{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};assert(writtenObject->QueryGetData(&fileFormat)==S_OK);
     Win32ClipboardPayloadWriter denied(failSet);assert(denied.write(good.payload).status==ClipboardWriteStatus::permissionDenied);
     writtenObject->Release();writtenObject=nullptr;
     Win32ClipboardChangeSource source;assert(!source.start(nullptr)&&!source.accepts(WM_CLIPBOARDUPDATE)&&!source.snapshot().captured());

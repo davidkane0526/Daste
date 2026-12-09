@@ -47,7 +47,7 @@ public:
  std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)override{checkScope(scope);return std::make_shared<ReadSession>(path_);}
  std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)override{if(!script.empty())throw std::invalid_argument("native scripts unsupported");return std::make_unique<Loader>(path_,ports_.writer);}
  std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,std::u16string_view text,const std::string& rtf,const PreviewSnapshot& revision)override{
-  if(source<=0||text.empty()||text.size()>32768||!rtf.empty())return {};HistoryEditRequest edit;edit.source=source;edit.text=text;edit.description=text.substr(0,1024);edit.revision=revision;return edit;
+  if(source<=0||text.empty()||text.size()>32768||rtf.size()>65536||(!rtf.empty()&&!safeTextRtf(rtf)))return {};HistoryEditRequest edit;edit.source=source;edit.text=text;edit.rtf=rtf;edit.description=text.substr(0,1024);edit.revision=revision;return edit;
  }
 };
 }

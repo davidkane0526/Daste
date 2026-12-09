@@ -3409,7 +3409,7 @@ bool orderScope(){
 bool canReorder(std::size_t i){
  if(!orderScope()||i>=page.rows.size()||i==layout.selected)return false;
  const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
- return (src.stickyOrder!=-2147483647.)==(dest.stickyOrder!=-2147483647.);
+ return (src.stickyOrder!=-2147483647.)==(dest.stickyOrder!=-2147483647.)&&(!layout.stackPins||src.stickyOrder==-2147483647.);
 }
 void insertCard(HWND hwnd,const PendingOrder& source,std::size_t i,bool before){
  if(!orderScope()||!source.id||source.scope!=board||i>=page.rows.size()||!sameDatabase())return;

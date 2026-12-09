@@ -3,6 +3,7 @@
 #include "../Services/PayloadClipboardLoader.h"
 #include "../Sync/ClipPayload.h"
 #include "../Adapters/SqliteWrite.h"
+#include "../UI/Renderer/PreviewContent.h"
 #include <limits>
 #include <cmath>
 #include <stdexcept>
@@ -27,6 +28,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  static void blob(sqlite3_stmt* st,int index,const std::vector<std::uint8_t>& bytes){sqlite_write::require(sqlite3_bind_blob(st,index,bytes.data(),static_cast<int>(bytes.size()),SQLITE_TRANSIENT)==SQLITE_OK);}
  static void text16(sqlite3_stmt* st,int index,std::u16string_view value){sqlite_write::require(sqlite3_bind_text16(st,index,value.empty()?u"":value.data(),static_cast<int>(value.size()*2),SQLITE_TRANSIENT)==SQLITE_OK);}
  static std::u16string description(const ClipboardPayload& p,std::size_t limit=1024){
+  if(const auto* file=p.find(ClipboardFormatId::fileDrop)){auto names=dropFiles(file->bytes.data(),file->bytes.size());if(!names.names.empty())return names.names.front().substr(0,limit);return u"[Files]";}
   const auto* t=p.find(ClipboardFormatId::unicodeText);
   if(!t)return p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5)?u"[Image]":u"[Clipboard data]";
   std::u16string out;for(std::size_t i=0;i+1<t->bytes.size()&&out.size()<limit;i+=2){
@@ -40,6 +42,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   }return out;
  }
  static int kind(const ClipboardPayload& p){
+  if(p.contains(ClipboardFormatId::fileDrop))return 4;
   if(p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5))return 2;
   auto d=description(p);if(d.rfind(u"https://",0)==0||d.rfind(u"http://",0)==0)return 3;
   if(p.contains(ClipboardFormatId::richText)||p.contains(ClipboardFormatId::html))return 5;
@@ -70,6 +73,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   if(name=="PNG")return ClipboardFormatId::png;
   if(name=="CF_DIB")return ClipboardFormatId::dib;
   if(name=="CF_DIBV5")return ClipboardFormatId::dibV5;
+  if(name=="CF_HDROP")return ClipboardFormatId::fileDrop;
   return {};
  }
  static std::string columnText(sqlite3_stmt* q,int i){
@@ -122,6 +126,7 @@ public:
   using namespace sqlite_write;using S=LocalSaveStatus;
   if(!sync::sourceIdValid(record.source)||record.capturedAt>static_cast<std::uint64_t>(INT64_MAX))return {S::rejected};
   const auto& payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
+  if(auto* file=payload.find(ClipboardFormatId::fileDrop)){auto list=dropFiles(file->bytes.data(),file->bytes.size());if(list.names.empty()||list.truncated)return {S::rejected};}
   // Canonical ordering makes equal format bytes independent of enumeration order.
   ClipboardPayload canonical;
   for(const auto& descriptor:clipboardFormatDescriptors)if(const auto* item=payload.find(descriptor.id))

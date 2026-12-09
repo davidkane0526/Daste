@@ -16,7 +16,8 @@ enum class ClipboardFormatId : std::uint8_t {
     html = 4,
     png = 5,
     dib = 6,
-    dibV5 = 7
+    dibV5 = 7,
+    fileDrop = 8
 };
 
 enum class ClipboardDataEncoding : std::uint8_t {
@@ -27,7 +28,8 @@ enum class ClipboardDataEncoding : std::uint8_t {
     htmlClipboard,
     png,
     dib,
-    dibV5
+    dibV5,
+    fileDrop
 };
 
 struct ClipboardFormatDescriptor {
@@ -37,14 +39,15 @@ struct ClipboardFormatDescriptor {
     bool textual;
 };
 
-inline constexpr std::array<ClipboardFormatDescriptor, 7> clipboardFormatDescriptors{{
+inline constexpr std::array<ClipboardFormatDescriptor, 8> clipboardFormatDescriptors{{
     {ClipboardFormatId::unicodeText, "text.unicode", "text/plain", true},
     {ClipboardFormatId::ansiText, "text.ansi", "text/plain", true},
     {ClipboardFormatId::richText, "text.rtf", "text/rtf", true},
     {ClipboardFormatId::html, "text.html", "text/html", true},
     {ClipboardFormatId::png, "image.png", "image/png", false},
     {ClipboardFormatId::dib, "image.dib", "image/bmp", false},
-    {ClipboardFormatId::dibV5, "image.dibv5", "image/bmp", false}
+    {ClipboardFormatId::dibV5, "image.dibv5", "image/bmp", false},
+    {ClipboardFormatId::fileDrop, "file.drop", "application/x-daste-file-drop", false}
 }};
 
 inline const ClipboardFormatDescriptor* clipboardFormatDescriptor(ClipboardFormatId id) noexcept {
@@ -68,6 +71,7 @@ inline ClipboardDataEncoding defaultClipboardEncoding(ClipboardFormatId id) noex
     case ClipboardFormatId::png: return ClipboardDataEncoding::png;
     case ClipboardFormatId::dib: return ClipboardDataEncoding::dib;
     case ClipboardFormatId::dibV5: return ClipboardDataEncoding::dibV5;
+    case ClipboardFormatId::fileDrop: return ClipboardDataEncoding::fileDrop;
     }
     return ClipboardDataEncoding::utf8;
 }
@@ -235,6 +239,8 @@ private:
             return encoding == ClipboardDataEncoding::dib;
         case ClipboardFormatId::dibV5:
             return encoding == ClipboardDataEncoding::dibV5;
+        case ClipboardFormatId::fileDrop:
+            return encoding == ClipboardDataEncoding::fileDrop;
         }
         return false;
     }

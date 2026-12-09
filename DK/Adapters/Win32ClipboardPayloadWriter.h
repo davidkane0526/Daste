@@ -1,5 +1,6 @@
 #pragma once
 #include "Win32ClipboardFormatMap.h"
+#include "../UI/Renderer/PreviewContent.h"
 #include "../Services/ClipboardPayloadWriter.h"
 #include <shlobj.h>
 #include <cstring>
@@ -15,6 +16,7 @@ inline CLIPFORMAT nativeWriteFormat(ClipboardFormatId f)noexcept{
  case ClipboardFormatId::ansiText:return CF_TEXT;
  case ClipboardFormatId::dib:return CF_DIB;
  case ClipboardFormatId::dibV5:return static_cast<CLIPFORMAT>(17);
+ case ClipboardFormatId::fileDrop:return CF_HDROP;
  case ClipboardFormatId::richText:return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Rich Text Format"));
  case ClipboardFormatId::html:return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"HTML Format"));
  case ClipboardFormatId::png:return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"PNG"));
@@ -28,6 +30,7 @@ inline bool nativeWritable(const ClipboardFormatData& item)noexcept{
  // Unknown/source-specific ANSI locales cannot be reconstructed faithfully.
  // Keep the legacy writer for these payloads rather than silently changing text.
  if(item.format==ClipboardFormatId::ansiText)return false;
+ if(item.format==ClipboardFormatId::fileDrop){auto list=dropFiles(item.bytes.data(),item.bytes.size());return !list.names.empty()&&!list.truncated;}
  return true;
 }
 class PayloadDataObject final:public IDataObject{
