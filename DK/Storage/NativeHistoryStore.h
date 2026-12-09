@@ -17,6 +17,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  friend class NativeSyncHistoryStore;
  friend class NativeSettingsStore;
  friend class NativeEngineCompatibility;
+ friend class NativeTrialJournal;
  using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
  Db db_{nullptr,sqlite3_close};
  static constexpr int appId=0x44415354;
