@@ -92,11 +92,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+  # Upstream is retained as a source reference only. It is no longer used to build Daste.
   ditto-build:
+    name: Upstream Ditto reference (not the Daste product)
     strategy:
       fail-fast: false
       matrix:
-        variant: [upstream, daste]
+        variant: [upstream]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
@@ -244,14 +246,45 @@ jobs:
         run: |
           ctest --test-dir build/standalone -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { throw 'Standalone tests failed' }
-      - name: Verify standalone payload has no Ditto or MFC runtime files
+      - name: Smoke test real Windows clipboard capture
+        shell: pwsh
+        run: |
+          $exe = 'build/standalone/Release/DasteStandalone.exe'
+          $db = Join-Path $env:LOCALAPPDATA 'Daste/history-v1.db'
+          foreach ($suffix in @('', '-wal', '-shm')) { Remove-Item -LiteralPath ($db + $suffix) -Force -ErrorAction SilentlyContinue }
+          $process = Start-Process -FilePath $exe -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($process.HasExited) { throw 'Standalone process exited during startup' }
+            $marker = 'DASTE-STANDALONE-SMOKE-' + [Guid]::NewGuid().ToString('N')
+            Set-Clipboard -Value $marker
+            $captured = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              if (Test-Path -LiteralPath $db -PathType Leaf) {
+                python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); n=c.execute('SELECT COUNT(*) FROM clips WHERE preview=?',(sys.argv[2],)).fetchone()[0]; sys.exit(0 if n else 1)" $db $marker
+                if ($LASTEXITCODE -eq 0) { $captured = $true; break }
+              }
+              Start-Sleep -Milliseconds 200
+            }
+            if (-not $captured) { throw 'Native clipboard listener did not persist the test text to Daste history' }
+            Write-Host 'PASS: actual Windows clipboard update reached the independent Daste SQLite history.'
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+      - name: Verify standalone binary has no Ditto or MFC imports
         shell: pwsh
         run: |
           $exe = 'build/standalone/Release/DasteStandalone.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Independent executable missing' }
+          $vswhere = Join-Path "${env:ProgramFiles(x86)}" 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe unavailable for dependency inspection' }
+          $imports = (& $dumpbin /dependents $exe | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect standalone executable imports' }
+          if ($imports -match 'Ditto|MFC|Microsoft.WindowsAppRuntime|DasteAcrylicBridge|focus\\.dll') { throw ('Unexpected imported legacy runtime: ' + $imports) }
           $files = @(Get-ChildItem 'build/standalone/Release' -File -Recurse | Select-Object -ExpandProperty Name)
-          if ($files -match 'Ditto|MFC|Microsoft.WindowsAppRuntime|focus\\.dll') { throw ('Unexpected legacy runtime dependency: ' + ($files -join ', ')) }
-          Write-Host 'PASS: standalone executable is built without Ditto, MFC, or the old acrylic bridge.'
+          if ($files -match 'Ditto|MFC|Microsoft.WindowsAppRuntime|focus\\.dll') { throw ('Unexpected legacy runtime file: ' + ($files -join ', ')) }
+          Write-Host 'PASS: standalone binary imports no Ditto, MFC, or legacy bridge.'
       - uses: actions/upload-artifact@v4
         with:
           name: daste-standalone-windows-x64
@@ -261,7 +294,7 @@ jobs:
 
   publish-alpha129:
     # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha129]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha129))
+    if: ${{ false }} # Disabled: this publishes the retired MFC/Ditto-hosted executable, not standalone Daste.
     needs: [portable-core, native-tests, ditto-build]
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
