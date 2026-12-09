@@ -62,7 +62,7 @@ public:
  LocalSaveResult saveLocal(const LocalClipboardRecord& record)override{
   using namespace sqlite_write;using S=LocalSaveStatus;
   if(!sync::sourceIdValid(record.source)||record.capturedAt>static_cast<std::uint64_t>(INT64_MAX))return {S::rejected};
-  auto payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
+  const auto& payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
   // Canonical ordering makes equal format bytes independent of enumeration order.
   ClipboardPayload canonical;
   for(const auto& descriptor:clipboardFormatDescriptors)if(const auto* item=payload.find(descriptor.id))
@@ -85,17 +85,18 @@ public:
   if(id<=0)return {L::invalidRequest,{}};
   try{
    auto* db=db_.get();auto q=prepare(db,"SELECT origin,is_group,payload FROM clips WHERE id=?");integer(q.get(),1,id);
-   if(sqlite3_step(q.get())!=SQLITE_ROW)return {L::unavailable,{}};
+   const int state=sqlite3_step(q.get());if(state!=SQLITE_ROW)return {state==SQLITE_DONE?L::unavailable:L::failed,{}};
    if(sqlite3_column_int(q.get(),1))return {L::unsupported,{}};
    if(sqlite3_column_int(q.get(),0)==0){
     auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),2)),static_cast<std::size_t>(sqlite3_column_bytes(q.get(),2)));
     return p?HistoryPayloadResult{L::loaded,std::move(*p)}:HistoryPayloadResult{L::failed,{}};
    }
-   q.reset();auto data=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
+   q.reset();auto data=prepare(db,"SELECT format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
    ClipboardPayload p;int rc=0;
    while((rc=sqlite3_step(data.get()))==SQLITE_ROW){
     auto format=legacyFormat(columnText(data.get(),0));if(!format)return {L::unsupported,{}};
-    if(p.addCopy(*format,static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(data.get(),1)))!=ClipboardPayloadStatus::ok)return {L::unsupported,{}};
+    const auto n=sqlite3_column_int64(data.get(),1);if(n<=0||n>static_cast<std::int64_t>(ClipboardPayload::maxBytes-p.totalBytes()))return {L::unsupported,{}};
+    if(p.addCopy(*format,static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),2)),static_cast<std::size_t>(sqlite3_column_bytes(data.get(),2)))!=ClipboardPayloadStatus::ok)return {L::unsupported,{}};
    }
    if(rc!=SQLITE_DONE||p.empty())return {L::unsupported,{}};
    return {L::loaded,std::move(p)};

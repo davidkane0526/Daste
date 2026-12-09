@@ -1,0 +1,18 @@
+# Alpha 141–143 native implementation candidates
+
+Alpha 140 release passed all six CI jobs (48338830021). Work builds on the integrated main line; no parallel executable or new workflow.
+
+## 141 native host
+Win32HostWindow is an owner-thread message-only window and OLE lifecycle component without MFC. Optional clipboard-change subscription, notification dispatch and teardown. Win32NativeCaptureSession composes the existing native observer, strict OLE reader, admission gate and independent local store port. Explicit opt-in and dedicated owner thread are required. Existing integrated application still uses the MFC message loop; this is a reusable worker component, not a replacement full shell or tray/hotkey host. Native CI exercises HWND message delivery without touching the real clipboard.
+
+## 142 native capture
+NativeCapturePipeline accepts only a stable observation, explicit source allowlist, non-excluded/known-format source, and permitted image mode. Rechecks source and native generation before storage; no duplicate observation, notify only after inserted transaction. Native admission rejects privacy markers, unknown and own process, known password managers; strict reader refuses unsupported native formats rather than partial capture (CF_LOCALE is consumed as encoding metadata). This candidate is deliberately more restrictive than the legacy provider. Native store deduplicates exact canonical encoded payload bytes (including encoding) within local records; not legacy reorder/retention parity. No capture-to-sync production bridge, no second capture listener. New native records persist in separate local schema, not live history. Candidate full capture session is compiled but not activated on the CI desktop.
+
+## 143 native database and import
+NativeHistoryStore implements ILocalClipboardStore and IHistoryPayloadSource on versioned independent SQLite schema (clips, imported_formats). Refuses initialization over a nonempty foreign schema. Durable journal, FULL synchronous, per-worker ownership, transaction rollback. One-time read-only Ditto snapshot import into empty destination. Preserves record/board IDs as legacy metadata, group relationships, title, date, favorite value, order/pin ranks and CRC. Every raw Data format name and blob is preserved, including unknown custom formats; exact supported payload retrieval only, unsupported loads rejected. Orphan/malformed/oversized data or any count mismatch rolls back the full destination transaction. Keep original database; import does not touch it. Existing settings, copy buffers, scripts, icons, triggers, sync receipts/trust/outbox and full UI repository mutations are not migrated. Imported records are never fresh local observations. No automated profile switching or production use; migrate only after parity, provenance/replay and rollback tests on a copy. Local history is not encrypted at rest, same as existing history.
+
+## Verification
+Portable SQLite tests: privacy/stale admission, capture notification, duplicate/reordered formats, persistence/reopen, source unchanged, group/pin/favorite metadata, exact custom bytes, foreign schema refusal, unsupported retrieval and rollback on orphan. Windows native host test exercises real message dispatch with capture disabled. Existing build/TLS/legacy UI regression must remain green. No actual user databases accessed; no physical system clipboard or cross-device acceptance claimed.
+
+## Remaining
+Independent repository view/edit/search and full format parity, native host tray/shortcut/UI composition, capture->sync provenance and durable receipts, safe full migration with backup and rollback. Keep the production Ditto provider until those pass.

@@ -2,6 +2,7 @@
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
 #include "Win32ClipboardChangeSource.h"
+#include "Win32NativeCaptureSession.h"
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
@@ -167,5 +168,14 @@ int main() {
     Win32ClipboardPayloadWriter denied(failSet);assert(denied.write(good.payload).status==ClipboardWriteStatus::permissionDenied);
     writtenObject->Release();writtenObject=nullptr;
     Win32ClipboardChangeSource source;assert(!source.start(nullptr)&&!source.accepts(WM_CLIPBOARDUPDATE)&&!source.snapshot().captured());
+    // Independent HWND host dispatches owner-thread notifications without
+    // MFC and without registering a clipboard listener in CI.
+    HostWindow host;unsigned messages=0;
+    assert(host.start([](void* context,UINT message)noexcept{if(message==WM_APP+51)++*static_cast<unsigned*>(context);},&messages,false));
+    assert(host.window()&&host.wake()&&host.pump()&&messages==1);
+    assert(host.stop()&&!host.window()&&!host.pump());
+    struct Store final:ILocalClipboardStore{LocalSaveResult saveLocal(const LocalClipboardRecord&)override{return {};}} store;
+    NativeCaptureSession session(store,{{"win32:notepad.exe"},{},false});
+    assert(!session.start(false)&&session.stop()); // no implicit capture
     ::OleUninitialize();
 }

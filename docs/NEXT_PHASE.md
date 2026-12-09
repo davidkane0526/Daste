@@ -297,3 +297,8 @@ See [replacement seams and remaining gates](ALPHA135_137_BACKEND_REPLACEMENT.md)
 ## Alpha 138–140 — remove direct UI globals and isolate sync history
 
 See [implementation and remaining gates](ALPHA138_140_HISTORY_BOUNDARY.md). Current host still uses the Ditto compatibility provider. New history and capture commit contracts preserve physical binding, source validation, receipt atomicity and existing format semantics. Alpha 140 is an incremental preview; CI pending.
+
+
+## Alpha 141–143 — native host and history candidate
+
+See [native capture and storage candidate](ALPHA141_143_NATIVE_HISTORY.md). Native worker components and independent SQLite history/import are implemented and covered by fixture tests. Shipping integrated host/provider is unchanged; no automatic migration or second capture listener. Alpha 143 preview requires existing CI gates.
