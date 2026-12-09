@@ -4,17 +4,20 @@
 #include "../../DK/Standalone/PanelSettings.h"
 int main(){
  using namespace dk::standalone;
- const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica};
+ const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica,PanelShortcut::ctrlAltV};
  const auto decoded=decodePanelSettings(encodePanelSettings(custom));
  assert(decoded.color==PanelColorMode::light&&decoded.width==360&&!decoded.hideOnDeactivate);
- assert(decoded.material==PanelMaterial::mica);
+ assert(decoded.material==PanelMaterial::mica&&decoded.shortcut==PanelShortcut::ctrlAltV);
  const auto legacy=decodePanelSettings(std::array<std::uint32_t,4>{1,1,360,0});
  assert(legacy.color==PanelColorMode::light&&legacy.width==360&&!legacy.hideOnDeactivate);
  assert(legacy.material==PanelMaterial::solid);
- assert(decodePanelSettings(PanelSettingsRecord{2,1,360,0,99}).width==460);
- assert(decodePanelSettings(PanelSettingsRecord{2,9,360,0,1}).color==PanelColorMode::dark);
- assert(decodePanelSettings(PanelSettingsRecord{2,1,999,0,1}).width==460);
- assert(decodePanelSettings(PanelSettingsRecord{2,1,360,2,1}).hideOnDeactivate);
+ const auto v2=decodePanelSettings(std::array<std::uint32_t,5>{2,1,360,0,1});
+ assert(v2.material==PanelMaterial::acrylic&&v2.shortcut==PanelShortcut::ctrlShiftV);
+ assert(decodePanelSettings(PanelSettingsRecord{3,1,360,0,99,0}).width==460);
+ assert(decodePanelSettings(PanelSettingsRecord{3,9,360,0,1,0}).color==PanelColorMode::dark);
+ assert(decodePanelSettings(PanelSettingsRecord{3,1,999,0,1,0}).width==460);
+ assert(decodePanelSettings(PanelSettingsRecord{3,1,360,2,1,0}).hideOnDeactivate);
+ assert(decodePanelSettings(PanelSettingsRecord{3,1,360,0,1,99}).width==460);
 
  using namespace dk;using namespace dk::standalone;DasteStore store;assert(store.open(":memory:"));assert(store.ready());
  ClipboardPayload text;const std::uint8_t bytes[]={0x44,0x00,0x61,0x00,0x73,0x00,0x74,0x00,0x65,0x00,0x00,0x00};

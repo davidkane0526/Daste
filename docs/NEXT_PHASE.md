@@ -298,3 +298,7 @@ Pinned matches occupy a separate compact native list above recent history. Both 
 ## Alpha 137 — favorites view, first increment
 
 The Favorites button filters both pinned and recent matches through the standalone history worker. Search and favorite removal apply within the view. The button returns to All history without clearing the search. Complete Unicode text previews expose an Edit preview text action. The editor saves a separate plain-text clip asynchronously and retains the draft if saving fails. Original payloads and their pin or favorite flags are preserved. The Pinboards menu creates and renames boards, deletes empty boards, and filters matching clips. Card commands add clips to a board and remove membership without deleting history. Existing standalone v1 databases are backed up before adding the v2 tables. Physical Windows interaction acceptance remains open.
+
+## Alpha 138 — clipboard text locale and shortcuts, first increment
+
+Preserve the Windows locale record alongside original ANSI bytes. The native clipboard test now reads back Unicode, ANSI, LCID, RTF and HTML together. Settings offers three global activation shortcuts. A conflicting shortcut leaves the previous registration and persisted settings intact. Settings v1 and v2 use the original Ctrl+Shift+V binding when read. General custom clipboard formats and cross-application acceptance remain open.

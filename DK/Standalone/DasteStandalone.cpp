@@ -34,7 +34,8 @@
 #include "../UI/Renderer/PanelTheme.h"
 namespace {
 constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
-constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
+constexpr int ID_HOTKEY=1,ID_ALTERNATE_HOTKEY=2;
+constexpr UINT ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
 constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117,ID_FAVORITES_VIEW=118;
 constexpr UINT ID_EDIT_PREVIEW=119;
@@ -105,7 +106,8 @@ public:
  std::int64_t previewId=0;
  HFONT font=nullptr;HBRUSH background=nullptr,fieldBrush=nullptr;
  dk::standalone::PasteTarget target,pasteTarget;
- std::unique_ptr<ClipboardListener> listener;bool hotkey=false,tray=false,exiting=false,menuOpen=false;
+ std::unique_ptr<ClipboardListener> listener;int hotkey=0;
+ bool tray=false,exiting=false,menuOpen=false;
  bool queryPending=false,pastePending=false,pasteHidden=false;
  std::uint64_t queryToken=0,pasteToken=0,seenRevision=0,queryRevision=0,pasteStarted=0;
  DWORD pasteSequence=0;
@@ -137,28 +139,58 @@ public:
  void cancelPaste(const wchar_t* reason=nullptr){
   ++pasteToken;pastePending=false;pasteHidden=false;pastePayload.reset();if(reason)notice(reason);
  }
+ bool registerShortcut(int id,dk::standalone::PanelShortcut shortcut){
+  using dk::standalone::PanelShortcut;
+  const UINT modifiers=MOD_CONTROL|MOD_NOREPEAT|(shortcut==PanelShortcut::ctrlAltV?MOD_ALT:MOD_SHIFT);
+  const UINT key=shortcut==PanelShortcut::ctrlShiftSpace?VK_SPACE:'V';
+  return RegisterHotKey(hwnd,id,modifiers,key)!=FALSE;
+ }
+ bool saveSettings(HWND dialog,const dk::standalone::PanelSettings& draft){
+  const bool rebind=draft.shortcut!=settings.shortcut;
+  const int proposed=hotkey==ID_HOTKEY?ID_ALTERNATE_HOTKEY:ID_HOTKEY;
+  if(rebind&&!registerShortcut(proposed,draft.shortcut)){
+   MessageBoxW(dialog,L"That shortcut is unavailable. Choose another shortcut.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   return false;
+  }
+  if(!dk::standalone::writePanelSettings(draft)){
+   if(rebind)UnregisterHotKey(hwnd,proposed);
+   MessageBoxW(dialog,L"Could not save settings.",L"Daste",MB_OK|MB_ICONERROR);return false;
+  }
+  if(rebind){
+   if(hotkey)UnregisterHotKey(hwnd,hotkey);
+   hotkey=proposed;
+  }
+  return true;
+ }
+ struct SettingsDialog{App& app;dk::standalone::PanelSettings draft;};
  static INT_PTR CALLBACK settingsProc(HWND d,UINT m,WPARAM w,LPARAM l){
   using namespace dk::standalone;
-  auto* draft=reinterpret_cast<PanelSettings*>(GetWindowLongPtrW(d,DWLP_USER));
+  auto* state=reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(d,DWLP_USER));
   if(m==WM_INITDIALOG){
-   draft=reinterpret_cast<PanelSettings*>(l);SetWindowLongPtrW(d,DWLP_USER,reinterpret_cast<LONG_PTR>(draft));
+   state=reinterpret_cast<SettingsDialog*>(l);SetWindowLongPtrW(d,DWLP_USER,reinterpret_cast<LONG_PTR>(state));
+   auto* draft=&state->draft;
    CheckRadioButton(d,IDC_THEME_DARK,IDC_THEME_LIGHT,draft->color==PanelColorMode::light?IDC_THEME_LIGHT:IDC_THEME_DARK);
    for(const auto* s:{L"360",L"460",L"560"})SendDlgItemMessageW(d,IDC_WIDTH,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
    SendDlgItemMessageW(d,IDC_WIDTH,CB_SETCURSEL,draft->width==360?0:draft->width==560?2:1,0);
    for(const auto* s:{L"Solid",L"Acrylic",L"Mica"})SendDlgItemMessageW(d,IDC_MATERIAL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
    SendDlgItemMessageW(d,IDC_MATERIAL,CB_SETCURSEL,static_cast<WPARAM>(draft->material),0);
+   for(const auto* s:{L"Ctrl+Shift+V",L"Ctrl+Alt+V",L"Ctrl+Shift+Space"})SendDlgItemMessageW(d,IDC_SHORTCUT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
+   SendDlgItemMessageW(d,IDC_SHORTCUT,CB_SETCURSEL,static_cast<WPARAM>(draft->shortcut),0);
    CheckDlgButton(d,IDC_AUTOHIDE,draft->hideOnDeactivate?BST_CHECKED:BST_UNCHECKED);return TRUE;
   }
-  if(m==WM_COMMAND&&draft){
+  if(m==WM_COMMAND&&state){
+   auto* draft=&state->draft;
    if(LOWORD(w)==IDCANCEL){EndDialog(d,IDCANCEL);return TRUE;}
    if(LOWORD(w)==IDOK){
     const auto i=SendDlgItemMessageW(d,IDC_WIDTH,CB_GETCURSEL,0,0);if(i<0||i>2)return TRUE;
     const auto material=SendDlgItemMessageW(d,IDC_MATERIAL,CB_GETCURSEL,0,0);if(material<0||material>2)return TRUE;
+    const auto shortcut=SendDlgItemMessageW(d,IDC_SHORTCUT,CB_GETCURSEL,0,0);if(shortcut<0||shortcut>2)return TRUE;
     draft->material=static_cast<PanelMaterial>(material);
+    draft->shortcut=static_cast<PanelShortcut>(shortcut);
     draft->width=i==0?360u:i==2?560u:460u;
     draft->color=IsDlgButtonChecked(d,IDC_THEME_LIGHT)==BST_CHECKED?PanelColorMode::light:PanelColorMode::dark;
     draft->hideOnDeactivate=IsDlgButtonChecked(d,IDC_AUTOHIDE)==BST_CHECKED;
-    if(!writePanelSettings(*draft)){MessageBoxW(d,L"Could not save settings.",L"Daste",MB_OK|MB_ICONERROR);return TRUE;}
+    if(!state->app.saveSettings(d,*draft))return TRUE;
     EndDialog(d,IDOK);return TRUE;
    }
   }
@@ -219,11 +251,11 @@ public:
  }
  void openSettings(){
   if(pastePending||menuOpen)return;
-  auto draft=settings;menuOpen=true;
-  const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PANEL_SETTINGS),hwnd,settingsProc,reinterpret_cast<LPARAM>(&draft));
+  SettingsDialog dialog{*this,settings};menuOpen=true;
+  const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PANEL_SETTINGS),hwnd,settingsProc,reinterpret_cast<LPARAM>(&dialog));
   menuOpen=false;
   if(result!=IDOK)return;
-  settings=draft;applyTheme();
+  settings=dialog.draft;applyTheme();
   if(IsWindowVisible(hwnd)){
    const int width=MulDiv(static_cast<int>(settings.width),GetDpiForWindow(hwnd),96);
    RECT r{};GetWindowRect(hwnd,&r);MONITORINFO mi{};mi.cbSize=sizeof(mi);
@@ -271,19 +303,19 @@ public:
   SetWindowSubclass(list,listProc,1,reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(pinnedList,listProc,1,reinterpret_cast<DWORD_PTR>(this));
   SetWindowSubclass(search,editProc,2,reinterpret_cast<DWORD_PTR>(this));
-  hotkey=RegisterHotKey(hwnd,ID_HOTKEY,MOD_CONTROL|MOD_SHIFT|MOD_NOREPEAT,'V')!=FALSE;
+  if(registerShortcut(ID_HOTKEY,settings.shortcut))hotkey=ID_HOTKEY;
   addTray();if(!hotkey&&!tray)return false;
   if(!SetTimer(hwnd,UI_TIMER,35,nullptr))return false;
   listener=std::make_unique<ClipboardListener>(*this);
   if(!listener->start())return false;
-  if(!hotkey)notice(L"Ctrl+Shift+V is in use; use the tray icon.");
+  if(!hotkey)notice(L"The history shortcut is unavailable. Open it from the tray.");
   return true;
  }
  void shutdown(){
   KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
   if(listener){listener->stop();listener.reset();}
   history.stop();
-  if(hotkey){UnregisterHotKey(hwnd,ID_HOTKEY);hotkey=false;}
+  if(hotkey){UnregisterHotKey(hwnd,hotkey);hotkey=0;}
   cards.reset();
   if(font){DeleteObject(font);font=nullptr;}
   if(background){DeleteObject(background);background=nullptr;}
@@ -643,7 +675,7 @@ public:
   case WM_DPICHANGED:{auto* r=reinterpret_cast<RECT*>(l);SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);self->layout();return 0;}
   case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item&&(item->CtlID==ID_LIST||item->CtlID==ID_PINNED_LIST)){item->itemHeight=MulDiv(item->CtlID==ID_PINNED_LIST?72:94,GetDpiForWindow(h),96);return TRUE;}break;}
   case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&(item->CtlID==ID_LIST||item->CtlID==ID_PINNED_LIST)){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
-  case WM_HOTKEY:if(w==ID_HOTKEY){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
+  case WM_HOTKEY:if(self->hotkey&&w==static_cast<WPARAM>(self->hotkey)&&!self->menuOpen){if(IsWindowVisible(h))self->hide();else self->show();}return 0;
   case WM_SHOW_INSTANCE:self->show();return 0;
   case WM_TIMER:if(w==UI_TIMER)self->poll();return 0;
   case WM_TRAY:

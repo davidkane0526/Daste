@@ -9,3 +9,4 @@
 #define IDC_EDIT_TEXT 208
 #define IDD_BOARD_NAME 209
 #define IDC_BOARD_NAME 210
+#define IDC_SHORTCUT 211

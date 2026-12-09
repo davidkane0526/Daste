@@ -22,6 +22,7 @@ class Win32Clipboard {
   ok=true;
   if(f==CF_UNICODETEXT)return ClipboardFormatId::unicodeText;
   if(f==CF_TEXT)return ClipboardFormatId::ansiText;
+  if(f==CF_LOCALE)return ClipboardFormatId::windowsLocale;
   if(f==CF_DIB)return ClipboardFormatId::dib;
   if(f==17)return ClipboardFormatId::dibV5;
   if(f==CF_HDROP)return ClipboardFormatId::fileDrop;
@@ -34,6 +35,7 @@ class Win32Clipboard {
   switch(f){
   case ClipboardFormatId::unicodeText:return CF_UNICODETEXT;
   case ClipboardFormatId::ansiText:return CF_TEXT;
+  case ClipboardFormatId::windowsLocale:return CF_LOCALE;
   case ClipboardFormatId::richText:return rtf();
   case ClipboardFormatId::html:return html();
   case ClipboardFormatId::png:return png();
@@ -87,17 +89,26 @@ public:
    const auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(h));if(!bytes){out.clear();return false;}
    auto encoding=defaultClipboardEncoding(id);std::uint32_t codePage=0;
    if(id==ClipboardFormatId::ansiText){encoding=ClipboardDataEncoding::legacyCodePage;codePage=cp;}
-   const auto status=out.addCopy(id,bytes,static_cast<std::size_t>(n),encoding,codePage);GlobalUnlock(h);
+   if(id==ClipboardFormatId::windowsLocale&&n<sizeof(LCID)){GlobalUnlock(h);out.clear();return false;}
+   const auto size=id==ClipboardFormatId::windowsLocale?sizeof(LCID):static_cast<std::size_t>(n);
+   const auto status=out.addCopy(id,bytes,size,encoding,codePage);GlobalUnlock(h);
    if(status!=ClipboardPayloadStatus::ok&&status!=ClipboardPayloadStatus::duplicateFormat){out.clear();return false;}
   }
-  return !out.empty()&&out.valid();
+  return !out.empty()&&out.valid()&&!(out.formatCount()==1&&out.contains(ClipboardFormatId::windowsLocale));
  }
  static bool restore(HWND owner,const ClipboardPayload& payload,const DWORD* expectedSequence=nullptr,DWORD* restoredSequence=nullptr){
   if(restoredSequence)*restoredSequence=0;
   if(!payload.valid()||payload.empty())return false;
   struct Block{UINT format=0;HGLOBAL memory=nullptr;};std::vector<Block> blocks;blocks.reserve(payload.formatCount());
   for(const auto& item:payload.formats()){
-   const UINT f=toNative(item.format);if(!f){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
+   const UINT f=toNative(item.format);
+   if(f==CF_LOCALE&&item.bytes.size()==sizeof(LCID)){
+    LCID locale=0;std::memcpy(&locale,item.bytes.data(),sizeof(locale));
+    if(!IsValidLocale(locale,LCID_SUPPORTED)){
+     for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);
+     return false;
+    }
+   }else if(!f||f==CF_LOCALE){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
    HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,item.bytes.size());
    if(!memory){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
    void* target=GlobalLock(memory);if(!target){GlobalFree(memory);for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}

@@ -106,3 +106,5 @@ The Secure Sync settings page opens the sidecar only when the user navigates to 
 
 - `boards` 保存 Pinboard ID 和名称。名称按 SQLite NOCASE 保持唯一。
 - `board_clips` 保存多对多成员关系，复合主键防止重复关联。删除条目级联移除其成员关系。移出 Pinboard 仅删除关联，UI 只允许删除空 Pinboard。
+
+Alpha 138 的本地 DCP1 剪贴板载荷可保存 Windows `CF_LOCALE`。格式 ID 为 9，编码值为 8，数据为 4 字节小端 LCID。旧载荷照常读取，原有格式 ID 保持稳定。

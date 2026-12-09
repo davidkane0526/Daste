@@ -17,7 +17,8 @@ enum class ClipboardFormatId : std::uint8_t {
     png = 5,
     dib = 6,
     dibV5 = 7,
-    fileDrop = 8
+    fileDrop = 8,
+    windowsLocale = 9
 };
 
 enum class ClipboardDataEncoding : std::uint8_t {
@@ -29,7 +30,8 @@ enum class ClipboardDataEncoding : std::uint8_t {
     png,
     dib,
     dibV5,
-    fileDrop
+    fileDrop,
+    windowsLocale
 };
 
 struct ClipboardFormatDescriptor {
@@ -39,7 +41,7 @@ struct ClipboardFormatDescriptor {
     bool textual;
 };
 
-inline constexpr std::array<ClipboardFormatDescriptor, 8> clipboardFormatDescriptors{{
+inline constexpr std::array<ClipboardFormatDescriptor, 9> clipboardFormatDescriptors{{
     {ClipboardFormatId::unicodeText, "text.unicode", "text/plain", true},
     {ClipboardFormatId::ansiText, "text.ansi", "text/plain", true},
     {ClipboardFormatId::richText, "text.rtf", "text/rtf", true},
@@ -47,7 +49,8 @@ inline constexpr std::array<ClipboardFormatDescriptor, 8> clipboardFormatDescrip
     {ClipboardFormatId::png, "image.png", "image/png", false},
     {ClipboardFormatId::dib, "image.dib", "image/bmp", false},
     {ClipboardFormatId::dibV5, "image.dibv5", "image/bmp", false},
-    {ClipboardFormatId::fileDrop, "files.drop", "application/x-daste-file-drop", false}
+    {ClipboardFormatId::fileDrop, "files.drop", "application/x-daste-file-drop", false},
+    {ClipboardFormatId::windowsLocale, "text.windows-locale", "application/x-daste-windows-locale", false}
 }};
 
 inline const ClipboardFormatDescriptor* clipboardFormatDescriptor(ClipboardFormatId id) noexcept {
@@ -72,6 +75,7 @@ inline ClipboardDataEncoding defaultClipboardEncoding(ClipboardFormatId id) noex
     case ClipboardFormatId::dib: return ClipboardDataEncoding::dib;
     case ClipboardFormatId::dibV5: return ClipboardDataEncoding::dibV5;
     case ClipboardFormatId::fileDrop: return ClipboardDataEncoding::fileDrop;
+    case ClipboardFormatId::windowsLocale: return ClipboardDataEncoding::windowsLocale;
     }
     return ClipboardDataEncoding::utf8;
 }
@@ -241,6 +245,8 @@ private:
             return encoding == ClipboardDataEncoding::dibV5;
         case ClipboardFormatId::fileDrop:
             return encoding == ClipboardDataEncoding::fileDrop;
+        case ClipboardFormatId::windowsLocale:
+            return encoding == ClipboardDataEncoding::windowsLocale;
         }
         return false;
     }

@@ -9,7 +9,7 @@ int main() {
     using namespace dk;
 
     static_assert(ClipboardPayload::maxBytes == 16u * 1024u * 1024u);
-    assert(clipboardFormatDescriptors.size() == 8);
+    assert(clipboardFormatDescriptors.size() == 9);
     assert(clipboardFormatDescriptor(ClipboardFormatId::unicodeText)->mediaType == "text/plain");
     assert(clipboardFormatDescriptor("image.png")->id == ClipboardFormatId::png);
     assert(clipboardFormatDescriptor("files.drop")->id == ClipboardFormatId::fileDrop);
