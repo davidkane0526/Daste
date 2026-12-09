@@ -27,6 +27,7 @@
 #include "HistoryWorker.h"
 #include "LegacyImportScan.h"
 #include "Win32DittoArchive.h"
+#include "SyncDialog.h"
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
 #include "CardRenderer.h"
@@ -46,6 +47,7 @@ constexpr UINT ID_EDIT_PREVIEW=119;
 constexpr UINT ID_BOARDS=120,ID_NEW_BOARD=121,ID_RENAME_BOARD=122,ID_DELETE_BOARD=123;
 constexpr UINT ID_ALL_BOARDS=124,ID_REMOVE_FROM_BOARD=125,ID_FIRST_BOARD=1000;
 constexpr UINT ID_CHECK_LEGACY=126;
+constexpr UINT ID_SECURE_SYNC=127;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -108,7 +110,7 @@ public:
  dk::BackgroundTaskGate legacyScanGate;
  dk::BackgroundTaskSlot<std::optional<dk::standalone::LegacyImportScan>> legacyScan{legacyScanGate};
  dk::BackgroundTaskSlot<std::optional<dk::standalone::DittoArchive>> legacyArchive{legacyScanGate};
- std::stop_source legacyScanStop;
+ std::atomic_bool legacyScanStop{false};
  std::wstring legacySource;
  bool importingLegacy=false;
  dk::standalone::ClipPreview previewData;
@@ -140,13 +142,22 @@ public:
   menuOpen=true;HMENU menu=CreatePopupMenu();if(menu){
    AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
    AppendMenuW(menu,MF_STRING,ID_SETTINGS,L"Settings");
+   AppendMenuW(menu,MF_STRING,ID_SECURE_SYNC,L"Secure clipboard sync...");
    AppendMenuW(menu,MF_STRING|(legacyScanGate.occupied()||importingLegacy?MF_GRAYED:0),ID_CHECK_LEGACY,L"Import Ditto history...");
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
    POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
    const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
    DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
-   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_CHECK_LEGACY)checkLegacyHistory();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
+   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_SECURE_SYNC)openSync(0);else if(cmd==ID_CHECK_LEGACY)checkLegacyHistory();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
   }menuOpen=false;
+ }
+ void openSync(std::int64_t clip){
+  if(menuOpen||pastePending||history.openFailed())return;
+  const auto path=databasePath();
+  if(path.empty())return;
+  menuOpen=true;
+  dk::standalone::SyncDialog(path,clip,[this]{history.notifyExternalCommit();}).run(hwnd);
+  menuOpen=false;
  }
  void checkLegacyHistory(){
   if(pastePending||legacyScanGate.occupied()||importingLegacy)return;
@@ -159,9 +170,8 @@ public:
   menuOpen=true;const bool chosen=GetOpenFileNameW(&dialog)!=FALSE;menuOpen=false;
   if(!chosen)return;
   legacySource=filename;
-  legacyScanStop=std::stop_source{};
-  const auto token=legacyScanStop.get_token();
-  if(legacyScan.start([path=wideToUtf8(legacySource),token]{return dk::standalone::inspectLegacyHistory(path,token);}))
+  legacyScanStop.store(false);
+  if(legacyScan.start([path=wideToUtf8(legacySource),stop=&legacyScanStop]{return dk::standalone::inspectLegacyHistory(path,stop);}))
    notice(L"Checking Ditto history...");
   else MessageBoxW(hwnd,L"Could not start the history check.",L"Daste",MB_OK|MB_ICONERROR);
  }
@@ -377,7 +387,7 @@ public:
  }
  void shutdown(){
   KillTimer(hwnd,UI_TIMER);cancelPaste();removeTray();
-  legacyScanStop.request_stop();legacyScan.drain();legacyArchive.drain();
+  legacyScanStop.store(true);legacyScan.drain();legacyArchive.drain();
   if(listener){listener->stop();listener.reset();}
   history.stop();
   if(hotkey){UnregisterHotKey(hwnd,hotkey);hotkey=0;}
@@ -531,6 +541,7 @@ public:
   if(previewOpen&&previewData.editableText&&previewId==row->id)AppendMenuW(m,MF_STRING,ID_EDIT_PREVIEW,L"Edit preview text...");
   AppendMenuW(m,MF_STRING,ID_PIN,row->pinned?L"Unpin":L"Pin");
   AppendMenuW(m,MF_STRING,ID_FAVORITE,row->favorite?L"Remove favorite":L"Favorite");
+  AppendMenuW(m,MF_STRING,ID_SECURE_SYNC,L"Send to paired device...");
   if(!choices.empty()){
    const HMENU destinations=CreatePopupMenu();
    if(destinations){
@@ -546,6 +557,7 @@ public:
   AppendMenuW(m,MF_STRING,ID_SETTINGS,L"Settings");
   menuOpen=true;const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);menuOpen=false;DestroyMenu(m);
   using K=dk::standalone::HistoryWorker::MutationKind;
+  if(command==ID_SECURE_SYNC){openSync(clipId);return;}
   if(command>=ID_FIRST_BOARD&&command-ID_FIRST_BOARD<choices.size()){
    mutationPending=history.setBoardMember(++mutationToken,choices[command-ID_FIRST_BOARD].id,clipId,true);
    return;

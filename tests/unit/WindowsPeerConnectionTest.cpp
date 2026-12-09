@@ -5,6 +5,7 @@
 #include "WindowsPayloadProtector.h"
 #include "ProtectedTextExchange.h"
 #include "../../DK/Adapters/ReceivedTextHistory.h"
+#include "../../DK/Standalone/WindowsStandaloneSync.h"
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include <cassert>
@@ -107,6 +108,53 @@ int main(){
   assert(control->phase.load()==Phase::listening&&control->boundPort.load()!=0);
   return control;
  };
+ {
+  using S=SyncServicePhase;
+  using dk::standalone::DasteStore;
+  using dk::standalone::runStandaloneSync;
+  const auto source=tempPath(),destination=tempPath(),sendSidecar=tempPath(),receiveSidecar=tempPath();
+  DasteStore outgoing,incoming;
+  // GetTempPath may include a non-ASCII profile name.
+  const auto toUtf8=[](const std::wstring& path){return dk::sync::host::hostUtf8(path).value();};
+  assert(outgoing.open(toUtf8(source))&&incoming.open(toUtf8(destination)));
+  dk::ClipboardPayload payload;
+  assert(payload.add(dk::ClipboardFormatId::unicodeText,{83,0,0,0})==dk::ClipboardPayloadStatus::ok);
+  const auto item=outgoing.save(payload,"notepad.exe");assert(item);
+  const auto src=runWindowsSyncSettingsJob({source,sendSidecar,"Standalone source",{}});
+  const auto dst=runWindowsSyncSettingsJob({destination,receiveSidecar,"Standalone destination",{}});
+  assert(src.ready&&dst.ready);
+  const dk::core::DeviceIdentity from{src.deviceId,src.certificatePin},to{dst.deviceId,dst.certificatePin};
+  approve(source,sendSidecar,from,to);approve(destination,receiveSidecar,to,from);
+  SyncServiceRequest listener{destination,receiveSidecar,L"127.0.0.1",0,PeerConnectionRole::listen,to,from,true,false,true};
+  SyncServiceRequest connector{source,sendSidecar,L"127.0.0.1",1,PeerConnectionRole::connect,from,to,true,false,true};
+  const auto rx=std::make_shared<SyncServiceControl>(),tx=std::make_shared<SyncServiceControl>();
+  auto wait=[&](auto condition){
+   const auto end=std::chrono::steady_clock::now()+12s;
+   while(!condition()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(10ms);
+   assert(condition());
+  };
+  auto receiver=std::async(std::launch::async,[&]{return runStandaloneSync(listener,rx);});
+  wait([&]{return rx->phase.load()==S::listening&&rx->boundPort.load();});
+  connector.port=rx->boundPort.load();
+  auto sender=std::async(std::launch::async,[&]{return runStandaloneSync(connector,tx,*item);});
+  wait([&]{return tx->sentClips.load()==1&&rx->receivedClips.load()==1;});
+  const auto rows=incoming.list();
+  assert(rows.size()==1&&incoming.load(rows.front().id)==payload);
+  tx->cancel();rx->cancel();
+  assert(sender.wait_for(5s)==std::future_status::ready&&sender.get().phase==S::stopped);
+  assert(receiver.wait_for(5s)==std::future_status::ready&&receiver.get().phase==S::stopped);
+  outgoing.close();incoming.close();
+  cleanup(sendSidecar,from);cleanup(receiveSidecar,to);
+  DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
+  WIN32_FIND_DATAW backup{};
+  const auto wildcard=destination+L".pre-sync-*.db";
+  HANDLE files=FindFirstFileW(wildcard.c_str(),&backup);
+  if(files!=INVALID_HANDLE_VALUE){
+   const auto directory=destination.substr(0,destination.find_last_of(L"\\/")+1);
+   do{DeleteFileW((directory+backup.cFileName).c_str());}while(FindNextFileW(files,&backup));
+   FindClose(files);
+  }
+ }
  {
   auto control=start();client.port=control->boundPort.load();
   auto result=runPeerConnection(client,std::make_shared<PeerConnectionControl>());

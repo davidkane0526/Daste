@@ -306,3 +306,7 @@ Preserve the Windows locale record alongside original ANSI bytes. The native cli
 ## Alpha 139 — Ditto history assessment and import
 
 Import Ditto history assesses the selected database before asking for confirmation. It retains a source archive and backs up the standalone history before one destination transaction. Supported clipboard bytes, clip dates, favorites, pin flags and flat Pinboard membership are copied. File identity and legacy row IDs prevent a second import from the same source duplicating rows. Unsupported formats, nested boards and same-name conflicts stop the transaction. Exact legacy ordering, shortcuts and nested board presentation remain open. Actual user database migration and rollback remain unverified.
+
+## Alpha 140 — manual encrypted sync on the standalone database
+
+The tray opens native pairing and session controls. Each peer must be trusted after independent fingerprint verification. Explicitly confirmed sessions use mutual Schannel pins, private IPv4, the existing protected queue and quarantined inbox, and a standalone database bound by physical file identity. The card action sends the selected text or, with separate consent, PNG/DIB. Receiver history and its encrypted replay receipt commit together before a final ACK. Receiving does not write the OS clipboard or create a capture event. This increment has one runtime peer per dialog session. Automatic capture, multi-peer operation, startup restore, Tailscale endpoints and physical two-PC acceptance remain open.

@@ -112,3 +112,7 @@ Alpha 138 的本地 DCP1 剪贴板载荷可保存 Windows `CF_LOCALE`。格式 I
 ### Alpha 139 Ditto 导入记录
 
 成功导入后 `user_version=3`。`ditto_import_ids` 的主键为源文件标识与旧条目 ID，记录新的条目或 Pinboard ID 以及类型。源库的只读快照和目标库的导入前快照保存在目标库同目录。导入信息与导入条目在同一事务中提交。同一源中的已导入记录继续作为去重记录，用户删除旧的导入项后，重新导入该源不会恢复该项。
+
+### Alpha 140 独立历史库同步回执
+
+首次接收前创建 `history-v1.db.pre-sync-<随机后缀>.db`，之后在一次事务中建立 `sync_receipts` 并推进 `user_version=4`。回执记录事件、对象、来源序号、指纹、协议、条目 ID 和 DPAPI 保护的事件信封。回执与条目以 FULL 同步级别提交。删除条目保留回执，以便重复事件仍被幂等确认。隔离收件箱、设备信任和发送队列存放在独立的 `history-v1.db.sync.db`。

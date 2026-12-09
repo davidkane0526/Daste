@@ -46,8 +46,9 @@ class DittoHistoryImport {
 public:
     static std::optional<DittoImportResult> apply(DasteStore& destination,std::string_view destinationPath,
                                                  std::string_view snapshot,std::string_view sourceKey,
-                                                 std::stop_token stop={}) {
-        if(sourceKey.empty()||sourceKey.size()>4096||stop.stop_requested())return {};
+                                                 const std::atomic_bool* stop=nullptr) {
+        const auto stopped=[stop]{return stop&&stop->load();};
+        if(sourceKey.empty()||sourceKey.size()>4096||stopped())return {};
         const auto assessment=inspectLegacyHistory(snapshot,stop);
         if(!assessment||assessment->unsupportedClips)return {};
         sqlite3* raw=nullptr;
@@ -60,7 +61,7 @@ public:
 
         std::lock_guard lock(destination.mutex_);
         auto* db=destination.db_;
-        if(!db||stop.stop_requested()||!destination.backupHistory(destinationPath,"ditto-import")||!destination.exec("BEGIN IMMEDIATE"))return {};
+        if(!db||stopped()||!destination.backupHistory(destinationPath,"ditto-import")||!destination.exec("BEGIN IMMEDIATE"))return {};
         struct Transaction {
             sqlite3* database;
             bool committed=false;
@@ -69,8 +70,13 @@ public:
         if(!destination.exec(
                "CREATE TABLE IF NOT EXISTS ditto_import_ids("
                "source_key TEXT NOT NULL,legacy_id INTEGER NOT NULL,new_id INTEGER NOT NULL,kind INTEGER NOT NULL,"
-               "PRIMARY KEY(source_key,legacy_id)) WITHOUT ROWID; PRAGMA user_version=3;"))return {};
-        Statement records,formats,lookup,remember,addBoard,addClip,member;
+               "PRIMARY KEY(source_key,legacy_id)) WITHOUT ROWID;"))return {};
+        Statement version;
+        if(!prepare(db,"PRAGMA user_version",version)||sqlite3_step(version.value)!=SQLITE_ROW)return {};
+        const auto current=sqlite3_column_int(version.value,0);
+        reset(version);
+        if(current<3&&!destination.exec("PRAGMA user_version=3;"))return {};
+        Statement records,formats,lookup,remember,addBoard,member;
         if(!prepare(source.get(),
              "SELECT lID,coalesce(mText,''),coalesce(lDate,0),bIsGroup,coalesce(lParentID,0),"
              " coalesce(lDontAutoDelete,0)>0,coalesce(stickyClipOrder,-2147483647)>-2147483647"
@@ -80,8 +86,6 @@ public:
            !prepare(db,"SELECT new_id,kind FROM ditto_import_ids WHERE source_key=?1 AND legacy_id=?2",lookup)||
            !prepare(db,"INSERT INTO ditto_import_ids VALUES(?1,?2,?3,?4)",remember)||
            !prepare(db,"INSERT INTO boards(name) VALUES(?1)",addBoard)||
-           !prepare(db,"INSERT INTO clips(created_ms,last_seen_ms,preview,source,payload,fingerprint,pinned,favorite)"
-                       " VALUES(?1,?1,?2,'',?3,?4,?5,?6)",addClip)||
            !prepare(db,"INSERT INTO board_clips VALUES(?1,?2)",member))return {};
         const auto seek=[&](std::int64_t legacy){
             reset(lookup);bind(lookup.value,1,sourceKey);sqlite3_bind_int64(lookup.value,2,legacy);
@@ -90,7 +94,7 @@ public:
         DittoImportResult result;
         int status=SQLITE_OK;
         while((status=sqlite3_step(records.value))==SQLITE_ROW){
-            if(stop.stop_requested())return {};
+            if(stopped())return {};
             const auto legacy=sqlite3_column_int64(records.value,0);
             const bool board=sqlite3_column_int(records.value,3)!=0;
             const auto parent=sqlite3_column_int64(records.value,4);
@@ -118,14 +122,10 @@ public:
                 if(preview.size()>4096||preview.find('\0')!=preview.npos)return {};
                 std::string fallback;
                 if(preview.empty()){fallback=DasteStore::previewOf(*payload);preview=fallback;}
-                reset(addClip);sqlite3_bind_int64(addClip.value,1,timestamp*1000);
-                bind(addClip.value,2,preview);
-                sqlite3_bind_blob(addClip.value,3,encoded->data(),static_cast<int>(encoded->size()),SQLITE_TRANSIENT);
-                sqlite3_bind_int64(addClip.value,4,static_cast<sqlite3_int64>(DasteStore::fingerprint(*encoded)));
-                sqlite3_bind_int(addClip.value,5,sqlite3_column_int(records.value,6)!=0);
-                sqlite3_bind_int(addClip.value,6,sqlite3_column_int(records.value,5)!=0);
-                if(sqlite3_step(addClip.value)!=SQLITE_DONE)return {};
-                id=sqlite3_last_insert_rowid(db);++result.clips;
+                const auto inserted=destination.insertEncoded(timestamp*1000,preview,{},*encoded,
+                    sqlite3_column_int(records.value,6)!=0,sqlite3_column_int(records.value,5)!=0);
+                if(!inserted)return {};
+                id=*inserted;++result.clips;
                 if(parent>0){
                     if(seek(parent)!=SQLITE_ROW||sqlite3_column_int(lookup.value,1)!=1)return {};
                     reset(member);sqlite3_bind_int64(member.value,1,sqlite3_column_int64(lookup.value,0));
@@ -138,7 +138,7 @@ public:
             sqlite3_bind_int(remember.value,4,board);
             if(sqlite3_step(remember.value)!=SQLITE_DONE)return {};
         }
-        if(status!=SQLITE_DONE||stop.stop_requested()||!destination.exec("COMMIT"))return {};
+        if(status!=SQLITE_DONE||stopped()||!destination.exec("COMMIT"))return {};
         transaction.committed=true;return result;
     }
 };

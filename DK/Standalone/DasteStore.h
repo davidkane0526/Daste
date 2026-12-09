@@ -13,10 +13,12 @@
 #include <vector>
 namespace dk::standalone {
 class DittoHistoryImport;
+class StandaloneSyncHistory;
 struct ClipSummary {std::int64_t id=0;std::string preview,source;bool pinned=false,favorite=false;};
 struct BoardSummary {std::int64_t id=0;std::string name;};
 class DasteStore {
  friend class DittoHistoryImport;
+ friend class StandaloneSyncHistory;
  sqlite3* db_=nullptr;mutable std::mutex mutex_;
  struct Statement {sqlite3_stmt* value=nullptr;~Statement(){if(value)sqlite3_finalize(value);}};
  static std::int64_t nowMs()noexcept{return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
@@ -45,6 +47,22 @@ class DasteStore {
  }
  bool exec(const char* sql)noexcept{return db_&&sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)==SQLITE_OK;}
  static bool prepare(sqlite3* db,const char* sql,Statement& s)noexcept{return sqlite3_prepare_v2(db,sql,-1,&s.value,nullptr)==SQLITE_OK;}
+ // The caller owns the store lock and transaction.
+ std::optional<std::int64_t> insertEncoded(std::int64_t time,std::string_view preview,
+  std::string_view source,const std::vector<std::uint8_t>& encoded,bool pinned=false,bool favorite=false){
+  Statement insert;
+  if(!prepare(db_,"INSERT INTO clips(created_ms,last_seen_ms,preview,source,payload,fingerprint,pinned,favorite)"
+     " VALUES(?1,?1,?2,?3,?4,?5,?6,?7)",insert))return {};
+  auto bind=[&](int position,std::string_view value){
+   return sqlite3_bind_text(insert.value,position,value.empty()?"":value.data(),static_cast<int>(value.size()),SQLITE_TRANSIENT)==SQLITE_OK;
+  };
+  if(sqlite3_bind_int64(insert.value,1,time)!=SQLITE_OK||!bind(2,preview)||!bind(3,source)||
+     sqlite3_bind_blob(insert.value,4,encoded.data(),static_cast<int>(encoded.size()),SQLITE_TRANSIENT)!=SQLITE_OK||
+     sqlite3_bind_int64(insert.value,5,static_cast<sqlite3_int64>(fingerprint(encoded)))!=SQLITE_OK||
+     sqlite3_bind_int(insert.value,6,pinned)!=SQLITE_OK||sqlite3_bind_int(insert.value,7,favorite)!=SQLITE_OK||
+     sqlite3_step(insert.value)!=SQLITE_DONE)return {};
+  return sqlite3_last_insert_rowid(db_);
+ }
  bool backupHistory(std::string_view path,std::string_view purpose){
   if(path==":memory:")return true;
   std::uint8_t suffix[16];
@@ -87,7 +105,7 @@ public:
   sqlite3_busy_timeout(db_,2500);
   if(!exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;"))return false;
   Statement version;if(!prepare(db_,"PRAGMA user_version",version)||sqlite3_step(version.value)!=SQLITE_ROW)return false;
-  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>3)return false;
+  const int current=sqlite3_column_int(version.value,0);sqlite3_finalize(version.value);version.value=nullptr;if(current>4)return false;
   if(current==0&&!exec("BEGIN IMMEDIATE;"
    "CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY AUTOINCREMENT,created_ms INTEGER NOT NULL,last_seen_ms INTEGER NOT NULL,"
    "preview TEXT NOT NULL,source TEXT NOT NULL DEFAULT '',payload BLOB NOT NULL,fingerprint INTEGER NOT NULL,"
@@ -133,12 +151,9 @@ public:
    sqlite3_bind_int64(update.value,1,now);sqlite3_bind_text(update.value,2,source.empty()?"":source.data(),static_cast<int>(source.size()),SQLITE_TRANSIENT);sqlite3_bind_int64(update.value,3,*duplicate);
    if(sqlite3_step(update.value)!=SQLITE_DONE||!exec("COMMIT;")){rollback();return {};}return duplicate;
   }
-  Statement insert;if(!prepare(db_,"INSERT INTO clips(created_ms,last_seen_ms,preview,source,payload,fingerprint) VALUES(?1,?1,?2,?3,?4,?5)",insert)){rollback();return {};}
-  sqlite3_bind_int64(insert.value,1,now);sqlite3_bind_text(insert.value,2,preview.c_str(),static_cast<int>(preview.size()),SQLITE_TRANSIENT);
-  sqlite3_bind_text(insert.value,3,source.empty()?"":source.data(),static_cast<int>(source.size()),SQLITE_TRANSIENT);
-  sqlite3_bind_blob(insert.value,4,encoded->data(),static_cast<int>(encoded->size()),SQLITE_TRANSIENT);sqlite3_bind_int64(insert.value,5,static_cast<sqlite3_int64>(hash));
-  if(sqlite3_step(insert.value)!=SQLITE_DONE){rollback();return {};}
-  const auto id=sqlite3_last_insert_rowid(db_);if(!exec("COMMIT;")){rollback();return {};}return id;
+  const auto id=insertEncoded(now,preview,source,*encoded);
+  if(!id||!exec("COMMIT;")){rollback();return {};}
+  return id;
  }
  std::vector<ClipSummary> list(std::string_view query={},std::size_t limit=100,std::optional<bool> pinned={},bool favoritesOnly=false,std::int64_t board=0)const{
   std::vector<ClipSummary> out;std::lock_guard<std::mutex> lock(mutex_);if(!db_)return out;
@@ -193,6 +208,17 @@ public:
   Statement q;if(!prepare(db_,"SELECT payload FROM clips WHERE id=?1",q))return {};sqlite3_bind_int64(q.value,1,id);
   if(sqlite3_step(q.value)!=SQLITE_ROW)return {};const auto* blob=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.value,0));const int n=sqlite3_column_bytes(q.value,0);
   if(!blob||n<=0)return {};return sync::decodeClip(blob,static_cast<std::size_t>(n));
+ }
+ std::optional<bool> clipExists(std::int64_t id)const{
+  if(id<=0)return {};
+  std::lock_guard lock(mutex_);if(!db_)return {};
+  Statement statement;
+  if(!prepare(db_,"SELECT 1 FROM clips WHERE id=?1",statement))return {};
+  sqlite3_bind_int64(statement.value,1,id);
+  const auto status=sqlite3_step(statement.value);
+  if(status==SQLITE_ROW)return true;
+  if(status==SQLITE_DONE)return false;
+  return {};
  }
  bool setPinned(std::int64_t id,bool v){return setFlag(id,"pinned",v);}
  bool setFavorite(std::int64_t id,bool v){return setFlag(id,"favorite",v);}

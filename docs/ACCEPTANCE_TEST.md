@@ -463,3 +463,9 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - PASS：本机运行 `standalone_store` 和 `standalone_worker`（2/2）。覆盖旧版设置读取、材质往返和无效值回退。
 - PASS：临时真实 Win32 HWND 上，DWM API 依次接受 Acrylic、Mica、Solid，读回的属性分别为 3、2、1。
 - NOT RUN：完整面板在浅色、深色和系统关闭透明效果下的像素与交互验收。本轮本机 Windows 10 回退与真实剪贴板测试未运行。
+
+### Alpha 139–140 迁移与独立同步
+
+- PASS：本机 Release x64 的 `standalone_store`、`standalone_worker`。覆盖兼容 Ditto fixture 导入、重复导入、拒绝不支持的数据、Pinboard 关系、原载荷与标记，以及独立同步回执和重放防护。
+- PASS：本机 Windows `windows_peer_connection`。两个独立历史库和两个独立设备证书通过 Winsock/Schannel 回环连接，收到字节相同的 Unicode 数据，最终 ACK 后发送计数增加。
+- NOT RUN：两台独立 Windows 设备的配对、网络中断和撤销验收，用户实际 Ditto 库迁移，以及同步窗口的实机交互验收。

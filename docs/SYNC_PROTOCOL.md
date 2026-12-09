@@ -200,4 +200,6 @@ The singleton sync preference row defaults to disabled. Sending local captures a
 
 Alpha 138 adds a Windows locale record to the standalone local DCP1 format. The LIVE/1–3 admission rules remain unchanged and do not admit the locale format.
 
+Alpha 140 uses the same mutually pinned LIVE/2–3 transport for explicitly started standalone sessions. Local ANSI and locale metadata may accompany Unicode in history. The network projection sends only validated Unicode or a separately approved PNG/DIB payload. The final Applied ACK requires a committed standalone history receipt and successful protected inbox cleanup.
+
 The Secure Sync page reads the local device ID/name and default-off consent from the sidecar using a dedicated background task. The worker owns its SQLite connection and returns an immutable value snapshot; the UI rechecks the active history database path before applying it. A local device-name edit is persisted to the sidecar. The UI explicitly reports that the transport is not connected. Sending and receive-to-clipboard remain disabled and are not user-toggleable until pairing and transport are implemented.

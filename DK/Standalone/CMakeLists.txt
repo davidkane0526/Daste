@@ -21,7 +21,9 @@ if(WIN32)
  target_compile_definitions(DasteStandalone PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
  target_include_directories(DasteStandalone PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../Core" "${CMAKE_CURRENT_SOURCE_DIR}/../Sync")
  target_compile_options(DasteStandalone PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4> $<$<CXX_COMPILER_ID:MSVC>:/permissive-> $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
- target_link_libraries(DasteStandalone PRIVATE Daste::Core ${DASTE_SQLITE_TARGET} user32 shell32 ole32 comctl32 comdlg32 gdi32 dwmapi d2d1 dwrite windowscodecs advapi32)
+ target_link_libraries(DasteStandalone PRIVATE Daste::Core ${DASTE_SQLITE_TARGET}
+  user32 shell32 ole32 comctl32 comdlg32 gdi32 dwmapi d2d1 dwrite windowscodecs advapi32
+  ws2_32 crypt32 bcrypt ncrypt secur32)
  set_target_properties(DasteStandalone PROPERTIES OUTPUT_NAME "DasteStandalone")
 endif()
 enable_testing()

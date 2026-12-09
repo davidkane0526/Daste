@@ -41,7 +41,7 @@ private:
  std::optional<MutationResult> mutationResult_;
  bool mutationBusy_=false;
  ImageDecoder pngDecoder_;
- std::stop_source importStop_;
+ std::atomic_bool importStop_{false};
  std::optional<QueryResult> queryResult_;
  std::optional<LoadResult> loadResult_;
  std::atomic<std::uint64_t> revision_{0},dropped_{0};
@@ -77,7 +77,7 @@ private:
       case MutationKind::boardMembership:ok=store_.setBoardMember(mutation->board,mutation->id,mutation->value);break;
       case MutationKind::importLegacy:
        imported=DittoHistoryImport::apply(store_,destinationPath,mutation->archive.path,
-          mutation->archive.sourceKey,importStop_.get_token());
+          mutation->archive.sourceKey,&importStop_);
        ok=imported.has_value();break;
      }
     }catch(...){}
@@ -124,7 +124,7 @@ public:
  bool start(std::string_view path,ImageDecoder png={}){
   if(running_||path.empty()||path.size()>4096)return false;
   pngDecoder_=std::move(png);
-  stopping_=false;running_=true;openFailed_.store(false);importStop_=std::stop_source{};
+  stopping_=false;running_=true;openFailed_.store(false);importStop_.store(false);
   try{
    thread_=std::thread([this,path=std::string(path)]{
     bool opened=false;try{opened=store_.open(path);}catch(...){}
@@ -187,11 +187,12 @@ public:
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(loadResult_);loadResult_.reset();return result;
  }
  std::uint64_t revision()const noexcept{return revision_.load();}
+ void notifyExternalCommit()noexcept{revision_.fetch_add(1);}
  bool openFailed()const noexcept{return openFailed_.load();}
  std::uint64_t dropped()const noexcept{return dropped_.load();}
  // Stop capture first; drain accepted captures before closing the DB.
  void stop(){
-  importStop_.request_stop();
+  importStop_.store(true);
   {std::lock_guard<std::mutex> lock(mutex_);if(!running_)return;stopping_=true;query_.reset();load_.reset();preview_.reset();queryResult_.reset();loadResult_.reset();previewResult_.reset();mutationResult_.reset();}
   cv_.notify_one();if(thread_.joinable())thread_.join();
   std::lock_guard<std::mutex> lock(mutex_);running_=false;

@@ -4,7 +4,7 @@
 #include <sqlite3.h>
 #include <memory>
 #include <optional>
-#include <stop_token>
+#include <atomic>
 #include <string>
 #include <string_view>
 
@@ -28,16 +28,16 @@ inline std::optional<ClipboardFormatId> legacyImportFormat(std::string_view name
     return {};
 }
 
-inline std::optional<LegacyImportScan> inspectLegacyHistory(std::string_view path,std::stop_token stop={}) {
-    if(path.empty()||path.size()>4096||path.find('\0')!=path.npos)return {};
+inline std::optional<LegacyImportScan> inspectLegacyHistory(std::string_view path,const std::atomic_bool* stop=nullptr) {
+    if(path.empty()||path.size()>4096||path.find('\0')!=path.npos||(stop&&stop->load()))return {};
     sqlite3* connection=nullptr;
     const std::string filename(path);
     const auto open=sqlite3_open_v2(filename.c_str(),&connection,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);
     std::unique_ptr<sqlite3,decltype(&sqlite3_close)> source(connection,sqlite3_close);
     if(open!=SQLITE_OK)return {};
     sqlite3_busy_timeout(source.get(),1000);
-    sqlite3_progress_handler(source.get(),2000,[](void* context){
-        return static_cast<std::stop_token*>(context)->stop_requested()?1:0;
+    if(stop)sqlite3_progress_handler(source.get(),2000,[](void* context){
+        return (*static_cast<const std::atomic_bool**>(context))->load()?1:0;
     },&stop);
     if(sqlite3_exec(source.get(),"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN",
                    nullptr,nullptr,nullptr)!=SQLITE_OK)return {};

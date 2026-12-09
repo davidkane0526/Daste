@@ -4,6 +4,8 @@
 #include "../../DK/Standalone/PanelSettings.h"
 #include "../../DK/Standalone/LegacyImportScan.h"
 #include "../../DK/Standalone/DittoHistoryImport.h"
+#include "../../DK/Standalone/StandaloneSyncPort.h"
+#include "TestPayloadProtector.h"
 int main(){
  using namespace dk::standalone;
  const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica,PanelShortcut::ctrlAltV};
@@ -101,6 +103,22 @@ int main(){
  const auto payload=imported.load(importedClips.front().id);assert(payload&&payload->formats().front().bytes==std::vector<std::uint8_t>({65,0,0,0}));
  const auto repeated=DittoHistoryImport::apply(imported,":memory:",legacyFile,"fixture");
  assert(repeated&&repeated->clips==0&&repeated->boards==0&&repeated->previouslyImported==2);
+ const core::DeviceIdentity peer{"peer",std::string(64,'a')};
+ sync::test::TestPayloadProtector protector;
+ StandaloneSyncHistory receiver(imported,":memory:",protector);
+ const sync::wire::Message incoming{sync::wire::Kind::Create,"event","peer","object",1,{66,0,0,0}};
+ using Receipt=sync::ReceiveCommit;
+ assert(receiver.apply(incoming,peer,sync::wire::Protocol::TextV1,false)==Receipt::rejected);
+ assert(receiver.apply(incoming,peer,sync::wire::Protocol::TextV1,true)==Receipt::applied);
+ assert(receiver.apply(incoming,peer,sync::wire::Protocol::TextV1,true)==Receipt::replay);
+ auto conflict=incoming;conflict.event="different";
+ assert(receiver.apply(conflict,peer,sync::wire::Protocol::TextV1,true)==Receipt::rejected);
+ const auto received=imported.list("B");assert(received.size()==1&&received.front().source=="Synced");
+ assert(imported.remove(received.front().id));
+ assert(receiver.apply(incoming,peer,sync::wire::Protocol::TextV1,true)==Receipt::replay);
+ assert(imported.list("B").empty());
+ const auto afterSync=DittoHistoryImport::apply(imported,":memory:",legacyFile,"fixture");
+ assert(afterSync&&afterSync->previouslyImported==2);
  std::filesystem::remove(legacyFile);
  std::filesystem::remove(file+"-wal");std::filesystem::remove(file+"-shm");
  std::filesystem::remove(backup);std::filesystem::remove(file);std::filesystem::remove(fixture);

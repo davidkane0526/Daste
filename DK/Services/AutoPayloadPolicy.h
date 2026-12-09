@@ -19,7 +19,8 @@ inline std::optional<ClipboardPayload> projectAutoPayload(const ClipboardPayload
   for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::dib&&f.format!=ClipboardFormatId::png&&f.format!=ClipboardFormatId::dibV5)return {};
  }else{
   if(item->bytes.size()>65536||item->encoding!=ClipboardDataEncoding::utf16LittleEndian)return {};
-  for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText)return {};
+  for(const auto& f:p.formats())
+   if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText&&f.format!=ClipboardFormatId::windowsLocale)return {};
  }
  ClipboardPayload result;
  if(result.addCopy(item->format,item->bytes.data(),item->bytes.size(),item->encoding,item->codePage)!=ClipboardPayloadStatus::ok)return {};
