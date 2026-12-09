@@ -48,6 +48,7 @@ constexpr UINT ID_BOARDS=120,ID_NEW_BOARD=121,ID_RENAME_BOARD=122,ID_DELETE_BOAR
 constexpr UINT ID_ALL_BOARDS=124,ID_REMOVE_FROM_BOARD=125,ID_FIRST_BOARD=1000;
 constexpr UINT ID_CHECK_LEGACY=126;
 constexpr UINT ID_SECURE_SYNC=127;
+constexpr UINT ID_CHECK_UPDATE=128;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -80,6 +81,18 @@ std::wstring databasePath(){
  const int status=SHCreateDirectoryExW(nullptr,folder.c_str(),nullptr);
  if(status!=ERROR_SUCCESS&&status!=ERROR_ALREADY_EXISTS&&status!=ERROR_FILE_EXISTS)return {};
  return folder+L"\\history-v1.db";
+}
+std::wstring updaterPath(){
+ std::wstring executable(32768,L'\0');
+ const auto length=GetModuleFileNameW(nullptr,executable.data(),static_cast<DWORD>(executable.size()));
+ if(!length||length>=executable.size())return {};
+ executable.resize(length);
+ const auto separator=executable.find_last_of(L"\\/");
+ if(separator==executable.npos)return {};
+ auto script=executable.substr(0,separator+1)+L"DasteStandaloneUpdate.ps1";
+ const DWORD attributes=GetFileAttributesW(script.c_str());
+ if(attributes==INVALID_FILE_ATTRIBUTES||attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return {};
+ return script;
 }
 class App;
 class ClipboardListener{
@@ -143,13 +156,25 @@ public:
    AppendMenuW(menu,MF_STRING,ID_SHOW,L"Open Daste");
    AppendMenuW(menu,MF_STRING,ID_SETTINGS,L"Settings");
    AppendMenuW(menu,MF_STRING,ID_SECURE_SYNC,L"Secure clipboard sync...");
+   if(!updaterPath().empty())AppendMenuW(menu,MF_STRING,ID_CHECK_UPDATE,L"Check for updates...");
    AppendMenuW(menu,MF_STRING|(legacyScanGate.occupied()||importingLegacy?MF_GRAYED:0),ID_CHECK_LEGACY,L"Import Ditto history...");
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,ID_EXIT,L"Exit Daste");
    POINT p{};GetCursorPos(&p);SetForegroundWindow(hwnd);
    const auto cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
    DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
-   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_SECURE_SYNC)openSync(0);else if(cmd==ID_CHECK_LEGACY)checkLegacyHistory();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
+   menuOpen=false;if(cmd==ID_SHOW)show();else if(cmd==ID_SETTINGS)openSettings();else if(cmd==ID_SECURE_SYNC)openSync(0);else if(cmd==ID_CHECK_UPDATE)checkForUpdate();else if(cmd==ID_CHECK_LEGACY)checkLegacyHistory();else if(cmd==ID_EXIT){exiting=true;DestroyWindow(hwnd);}return;
   }menuOpen=false;
+ }
+ void checkForUpdate(){
+  if(pastePending)return;
+  const auto script=updaterPath();
+  wchar_t system[MAX_PATH]{};
+  const auto length=GetSystemDirectoryW(system,static_cast<UINT>(std::size(system)));
+  if(script.empty()||!length||length>=std::size(system))return;
+  const auto program=std::wstring(system)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const auto arguments=L"-NoLogo -NoProfile -File \""+script+L"\"";
+  if(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",program.c_str(),arguments.c_str(),nullptr,SW_HIDE))<=32)
+   notice(L"Could not start the update check.");
  }
  void openSync(std::int64_t clip){
   if(menuOpen||pastePending||history.openFailed())return;
