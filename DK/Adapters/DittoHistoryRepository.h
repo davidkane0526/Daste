@@ -24,6 +24,7 @@ class DittoHistoryRepository final:public IHistoryViewRepository {
    case HistoryMutationKind::insertOrder:return ClipMutationKind::insertOrder;
    case HistoryMutationKind::swapOrder:return ClipMutationKind::swapOrder;
    case HistoryMutationKind::removeBoard:return ClipMutationKind::removeBoard;
+   case HistoryMutationKind::insertPinnedOrder:return ClipMutationKind::insertPinnedOrder;
   }
   throw std::invalid_argument("Unknown history mutation");
  }
@@ -75,6 +76,7 @@ inline HistoryMutationRequest historyMutation(const ClipMutationRequest& request
   case ClipMutationKind::insertOrder:result.kind=HistoryMutationKind::insertOrder;break;
   case ClipMutationKind::swapOrder:result.kind=HistoryMutationKind::swapOrder;break;
   case ClipMutationKind::removeBoard:result.kind=HistoryMutationKind::removeBoard;break;
+  case ClipMutationKind::insertPinnedOrder:result.kind=HistoryMutationKind::insertPinnedOrder;break;
  }
  result.ids=request.ids;result.group=request.group;result.enabled=request.enabled;
  result.name=request.name;result.sourceRank=request.sourceRank;result.targetRank=request.targetRank;

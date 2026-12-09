@@ -45,6 +45,17 @@ int main(int argc,char** argv){
  assert(!run(K::pin,{1},true,10).committed);
  assert(run(K::pin,{2},false,10).committed);assert(scalar(db,"SELECT stickyClipGroupOrder FROM Main WHERE lID=2")==-2147483647);
  assert(scalar(db,"SELECT CRC FROM Main WHERE lID=2")==22);
+ // Global pinned order is independent of normal and group order.
+ dk::ClipMutationRequest pinned{path,K::insertPinnedOrder,{3,1},0,true,{},5.,6.};
+ assert(dk::mutateClips(pinned).committed);
+ assert(scalar(db,"SELECT stickyClipOrder FROM Main WHERE lID=3")==2&&scalar(db,"SELECT stickyClipOrder FROM Main WHERE lID=1")==1);
+ assert(scalar(db,"SELECT clipOrder FROM Main WHERE lID=3")==3&&scalar(db,"SELECT stickyClipGroupOrder FROM Main WHERE lID=3")==8);
+ assert(!dk::mutateClips(pinned).committed); // stale rank
+ assert(!dk::mutateClips({path,K::insertPinnedOrder,{2,3},0,true,{},-2147483647.,2.}).committed);
+ assert(run(K::pin,{2},true,10).committed);
+ assert(dk::mutateClips({path,K::insertPinnedOrder,{3,2},10,true,{},8.,9.}).committed);
+ assert(scalar(db,"SELECT stickyClipGroupOrder FROM Main WHERE lID=3")==2&&scalar(db,"SELECT stickyClipOrder FROM Main WHERE lID=3")==2);
+ assert(run(K::pin,{2},false,10).committed);
  assert(!run(K::remove,{10}).committed);
  dk::ClipMutationRequest create{path,K::createBoard,{},0,false,u"Board 'quoted'"};
  auto board=dk::mutateClips(create);assert(board.committed&&board.createdId>10);

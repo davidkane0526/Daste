@@ -77,6 +77,12 @@ int main(int argc,char** argv){
   assert(repo.mutate({K::favorite,{1},0,true}).committed());
   assert(repo.mutate({K::pin,{1},0,true}).committed());
   assert(repo.queryLayers("",0,48,0,0,true).first.rows.front().id==1);
+  assert(repo.mutate({K::pin,{2},0,true}).committed());
+  auto pins=repo.queryLayers("",0,48,0).first;assert(pins.rows.size()==2&&pins.rows[0].id==2);
+  HistoryMutationRequest pinned{K::insertPinnedOrder,{1,2},0,true,{},pins.rows[1].stickyOrder,pins.rows[0].stickyOrder};
+  assert(repo.mutate(pinned).committed()&&repo.queryLayers("",0,48,0).first.rows[0].id==1);
+  assert(!repo.mutate(pinned).committed());
+  assert(repo.mutate({K::pin,{2},0,false}).committed());
   HistoryMutationRequest board;board.kind=K::createBoard;board.name=u"Research";auto created=repo.mutate(board);assert(created.committed()&&created.createdId>2);
   assert(repo.mutate({K::moveBoard,{1},created.createdId}).committed());
   assert(repo.queryLayers("",0,48,0,created.createdId).second.rows.front().id==1);

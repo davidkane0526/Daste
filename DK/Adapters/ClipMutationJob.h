@@ -4,12 +4,13 @@
 #include <ctime>
 #include <string>
 #include "OrderInsert.h"
+#include "../Storage/PinnedOrderStore.h"
 #include "OrderSwap.h"
 #include <cmath>
 #include <set>
 #include <vector>
 namespace dk {
-enum class ClipMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder, removeBoard };
+enum class ClipMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder, removeBoard, insertPinnedOrder };
 struct ClipMutationRequest {
  std::string path;
  ClipMutationKind kind=ClipMutationKind::favorite;
@@ -24,7 +25,7 @@ inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
  using namespace sqlite_write;
  using K=ClipMutationKind;
  const bool creating=r.kind==K::createBoard,renaming=r.kind==K::renameBoard,removingBoard=r.kind==K::removeBoard;
- const bool moving=r.kind==K::moveBoard,reordering=r.kind==K::insertOrder||r.kind==K::swapOrder;
+ const bool moving=r.kind==K::moveBoard,reordering=r.kind==K::insertOrder||r.kind==K::swapOrder||r.kind==K::insertPinnedOrder;
  if(r.path.empty()||r.ids.size()>48||r.group>INT_MAX||r.group<(moving?-1:0)||
     (moving&&r.group==0)||(creating?!r.ids.empty():r.ids.empty())||
     (reordering&&r.ids.size()!=2)||(!creating&&!moving&&!reordering&&r.kind!=K::favorite&&r.ids.size()!=1)||
@@ -138,6 +139,7 @@ inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
     }
     break;
    }
+   case K::insertPinnedOrder:{insertPinnedOrder(raw,PinnedOrderSchema::ditto,r.group,r.ids[0],r.ids[1],r.sourceRank,r.targetRank,r.enabled);break;}
    case K::insertOrder:case K::swapOrder:{
     // Reuse the existing guarded rank SQL without changing its stale/tie policy.
     const auto sql=r.kind==K::insertOrder?insertOrderSql(r.group!=0):std::string(swapOrderSql(r.group!=0));

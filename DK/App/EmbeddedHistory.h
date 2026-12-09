@@ -105,7 +105,7 @@ dk::CardDrag drag;
 dk::CardDrop dropTarget=dk::CardDrop::none;
 std::size_t reorderTarget=static_cast<std::size_t>(-1);
 bool reorderBefore=true;
-struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;};
+struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;bool pinned=false;};
 PendingOrder pickedOrder;
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,protectedImportTimer=514,pinStackTimer=517;
@@ -771,7 +771,7 @@ void completeClipMutation(HWND hwnd){
  if(request.path!=path||!sameDatabase()){historyDirty=true;return;}
  using K=dk::ClipMutationKind;
  if(!result.committed){
-  if(request.kind==K::insertOrder||request.kind==K::swapOrder){
+  if(request.kind==K::insertOrder||request.kind==K::swapOrder||request.kind==K::insertPinnedOrder){
    pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");cursors.assign(1,0);requestPage(hwnd);return;
   }
   status=tr(request.kind==K::pin?L"Pin change failed":request.kind==K::remove?L"Delete failed":request.kind==K::removeBoard?L"Delete pinboard failed":request.kind==K::renameBoard?L"Rename failed":request.kind==K::createBoard?L"Create pinboard failed":request.kind==K::moveBoard?L"Move failed":L"Favorites update failed");
@@ -786,7 +786,7 @@ void completeClipMutation(HWND hwnd){
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::renameBoard){operationNotice=tr(L"Pinboard renamed");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::moveBoard){operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size())+tr(L" clips");requestPage(hwnd);return;}
- if(request.kind==K::insertOrder||request.kind==K::swapOrder){pickedOrder={};operationNotice=tr(L"Card inserted");cursors.assign(1,0);requestPage(hwnd);return;}
+ if(request.kind==K::insertOrder||request.kind==K::swapOrder||request.kind==K::insertPinnedOrder){pickedOrder={};operationNotice=tr(request.kind==K::insertPinnedOrder?L"Pinned order updated":L"Card inserted");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==dk::ClipMutationKind::favorite&&quick&&!favorites&&!loading){
   for(auto& row:page.rows)if(row.id==id)row.favorite=request.enabled;
   actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);
@@ -3409,18 +3409,40 @@ bool orderScope(){
 bool canReorder(std::size_t i){
  if(!orderScope()||i>=page.rows.size()||i==layout.selected)return false;
  const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
- return src.stickyOrder==-2147483647.&&dest.stickyOrder==-2147483647.;
+ return (src.stickyOrder!=-2147483647.)==(dest.stickyOrder!=-2147483647.);
 }
 void insertCard(HWND hwnd,const PendingOrder& source,std::size_t i,bool before){
  if(!orderScope()||!source.id||source.scope!=board||i>=page.rows.size()||!sameDatabase())return;
- const auto& dest=page.rows[i];if(dest.id==source.id||dest.stickyOrder!=-2147483647.)return;
- if(startClipMutation(hwnd,dk::ClipMutationKind::insertOrder,{source.id,dest.id},before,board,false,{},source.rank,dest.sortOrder))return;
+ const auto& dest=page.rows[i];const bool pinned=dest.stickyOrder!=-2147483647.;if(dest.id==source.id||pinned!=source.pinned)return;
+ if(startClipMutation(hwnd,pinned?dk::ClipMutationKind::insertPinnedOrder:dk::ClipMutationKind::insertOrder,{source.id,dest.id},before,board,false,{},source.rank,pinned?dest.stickyOrder:dest.sortOrder))return;
  pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");
  cursors.assign(1,0);requestPage(hwnd);
 }
 void rememberOrder(HWND hwnd){
- if(!orderScope())return;const auto& src=page.rows[layout.selected];if(src.stickyOrder!=-2147483647.)return;
- pickedOrder={src.id,board,src.sortOrder};InvalidateRect(hwnd,nullptr,FALSE);
+ if(!orderScope())return;const auto& src=page.rows[layout.selected];const bool pinned=src.stickyOrder!=-2147483647.;
+ pickedOrder={src.id,board,pinned?src.stickyOrder:src.sortOrder,pinned};InvalidateRect(hwnd,nullptr,FALSE);
+}
+// Explicit order UI also works when 3D stack exposes only narrow edges.
+void pinnedOrderMenu(HWND hwnd,POINT pt,std::size_t source=static_cast<std::size_t>(-1)){
+ if(!orderScope()||page.pinned<2)return;
+ auto titleFor=[&](std::size_t i){auto label=page.rows[i].summary.substr(0,64);for(auto& c:label)if(c==L'\r'||c==L'\n'||c==L'\t'||c==L'&')c=L' ';if(label.empty())label=tr(kinds[page.rows[i].kind]);return std::to_wstring(i+1)+L". "+label;};
+ if(source>=page.pinned){
+  HMENU menu=CreatePopupMenu();if(!menu)return;
+  AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tr(L"Choose pinned card to move"));
+  for(std::size_t i=0;i<page.pinned;++i){auto label=titleFor(i);AppendMenuW(menu,MF_STRING,4500+i,label.c_str());}
+  busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+  if(choice<4500||choice>=4500+page.pinned)return;source=choice-4500;
+ }
+ if(source>=page.pinned||!sameDatabase())return;
+ const auto& src=page.rows[source];PendingOrder moving{src.id,board,src.stickyOrder,true};
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tr(L"Choose new pinned position"));
+ for(std::size_t i=0;i<page.pinned;++i){
+  if(i==source)continue;auto label=titleFor(i);auto before=std::wstring(tr(L"Insert before"))+L" "+label,after=std::wstring(tr(L"Insert after"))+L" "+label;
+  AppendMenuW(menu,MF_STRING,5000+2*i,before.c_str());AppendMenuW(menu,MF_STRING,5001+2*i,after.c_str());
+ }
+ busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(choice>=5000&&choice<5000+2*page.pinned)insertCard(hwnd,moving,(choice-5000)/2,(choice-5000)%2==0);
 }
 void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
@@ -3453,8 +3475,14 @@ void cardMenu(HWND hwnd,POINT pt){
  if(orderScope()){
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
    const auto& row=page.rows[layout.selected];
-   AppendMenuW(menu,MF_STRING|(row.stickyOrder!=-2147483647.?MF_GRAYED:0),11,tr(L"Pick up card for reordering across pages"));
-   if(pickedOrder.id){bool allowed=pickedOrder.scope==board&&pickedOrder.id!=row.id&&row.stickyOrder==-2147483647.;
+   const bool pinned=row.stickyOrder!=-2147483647.;
+   AppendMenuW(menu,MF_STRING,11,tr(pinned?L"Pick up pinned card for reordering":L"Pick up card for reordering across pages"));
+   if(pinned){
+    AppendMenuW(menu,MF_STRING|(layout.selected==0?MF_GRAYED:0),17,tr(L"Move pinned card earlier"));
+    AppendMenuW(menu,MF_STRING|(layout.selected+1>=page.pinned?MF_GRAYED:0),18,tr(L"Move pinned card later"));
+    AppendMenuW(menu,MF_STRING|(page.pinned<2?MF_GRAYED:0),19,tr(L"Reorder pinned cards..."));
+   }
+   if(pickedOrder.id){bool allowed=pickedOrder.scope==board&&pickedOrder.id!=row.id&&pickedOrder.pinned==pinned;
      AppendMenuW(menu,MF_STRING|(allowed?0:MF_GRAYED),12,tr(L"Insert picked card before this"));
      AppendMenuW(menu,MF_STRING|(allowed?0:MF_GRAYED),13,tr(L"Insert picked card after this"));
      AppendMenuW(menu,MF_STRING,14,tr(L"Cancel picked card"));}
@@ -3462,7 +3490,7 @@ void cardMenu(HWND hwnd,POINT pt){
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  if(selected>=6800&&selected-6800<scriptGuids.size()){action(hwnd,0,false,scriptGuids[selected-6800]);return;}
- switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
+ switch(selected){case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 17:case 18:{auto i=layout.selected;if(i<page.pinned&&((selected==17&&i>0)||(selected==18&&i+1<page.pinned))){auto& row=page.rows[i];insertCard(hwnd,{row.id,board,row.stickyOrder,true},selected==17?i-1:i+1,selected==17);}break;}case 19:pinnedOrderMenu(hwnd,pt,layout.selected);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
  auto right=g.footerStatus.right;return {(std::max)(g.footerStatus.left,right-100),g.footerStatus.top,right,g.footerStatus.bottom};
@@ -3470,10 +3498,12 @@ dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
 void showHiddenPins(HWND hwnd){
  if(loading||busy||page.pinned<=layout.fixedVisible(clientWidth(hwnd)))return;
  auto fixed=layout.fixedVisible(clientWidth(hwnd));HMENU menu=CreatePopupMenu();if(!menu)return;
+ if(orderScope()&&page.pinned>1){AppendMenuW(menu,MF_STRING,4299,tr(L"Reorder pinned cards..."));AppendMenuW(menu,MF_SEPARATOR,0,nullptr);}
  for(std::size_t i=fixed;i<page.pinned;++i){auto label=page.rows[i].summary.substr(0,64);for(auto& c:label)if(c==L'\r'||c==L'\n'||c==L'\t'||c==L'&')c=L' ';if(label.empty())label=tr(kinds[page.rows[i].kind]);AppendMenuW(menu,MF_STRING,4300+i,label.c_str());}
  if(page.pinsMore)AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tr(L"Refine search for more pinned clips"));
  auto r=pinOverflowRect(geometry(hwnd));auto dpi=uiDpi(hwnd);POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.top),dpi,96)};ClientToScreen(hwnd,&pt);
  busy=true;auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ if(choice==4299){pinnedOrderMenu(hwnd,pt);return;}
  if(choice>=4300+fixed&&choice<4300+page.pinned){layout.selected=choice-4300;selection.click(layout.selected);action(hwnd,0);}
 }
 dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
@@ -3892,7 +3922,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
      auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
-     if(reorderTarget<page.rows.size())reorderBefore=x<motion.x(i,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride())+layout.cardWidth/2;
+     if(reorderTarget<page.rows.size())reorderBefore=x<(i<page.pinned?layout.fixedX(i):motion.x(i,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
      if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
      if(drag.active())return 0;
    }
@@ -3908,11 +3938,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!drag.armed())return 0;
    auto scale=96.f/uiDpi(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
    auto insertion=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
-   const bool before=insertion<page.rows.size()&&x<motion.x(insertion,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride())+layout.cardWidth/2;
+   const bool before=insertion<page.rows.size()&&x<(insertion<page.pinned?layout.fixedX(insertion):motion.x(insertion,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
    const bool wasDrag=drag.active();auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
    if(destination==dk::CardDrop::favorites)setFavorite(hwnd,true);
    else if(destination==dk::CardDrop::boards)moveBoard(hwnd,menuPoint(hwnd,1));
-   else if(canReorder(insertion)){auto& src=page.rows[layout.selected];insertCard(hwnd,PendingOrder{src.id,board,src.sortOrder},insertion,before);}
+   else if(wasDrag&&canReorder(insertion)){auto& src=page.rows[layout.selected];const bool pinned=src.stickyOrder!=-2147483647.;insertCard(hwnd,PendingOrder{src.id,board,pinned?src.stickyOrder:src.sortOrder,pinned},insertion,before);}
    else if(!wasDrag&&selection.size()>1&&layout.selected<page.rows.size())selection.click(layout.selected);
    InvalidateRect(hwnd,nullptr,FALSE);return 0;
  }
@@ -3991,7 +4021,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      // Preserve an existing multi-selection when starting a plain drag from one of its members.
      if(!modifier&&selection.size()>1&&selection.contains(index)){layout.selected=index;SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
      else if(!pickCard(hwnd,x,y))return 0;
-     if(msg==WM_LBUTTONDOWN&&!modifier&&index>=page.pinned){resetMotion(hwnd);drag.arm(x,y);SetCapture(hwnd);if(GetCapture()!=hwnd)cancelDrag(hwnd);}
+     if(msg==WM_LBUTTONDOWN&&!modifier&&(index>=page.pinned||(!layout.stackPins&&orderScope()))){resetMotion(hwnd);drag.arm(x,y);SetCapture(hwnd);if(GetCapture()!=hwnd)cancelDrag(hwnd);}
    }
    return 0;
  }

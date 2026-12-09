@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeHistoryStore.h"
 #include "HistoryViewRepository.h"
+#include "PinnedOrderStore.h"
 #include "../Core/TextModel.h"
 #include <ctime>
 namespace dk {
@@ -89,6 +90,8 @@ public:
     require(sqlite3_bind_double(q.get(),1,rank)==SQLITE_OK);integer(q.get(),2,r.ids.front());if(r.group)integer(q.get(),3,r.group);changed(db(),q.get(),1);
    }else if(r.kind==K::moveBoard){
     for(auto id:r.ids){auto q=prepare(db(),"UPDATE clips SET parent_id=?,group_rank=? WHERE id=?");integer(q.get(),1,r.group>0?r.group:0);require(sqlite3_bind_double(q.get(),2,S::nextRank(db(),"SELECT coalesce(max(group_rank),0) FROM clips"))==SQLITE_OK);integer(q.get(),3,id);changed(db(),q.get(),1);}
+   }else if(r.kind==K::insertPinnedOrder){
+    insertPinnedOrder(db(),PinnedOrderSchema::native,r.group,r.ids[0],r.ids[1],r.sourceRank,r.targetRank,r.enabled);
    }else if(r.kind==K::swapOrder||r.kind==K::insertOrder){
     const std::string rank=r.group?"group_rank":"rank",pin=r.group?"group_pin":"pin",scope="is_group=0 AND "+pin+"=-2147483647 AND (?2=0 OR parent_id=?2)";
     auto get=[&](std::int64_t id){auto q=prepare(db(),("SELECT "+rank+" FROM clips WHERE id=?1 AND "+scope).c_str());integer(q.get(),1,id);integer(q.get(),2,r.group);require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_double(q.get(),0);};
