@@ -381,6 +381,7 @@ int main(){
    await([&]{return lc->phase.load()==S::listening;});
    seed(destination,bPath,B,A,401,'Z',true);
    auto again=std::make_shared<SyncServiceControl>();
+   cr.startupRestore=true; // exercise prior physical binding on worker restart
    auto second=std::async(std::launch::async,[&]{return runSyncService(cr,again);});
    await([&]{return lc->sentClips.load()==2&&again->receivedClips.load()==1;});
    again->cancel();lc->cancel();
@@ -436,6 +437,18 @@ int main(){
    assert(f4.wait_for(5s)==std::future_status::ready&&f4.get().phase==S::stopped);
    {PayloadStore store(aPath,source);WindowsPayloadProtector protector;PayloadOutbox queue(store.database(),protector);assert(queue.pendingAutomatic(B)==1&&queue.pendingAutomatic(C)==0);assert(queue.purgeAutomatic(B));}
    cleanup(cPath,C);DeleteFileW(third.c_str());
+  }
+  // Startup restoration must reject a replacement at the identical path,
+  // even if its history schema and all copied records are valid.
+  {
+   const auto original=tempPath();
+   assert(MoveFileW(source.c_str(),original.c_str()));
+   assert(CopyFileW(original.c_str(),source.c_str(),TRUE));
+   SyncServiceRequest restore{source,aPath,L"127.0.0.1",0,PeerConnectionRole::listen,A,B,true,false,true};
+   restore.startupRestore=true;
+   const auto control=std::make_shared<SyncServiceControl>();
+   assert(runSyncService(restore,control).phase==SyncServicePhase::denied&&!control->boundPort.load());
+   assert(DeleteFileW(source.c_str())&&MoveFileW(original.c_str(),source.c_str()));
   }
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
  }

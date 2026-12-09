@@ -1,103 +1,62 @@
 #pragma once
+#include "AutomaticSyncEngine.h"
 #include "../Sync/ProtectedTextInbox.h"
 #include "../Adapters/WindowsTextHistory.h"
 #include "HistoryCommitted.h"
-#include "LiveFramePort.h"
+#include <ctime>
 
 namespace dk::sync::win {
-// LIVE/2 uses a fixed four-byte big-endian length followed by exactly one
-// TextV1 frame. Zero length marks an empty sending turn, never an ACK.
-// Each turn is sequential and bounded; no concurrent socket writers.
-template<class Channel> class AutoTextTurns {
- Channel& channel_;
+// Adapter owns no handles; lifetime is the single Windows worker.
+class WindowsAutomaticPorts final:public AutomaticQueuePort,public AutomaticHistoryPort {
  sqlite3* sidecar_;
  sqlite3* history_;
  const PayloadProtector& protector_;
- const core::DeviceIdentity& local_;
  const core::DeviceIdentity& peer_;
- const std::shared_ptr<SyncServiceControl>& control_;
- using Deadline=typename Channel::Deadline;
- bool images_;
- std::size_t maxFrame()const noexcept{return (images_?autoImageLimit+64:65536)+wire::header+wire::maxMeta+1;}
- bool sendFrame(const wire::Bytes& bytes,Deadline end){return LiveFramePort<Channel>(channel_,maxFrame()).send(bytes,end);}
- std::optional<wire::Bytes> receiveFrame(Deadline end){return LiveFramePort<Channel>(channel_,maxFrame()).receive(end);}
- bool currentSnapshot(const QueuedPayload& item,const ClipboardPayload& payload){
-  // Refuse a deleted/edited source record even if an old encrypted queue
-  // entry remains. Never use a CRC alone as proof of identical content.
-  if(item.localClipId<=0)return false;
-  auto q=dk::sqlite_write::prepare(history_,"SELECT CRC FROM Main WHERE lID=? AND bIsGroup=0");
-  dk::sqlite_write::integer(q.get(),1,item.localClipId);
-  if(sqlite3_step(q.get())!=SQLITE_ROW)return false;
-  const auto crc=sqlite3_column_int64(q.get(),0);q.reset();
-  const auto current=selectedText(history_,item.localClipId,crc,false,true,images_);
-  return current&&*current==payload;
+ SyncServiceControl& control_;
+ static QueuedPayload stored(const AutomaticQueueItem& item){
+  return {item.event,item.origin,item.object,item.sequence,{},item.localClipId};
  }
 public:
- AutoTextTurns(Channel& channel,sqlite3* sidecar,sqlite3* history,const PayloadProtector& protector,
-  const core::DeviceIdentity& local,const core::DeviceIdentity& peer,const std::shared_ptr<SyncServiceControl>& control,bool images=false)
- :channel_(channel),sidecar_(sidecar),history_(history),protector_(protector),local_(local),peer_(peer),control_(control),images_(images){}
- bool sendTurn(Deadline end){
-  if(!channel_.ready())return false;
-  PayloadOutbox out(sidecar_,protector_);
-  const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  constexpr auto scope=PayloadQueueScope::automatic;
-  if(!out.recover(peer_,now,true,scope))return false;
-  auto item=out.claim(peer_,now,true,{},scope);
-  if(!item)return sendFrame({},end);
-  if(item->origin!=local_.id)return false;
-  auto payload=decodeClip(item->envelope);
-  if(!payload||payload->formatCount()!=1)return false;
-  const auto* text=payload->find(ClipboardFormatId::unicodeText);
-  const auto protocol=text?wire::Protocol::TextV1:wire::Protocol::PayloadV2;
-  if(text){
-   if(text->encoding!=ClipboardDataEncoding::utf16LittleEndian||text->bytes.size()>65536||!core::validText(text->bytes))return false;
-  }else if(!images_||!autoImagePayload(*payload)||!safeHistoryPayload(*payload,decodeHistoryPng)){
-   control_->issue.store(SyncIssue::unsupportedFormat);control_->skippedClips.fetch_add(1);return sendFrame({},end);
-  }
-  if(!currentSnapshot(*item,*payload)){
-   // Only discard if the history record is definitively absent, not if a
-   // transient SQLite read/format check failed.
-   auto q=dk::sqlite_write::prepare(history_,"SELECT 1 FROM Main WHERE lID=?");
-   dk::sqlite_write::integer(q.get(),1,item->localClipId);
-   const auto rc=sqlite3_step(q.get());q.reset();
-   if(rc==SQLITE_DONE)out.discardAutomatic(peer_,*item);
-   control_->issue.store(SyncIssue::sourceChanged);control_->skippedClips.fetch_add(1);return sendFrame({},end);
-  }
-  wire::Message m{text?wire::Kind::Create:wire::Kind::PayloadCreate,item->event,item->origin,item->object,static_cast<std::uint64_t>(item->sequence),text?text->bytes:item->envelope};
-  auto encoded=wire::encode(m,protocol);if(!encoded||!sendFrame(*encoded,end))return false;
-  auto reply=receiveFrame(end);if(!reply||reply->empty()||!channel_.ready())return false;
-  auto ack=wire::decode(*reply,protocol);if(!ack||!wire::isAck(ack->kind,protocol)||ack->event!=m.event||
-      ack->origin!=m.origin||ack->object!=m.object||ack->seq!=m.seq)return false;
-  if(ack->stage==wire::AckStage::Quarantined){control_->issue.store(SyncIssue::quarantined);control_->skippedClips.fetch_add(1);return true;}
-  if(!wire::finalAck(*ack,m,protocol)||!out.finish(peer_,{m.event,m.origin,m.object,static_cast<std::int64_t>(m.seq),true},true,scope))return false;
-  control_->issue.store(SyncIssue::none);control_->sentClips.fetch_add(1);return true;
+ WindowsAutomaticPorts(sqlite3* sidecar,sqlite3* history,const PayloadProtector& protector,const core::DeviceIdentity& peer,SyncServiceControl& control)
+ :sidecar_(sidecar),history_(history),protector_(protector),peer_(peer),control_(control){}
+ bool recover(std::int64_t now)override{return PayloadOutbox(sidecar_,protector_).recover(peer_,now,true,PayloadQueueScope::automatic);}
+ std::optional<AutomaticQueueItem> claim(std::int64_t now)override{
+  auto item=PayloadOutbox(sidecar_,protector_).claim(peer_,now,true,{},PayloadQueueScope::automatic);
+  if(!item)return {};
+  return AutomaticQueueItem{item->event,item->origin,item->object,item->sequence,item->localClipId,std::move(item->envelope)};
  }
- bool receiveTurn(Deadline end){
-  auto encoded=receiveFrame(end);if(!encoded||!channel_.ready())return false;
-  if(encoded->empty())return true;
-  if(encoded->size()<wire::header)return false;
-  const bool rich=wire::get(*encoded,4,2)==2;
-  if(rich&&!images_)return false;
-  const auto protocol=rich?wire::Protocol::PayloadV2:wire::Protocol::TextV1;
-  const auto m=wire::decode(*encoded,protocol);
-  if(!m||!wire::isCreate(m->kind,protocol)||m->origin!=peer_.id)return false;
-  if(rich){
-   auto payload=decodeClip(m->data);
-   if(!payload||!autoImagePayload(*payload)||!safeHistoryPayload(*payload,decodeHistoryPng))return false;
-  }else if(m->data.size()>65536)return false;
+ bool finish(const AutomaticQueueItem& item)override{
+  return PayloadOutbox(sidecar_,protector_).finish(peer_,{item.event,item.origin,item.object,item.sequence,true},true,PayloadQueueScope::automatic);
+ }
+ bool discardMissing(const AutomaticQueueItem& item)override{return PayloadOutbox(sidecar_,protector_).discardAutomatic(peer_,stored(item));}
+ std::uint64_t pending()override{return static_cast<std::uint64_t>(PayloadOutbox(sidecar_,protector_).pendingAutomatic(peer_));}
+ bool purge()override{return PayloadOutbox(sidecar_,protector_).purgeAutomatic(peer_);}
+ SourceSnapshotState inspect(const AutomaticQueueItem& item,const ClipboardPayload& payload,bool images)override{
+  using S=SourceSnapshotState;
+  if(!history_||item.localClipId<=0)return S::changedOrUnavailable;
+  auto q=dk::sqlite_write::prepare(history_,"SELECT CRC,bIsGroup FROM Main WHERE lID=?");
+  dk::sqlite_write::integer(q.get(),1,item.localClipId);
+  const auto rc=sqlite3_step(q.get());
+  if(rc==SQLITE_DONE)return S::missing;
+  if(rc!=SQLITE_ROW||sqlite3_column_int(q.get(),1)!=0)return S::changedOrUnavailable;
+  const auto crc=sqlite3_column_int64(q.get(),0);q.reset();
+  const auto current=selectedText(history_,item.localClipId,crc,false,true,images);
+  return current&&*current==payload?S::exact:S::changedOrUnavailable;
+ }
+ bool admitImage(const ClipboardPayload& p)override{return safeHistoryPayload(p,decodeHistoryPng);}
+ ReceiveCommit receive(const wire::Message& m,wire::Protocol protocol)override{
+  if(!history_||control_.stop.load())return ReceiveCommit::rejected;
   ProtectedTextInbox inbox(sidecar_,protector_,protocol);
-  if(inbox.receive(*m,peer_,true)==ProtectedReceipt::rejected||!channel_.ready())return false;
-  const bool applied=inbox.applyStored(*m,peer_,true,[&](const wire::Message& event,const core::DeviceIdentity& peer){
-   if(control_->stop.load())return false;
-   const auto result=ReceivedTextHistory(history_,protector_).apply(event,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol,decodeHistoryPng);
-   if(result==HistoryApplyResult::applied){
-    control_->receivedClips.fetch_add(1);dk::historyCommitted();
-   }
+  if(inbox.receive(m,peer_,true)==ProtectedReceipt::rejected)return ReceiveCommit::rejected;
+  HistoryApplyResult result=HistoryApplyResult::rejected;
+  const bool applied=inbox.applyStored(m,peer_,true,[&](const wire::Message& event,const core::DeviceIdentity& peer){
+   if(control_.stop.load())return false;
+   result=ReceivedTextHistory(history_,protector_).apply(event,peer,static_cast<std::int64_t>(std::time(nullptr)),true,protocol,decodeHistoryPng);
+   if(result==HistoryApplyResult::applied)dk::historyCommitted();
    return result!=HistoryApplyResult::rejected;
   });
-  if(!channel_.ready())return false;
-  wire::Message ack{rich?wire::Kind::PayloadAck:wire::Kind::Ack,m->event,m->origin,m->object,m->seq,{},applied?wire::AckStage::Applied:wire::AckStage::Quarantined};
-  const auto reply=wire::encode(ack,protocol);return reply&&sendFrame(*reply,end);
+  if(!applied)return ReceiveCommit::quarantined;
+  return result==HistoryApplyResult::applied?ReceiveCommit::applied:ReceiveCommit::replay;
  }
 };
 }

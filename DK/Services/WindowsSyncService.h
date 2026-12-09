@@ -5,6 +5,7 @@
 #include "WindowsPeerConnectionJob.h"
 #include "AutoTextTurns.h"
 #include "SyncDeviceConfig.h"
+#include "LiveSessionEngine.h"
 #include <thread>
 
 namespace dk::sync::win {
@@ -13,6 +14,14 @@ namespace dk::sync::win {
 inline bool privateSyncAddress(const std::wstring& address){
  return privateIpv4(address);
 }
+class WindowsSyncAuthority final:public SyncAuthorityPort {
+ sqlite3* db_;const SyncServiceRequest& request_;const SyncServiceControl& control_;
+public:
+ WindowsSyncAuthority(sqlite3* db,const SyncServiceRequest& request,const SyncServiceControl& control):db_(db),request_(request),control_(control){}
+ const core::DeviceIdentity& local()const noexcept override{return request_.local;}
+ const core::DeviceIdentity& peer()const noexcept override{return request_.peer;}
+ bool authorized()override{return !control_.stop.load()&&currentProbeTrust(db_,local(),peer());}
+};
 inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request,const std::shared_ptr<SyncServiceControl>& control) noexcept {
  using Phase=SyncServicePhase;using Clock=std::chrono::steady_clock;
  if(!control)return {Phase::denied};
@@ -31,7 +40,8 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(Phase::failed);path=*p;}
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
   PayloadStore store(path,request.historyDatabasePath);sqlite3_busy_timeout(store.database(),200);
-  auto gate=[&]{return !control->stop.load()&&currentProbeTrust(store.database(),request.local,request.peer);};
+  WindowsSyncAuthority authority(store.database(),request,*control);
+  auto gate=[&]{return authority.authorized();};
   if(!gate())return finish(Phase::denied);
   auto cert=findLocalCertificate(request.local.pin);if(!cert)return finish(Phase::denied);
   auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
@@ -52,18 +62,18 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     if(!capture.epoch)return finish(Phase::denied);
    }
   }
+  WindowsAutomaticPorts ports(store.database(),captureDb.get(),protector,request.peer,*control);
   auto lastStats=Clock::time_point{};
   auto pump=[&]{
    if(!gate())return;
    if(request.queueNewNotepadText||request.automaticTextTransfer){
     try{
-     PayloadOutbox queue(store.database(),protector);
      if(control->purgeAutomatic.exchange(false)){
-      try{if(!autoCaptureMailbox.serializeCommit([&]{return queue.purgeAutomatic(request.peer);}))throw std::runtime_error("Queue purge refused");}
+      try{if(!autoCaptureMailbox.serializeCommit([&]{return ports.purge();}))throw std::runtime_error("Queue purge refused");}
       catch(...){control->issue.store(SyncIssue::storageError);if(gate())control->purgeAutomatic.store(true);}
       lastStats={};
      }
-     if(Clock::now()-lastStats>=std::chrono::seconds(1)){control->pendingClips.store(queue.pendingAutomatic(request.peer));lastStats=Clock::now();}
+     if(Clock::now()-lastStats>=std::chrono::seconds(1)){control->pendingClips.store(ports.pending());lastStats=Clock::now();}
     }catch(...){control->issue.store(SyncIssue::storageError);control->skippedClips.fetch_add(1);}
    }
    if(!capture.epoch)return;
@@ -111,57 +121,18 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     socket=TcpSocket::connectNumeric(request.address,request.port,Clock::now()+std::chrono::seconds(5),stop);
    }
    if(!gate())break;
-   bool verified=false;
    if(socket){
     control->phase.store(Phase::authenticating);
     SecureChannel<TcpSocket,SchannelHandshake> channel(std::move(*socket),
         std::make_unique<SchannelHandshake>(server,cert.get(),request.peer.pin),server,gate);
-    // LIVE/1 is connectivity only; LIVE/2 requires mutual runtime consent.
-    const auto& initiator=server?request.peer:request.local;
-    const auto& responder=server?request.local:request.peer;
-    const auto context=std::string(request.automaticTextTransfer?(request.capturePolicy.images?"DASTE-LIVE/3 ":"DASTE-LIVE/2 "):"DASTE-LIVE/1 ")+initiator.id+" "+responder.id+" ";
-    auto send=[&](const std::string& s,Clock::time_point deadline){
-     return channel.send(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(s.data()),s.size()),deadline);
-    };
-    auto receive=[&](const std::string& s,Clock::time_point deadline){
-     std::size_t p=0;
-     while(p<s.size()){
-      auto b=channel.receive(deadline);
-      if(!b||b->empty()||b->size()>s.size()-p)return false;
-      for(auto x:*b)if(x!=static_cast<std::uint8_t>(s[p++]))return false;
-     }
-     return true;
-    };
-    if(channel.start(Clock::now()+std::chrono::seconds(10))){
-     for(std::uint64_t seq=1;gate()&&seq!=UINT64_MAX;++seq){
-      pump();
-      const auto deadline=Clock::now()+std::chrono::seconds(6);
-      const auto ping=context+"PING "+std::to_string(seq);
-      const auto pong=context+"PONG "+std::to_string(seq);
-      const auto ack=context+"ACK "+std::to_string(seq);
-      const bool ok=server?(receive(ping,deadline)&&send(pong,deadline)&&receive(ack,deadline)):
-                           (send(ping,deadline)&&receive(pong,deadline)&&send(ack,deadline));
-      if(!ok||!channel.ready())break;
-      if(!verified){verified=true;retry.verified();control->authenticatedSessions.fetch_add(1);}
-      control->heartbeats.fetch_add(1);control->phase.store(Phase::online);
-      if(request.automaticTextTransfer){
-       // Matching heartbeat contexts prove that both ends selected LIVE/2.
-       // Initiator sends then receives; responder receives then sends.
-       AutoTextTurns<decltype(channel)> turns(channel,store.database(),captureDb.get(),protector,request.local,request.peer,control,request.capturePolicy.images);
-       const auto turnEnd=Clock::now()+std::chrono::seconds(request.capturePolicy.images?30:10);
-       const bool delivered=server?(turns.receiveTurn(turnEnd)&&turns.sendTurn(turnEnd)):
-                                  (turns.sendTurn(turnEnd)&&turns.receiveTurn(turnEnd));
-       if(!delivered)break;
-      }
-      // Only initiator drives heartbeat timing; responder waits for the
-      // next frame. A revoked peer or stop is checked during every wait.
-      if(!server&&!pause(std::chrono::seconds(2)))break;
-     }
-    }
+    AutomaticSyncEngine<decltype(channel)> turns(channel,authority,ports,ports,*control,request.capturePolicy.images);
+    try{runLiveSession(channel,turns,authority,*control,retry,liveProtocol(request),server,pump,pause);}
+    catch(...){control->issue.store(SyncIssue::storageError);}
     channel.close();
    }
    if(!gate())break;
-   control->issue.store(SyncIssue::transport);control->phase.store(Phase::backoff);
+   if(control->issue.load()!=SyncIssue::storageError)control->issue.store(SyncIssue::transport);
+   control->phase.store(Phase::backoff);
    if(!pause(retry.failed()))break;
   }
   return finish(control->stop.load()?Phase::stopped:Phase::denied);
