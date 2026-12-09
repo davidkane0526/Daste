@@ -1,5 +1,9 @@
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -70,8 +74,8 @@ public:
   font=CreateFontW(-17,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
   background=CreateSolidBrush(RGB(25,27,31));fieldBrush=CreateSolidBrush(RGB(39,42,48));
   HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,404,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
-  search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(ID_SEARCH),GetModuleHandleW(nullptr),nullptr);
-  list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(ID_LIST),GetModuleHandleW(nullptr),nullptr);
+  search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
+  list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
   if(!title||!search||!list)return false;
   SendMessageW(title,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
   SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -122,7 +126,7 @@ public:
   MONITORINFO info{};info.cbSize=sizeof(info);GetMonitorInfoW(monitor,&info);
   const int width=460,height=620;
   int x=(std::min)(point.x,info.rcWork.right-width),y=(std::min)(point.y,info.rcWork.bottom-height);
-  x=(std::max)(x,info.rcWork.left);y=(std::max)(y,info.rcWork.top);
+  x=(std::max)(x,static_cast<int>(info.rcWork.left));y=(std::max)(y,static_cast<int>(info.rcWork.top));
   SetWindowPos(hwnd,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW);
   SetForegroundWindow(hwnd);SetFocus(search);
  }
