@@ -9,6 +9,7 @@
 #include "HistoryRepository.h"
 #include "HistoryViewRepository.h"
 #include "SettingsStore.h"
+#include "ApplicationBackend.h"
 #include "ClipboardPayloadWriter.h"
 #include "CaptureMailbox.h"
 #include "CaptureQueuePump.h"

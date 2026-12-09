@@ -1,7 +1,7 @@
 #pragma once
 #include "../Storage/HistoryViewRepository.h"
-#include "PreviewOverwriteJob.h"
 #include "HistoryReader.h"
+#include "PreviewOverwriteJob.h"
 #include "ClipMutationJob.h"
 #include <climits>
 #include <stdexcept>

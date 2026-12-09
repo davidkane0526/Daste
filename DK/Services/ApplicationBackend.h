@@ -1,0 +1,33 @@
+#pragma once
+#include "SettingsStore.h"
+#include "ClipboardLoadPort.h"
+#include "../Storage/HistoryViewRepository.h"
+#include <atomic>
+#include <memory>
+#include <optional>
+namespace dk {
+struct HistoryReadStats{std::uint64_t thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailBytes=0;};
+// A read session belongs to one worker and one repository scope; cancellation
+// is borrowed only for a single call, never stored between operations.
+class IHistoryReadSession{
+public:
+ virtual ~IHistoryReadSession()=default;
+ virtual std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorites,const std::atomic_bool& cancel)=0;
+ virtual ClipDetail detail(std::int64_t id,const std::atomic_bool& cancel)=0;
+ virtual HistoryReadStats stats()const noexcept=0;
+};
+// One composition seam, not a monolithic service. Concrete providers own
+// native caches, settings persistence, script support and data preparation.
+// Lifetime: host owns provider, drains workers before replacing it.
+// No promise of dynamic DLL ABI or runtime hot-swapping.
+class IApplicationBackend{
+public:
+ virtual ~IApplicationBackend()=default;
+ virtual ISettingsStore& settings()noexcept=0;
+ virtual IHistoryLocation& historyLocation()noexcept=0;
+ virtual std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)=0;
+ virtual std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)=0;
+ virtual std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)=0;
+ virtual std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,std::u16string_view text,const std::string& rtf,const PreviewSnapshot& revision)=0;
+};
+}

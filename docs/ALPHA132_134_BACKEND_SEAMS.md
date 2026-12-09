@@ -19,3 +19,5 @@ Baseline Alpha 131 release, followed by the successful focus extraction c42c774 
 
 ## Verification and next gates
 Existing CI should compile the expanded portable API, real SQLite fixture and native OLE test without a vendor PCH, plus integrated app and Alpha 131 TLS regression. Full physical dual-device acceptance, production replacement of legacy capture/storage and removing Ditto references from settings/tray/lifecycle remain outstanding. No new branch or workflow. Keep Alpha 131 release immutable until a verified increment is explicitly packaged.
+
+Provider review: IApplicationBackend and IHistoryReadSession now own the choice of implementation and worker-local cache/diagnostics; the UI no longer creates the concrete repository or its thumbnail cache. The only composition selection remains the current Windows host. No hot swapping or new binary ABI is claimed. Settings integer write reports the actual underlying BOOL result.

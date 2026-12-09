@@ -13,7 +13,7 @@ public:
  }
  bool setInteger(std::u16string_view key,std::int32_t value)override{
   if(!appSettingKey(key))return false;
-  CGetSetOptions::SetProfileLong(nativeSettingText(key).c_str(),value);return true;
+  return CGetSetOptions::SetProfileLong(nativeSettingText(key).c_str(),value)!=FALSE;
  }
  std::u16string text(std::u16string_view key,std::u16string_view fallback)override{
   if(!appSettingKey(key))return std::u16string(fallback);

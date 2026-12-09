@@ -1,6 +1,7 @@
 #include "HistoryRepository.h"
 #include "HistoryViewRepository.h"
 #include "SettingsStore.h"
+#include "ApplicationBackend.h"
 #include "ClipboardPayloadWriter.h"
 #include "ClipboardCaptureSource.h"
 #include "ClipboardLoadPort.h"
@@ -17,6 +18,8 @@ int main(){
  static_assert(sizeof(ClipId)==8);
  static_assert(std::has_virtual_destructor<IHistoryRepository>::value);
  static_assert(std::has_virtual_destructor<IHistoryViewRepository>::value);
+ static_assert(std::has_virtual_destructor<IApplicationBackend>::value);
+ static_assert(std::has_virtual_destructor<IHistoryReadSession>::value);
  static_assert(std::has_virtual_destructor<IClipboardPayloadWriter>::value);
  static_assert(std::has_virtual_destructor<IClipboardCaptureSource>::value);
  assert(appSettingKey(u"DasteLanguage")&&!appSettingKey(u"LegacyOption")&&!appSettingKey(u"Daste"));
