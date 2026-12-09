@@ -279,6 +279,36 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     end=clip_text.index('\n\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty()',begin)
     metadata=clip_text[begin:end]
     edit('src/Clip.cpp','\t\t\t\tm_id = nID;\n','\t\t\t\tm_id = nID;\n'+metadata+'\n')
+    # Runtime auto-capture ticket is obtained at the original clipboard
+    # observation, never at a later commit. Only genuine new local inserts.
+    edit('src/Clip.h','    dk::ClipboardPayload m_dastePayload;','    dk::ClipboardPayload m_dastePayload;\n    std::uint64_t m_dasteAutoEpoch = 0;')
+    edit('src/CopyThread.cpp','#include "../DK/Services/ClipboardCaptureCoordinator.h"','#include "../DK/Services/ClipboardCaptureCoordinator.h"\n#include "../DK/Services/AutoCaptureMailbox.h"')
+    edit('src/CopyThread.cpp','    dk::win32::Win32ClipboardCapturePort dkCapturePort;','    const auto dkAutoEpoch=dk::sync::autoCaptureMailbox.epoch();\n    dk::win32::Win32ClipboardCapturePort dkCapturePort;')
+    edit('src/CopyThread.cpp','    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)','''    // Explicit clipboard privacy markers are conservatively excluded even
+    // when the ordinary local history opt-out preference is disabled.
+    auto dkPrivateFormat=[](const wchar_t* name){
+        const UINT fmt=::RegisterClipboardFormatW(name);
+        return !fmt||::IsClipboardFormatAvailable(fmt)!=FALSE;
+    };
+    const bool dkPrivate=dkPrivateFormat(L"CanIncludeInClipboardHistory")||
+        dkPrivateFormat(L"CanUploadToCloudClipboard")||dkPrivateFormat(L"ExcludeClipboardContentFromMonitorProcessing");
+    if(dkAutoEpoch&&pClip->m_Formats.GetSize()==1&&
+       dk::sync::autoCaptureAllowed(pClip->m_dasteOwnerExe.GetString(),pClip->m_dastePayload,dkPrivate))
+        pClip->m_dasteAutoEpoch=dkAutoEpoch;
+    if(!dkSameClipboard()) { delete pClip; return; }
+\tif(m_LocalConfig.m_bAsyncCopy)''')
+    edit('src/Clip.cpp','#include "Clip.h"','#include "Clip.h"\n#include "../DK/Services/AutoCaptureMailbox.h"')
+    edit('src/Clip.cpp','void CClip::Clear()\n{\n    m_dastePayload.clear();','void CClip::Clear()\n{\n    m_dasteAutoEpoch=0;\n    m_dastePayload.clear();')
+    edit('src/Clip.cpp','void CClip::EmptyFormats()\n{\n    m_dastePayload.clear();','void CClip::EmptyFormats()\n{\n    m_dasteAutoEpoch=0;\n    m_dastePayload.clear();')
+    edit('src/Clip.cpp','    m_dastePayload = clip.m_dastePayload;','    m_dastePayload = clip.m_dastePayload;\n    m_dasteAutoEpoch=0; // copies are not fresh native observations')
+    edit('src/Clip.cpp','\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)','''        // This is the new-record success path, not duplicate reordering.
+        if(m_dasteAutoEpoch&&!m_bIsGroup&&m_id>0) {
+            const auto db=CGetSetOptions::GetDBPath();
+            dk::sync::autoCaptureMailbox.submit(m_dasteAutoEpoch,db.GetString(),m_id,
+                static_cast<std::int32_t>(m_CRC),m_dasteOwnerExe.GetString(),m_dastePayload);
+            m_dasteAutoEpoch=0;
+        }
+\t\tif(CGetSetOptions::m_csPlaySoundOnCopy.IsEmpty() == FALSE)''')
     # Notify only after actual persisted batches (including duplicate reordering).
     edit('src/MainFrmThread.cpp','int count = pLocalClips->AddToDB(true);\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));','int count = pLocalClips->AddToDB(true);\n    if(count > 0) dk::historyCommitted();\n\n\tLog(StrF(_T("SaveCopyclips After AddToDb, Count: %d"), count));')
     edit('src/MainFrmThread.cpp','#include "MainFrmThread.h"','#include "MainFrmThread.h"\n#include "../DK/Services/HistoryCommitted.h"')

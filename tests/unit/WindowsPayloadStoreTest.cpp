@@ -27,7 +27,7 @@ int main(){
  std::string localId;
  {
   dk::sync::win::PayloadStore store(path,history);
-  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==9);
+  assert(scalar(store.database(),"SELECT max(version) FROM dk_schema_version")==10);
   assert(scalar(store.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
   {
    dk::sync::win::LocalIdentityStore identity(store.database());
@@ -65,6 +65,14 @@ int main(){
   assert(decoded&&*decoded==payload);
   assert(outbox.finish(peer,{"event-1","local","object-1",1,true},true));
   assert(scalar(store.database(),"SELECT count(*) FROM dk_payload_blobs")==0);
+  using Scope=dk::sync::PayloadQueueScope;
+  assert(outbox.enqueueToPeers("auto-event","local","auto-object",2,{peer},payload,true,true,true,Scope::automatic));
+  assert(!outbox.claim(peer,0,true)&&!outbox.claim(peer,0,true,"auto-event"));
+  auto automatic=outbox.claim(peer,0,true,{},Scope::automatic);
+  assert(automatic&&automatic->event=="auto-event");
+  dk::sync::PayloadReceipt receipt{"auto-event","local","auto-object",automatic->sequence,true};
+  assert(!outbox.finish(peer,receipt,true));
+  assert(outbox.finish(peer,receipt,true,Scope::automatic));
  }
  const auto settingsPath=tempPath(L".settings-sync.db");
  auto firstSettings=dk::sync::win::runWindowsSyncSettingsJob({history,settingsPath,"CI Desktop",{}});
@@ -134,7 +142,7 @@ int main(){
  sqlite3_close(v5);
  {
   dk::sync::win::PayloadStore migrated(previous,history);
-  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==9);
+  assert(scalar(migrated.database(),"SELECT max(version) FROM dk_schema_version")==10);
   assert(scalar(migrated.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='kept-event'")==1);
   assert(scalar(migrated.database(),"SELECT sync_enabled FROM dk_sync_preferences WHERE singleton=1")==0);
  }

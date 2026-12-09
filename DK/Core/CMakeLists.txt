@@ -63,3 +63,5 @@ core_test(rich_payload_validation RichPayloadValidationTest)
 core_test(reconnect_backoff ReconnectBackoffTest)
 
 core_test(sync_service_owner SyncServiceOwnerTest)
+
+core_test(auto_capture_mailbox AutoCaptureMailboxTest)

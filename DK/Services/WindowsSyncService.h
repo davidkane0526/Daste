@@ -1,6 +1,7 @@
 #pragma once
 #include "SyncServiceContract.h"
 #include "ReconnectBackoff.h"
+#include "AutoCaptureMailbox.h"
 #include "WindowsPeerConnectionJob.h"
 #include <thread>
 
@@ -35,11 +36,40 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   if(!gate())return finish(Phase::denied);
   auto cert=findLocalCertificate(request.local.pin);if(!cert)return finish(Phase::denied);
   auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
+  // A runtime-only queue authorization is bound to one existing physical
+  // history file. No history scan; only new successful local insertions.
+  std::unique_ptr<HistoryFile> captureFile;
+  HistoryDb captureDb(nullptr,sqlite3_close);
+  WindowsPayloadProtector protector;
+  struct CaptureLease{std::uint64_t epoch=0;~CaptureLease(){if(epoch)autoCaptureMailbox.end(epoch);}} capture;
+  if(request.queueNewNotepadText){
+   captureFile=std::make_unique<HistoryFile>(request.historyDatabasePath);
+   HistoryFile sidecar(path);
+   if(!*captureFile||!sidecar||captureFile->identity()==sidecar.identity())return finish(Phase::denied);
+   captureDb=openTextHistory(*captureFile);
+   if(!captureDb||!bindTextHistory(store.database(),*captureFile)||!gate())return finish(Phase::denied);
+   capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop);
+   if(!capture.epoch)return finish(Phase::denied);
+  }
+  auto pump=[&]{
+   if(!capture.epoch||!gate())return;
+   auto item=autoCaptureMailbox.take(capture.epoch);if(!item)return;
+   // Re-read the exact committed record from the pinned file, refuse remote
+   // receipts, stale CRC, changed bytes and mixed or invalid formats.
+   auto saved=selectedText(captureDb.get(),item->id,item->crc);
+   if(!saved||!(*saved==item->payload)||!gate())return;
+   const auto event=randomId(),object=randomId();if(!event||!object)return;
+   try{
+    PayloadOutbox queue(store.database(),protector);
+    queue.enqueueToPeers(*event,request.local.id,*object,item->id,{request.peer},*saved,true,true,true,PayloadQueueScope::automatic);
+   }catch(...){/* local history remains authoritative; fail closed */}
+  };
   const bool server=request.role==PeerConnectionRole::listen;
   ReconnectBackoff retry;
   auto pause=[&](std::chrono::milliseconds duration){
    const auto end=Clock::now()+duration;
    while(Clock::now()<end&&gate()){
+    pump();
     std::this_thread::sleep_for((std::min)(std::chrono::milliseconds(100),std::chrono::duration_cast<std::chrono::milliseconds>(end-Clock::now())));
    }
    return gate();
@@ -48,6 +78,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   // Retain the same listening socket across sessions, so a lost connection
   // does not require another approval or a new port.
   while(gate()){
+   pump();
    std::optional<TcpSocket> socket;
    if(server){
     if(!listener){
@@ -57,7 +88,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
      control->boundPort.store(port);
     }
     control->phase.store(Phase::listening);
-    while(gate()&&!socket)socket=listener->acceptOne(Clock::now()+std::chrono::milliseconds(200));
+    while(gate()&&!socket){pump();socket=listener->acceptOne(Clock::now()+std::chrono::milliseconds(200));}
    }else{
     control->phase.store(Phase::connecting);
     socket=TcpSocket::connectNumeric(request.address,request.port,Clock::now()+std::chrono::seconds(5),stop);
@@ -86,6 +117,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     };
     if(channel.start(Clock::now()+std::chrono::seconds(10))){
      for(std::uint64_t seq=1;gate()&&seq!=UINT64_MAX;++seq){
+      pump();
       const auto deadline=Clock::now()+std::chrono::seconds(6);
       const auto ping=context+"PING "+std::to_string(seq);
       const auto pong=context+"PONG "+std::to_string(seq);

@@ -73,6 +73,8 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
  {L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.",L"\u4fdd\u6301\u4e0e\u6b64\u8bbe\u5907\u7684\u52a0\u5bc6\u8fde\u63a5\uff0c\u76f4\u5230\u624b\u52a8\u505c\u6b62\u6216\u9000\u51fa Daste\uff1f\u4ec5\u4ea4\u6362\u8fde\u63a5\u72b6\u6001\uff0c\u4e0d\u542f\u7528\u526a\u8d34\u677f\u540c\u6b65\u3002"},
  {L"Could not start background connection.",L"\u65e0\u6cd5\u542f\u52a8\u540e\u53f0\u8fde\u63a5\u3002"},
  {L"Stop the background connection?",L"\u505c\u6b62\u540e\u53f0\u8fde\u63a5\uff1f"},
+ {L"Queue new Notepad text",L"\u6682\u5b58\u65b0\u8bb0\u4e8b\u672c\u6587\u672c"},
+ {L"While this service runs, allow new plain-text clips from Notepad to be saved in an encrypted automatic queue for this device? Do not copy secrets in Notepad. No automatic transfer is enabled in this build.",L"\u6b64\u670d\u52a1\u8fd0\u884c\u671f\u95f4\uff0c\u5141\u8bb8\u5c06\u8bb0\u4e8b\u672c\u65b0\u590d\u5236\u7684\u7eaf\u6587\u672c\u5b58\u5165\u6b64\u8bbe\u5907\u7684\u52a0\u5bc6\u81ea\u52a8\u961f\u5217\uff1f\u8bf7\u52ff\u5728\u8bb0\u4e8b\u672c\u4e2d\u590d\u5236\u654f\u611f\u4fe1\u606f\u3002\u672c\u6784\u5efa\u5c1a\u672a\u542f\u7528\u81ea\u52a8\u4f20\u8f93\u3002"},
  {L"Device transfer",L"\u8bbe\u5907\u4f20\u8f93"},
  {L"Send text to device",L"\u53d1\u9001\u6587\u672c\u5230\u8bbe\u5907"},
  {L"Receive one text clip",L"\u63a5\u6536\u4e00\u6761\u6587\u672c"},

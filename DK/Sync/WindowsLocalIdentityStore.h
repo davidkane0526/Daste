@@ -91,8 +91,8 @@ public:
     explicit LocalIdentityStore(sqlite3* db):db_(db) {
         if(!db_||!sqlite3_get_autocommit(db_))throw std::invalid_argument("Expected idle sync sidecar");
         auto version=prepare(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-        if(!stepRow(version)||sqlite3_column_int(version.value,0)!=9)
-            throw std::invalid_argument("Sync sidecar schema v9 required");
+        if(!stepRow(version)||sqlite3_column_int(version.value,0)!=10)
+            throw std::invalid_argument("Sync sidecar schema v10 required");
         auto shape=prepare(db_,"SELECT device_uuid,display_name FROM dk_local_identity LIMIT 0");
         auto prefs=prepare(db_,"SELECT sync_enabled,receive_to_clipboard FROM dk_sync_preferences LIMIT 0");
     }

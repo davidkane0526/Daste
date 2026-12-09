@@ -200,6 +200,23 @@ COMMIT;)SQL";
             throw std::runtime_error("Protected inbox migration v9 failed");
         }
     }
+    void upgradeAutoScope() {
+        static constexpr char sql[]=R"SQL(BEGIN IMMEDIATE;
+CREATE TABLE dk_auto_payload_events(event_uuid TEXT PRIMARY KEY NOT NULL REFERENCES dk_sync_events(event_uuid) ON DELETE CASCADE);
+INSERT INTO dk_schema_version VALUES(10,CAST(strftime('%s','now') AS INTEGER));
+COMMIT;)SQL";
+        if(sqlite3_exec(db_,sql,nullptr,nullptr,nullptr)!=SQLITE_OK){
+            sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);
+            throw std::runtime_error("Automatic scope migration v10 failed");
+        }
+    }
+    void validateAutoScope(){
+        validate(10);
+        sqlite3_stmt* raw=nullptr;
+        if(sqlite3_prepare_v2(db_,"SELECT event_uuid FROM dk_auto_payload_events LIMIT 0",-1,&raw,nullptr)!=SQLITE_OK)
+            throw std::runtime_error("Unsupported automatic scope schema");
+        sqlite3_finalize(raw);
+    }
 public:
     static std::optional<std::wstring> defaultPath() {
         PWSTR raw=nullptr;
@@ -244,17 +261,19 @@ public:
                 applySchema(db_);
             }else{
                 const auto version=scalar(db_,"SELECT coalesce(max(version),0) FROM dk_schema_version");
-                if(version>9)throw std::runtime_error("Newer payload store schema is unsupported");
+                if(version>10)throw std::runtime_error("Newer payload store schema is unsupported");
                 if(version==0&&scalar(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")>1)
                     throw std::runtime_error("Refusing to migrate an unversioned database");
                 if(version==5)validateSchema(5,false);
                 else if(version==6)validateSchema(6,true);
                 else if(version==7)validateCertificateSchema(7);
-                else if(version>=8)validate(version);
+                else if(version==8||version==9)validate(version);
+                else if(version==10)validateAutoScope();
                 if(version<8)applySchema(db_);
             }
             if(scalar(db_,"SELECT max(version) FROM dk_schema_version")==8){validate(8);upgradeRichInbox();}
-            validate(9);
+            if(scalar(db_,"SELECT max(version) FROM dk_schema_version")==9){validate(9);upgradeAutoScope();}
+            validateAutoScope();
         }catch(...){sqlite3_close_v2(db_);db_=nullptr;throw;}
     }
     PayloadStore(const PayloadStore&)=delete;

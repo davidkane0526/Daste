@@ -13,6 +13,7 @@ struct SyncServiceRequest {
  PeerConnectionRole role=PeerConnectionRole::connect;
  core::DeviceIdentity local,peer;
  bool explicitlyConfirmed=false;
+ bool queueNewNotepadText=false; // distinct runtime opt-in; no automatic network transfer yet
 };
 struct SyncServiceControl {
  std::atomic_bool stop{false};

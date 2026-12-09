@@ -16,6 +16,7 @@
 #include <vector>
 
 namespace dk::sync {
+enum class PayloadQueueScope { manual, automatic };
 struct PayloadQueueRequest {
     std::string event, origin, object;
     core::DeviceIdentity peer; // compatibility wrapper for one-peer callers
@@ -72,6 +73,16 @@ class PayloadOutbox {
         auto q=prepare("SELECT 1 FROM dk_devices WHERE device_uuid=?1 AND public_key_fingerprint=?2 AND trust_state=1");
         bind(q,1,peer.id);bind(q,2,peer.pin);return row(q);
     }
+    bool autoSchema(){
+        auto q=prepare("SELECT 1 FROM dk_schema_version WHERE version=10");return row(q);
+    }
+    // Older schemas have only manual items. Never let either scope claim
+    // another scope's snapshot, even if the exact event ID is supplied.
+    std::string scopeFilter(PayloadQueueScope scope,const char* eventColumn){
+        if(!autoSchema())return scope==PayloadQueueScope::manual?"":" AND 0";
+        return std::string(scope==PayloadQueueScope::automatic?" AND EXISTS(":" AND NOT EXISTS(")+
+            "SELECT 1 FROM dk_auto_payload_events a WHERE a.event_uuid="+eventColumn+")";
+    }
     static bool validTime(std::int64_t now) noexcept {
         return now>=0&&now<=(std::numeric_limits<std::int64_t>::max)()-300000;
     }
@@ -100,7 +111,7 @@ public:
     bool enqueueToPeers(const std::string& eventId,const std::string& origin,
                         const std::string& object,std::int64_t localClipId,const std::vector<core::DeviceIdentity>& peers,
                         const ClipboardPayload& payload,bool explicitlyApproved,
-                        bool privacyAllowed,bool locallyOriginated) {
+                        bool privacyAllowed,bool locallyOriginated,PayloadQueueScope scope=PayloadQueueScope::manual) {
         if(!explicitlyApproved||!privacyAllowed||!locallyOriginated||
            !core::validWireId(eventId)||!core::validWireId(origin)||!core::validWireId(object)||localClipId<=0||
            peers.empty()||peers.size()>peerLimit)return false;
@@ -114,6 +125,7 @@ public:
         if(!protectedEnvelope||protectedEnvelope->empty()||protectedEnvelope->size()>storedPayloadLimit)return false;
         Tx tx(*this);
         for(const auto& peer:peers)if(!trusted(peer))return false;
+        if(scope==PayloadQueueScope::automatic&&!autoSchema())return false;
         auto schema8=prepare("SELECT 1 FROM dk_schema_version WHERE version=8");
         const bool protectedInbox=row(schema8);schema8.reset();
         if(protectedInbox){
@@ -143,13 +155,17 @@ public:
             sqlite3_reset(out.get());sqlite3_clear_bindings(out.get());
             bind(out,1,eventId);bind(out,2,peer.id);bind(out,3,peer.pin);row(out);
         }
+        if(scope==PayloadQueueScope::automatic){
+            auto mark=prepare("INSERT INTO dk_auto_payload_events(event_uuid) VALUES(?1)");
+            bind(mark,1,eventId);row(mark);
+        }
         tx.commit();return true;
     }
 
-    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled,const std::string& onlyEvent={}) {
+    std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled,const std::string& onlyEvent={},PayloadQueueScope scope=PayloadQueueScope::manual) {
         if(!enabled||!core::validIdentity(peer)||!validTime(now)||(!onlyEvent.empty()&&!core::validWireId(onlyEvent)))return {};
         Tx tx(*this);if(!trusted(peer))return {};
-        auto q=prepare("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 AND (?4='' OR e.event_uuid=?4) ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1");
+        auto q=prepare((std::string("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 AND (?4='' OR e.event_uuid=?4)")+scopeFilter(scope,"e.event_uuid")+" ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1").c_str());
         bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);bind(q,4,onlyEvent);if(!row(q))return {};
         const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
         const int n=sqlite3_column_bytes(q.get(),4);
@@ -170,19 +186,19 @@ public:
         tx.commit();return result;
     }
 
-    bool recover(const core::DeviceIdentity& peer,std::int64_t now,bool enabled) {
+    bool recover(const core::DeviceIdentity& peer,std::int64_t now,bool enabled,PayloadQueueScope scope=PayloadQueueScope::manual) {
         if(!enabled||!core::validIdentity(peer)||!validTime(now))return false;
         Tx tx(*this);if(!trusted(peer))return false;
-        auto q=prepare("UPDATE dk_payload_outbox SET retry_at=?3+300000 WHERE peer_id=?1 AND peer_pin=?2 AND retry_at>?3+300000");
+        auto q=prepare((std::string("UPDATE dk_payload_outbox SET retry_at=?3+300000 WHERE peer_id=?1 AND peer_pin=?2 AND retry_at>?3+300000")+scopeFilter(scope,"dk_payload_outbox.event_uuid")).c_str());
         bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);row(q);tx.commit();return true;
     }
 
-    bool finish(const core::DeviceIdentity& peer,const PayloadReceipt& receipt,bool enabled) {
+    bool finish(const core::DeviceIdentity& peer,const PayloadReceipt& receipt,bool enabled,PayloadQueueScope scope=PayloadQueueScope::manual) {
         if(!enabled||!receipt.applied||!core::validIdentity(peer)||
            !core::validWireId(receipt.event)||!core::validWireId(receipt.origin)||
            !core::validWireId(receipt.object)||receipt.sequence<=0||receipt.origin==peer.id)return false;
         Tx tx(*this);if(!trusted(peer))return false;
-        auto q=prepare("DELETE FROM dk_payload_outbox WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND attempts>0 AND EXISTS(SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 AND origin_device_id=?4 AND object_uuid=?5 AND origin_seq=?6 AND event_type=4)");
+        auto q=prepare((std::string("DELETE FROM dk_payload_outbox WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND attempts>0 AND EXISTS(SELECT 1 FROM dk_sync_events WHERE event_uuid=?1 AND origin_device_id=?4 AND object_uuid=?5 AND origin_seq=?6 AND event_type=4)")+scopeFilter(scope,"dk_payload_outbox.event_uuid")).c_str());
         bind(q,1,receipt.event);bind(q,2,peer.id);bind(q,3,peer.pin);
         bind(q,4,receipt.origin);bind(q,5,receipt.object);bind(q,6,receipt.sequence);row(q);
         if(sqlite3_changes(db_)!=1)return false;
