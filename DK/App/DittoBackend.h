@@ -9,6 +9,7 @@
 #include "../Adapters/DittoEngineCompatibility.h"
 #include "../Adapters/Win32StartupPort.h"
 #include "../Services/BackendOwner.h"
+#include "../Services/PanelBackendAccess.h"
 namespace dk::app {
 class DittoReadSession final:public IHistoryReadSession{
  std::string scope_;
@@ -66,6 +67,7 @@ public:
 // Select exactly one provider for this host. Future native or Rust-backed
 // providers implement IApplicationBackend; UI workers don't own vendor objects.
 inline IApplicationBackend& backend(){static BackendOwner owner(std::make_unique<DittoBackend>());return owner.backend();}
+inline PanelBackendAccess& panelBackend(){static PanelBackendAccess access(backend());return access;}
 inline std::wstring nativeText(std::u16string_view text){return {text.begin(),text.end()};}
 inline IEngineCompatibility& engineCompatibility(){return backend().engineCompatibility();}
 inline void resolvePasteTarget(HWND& root,HWND& child,DWORD pid){ditto::resolvePasteTarget(root,child,pid);}
@@ -89,7 +91,7 @@ struct Profile{
  static CString GetDBPath(){return CString(ditto::nativeSettingText(backend().historyLocation().activeLocation()).c_str());}
 };
 inline std::unique_ptr<IClipboardLoadPort> clipboardLoader(const CString& script=CString()){
- return backend().clipboardLoader(ditto::settingText(script));
+ return panelBackend().loader(ditto::settingText(script));
 }
 inline std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,const std::wstring& value,const std::string& rtf,const PreviewSnapshot& revision){
  return backend().prepareHistoryEdit(source,std::u16string(value.begin(),value.end()),rtf,revision);

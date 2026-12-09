@@ -754,7 +754,7 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
- if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{auto repository=dk::app::backend().openHistory(request.path);
+ if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{auto repository=dk::app::panelBackend().history(request.path);
    const auto result=repository->mutate(dk::historyMutation(request));
    return dk::ClipMutationResult{result.committed(),result.count,result.createdId};})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
@@ -1193,7 +1193,7 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
   if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path]{
-      return dk::app::backend().openHistory(dbPath)->saveEdit(request,overwrite);
+      return dk::app::panelBackend().history(dbPath)->saveEdit(request,overwrite);
   })){
    KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;
    previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;
@@ -3585,7 +3585,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=dk::app::Profile::GetProfileLong(_T("DasteUiAutoUpdate"),1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(dk::app::Profile::GetProfileLong(_T("DasteUiRemoteRevision31"),0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
-     worker=std::make_unique<Worker>([repository=dk::app::backend().openReadSession(path)](const Request& q,const std::atomic<bool>& cancelled) {
+     worker=std::make_unique<Worker>([repository=dk::app::panelBackend().reader(path)](const Request& q,const std::atomic<bool>& cancelled) {
        const auto started=std::chrono::steady_clock::now();
        ViewPage out;auto finish=[&]{const auto stats=repository->stats();out.thumbnailHits=stats.thumbnailHits;out.thumbnailMisses=stats.thumbnailMisses;out.thumbnailCacheBytes=stats.thumbnailBytes;out.queryUs=static_cast<std::uint64_t>((std::max)(std::int64_t(1),std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count())));};
        if(q.detailId){out.detail=repository->detail(q.detailId,cancelled);finish();return out;}
