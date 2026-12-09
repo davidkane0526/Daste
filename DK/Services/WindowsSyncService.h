@@ -3,6 +3,7 @@
 #include "ReconnectBackoff.h"
 #include "AutoCaptureMailbox.h"
 #include "WindowsPeerConnectionJob.h"
+#include "AutoTextTurns.h"
 #include <thread>
 
 namespace dk::sync::win {
@@ -42,14 +43,16 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   HistoryDb captureDb(nullptr,sqlite3_close);
   WindowsPayloadProtector protector;
   struct CaptureLease{std::uint64_t epoch=0;~CaptureLease(){if(epoch)autoCaptureMailbox.end(epoch);}} capture;
-  if(request.queueNewNotepadText){
+  if(request.queueNewNotepadText||request.automaticTextTransfer){
    captureFile=std::make_unique<HistoryFile>(request.historyDatabasePath);
    HistoryFile sidecar(path);
    if(!*captureFile||!sidecar||captureFile->identity()==sidecar.identity())return finish(Phase::denied);
    captureDb=openTextHistory(*captureFile);
    if(!captureDb||!bindTextHistory(store.database(),*captureFile)||!gate())return finish(Phase::denied);
-   capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop);
-   if(!capture.epoch)return finish(Phase::denied);
+   if(request.queueNewNotepadText){
+    capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop);
+    if(!capture.epoch)return finish(Phase::denied);
+   }
   }
   auto pump=[&]{
    if(!capture.epoch||!gate())return;
@@ -99,10 +102,10 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     control->phase.store(Phase::authenticating);
     SecureChannel<TcpSocket,SchannelHandshake> channel(std::move(*socket),
         std::make_unique<SchannelHandshake>(server,cert.get(),request.peer.pin),server,gate);
-    // Distinct application context: no clipboard wire commands are accepted.
+    // LIVE/1 is connectivity only; LIVE/2 requires mutual runtime consent.
     const auto& initiator=server?request.peer:request.local;
     const auto& responder=server?request.local:request.peer;
-    const auto context="DASTE-LIVE/1 "+initiator.id+" "+responder.id+" ";
+    const auto context=std::string(request.automaticTextTransfer?"DASTE-LIVE/2 ":"DASTE-LIVE/1 ")+initiator.id+" "+responder.id+" ";
     auto send=[&](const std::string& s,Clock::time_point deadline){
      return channel.send(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(s.data()),s.size()),deadline);
     };
@@ -127,6 +130,15 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
       if(!ok||!channel.ready())break;
       if(!verified){verified=true;retry.verified();control->authenticatedSessions.fetch_add(1);}
       control->heartbeats.fetch_add(1);control->phase.store(Phase::online);
+      if(request.automaticTextTransfer){
+       // Matching heartbeat contexts prove that both ends selected LIVE/2.
+       // Initiator sends then receives; responder receives then sends.
+       AutoTextTurns<decltype(channel)> turns(channel,store.database(),captureDb.get(),protector,request.local,request.peer,control);
+       const auto turnEnd=Clock::now()+std::chrono::seconds(10);
+       const bool delivered=server?(turns.receiveTurn(turnEnd)&&turns.sendTurn(turnEnd)):
+                                  (turns.sendTurn(turnEnd)&&turns.receiveTurn(turnEnd));
+       if(!delivered)break;
+      }
       // Only initiator drives heartbeat timing; responder waits for the
       // next frame. A revoked peer or stop is checked during every wait.
       if(!server&&!pause(std::chrono::seconds(2)))break;

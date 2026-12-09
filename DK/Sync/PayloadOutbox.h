@@ -29,6 +29,7 @@ struct QueuedPayload {
     std::string event, origin, object;
     std::int64_t sequence = 0;
     std::vector<std::uint8_t> envelope;
+    std::int64_t localClipId=0;
 };
 struct PayloadReceipt {
     std::string event, origin, object;
@@ -165,7 +166,7 @@ public:
     std::optional<QueuedPayload> claim(const core::DeviceIdentity& peer,std::int64_t now,bool enabled,const std::string& onlyEvent={},PayloadQueueScope scope=PayloadQueueScope::manual) {
         if(!enabled||!core::validIdentity(peer)||!validTime(now)||(!onlyEvent.empty()&&!core::validWireId(onlyEvent)))return {};
         Tx tx(*this);if(!trusted(peer))return {};
-        auto q=prepare((std::string("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 AND (?4='' OR e.event_uuid=?4)")+scopeFilter(scope,"e.event_uuid")+" ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1").c_str());
+        auto q=prepare((std::string("SELECT e.event_uuid,e.origin_device_id,e.object_uuid,e.origin_seq,b.envelope,(SELECT local_clip_id FROM dk_clip_metadata WHERE clip_uuid=e.object_uuid AND origin_device_id=e.origin_device_id) FROM dk_payload_outbox o JOIN dk_sync_events e USING(event_uuid) JOIN dk_payload_blobs b USING(event_uuid) WHERE o.peer_id=?1 AND o.peer_pin=?2 AND o.retry_at<=?3 AND e.event_type=4 AND (?4='' OR e.event_uuid=?4)")+scopeFilter(scope,"e.event_uuid")+" ORDER BY o.retry_at,e.origin_seq,e.event_uuid LIMIT 1").c_str());
         bind(q,1,peer.id);bind(q,2,peer.pin);bind(q,3,now);bind(q,4,onlyEvent);if(!row(q))return {};
         const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),4));
         const int n=sqlite3_column_bytes(q.get(),4);
@@ -174,11 +175,12 @@ public:
         std::vector<std::uint8_t> protectedBytes(bytes,bytes+n);
         const auto event=id(q,0),origin=id(q,1),object=id(q,2);
         const auto sequence=sqlite3_column_int64(q.get(),3);
+        const auto clipId=sqlite3_column_int64(q.get(),5);
         q.reset();
         auto plaintext=protector_.unprotect(protectedBytes);
         if(!plaintext||plaintext->empty()||plaintext->size()>payloadLimit||!decodeClip(*plaintext))
             throw std::runtime_error("Payload protection or DCP1 validation failed");
-        QueuedPayload result{event,origin,object,sequence,std::move(*plaintext)};
+        QueuedPayload result{event,origin,object,sequence,std::move(*plaintext),clipId};
         if(result.sequence<=0||result.origin==peer.id)throw std::runtime_error("Invalid stored event");
         auto update=prepare("UPDATE dk_payload_outbox SET retry_at=?4+min(300000,1000*(1 << min(attempts,9))),attempts=min(attempts+1,10) WHERE event_uuid=?1 AND peer_id=?2 AND peer_pin=?3 AND retry_at<=?4");
         bind(update,1,result.event);bind(update,2,peer.id);bind(update,3,peer.pin);bind(update,4,now);row(update);

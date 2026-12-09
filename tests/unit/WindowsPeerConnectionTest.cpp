@@ -336,6 +336,55 @@ int main(){
   }
   auto other=send;other.historyDatabasePath=destination;
   assert(runPeerConnection(other,std::make_shared<PeerConnectionControl>()).phase==Phase::denied);
+  // Actual persistent LIVE/2 automatic exchange across both physical history
+  // fixtures. Keep manual events isolated, and replay a queued record after
+  // the remote service disconnects. No UI or OS clipboard access is needed.
+  {
+   using S=SyncServicePhase;using Scope=PayloadQueueScope;
+   auto seed=[&](const std::wstring& path,const std::wstring& sidecar,const dk::core::DeviceIdentity& own,const dk::core::DeviceIdentity& peer,int id,char value,bool automatic){
+    HistoryFile file(path);auto db=openTextHistory(file);assert(db);
+    auto m=dk::sqlite_write::prepare(db.get(),"INSERT INTO Main(lID,mText,bIsGroup,CRC,clipOrder) VALUES(?,'auto fixture',0,?,10)");
+    dk::sqlite_write::integer(m.get(),1,id);dk::sqlite_write::integer(m.get(),2,id);dk::sqlite_write::changed(db.get(),m.get(),1);m.reset();
+    const std::vector<std::uint8_t> bytes{static_cast<std::uint8_t>(value),0,0,0};
+    auto d=dk::sqlite_write::prepare(db.get(),"INSERT INTO Data(lParentID,strClipBoardFormat,ooData) VALUES(?,'CF_UNICODETEXT',?)");
+    dk::sqlite_write::integer(d.get(),1,id);assert(sqlite3_bind_blob(d.get(),2,bytes.data(),4,SQLITE_TRANSIENT)==SQLITE_OK);dk::sqlite_write::changed(db.get(),d.get(),1);d.reset();
+    dk::ClipboardPayload p;assert(p.addCopy(dk::ClipboardFormatId::unicodeText,bytes.data(),bytes.size())==dk::ClipboardPayloadStatus::ok);
+    PayloadStore store(sidecar,path);WindowsPayloadProtector protector;
+    const auto event="auto-event-"+std::to_string(id),object="auto-object-"+std::to_string(id);
+    assert(PayloadOutbox(store.database(),protector).enqueueToPeers(event,own.id,object,id,{peer},p,true,true,true,automatic?Scope::automatic:Scope::manual));
+   };
+   seed(source,aPath,A,B,101,'X',true);seed(destination,bPath,B,A,201,'Y',true);
+   seed(source,aPath,A,B,301,'M',false);
+   SyncServiceRequest lr{destination,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true,false,true};
+   SyncServiceRequest cr{source,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true,false,true};
+   auto lc=std::make_shared<SyncServiceControl>(),cc=std::make_shared<SyncServiceControl>();
+   auto await=[&](auto pred){
+    const auto end=std::chrono::steady_clock::now()+15s;
+    while(!pred()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(10ms);
+    assert(pred());
+   };
+   auto listener=std::async(std::launch::async,[&]{return runSyncService(lr,lc);});
+   await([&]{return lc->phase.load()==S::listening&&lc->boundPort.load();});
+   cr.port=lc->boundPort.load();
+   auto sender=std::async(std::launch::async,[&]{return runSyncService(cr,cc);});
+   await([&]{return lc->sentClips.load()==1&&cc->sentClips.load()==1&&lc->receivedClips.load()==1&&cc->receivedClips.load()==1;});
+   cc->cancel();assert(sender.wait_for(5s)==std::future_status::ready&&sender.get().phase==S::stopped);
+   await([&]{return lc->phase.load()==S::listening;});
+   seed(destination,bPath,B,A,401,'Z',true);
+   auto again=std::make_shared<SyncServiceControl>();
+   auto second=std::async(std::launch::async,[&]{return runSyncService(cr,again);});
+   await([&]{return lc->sentClips.load()==2&&again->receivedClips.load()==1;});
+   again->cancel();lc->cancel();
+   assert(second.wait_for(5s)==std::future_status::ready&&second.get().phase==S::stopped);
+   assert(listener.wait_for(5s)==std::future_status::ready&&listener.get().phase==S::stopped);
+   auto count=[&](const std::wstring& path,const char* sql){HistoryFile file(path);auto db=openTextHistory(file);assert(db);auto q=dk::sqlite_write::prepare(db.get(),sql);assert(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int(q.get(),0);};
+   assert(count(destination,"SELECT count(*) FROM Data WHERE ooData=X'58000000'")==1);
+   assert(count(source,"SELECT count(*) FROM Data WHERE ooData=X'59000000'")==1);
+   assert(count(source,"SELECT count(*) FROM Data WHERE ooData=X'5A000000'")==1);
+   assert(count(destination,"SELECT count(*) FROM Data WHERE ooData=X'4D000000'")==0);
+   PayloadStore store(aPath,source);auto q=dk::sqlite_write::prepare(store.database(),"SELECT count(*) FROM dk_payload_outbox WHERE event_uuid='auto-event-301'");
+   assert(sqlite3_step(q.get())==SQLITE_ROW&&sqlite3_column_int(q.get(),0)==1);
+  }
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());
  }
  {

@@ -2314,7 +2314,7 @@ std::wstring liveSyncStatus(){
  case S::listening:return std::wstring(tr(L"Listening"))+L" : "+std::to_wstring(liveSync.boundPort());
  case S::connecting:return tr(L"Connecting...");
  case S::authenticating:return tr(L"Authenticating device...");
- case S::online:return tr(L"Online (connection only)");
+ case S::online:return tr(liveSync.request().automaticTextTransfer?L"Online (automatic text sync)":L"Online (connection only)");
  case S::backoff:return tr(L"Reconnecting...");
  case S::stopping:return tr(L"Stopping background connection...");
  case S::stopped:return tr(L"Background connection stopped");
@@ -2494,7 +2494,7 @@ void pollPeerConnection(HWND hwnd){
  if(IsWindowVisible(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
-                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false){
+                         std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false){
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
@@ -2561,7 +2561,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   port=port*10+static_cast<unsigned int>(ch-L'0');
  }
  if(!port||port>65535||address.empty()||address.size()>64){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
- const auto* title=autoQueue?L"Queue new Notepad text":persistent?L"Start background connection":rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
+ const auto* title=autoTransfer?L"Start automatic text sync":autoQueue?L"Queue new Notepad text":persistent?L"Start background connection":rich?(sending?L"Send image or rich text":L"Receive one rich clip"):(sending?L"Send text to device":receiving?L"Receive one text clip":L"Connection test");
  // The visible summary may be truncated; explicitly say this is the full
  // selected text record, not merely the summary shown in the confirmation.
  std::wstring message=std::wstring(tr(title))+L": "+peerName+L"\n"+address+L":"+std::to_wstring(port)+L"\n";
@@ -2570,7 +2570,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
   message+=excerpt+L"\n"+tr(rich?L"Send all supported formats of this clip? Choose Receive one rich clip on the other device. Unsupported formats are rejected; no automatic conversion.":L"Send the entire selected plain-text clip to this trusted device? Do not send passwords or sensitive text.");
  }else if(receiving){
   message+=tr(rich?L"Allow one image or rich-text clip from this trusted device? It will be saved to history only, without changing your system clipboard.":L"Allow one text clip from this trusted device to be saved in your history? Your system clipboard will not change.");
- }else message+=tr(autoQueue?L"While this service runs, allow new plain-text clips from Notepad to be saved in an encrypted automatic queue for this device? Do not copy secrets in Notepad. No automatic transfer is enabled in this build.":persistent?L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.":L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
+ }else message+=tr(autoTransfer?L"Automatically send new Notepad plain text and pending automatic text for this trusted device, and receive its text into local history until stopped? Both devices must choose automatic text sync. Do not copy secrets in Notepad.":autoQueue?L"While this service runs, allow new plain-text clips from Notepad to be saved in an encrypted automatic queue for this device? Do not copy secrets in Notepad. No automatic transfer is enabled in this mode.":persistent?L"Keep an encrypted connection to this device until stopped or Daste exits? Only connection status is exchanged. Clipboard synchronization is not enabled.":L"One-time encrypted connection test. No clipboard data will be sent. Click the connection row again to cancel.");
  if(prompt(hwnd,message.c_str(),tr(title),MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
  if(!IsWindow(hwnd)||!syncSettingsReady||syncSettingsLoading||peerConnectionTask.valid()||liveSync.active())return;
  if(local.id!=syncDeviceId||local.pin!=syncCertificatePin||
@@ -2587,7 +2587,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
  if(persistent){
   if(!host||!IsWindow(host))return;
-  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue};
+  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer};
   // SetTimer with an application HWND callback, not the transient panel.
   constexpr UINT_PTR liveTimerId=0xDA57;
   if(!SetTimer(host,liveTimerId,250,liveSyncTick)){
@@ -2634,6 +2634,7 @@ void chooseDeviceTransfer(HWND hwnd){
  AppendMenuW(menu,MF_STRING,6972,tr(L"Receive one rich clip"));
  AppendMenuW(menu,MF_STRING,6973,tr(L"Start background connection"));
  AppendMenuW(menu,MF_STRING,6974,tr(L"Queue new Notepad text"));
+ AppendMenuW(menu,MF_STRING,6975,tr(L"Start automatic text sync"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
@@ -2642,6 +2643,7 @@ void chooseDeviceTransfer(HWND hwnd){
  else if(selected==6972)startPeerConnection(hwnd,PeerConnectionMode::receivePayload);
  else if(selected==6973)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true);
  else if(selected==6974)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true,true);
+ else if(selected==6975)startPeerConnection(hwnd,PeerConnectionMode::probe,0,0,{},true,true,true);
 }
 void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;

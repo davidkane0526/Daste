@@ -13,13 +13,14 @@ struct SyncServiceRequest {
  PeerConnectionRole role=PeerConnectionRole::connect;
  core::DeviceIdentity local,peer;
  bool explicitlyConfirmed=false;
- bool queueNewNotepadText=false; // distinct runtime opt-in; no automatic network transfer yet
+ bool queueNewNotepadText=false;
+ bool automaticTextTransfer=false; // explicit permission to send queued text and receive one peer's text to history
 };
 struct SyncServiceControl {
  std::atomic_bool stop{false};
  std::atomic<SyncServicePhase> phase{SyncServicePhase::idle};
  std::atomic<std::uint16_t> boundPort{0};
- std::atomic<std::uint64_t> authenticatedSessions{0},heartbeats{0};
+ std::atomic<std::uint64_t> authenticatedSessions{0},heartbeats{0},sentClips{0},receivedClips{0};
  void cancel() noexcept {stop.store(true);}
 };
 struct SyncServiceResult { SyncServicePhase phase=SyncServicePhase::failed; };
