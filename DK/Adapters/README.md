@@ -10,3 +10,8 @@ Fifth round: DittoOperations.h and EmbeddedHistory.h provide opt-in in-process s
 ## Alpha 120: repository facade
 
 `DK/Storage/HistoryRepository.h` is the platform-neutral query/mutation contract. `DK/Adapters/DittoHistoryRepository.h` composes the existing read-only `HistoryReader` and transactional `mutateClips` adapter. The embedded production panel now calls the facade for paged queries, detail reads, and favorites/pin/board/order/delete mutations. Rich preview DTOs remain an adapter extension; this increment does not claim that the renderer or native clipboard layer is cross-platform. It does not alter Ditto schema or migrate a live database. Query connections are read-only and worker-owned; each mutation uses a short-lived writer connection with `BEGIN IMMEDIATE`.
+
+
+## Retired as a product dependency
+
+The Ditto adapters in this directory describe the previous embedded implementation only. They are not part of the new standalone runtime and must not be added to `Daste::Core` or `DK/Standalone`. The new product stores its own history and payloads. A future importer may read a backed-up Ditto database once and write into the Daste schema; the running application will never use a Ditto database as its live repository.

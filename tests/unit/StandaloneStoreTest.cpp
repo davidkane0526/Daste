@@ -1,0 +1,14 @@
+#include "../../DK/Standalone/DasteStore.h"
+#include <cassert>
+int main(){
+ using namespace dk;using namespace dk::standalone;DasteStore store;assert(store.open(":memory:"));assert(store.ready());
+ ClipboardPayload text;const std::uint8_t bytes[]={0x44,0x00,0x61,0x00,0x73,0x00,0x74,0x00,0x65,0x00,0x00,0x00};
+ assert(text.addCopy(ClipboardFormatId::unicodeText,bytes,sizeof(bytes))==ClipboardPayloadStatus::ok);
+ auto first=store.save(text,"test.exe");assert(first&&*first>0);auto saved=store.load(*first);assert(saved&&*saved==text);
+ auto rows=store.list();assert(rows.size()==1&&rows[0].id==*first&&rows[0].preview=="Daste");
+ assert(store.setPinned(*first,true));assert(store.setFavorite(*first,true));rows=store.list("ast");assert(rows.size()==1&&rows[0].pinned&&rows[0].favorite);
+ auto duplicate=store.save(text,"test.exe");assert(duplicate&&*duplicate==*first);assert(store.list().size()==1);
+ ClipboardPayload image;assert(image.add(ClipboardFormatId::png,std::vector<std::uint8_t>{1,2,3,4})==ClipboardPayloadStatus::ok);
+ auto second=store.save(image,"paint.exe");assert(second&&*second!=*first);auto imageData=store.load(*second);assert(imageData&&*imageData==image);
+ assert(store.remove(*first));assert(store.list().size()==1);assert(store.integrityCheck());store.close();assert(!store.ready());
+}

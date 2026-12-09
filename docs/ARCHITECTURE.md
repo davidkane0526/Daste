@@ -160,3 +160,8 @@ Win32ClipboardPayloadReader accepts an injectable IDataObject opener (production
 ## Alpha 122: production capture bridge
 
 Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboard` once. After a successful load, `Win32LoadedClipFormatsReader` builds an optional portable snapshot from the HGLOBAL formats already owned by `CClipFormats`, using the same previously observed clipboard token through `ClipboardCaptureCoordinator::captureObserved`. This avoids a second OLE read and does not replace or filter original CClip formats: custom formats, large payloads and legacy paste data remain in the original Ditto object. The snapshot is owned by the in-memory CClip and is not yet persisted or transmitted. CF_TEXT uses CF_LOCALE when available; otherwise its code page is explicitly unknown (0), never guessed from the host ACP.
+
+
+## Independent replacement executable
+
+`DK/Standalone` is the product replacement path, not an in-process integration. It builds a separate Win32 executable against the platform-neutral core and SQLite. It owns `%LOCALAPPDATA%/Daste/history-v1.db`, with its own schema version, payload codec, clipboard listener thread, history panel and paste path. The standalone CI job checks out the repository without submodules, builds this target and runs its SQLite store test. The previous `build-daste.ps1` MFC/UPSTREAM integration remains a temporary comparison target only; it is not the new runtime architecture. Do not publish the standalone target as a Ditto replacement until the missing UI, tray, settings, board, preview, updater, import and sync acceptance work is complete.

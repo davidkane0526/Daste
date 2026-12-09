@@ -14,6 +14,7 @@ int main() {
     assert(input.add(ClipboardFormatId::png, std::vector<std::uint8_t>{1, 2, 3}) == ClipboardPayloadStatus::ok);
     assert(input.add(ClipboardFormatId::dib, std::vector<std::uint8_t>{4, 5}) == ClipboardPayloadStatus::ok);
     assert(input.add(ClipboardFormatId::dibV5, std::vector<std::uint8_t>{6, 7}) == ClipboardPayloadStatus::ok);
+    assert(input.add(ClipboardFormatId::fileDrop, std::vector<std::uint8_t>{8, 9, 10}, ClipboardDataEncoding::fileDrop) == ClipboardPayloadStatus::ok);
 
     auto encoded = dk::sync::encodeClip(input);
     assert(encoded && encoded->size() < dk::sync::payloadLimit);

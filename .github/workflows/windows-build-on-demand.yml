@@ -212,6 +212,52 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  standalone-windows:
+    name: Independent Daste Windows runtime (no Ditto checkout)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install standalone SQLite dependency
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'vcpkg is unavailable' }
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
+          if ($LASTEXITCODE -ne 0) { throw 'SQLite installation failed' }
+      - name: Configure standalone runtime without submodules
+        shell: pwsh
+        run: |
+          if (Test-Path 'vendor/Ditto') { throw 'Standalone job must not initialize or use vendor/Ditto' }
+          cmake -S DK/Standalone -B build/standalone -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone CMake configure failed' }
+      - name: Build independent Daste executable
+        shell: pwsh
+        run: |
+          cmake --build build/standalone --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone Daste build failed' }
+      - name: Test independent Daste storage
+        shell: pwsh
+        run: |
+          ctest --test-dir build/standalone -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone tests failed' }
+      - name: Verify standalone payload has no Ditto or MFC runtime files
+        shell: pwsh
+        run: |
+          $exe = 'build/standalone/Release/DasteStandalone.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Independent executable missing' }
+          $files = @(Get-ChildItem 'build/standalone/Release' -File -Recurse | Select-Object -ExpandProperty Name)
+          if ($files -match 'Ditto|MFC|Microsoft.WindowsAppRuntime|focus\\.dll') { throw ('Unexpected legacy runtime dependency: ' + ($files -join ', ')) }
+          Write-Host 'PASS: standalone executable is built without Ditto, MFC, or the old acrylic bridge.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daste-standalone-windows-x64
+          path: build/standalone/Release/DasteStandalone.exe
+          if-no-files-found: error
+          retention-days: 7
+
   publish-alpha129:
     # Only a deliberately marked release commit or explicit manual request may publish.
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha129]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha129))

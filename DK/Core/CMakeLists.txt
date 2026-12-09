@@ -79,3 +79,8 @@ core_test(live_frame_port LiveFramePortTest)
 core_test(automatic_sync_engine AutomaticSyncEngineTest)
 
 core_test(core_platform_boundary CorePlatformBoundaryTest)
+core_test(standalone_store StandaloneStoreTest)
+target_include_directories(standalone_store PRIVATE "${ROOT}/DK/Standalone")
+target_link_libraries(standalone_store PRIVATE SQLite::SQLite3)
+
+core_test(core_platform_boundary CorePlatformBoundaryTest)
