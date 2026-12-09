@@ -27,6 +27,7 @@
 #include "Win32Clipboard.h"
 #include "Win32PasteTarget.h"
 #include "CardRenderer.h"
+#include "PanelBackdrop.h"
 #include "Win32PanelSettings.h"
 #include "SettingsResource.h"
 #include "../UI/Renderer/PngThumbnail.h"
@@ -83,6 +84,7 @@ public:
  HWND hwnd=nullptr,search=nullptr,list=nullptr,status=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
  dk::standalone::CardRenderer cards;
  dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
+ bool backdropActive=false;
  const dk::PanelTheme& theme()const noexcept{return settings.color==dk::standalone::PanelColorMode::light?dk::lightPanel:dk::darkPanel;}
  std::vector<dk::standalone::ClipSummary> visibleRows;
  dk::standalone::ClipPreview previewData;
@@ -131,12 +133,16 @@ public:
    CheckRadioButton(d,IDC_THEME_DARK,IDC_THEME_LIGHT,draft->color==PanelColorMode::light?IDC_THEME_LIGHT:IDC_THEME_DARK);
    for(const auto* s:{L"360",L"460",L"560"})SendDlgItemMessageW(d,IDC_WIDTH,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
    SendDlgItemMessageW(d,IDC_WIDTH,CB_SETCURSEL,draft->width==360?0:draft->width==560?2:1,0);
+   for(const auto* s:{L"Solid",L"Acrylic",L"Mica"})SendDlgItemMessageW(d,IDC_MATERIAL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s));
+   SendDlgItemMessageW(d,IDC_MATERIAL,CB_SETCURSEL,static_cast<WPARAM>(draft->material),0);
    CheckDlgButton(d,IDC_AUTOHIDE,draft->hideOnDeactivate?BST_CHECKED:BST_UNCHECKED);return TRUE;
   }
   if(m==WM_COMMAND&&draft){
    if(LOWORD(w)==IDCANCEL){EndDialog(d,IDCANCEL);return TRUE;}
    if(LOWORD(w)==IDOK){
     const auto i=SendDlgItemMessageW(d,IDC_WIDTH,CB_GETCURSEL,0,0);if(i<0||i>2)return TRUE;
+    const auto material=SendDlgItemMessageW(d,IDC_MATERIAL,CB_GETCURSEL,0,0);if(material<0||material>2)return TRUE;
+    draft->material=static_cast<PanelMaterial>(material);
     draft->width=i==0?360u:i==2?560u:460u;
     draft->color=IsDlgButtonChecked(d,IDC_THEME_LIGHT)==BST_CHECKED?PanelColorMode::light:PanelColorMode::dark;
     draft->hideOnDeactivate=IsDlgButtonChecked(d,IDC_AUTOHIDE)==BST_CHECKED;
@@ -146,13 +152,17 @@ public:
   }
   return FALSE;
  }
+ void refreshBackdrop(){
+  backdropActive=dk::standalone::applyPanelBackdrop(hwnd,settings.material);
+  RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+ }
  void applyTheme(){
   HBRUSH bg=CreateSolidBrush(panelColor(theme().bg)),field=CreateSolidBrush(panelColor(theme().search));
   if(bg&&field){if(background)DeleteObject(background);if(fieldBrush)DeleteObject(fieldBrush);background=bg;fieldBrush=field;}
   else {if(bg)DeleteObject(bg);if(field)DeleteObject(field);}
   const DWORD dark=settings.color==dk::standalone::PanelColorMode::dark?1u:0u;
   DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-  RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+  refreshBackdrop();
  }
  void openSettings(){
   if(pastePending||menuOpen)return;
@@ -175,7 +185,7 @@ public:
   font=CreateFontW(-17,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
   applyTheme();if(!background||!fieldBrush)return false;
   const DWORD rounded=2;DwmSetWindowAttribute(hwnd,33,&rounded,sizeof(rounded));
-  HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,404,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+  HWND title=CreateWindowExW(0,L"STATIC",L"Daste",WS_CHILD|WS_VISIBLE,18,14,90,28,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
   search=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,18,54,404,36,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SEARCH)),GetModuleHandleW(nullptr),nullptr);
   list=CreateWindowExW(0,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT,18,102,404,460,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LIST)),GetModuleHandleW(nullptr),nullptr);
   status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,18,580,404,24,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -393,6 +403,8 @@ public:
   switch(m){
   case WM_CREATE:if(!self->initialize(h)){self->shutdown();return -1;}return 0;
   case WM_SIZE:self->layout();return 0;
+  case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:
+   self->refreshBackdrop();break;
   case WM_DPICHANGED:{auto* r=reinterpret_cast<RECT*>(l);SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);self->layout();return 0;}
   case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){item->itemHeight=MulDiv(94,GetDpiForWindow(h),96);return TRUE;}break;}
   case WM_DRAWITEM:{auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(l);if(item&&item->CtlID==ID_LIST){self->drawCard(*item);return TRUE;}if(item&&item->CtlID==ID_IMAGE){self->drawPreview(*item);return TRUE;}break;}
@@ -417,7 +429,11 @@ public:
    HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,panelColor(self->theme().foreground));SetBkColor(dc,panelColor(self->theme().search));
    return reinterpret_cast<LRESULT>(self->fieldBrush);
   }
-  case WM_ERASEBKGND:{RECT r{};GetClientRect(h,&r);FillRect(reinterpret_cast<HDC>(w),&r,self->background);return 1;}
+  case WM_ERASEBKGND:{
+   RECT r{};GetClientRect(h,&r);
+   const auto brush=self->backdropActive?static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)):self->background;
+   FillRect(reinterpret_cast<HDC>(w),&r,brush);return 1;
+  }
   case WM_CLOSE:if(self->exiting||(!self->tray&&!self->hotkey))DestroyWindow(h);else self->hide();return 0;
   case WM_ENDSESSION:if(w){self->exiting=true;DestroyWindow(h);}return 0;
   case WM_DESTROY:self->shutdown();PostQuitMessage(0);return 0;

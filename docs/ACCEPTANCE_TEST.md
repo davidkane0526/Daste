@@ -456,3 +456,10 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] No listener, capture queue or clipboard replacement starts from opening settings.
 - [ ] Results are discarded if the active history database path changes during the task.
 - [ ] The Windows UI fixture verifies identity load, default-off consent and name persistence.
+
+### Alpha 135 独立面板材质
+
+- PASS：本机 Windows build 26300 的 Release x64 独立程序使用 MSVC 和静态 SQLite 构建成功，导入表无 Ditto、MFC 或旧 Acrylic bridge。
+- PASS：本机运行 `standalone_store` 和 `standalone_worker`（2/2）。覆盖旧版设置读取、材质往返和无效值回退。
+- PASS：临时真实 Win32 HWND 上，DWM API 依次接受 Acrylic、Mica、Solid，读回的属性分别为 3、2、1。
+- NOT RUN：完整面板在浅色、深色和系统关闭透明效果下的像素与交互验收。本轮本机 Windows 10 回退与真实剪贴板测试未运行。

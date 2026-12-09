@@ -4,3 +4,4 @@
 #define IDC_THEME_LIGHT 203
 #define IDC_WIDTH 204
 #define IDC_AUTOHIDE 205
+#define IDC_MATERIAL 206

@@ -3,13 +3,17 @@
 #include "../../DK/Standalone/PanelSettings.h"
 int main(){
  using namespace dk::standalone;
- const PanelSettings custom{PanelColorMode::light,360,false};
+ const PanelSettings custom{PanelColorMode::light,360,false,PanelMaterial::mica};
  const auto decoded=decodePanelSettings(encodePanelSettings(custom));
  assert(decoded.color==PanelColorMode::light&&decoded.width==360&&!decoded.hideOnDeactivate);
- assert(decodePanelSettings({2,1,360,0}).width==460);
- assert(decodePanelSettings({1,9,360,0}).color==PanelColorMode::dark);
- assert(decodePanelSettings({1,1,999,0}).width==460);
- assert(decodePanelSettings({1,1,360,2}).hideOnDeactivate);
+ assert(decoded.material==PanelMaterial::mica);
+ const auto legacy=decodePanelSettings(std::array<std::uint32_t,4>{1,1,360,0});
+ assert(legacy.color==PanelColorMode::light&&legacy.width==360&&!legacy.hideOnDeactivate);
+ assert(legacy.material==PanelMaterial::solid);
+ assert(decodePanelSettings(PanelSettingsRecord{2,1,360,0,99}).width==460);
+ assert(decodePanelSettings(PanelSettingsRecord{2,9,360,0,1}).color==PanelColorMode::dark);
+ assert(decodePanelSettings(PanelSettingsRecord{2,1,999,0,1}).width==460);
+ assert(decodePanelSettings(PanelSettingsRecord{2,1,360,2,1}).hideOnDeactivate);
 
  using namespace dk;using namespace dk::standalone;DasteStore store;assert(store.open(":memory:"));assert(store.ready());
  ClipboardPayload text;const std::uint8_t bytes[]={0x44,0x00,0x61,0x00,0x73,0x00,0x74,0x00,0x65,0x00,0x00,0x00};

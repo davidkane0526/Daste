@@ -286,3 +286,7 @@ CI #328 passed the independent build and native clipboard restoration after read
 ## Alpha 134 — standalone settings and live palette
 
 Alpha 133 CI run 48289858336 passed. Add independent native settings dialog, versioned per-user Daste-only registry record, dark/light card and panel palette applied after Save without restart, 360/460/560 DIP panel widths and optional deactivate hiding. Cancel leaves settings unchanged; malformed records fall back safely. Portable settings validation covered by standalone store test. Native settings interaction, glass/composition and visual parity remain pending. No Ditto dependency, new workflow, new branch, or publication. CI pending.
+
+## Alpha 135 — standalone panel backdrop
+
+The standalone history panel uses the documented DWM backdrop API for Desktop Acrylic and Mica (Windows 11 build 22621 or later). Choose Solid, Acrylic or Mica in Settings and save to apply immediately. Existing settings retain their theme, width, hide behavior and solid appearance. If DWM rejects the backdrop, composition is unavailable, or high contrast is enabled, the panel uses its solid background. Native controls and Direct2D cards retain opaque surfaces. The new options cover the system-managed panel backdrop. Custom liquid glass rendering and broader appearance parity remain open.
