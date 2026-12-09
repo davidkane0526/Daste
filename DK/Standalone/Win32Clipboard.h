@@ -104,12 +104,18 @@ public:
    std::memcpy(target,item.bytes.data(),item.bytes.size());GlobalUnlock(memory);blocks.push_back({f,memory});
   }
   if(!OpenClipboard(owner)){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
-  struct Close{~Close(){CloseClipboard();}} close;
+  struct Close{bool active=true;~Close(){if(active)CloseClipboard();}bool commit(){if(!CloseClipboard())return false;active=false;return true;}} close;
   if((expectedSequence&&GetClipboardSequenceNumber()!=*expectedSequence)||!EmptyClipboard()){for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);return false;}
   bool ok=true;for(auto& b:blocks){if(!SetClipboardData(b.format,b.memory)){ok=false;break;}b.memory=nullptr;}
   for(auto& b:blocks)if(b.memory)GlobalFree(b.memory);
-  if(ok&&restoredSequence)*restoredSequence=GetClipboardSequenceNumber();
-  return ok;
+  // CloseClipboard can synthesize additional standard formats (e.g.
+  // CF_LOCALE/CF_TEXT for Unicode text), advancing the sequence. Only
+  // publish a token for the committed, still-owned clipboard.
+  if(!close.commit()||!ok||GetClipboardOwner()!=owner)return false;
+  const DWORD committed=GetClipboardSequenceNumber();
+  if(!committed||GetClipboardOwner()!=owner||GetClipboardSequenceNumber()!=committed)return false;
+  if(restoredSequence)*restoredSequence=committed;
+  return true;
  }
 };
 }
