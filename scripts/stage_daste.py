@@ -84,7 +84,7 @@ LRESULT CTrayNotifyIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)''')
         const bool shown=popup.trackTray(owner,x,y,result);
         dk_native::activeMenu=nullptr;
         if(!shown)return false;
-        if(result&&::IsWindow(owner))::PostMessageW(owner,WM_COMMAND,result,0);
+        dk::win32::TrayCommandPort commandPort(owner);\n        dk::dispatchTraySelection(commandPort,result);
         return true;
     }catch(...){dk_native::activeMenu=nullptr;return false;}
 }

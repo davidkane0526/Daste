@@ -54,6 +54,7 @@
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/DittoOperations.h"
 #include "../Adapters/Win32PasteTarget.h"
+#include "../Adapters/Win32TrayCommandPort.h"
 #include "DittoBackend.h"
 #include "../Services/LatestQuery.h"
 #include "../Services/FocusPastePolicy.h"
@@ -3064,7 +3065,7 @@ std::wstring settingValue(int i){
  }else if(settingsPage==historyPage){
    switch(i){case 0:return on(CGetSetOptions::GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(CGetSetOptions::GetMaxEntries());case 2:return on(CGetSetOptions::GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(CGetSetOptions::GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");case 6:return tr(L"Open");case 7:return tr(L"Open");}
  }else if(settingsPage==systemPage){
-   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{auto& key=dk::primaryHotkey;if(!key.key())return tr(L"Not configured");auto text=CHotKey::GetHotKeyDisplayStatic(key.key());std::wstring display=text.GetString();display+=L" | ";if(key.bound()&&!key.registered())display+=tr(L"Physical key priority");else if(key.registered())display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.error())+L")";}return display;}
+   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{const auto key=dk::app::backend().shortcuts().binding({dk::ShortcutGroup::primary,0});if(!key.code)return tr(L"Not configured");std::wstring display=dk::app::nativeText(key.display);display+=L" | ";if(key.report.bound()&&!(key.report.state==dk::ShortcutState::registered))display+=tr(L"Physical key priority");else if((key.report.state==dk::ShortcutState::registered))display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.report.nativeError)+L")";}return display;}
    case 2:return dk::app::backend().captureControl().requested()?tr(dk::app::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return protectedImport.valid()? (language==1?L"\u6b63\u5728\u5904\u7406\u6570\u636e\u5e93...":L"Working on database..."):tr(L"View / switch / import database");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}

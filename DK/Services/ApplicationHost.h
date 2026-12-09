@@ -21,6 +21,13 @@ public:
   catch(...){phase_=HostPhase::running;throw;}
  }
 };
+// A menu command is host-local and opaque; only dispatch a selected nonzero ID.
+class ITrayCommandPort{
+public:
+ virtual ~ITrayCommandPort()=default;
+ virtual bool dispatch(std::uint32_t command)noexcept=0;
+};
+inline bool dispatchTraySelection(ITrayCommandPort& port,std::uint32_t selection)noexcept{return selection&&port.dispatch(selection);}
 enum class StartupState { disabled, enabled, otherOrUnavailable };
 enum class StartupChange { changed, unavailable, failed };
 class IStartupPort{

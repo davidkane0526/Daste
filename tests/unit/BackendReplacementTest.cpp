@@ -1,0 +1,128 @@
+#include "BackendOwner.h"
+#include "PayloadClipboardLoader.h"
+#include <cassert>
+#include <map>
+#include <stdexcept>
+using namespace dk;
+namespace {
+// Deliberately independent of Ditto, OS APIs, or the live database. An
+// alternate provider with a single in-memory clip exercises the real public
+// composition and native-loader-independent path. Not a shipping backend.
+struct State{
+ std::map<std::u16string,std::int32_t> numbers;
+ std::map<std::u16string,std::u16string> strings;
+ std::u16string text=u"alpha";
+ bool favorite=false,requested=true,startup=false;
+ std::uint32_t shortcut=0;
+ int writes=0;
+ ClipboardPayload last;
+};
+struct Settings final:ISettingsStore{
+ State& s;explicit Settings(State& state):s(state){}
+ std::int32_t integer(std::u16string_view key,std::int32_t fallback)override{auto i=s.numbers.find(std::u16string(key));return i==s.numbers.end()?fallback:i->second;}
+ bool setInteger(std::u16string_view key,std::int32_t value)override{if(!appSettingKey(key))return false;s.numbers[std::u16string(key)]=value;return true;}
+ std::u16string text(std::u16string_view key,std::u16string_view fallback)override{auto i=s.strings.find(std::u16string(key));return i==s.strings.end()?std::u16string(fallback):i->second;}
+ bool setText(std::u16string_view key,std::u16string_view value)override{if(!appSettingKey(key))return false;s.strings[std::u16string(key)]=value;return true;}
+};
+struct Location final:IHistoryLocation{std::u16string activeLocation()override{return u"fixture";}};
+struct Shortcuts final:IShortcutRegistry{
+ State& s;explicit Shortcuts(State& state):s(state){}
+ ShortcutBinding binding(ShortcutSlot slot)override{return validShortcutSlot(slot)?ShortcutBinding{true,s.shortcut,describe(s.shortcut),shortcutReport(s.shortcut!=0,s.shortcut!=0,false,ShortcutFailure::other,0)}:ShortcutBinding{};}
+ std::u16string describe(std::uint32_t code)override{return code?u"fixture chord":u"";}
+ ShortcutEditResult change(ShortcutSlot slot,std::uint32_t code)override{if(!validShortcutSlot(slot))return {ShortcutEditStatus::unavailable};s.shortcut=code;return {ShortcutEditStatus::applied};}
+ std::vector<ShortcutDiagnostic> diagnostics(bool)override{auto b=binding({});return {{u"fixture",b.display,b.report,!b.code}};}
+};
+struct Startup final:IStartupPort{
+ State& s;explicit Startup(State& state):s(state){}
+ StartupState state()override{return s.startup?StartupState::enabled:StartupState::disabled;}
+ StartupChange setEnabled(bool value)override{s.startup=value;return StartupChange::changed;}
+};
+struct Capture final:ICaptureControl{
+ State& s;explicit Capture(State& state):s(state){}
+ bool requested()override{return s.requested;}bool connected()override{return s.requested;}
+ void setRequested(bool value)override{s.requested=value;}
+};
+struct Repository final:IHistoryViewRepository{
+ State& s;explicit Repository(State& state):s(state){}
+ RepositoryPage query(const HistoryQueryRequest& q)override{if(!validHistoryQuery(q))throw std::invalid_argument("query");return {{{1,"fixture"}},false};}
+ HistoryMutationResult mutate(const HistoryMutationRequest& r)override{
+  if(!validHistoryMutation(r)||r.kind!=HistoryMutationKind::favorite||r.ids!=std::vector<std::int64_t>{1})return {RepositoryStatus::invalidRequest};
+  s.favorite=r.enabled;return {RepositoryStatus::committed,1,0};
+ }
+ std::pair<PanelPage,PanelPage> queryLayers(std::string_view,std::int64_t,std::size_t,int,std::int64_t,bool favorites)override{
+  PanelPage p;if(!favorites||s.favorite){PanelRow r{};r.id=1;r.summary="fixture";r.favorite=s.favorite;p.rows.push_back(std::move(r));}return {{},std::move(p)};
+ }
+ ClipDetail detail(std::int64_t id)override{ClipDetail d;if(id==1){d.id=id;d.text=s.text;}return d;}
+ HistoryEditResult saveEdit(const HistoryEditRequest& edit,bool overwrite)override{if(edit.source!=1||!overwrite||edit.text.empty())return {};s.text=edit.text;return {1,0,false,0};}
+};
+struct ReadSession final:IHistoryReadSession{
+ State& s;explicit ReadSession(State& state):s(state){}
+ std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorites,const std::atomic_bool& cancel)override{
+  if(cancel.load())return {};return Repository(s).queryLayers(text,before,limit,kind,board,favorites);
+ }
+ ClipDetail detail(std::int64_t id,const std::atomic_bool& cancel)override{return cancel.load()?ClipDetail{}:Repository(s).detail(id);}
+ HistoryReadStats stats()const noexcept override{return {};}
+};
+struct Payload final:IHistoryPayloadSource{
+ State& s;explicit Payload(State& state):s(state){}
+ HistoryPayloadResult readPayload(ClipId id)override{
+  if(id!=1)return {ClipboardLoadStatus::unavailable,{}};
+  ClipboardPayload p;std::vector<std::uint8_t> text;
+  for(auto c:s.text){text.push_back(static_cast<std::uint8_t>(c));text.push_back(static_cast<std::uint8_t>(c>>8));}
+  text.insert(text.end(),{0,0});
+  assert(p.add(ClipboardFormatId::unicodeText,std::move(text))==ClipboardPayloadStatus::ok);
+  assert(p.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);
+  return {ClipboardLoadStatus::loaded,std::move(p)};
+ }
+};
+struct Writer final:IClipboardPayloadWriter{
+ State& s;explicit Writer(State& state):s(state){}
+ ClipboardWriteResult writeValid(const ClipboardPayload& p)noexcept override{try{s.last=p;++s.writes;return {ClipboardWriteStatus::written};}catch(...){return {};}}
+};
+struct Provider final:IApplicationBackend{
+ State& s;Settings setting;Location location;Shortcuts keys;Startup run;Capture capture;Payload payload;Writer writer;
+ explicit Provider(State& state):s(state),setting(s),keys(s),run(s),capture(s),payload(s),writer(s){}
+ ISettingsStore& settings()noexcept override{return setting;}
+ IHistoryLocation& historyLocation()noexcept override{return location;}
+ IShortcutRegistry& shortcuts()noexcept override{return keys;}
+ IStartupPort& startup()noexcept override{return run;}
+ ICaptureControl& captureControl()noexcept override{return capture;}
+ std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)override{if(scope!="fixture")throw std::invalid_argument("scope");return std::make_unique<Repository>(s);}
+ std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)override{if(scope!="fixture")throw std::invalid_argument("scope");return std::make_shared<ReadSession>(s);}
+ std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)override{if(!script.empty())throw std::invalid_argument("unsupported script");return std::make_unique<PayloadClipboardLoader>(payload,writer);}
+ std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,std::u16string_view text,const std::string& rtf,const PreviewSnapshot& revision)override{HistoryEditRequest r;r.source=source;r.text=text;r.rtf=rtf;r.revision=revision;return r;}
+};
+struct Tray final:ITrayCommandPort{unsigned calls=0;bool dispatch(std::uint32_t)noexcept override{++calls;return true;}};
+}
+int main(){
+ State first,second;
+ BackendOwner a(std::make_unique<Provider>(first)),b(std::make_unique<Provider>(second));
+ auto exercise=[](IApplicationBackend& api){
+  assert(api.settings().setInteger(u"DasteLanguage",1)&&api.settings().integer(u"DasteLanguage",0)==1);
+  assert(api.settings().setText(u"DasteSyncDisplayName",u"\u4e2d\u6587")&&api.settings().text(u"DasteSyncDisplayName",u"")==u"\u4e2d\u6587");
+  assert(api.historyLocation().activeLocation()==u"fixture");
+  assert(api.shortcuts().change({},42).status==ShortcutEditStatus::applied&&api.shortcuts().binding({}).report.bound());
+  assert(!api.shortcuts().binding({ShortcutGroup::buffer,15}).available);
+  assert(api.startup().setEnabled(true)==StartupChange::changed&&api.startup().state()==StartupState::enabled);
+  api.captureControl().setRequested(false);assert(!api.captureControl().connected());
+  auto history=api.openHistory("fixture");auto session=api.openReadSession("fixture");
+  assert(history->mutate({HistoryMutationKind::favorite,{1},0,true}).committed());
+  std::atomic_bool cancel=false;assert(session->queryLayers("",0,48,0,0,true,cancel).second.rows.size()==1);
+  auto edit=api.prepareHistoryEdit(1,u"updated",{},{});assert(edit&&history->saveEdit(*edit,true).saved==1);
+  assert(session->detail(1,cancel).text==u"updated");cancel=true;assert(session->detail(1,cancel).id==0);
+  auto loader=api.clipboardLoader({});assert(loader->load({{1},PasteMode::Original}).loaded());
+  assert(loader->load({{1},PasteMode::PlainText}).loaded());
+  assert(loader->load({{1,2},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
+  assert(loader->load({{2},PasteMode::Original}).status==ClipboardLoadStatus::unavailable);
+  assert(loader->load({{},PasteMode::Original}).status==ClipboardLoadStatus::invalidRequest);
+ };
+ exercise(a.backend());assert(first.writes==2&&first.last.formatCount()==1&&first.last.contains(ClipboardFormatId::unicodeText));
+ assert(second.writes==0&&!second.favorite&&!second.startup&&second.text==u"alpha");
+ exercise(b.backend());assert(second.writes==2);
+ HostLifecycle lifecycle;int started=0,stopped=0;
+ assert(lifecycle.start([&]{++started;assert(lifecycle.phase()==HostPhase::starting);}));
+ assert(!lifecycle.start([&]{++started;}));assert(lifecycle.stop([&]{++stopped;assert(lifecycle.phase()==HostPhase::stopping);}));
+ assert(!lifecycle.stop([&]{++stopped;})&&started==1&&stopped==1);
+ Tray tray;assert(!dispatchTraySelection(tray,0)&&dispatchTraySelection(tray,42)&&tray.calls==1);
+ bool missing=false;try{BackendOwner none(nullptr);}catch(const std::invalid_argument&){missing=true;}assert(missing);
+}

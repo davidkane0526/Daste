@@ -287,3 +287,8 @@ See [dependency audit and replacement contract](ARCHITECTURE_DECOUPLING_ALPHA132
 See [backend seams and remaining replacement gates](ALPHA132_134_BACKEND_SEAMS.md). Route Daste-owned settings, history views/edits and clipboard loads through ports selected in the current host composition root. Add independent Win32 capture event and payload writer candidates without activating them alongside Ditto. Keep existing history, legacy format behavior, UI and synchronization intact. CI pending; do not declare backend replacement complete.
 
 Combined provider review: add IApplicationBackend and IHistoryReadSession; cache ownership and actual repository creation live on the backend side. Existing native host remains the composition root. No new workflow.
+
+
+## Alpha 135–137 combined backend replacement increment
+
+See [replacement seams and remaining gates](ALPHA135_137_BACKEND_REPLACEMENT.md). Move logical shortcut editing, startup, capture status, lifecycle and tray dispatch behind ports. Immutable BackendOwner selects current provider; alternate vendor-free fixture exercises interfaces and candidate payload loading. Keep existing production host and data. Alpha 137 is an incremental preview, not a fully independent core. CI pending.
