@@ -31,7 +31,9 @@ int main(int argc,char** argv){
  assert(sqlite3_close(db)==SQLITE_OK);
  {
   dk::DittoHistoryRepository repository(path);
-  dk::IHistoryRepository& api=repository;
+  dk::IHistoryViewRepository& api=repository;
+  assert(api.detail(1).id==1);
+  assert(!api.saveEdit({},false).saved);
   auto page=api.query({{},0,1});assert(page.records.size()==1&&page.records[0].id==2&&page.hasMore);
   auto next=api.query({{},page.records.back().id,10});assert(next.records.size()==1&&next.records[0].id==1&&!next.hasMore);
   assert(api.query({"中文",0,10}).records.size()==1);
@@ -39,18 +41,18 @@ int main(int argc,char** argv){
   assert(!dk::validHistoryQuery({{},0,201}));
   bool rejected=false;try{api.query({{},0,201});}catch(const std::invalid_argument&){rejected=true;}assert(rejected);
   assert(api.mutate({dk::HistoryMutationKind::favorite,{1},0,true}).committed());
-  auto favorites=repository.queryLayers({},0,10,0,0,true);
+  auto favorites=api.queryLayers({},0,10,0,0,true);
   assert(favorites.second.rows.size()==1&&favorites.second.rows[0].id==1&&favorites.second.rows[0].favorite);
   auto created=api.mutate({dk::HistoryMutationKind::createBoard,{},0,false,u"New board"});
   assert(created.committed()&&created.createdId>10);
   dk::HistoryMutationRequest rename{dk::HistoryMutationKind::renameBoard,{created.createdId},0,false,u"Renamed"};
   assert(api.mutate(rename).committed());
-  assert(repository.queryLayers({},0,10,0).second.boards.size()==2);
+  assert(api.queryLayers({},0,10,0).second.boards.size()==2);
   assert(api.mutate({dk::HistoryMutationKind::moveBoard,{2},created.createdId}).committed());
-  auto board=repository.queryLayers({},0,10,0,created.createdId);
+  auto board=api.queryLayers({},0,10,0,created.createdId);
   assert(board.second.rows.size()==1&&board.second.rows[0].id==2);
   assert(api.mutate({dk::HistoryMutationKind::pin,{2},created.createdId,true}).committed());
-  auto pinned=repository.queryLayers({},0,10,0,created.createdId);
+  auto pinned=api.queryLayers({},0,10,0,created.createdId);
   assert(pinned.first.rows.size()==1&&pinned.first.rows[0].id==2);
   assert(api.mutate({dk::HistoryMutationKind::removeBoard,{created.createdId}}).status==dk::RepositoryStatus::failed);
   auto empty=api.mutate({dk::HistoryMutationKind::createBoard,{},0,false,u"Disposable"});

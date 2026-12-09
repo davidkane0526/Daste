@@ -1,4 +1,8 @@
 #include "HistoryRepository.h"
+#include "HistoryViewRepository.h"
+#include "SettingsStore.h"
+#include "ClipboardPayloadWriter.h"
+#include "ClipboardCaptureSource.h"
 #include "ClipboardLoadPort.h"
 #include "CaptureStamp.h"
 #include "FocusPastePolicy.h"
@@ -12,6 +16,14 @@ int main(){
  using namespace dk;
  static_assert(sizeof(ClipId)==8);
  static_assert(std::has_virtual_destructor<IHistoryRepository>::value);
+ static_assert(std::has_virtual_destructor<IHistoryViewRepository>::value);
+ static_assert(std::has_virtual_destructor<IClipboardPayloadWriter>::value);
+ static_assert(std::has_virtual_destructor<IClipboardCaptureSource>::value);
+ assert(appSettingKey(u"DasteLanguage")&&!appSettingKey(u"LegacyOption")&&!appSettingKey(u"Daste"));
+ struct Writer: IClipboardPayloadWriter{int calls=0;ClipboardWriteResult writeValid(const ClipboardPayload&)noexcept override{++calls;return {ClipboardWriteStatus::written};}} writer;
+ ClipboardPayload payload;assert(!writer.write(payload).written()&&writer.calls==0);
+ assert(payload.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+ assert(writer.write(payload).written()&&writer.calls==1);
  const auto large=std::numeric_limits<std::int64_t>::max();
  assert(validHistoryMutation({HistoryMutationKind::favorite,{large},0,true}));
  assert(validHistoryMutation({HistoryMutationKind::removeBoard,{1}}));

@@ -1,5 +1,6 @@
 #pragma once
-#include "../Storage/HistoryRepository.h"
+#include "../Storage/HistoryViewRepository.h"
+#include "PreviewOverwriteJob.h"
 #include "HistoryReader.h"
 #include "ClipMutationJob.h"
 #include <climits>
@@ -8,7 +9,7 @@
 namespace dk {
 // Ditto storage adapter. Reads use worker-owned read-only connections;
 // writes use a short-lived connection and one BEGIN IMMEDIATE transaction.
-class DittoHistoryRepository final:public IHistoryRepository {
+class DittoHistoryRepository final:public IHistoryViewRepository {
  std::string path_;
  const std::atomic<bool>* cancelled_=nullptr;
  ThumbnailSourceCache* thumbnailCache_=nullptr;
@@ -48,14 +49,18 @@ public:
   auto result=mutateClips(native);
   return {result.committed?RepositoryStatus::committed:RepositoryStatus::failed,result.count,result.createdId};
  }
- // Renderer-rich DTOs remain a Windows adapter extension for now.
- std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false){
+ // Rich view and edit operations now implement the shared repository seam.
+ std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false)override{
   HistoryReader reader(path_,cancelled_,thumbnailCache_);
   return reader.queryLayers(text,before,limit,kind,board,favorites);
  }
- ClipDetail detail(std::int64_t id){
+ ClipDetail detail(std::int64_t id)override{
   HistoryReader reader(path_,cancelled_,thumbnailCache_);
   return reader.detail(id);
+ }
+ HistoryEditResult saveEdit(const HistoryEditRequest& edit,bool overwrite)override{
+  PreviewOverwriteRequest request{path_,edit.source,edit.revision,edit.description,edit.text,edit.rtf,edit.crc};
+  return overwrite?overwritePreview(request):savePreviewAsNew(request);
  }
 };
 inline HistoryMutationRequest historyMutation(const ClipMutationRequest& request){

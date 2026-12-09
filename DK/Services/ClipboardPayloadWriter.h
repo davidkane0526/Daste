@@ -1,0 +1,21 @@
+#pragma once
+#include "../Core/ClipboardPayload.h"
+namespace dk {
+enum class ClipboardWriteStatus { written, invalidPayload, unsupported, permissionDenied, unavailable, failed };
+struct ClipboardWriteResult{
+ ClipboardWriteStatus status=ClipboardWriteStatus::failed;
+ bool written()const noexcept{return status==ClipboardWriteStatus::written;}
+};
+// Separate from repository-ID load and target dispatch. Owned format bytes
+// only. The backend must reject unsupported formats without altering clipboard.
+class IClipboardPayloadWriter{
+public:
+ virtual ~IClipboardPayloadWriter()=default;
+ ClipboardWriteResult write(const ClipboardPayload& p)noexcept{
+  if(p.empty()||!p.valid())return {ClipboardWriteStatus::invalidPayload};
+  return writeValid(p);
+ }
+private:
+ virtual ClipboardWriteResult writeValid(const ClipboardPayload&)noexcept=0;
+};
+}

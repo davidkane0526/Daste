@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "../../Models/HistoryPresentation.h"
 namespace dk {
-struct Thumbnail { unsigned width=0,height=0; std::vector<std::uint8_t> bgra; unsigned originalWidth=0,originalHeight=0; bool premultiplied=false; };
 // Bounded uncompressed Windows DIB (BITMAPINFOHEADER/V4/V5, RGB24/32).
 // Ignore source alpha; unsupported/invalid layouts return an empty thumbnail.
 inline constexpr std::size_t dibSourceLimit=64u*1024u*1024u;

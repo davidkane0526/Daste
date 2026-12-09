@@ -1,6 +1,6 @@
 #pragma once
 #include "SqliteWrite.h"
-#include "PreviewSnapshot.h"
+#include "../Storage/HistoryViewRepository.h"
 #include <algorithm>
 #include <climits>
 #include <ctime>
@@ -18,11 +18,7 @@ struct PreviewOverwriteRequest {
     std::string rtf;
     int crc=0;
 };
-struct PreviewOverwriteResult {
-    std::int64_t saved=0, backup=0;
-    bool conflict=false;
-    int crc=0;
-};
+using PreviewOverwriteResult=HistoryEditResult;
 namespace preview_write {
 using namespace sqlite_write;
 inline bool revisionMatches(sqlite3* db,const PreviewOverwriteRequest& r) {

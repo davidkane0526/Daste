@@ -280,3 +280,8 @@ Use separate adjacent ports for the pairing listener and persistent sync (defaul
 ## Alpha 132 — incremental backend seam audit / first focus port extraction
 
 See [dependency audit and replacement contract](ARCHITECTURE_DECOUPLING_ALPHA132.md). Keep Alpha 131 integrated app and its working sync. First small change moves native focus/input from DittoOperations into Win32PasteTarget behind IPasteTargetPort. No release version bump; run existing CI, then continue application/settings/history seams in small verified changes. No standalone rewrite. Physical two-PC acceptance remains pending.
+
+
+## Alpha 132–134 combined seam increment
+
+See [backend seams and remaining replacement gates](ALPHA132_134_BACKEND_SEAMS.md). Route Daste-owned settings, history views/edits and clipboard loads through ports selected in the current host composition root. Add independent Win32 capture event and payload writer candidates without activating them alongside Ditto. Keep existing history, legacy format behavior, UI and synchronization intact. CI pending; do not declare backend replacement complete.

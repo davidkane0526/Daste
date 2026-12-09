@@ -5,8 +5,8 @@
 #include <string_view>
 #include <vector>
 #include "JsonTextFormatter.h"
+#include "../../Models/HistoryPresentation.h"
 namespace dk {
-struct FileList{std::vector<std::u16string> names;bool truncated=false;};
 // DROPFILES is a 20-byte little-endian header followed by double-NUL UTF-16 paths.
 // Never resolve, stat, open or extract icons from paths (including UNC paths).
 inline FileList dropFiles(const std::uint8_t* data,std::size_t size){

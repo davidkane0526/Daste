@@ -1,5 +1,7 @@
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32PasteTarget.h"
+#include "Win32ClipboardPayloadWriter.h"
+#include "Win32ClipboardChangeSource.h"
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
@@ -89,6 +91,13 @@ public:
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
 };
 Object* current = nullptr;
+IDataObject* writtenObject=nullptr;
+HRESULT WINAPI setMock(IDataObject* object){
+ if(!object)return E_POINTER;
+ if(writtenObject)writtenObject->Release();
+ writtenObject=object;writtenObject->AddRef();return S_OK;
+}
+HRESULT WINAPI failSet(IDataObject*){return E_ACCESSDENIED;}
 HRESULT WINAPI openMock(IDataObject** out) {
     *out = current;
     if (!current) return CLIPBRD_E_CANT_OPEN;
@@ -141,5 +150,22 @@ int main() {
     result = ClipboardCaptureCoordinator::capture(port, reader);
     assert(result.outcome == ClipboardCaptureOutcome::unavailable && result.payload.empty());
     assert(object.refs == 1);
+    // Exercise the independently implemented writer via a retained OLE
+    // IDataObject. Do not overwrite the CI desktop clipboard.
+    Win32ClipboardPayloadWriter writer(setMock);
+    ClipboardPayload empty;assert(!writer.write(empty).written()&&!writtenObject);
+    assert(writer.write(good.payload).written()&&writtenObject);
+    FORMATETC format{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM medium{};assert(writtenObject->QueryGetData(&format)==S_OK&&writtenObject->GetData(&format,&medium)==S_OK);
+    const auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(medium.hGlobal));
+    assert(bytes&&bytes[0]==65&&bytes[1]==0&&bytes[2]==0&&bytes[3]==0);
+    GlobalUnlock(medium.hGlobal);ReleaseStgMedium(&medium);
+    IEnumFORMATETC* enumeration=nullptr;assert(writtenObject->EnumFormatEtc(DATADIR_GET,&enumeration)==S_OK&&enumeration);
+    FORMATETC entry{};ULONG fetched=0;assert(enumeration->Next(1,&entry,&fetched)==S_OK&&fetched==1);CoTaskMemFree(entry.ptd);enumeration->Release();
+    ClipboardPayload unsupported;assert(unsupported.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
+    assert(writer.write(unsupported).status==ClipboardWriteStatus::unsupported);
+    Win32ClipboardPayloadWriter denied(failSet);assert(denied.write(good.payload).status==ClipboardWriteStatus::permissionDenied);
+    writtenObject->Release();writtenObject=nullptr;
+    Win32ClipboardChangeSource source;assert(!source.start(nullptr)&&!source.accepts(WM_CLIPBOARDUPDATE)&&!source.snapshot().captured());
     ::OleUninitialize();
 }
