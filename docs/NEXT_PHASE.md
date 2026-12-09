@@ -297,4 +297,4 @@ Pinned matches occupy a separate compact native list above recent history. Both 
 
 ## Alpha 137 — favorites view, first increment
 
-The Favorites button filters both pinned and recent matches through the standalone history worker. Search and favorite removal apply within the view. The button returns to All history without clearing the search. Pinboards and editable previews remain open.
+The Favorites button filters both pinned and recent matches through the standalone history worker. Search and favorite removal apply within the view. The button returns to All history without clearing the search. Complete Unicode text previews expose an Edit preview text action. The editor saves a separate plain-text clip asynchronously and retains the draft if saving fails. Original payloads and their pin or favorite flags are preserved. Pinboards and physical Windows interaction acceptance remain open.

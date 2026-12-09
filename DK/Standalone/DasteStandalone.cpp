@@ -37,6 +37,7 @@ constexpr UINT WM_TRAY=WM_APP+20,WM_SHOW_INSTANCE=WM_APP+21;
 constexpr UINT ID_HOTKEY=1,ID_SEARCH=101,ID_LIST=102,ID_STATUS=103,ID_PINNED_LIST=104;
 constexpr UINT_PTR UI_TIMER=1,CAPTURE_RETRY=2;
 constexpr UINT ID_SHOW=110,ID_EXIT=111,ID_PREVIEW=112,ID_PIN=113,ID_FAVORITE=114,ID_DELETE=115,ID_IMAGE=116,ID_SETTINGS=117,ID_FAVORITES_VIEW=118;
+constexpr UINT ID_EDIT_PREVIEW=119;
 UINT taskbarCreated=0;
 COLORREF panelColor(std::uint32_t c){return RGB((c>>16)&255,(c>>8)&255,c&255);}
 const wchar_t* MainClass=L"Daste.Standalone.Main.1";
@@ -83,6 +84,7 @@ public:
  dk::standalone::HistoryWorker history;
  HWND hwnd=nullptr,search=nullptr,list=nullptr,pinnedList=nullptr,pinnedTitle=nullptr,activeList=nullptr;
  HWND status=nullptr,favoritesButton=nullptr,previewButton=nullptr,previewText=nullptr,previewImage=nullptr;
+ HWND textEditor=nullptr;
  dk::standalone::CardRenderer cards;
  dk::standalone::PanelSettings settings=dk::standalone::readPanelSettings();
  bool backdropActive=false;
@@ -152,6 +154,47 @@ public:
    }
   }
   return FALSE;
+ }
+ static INT_PTR CALLBACK textEditorProc(HWND dialog,UINT message,WPARAM command,LPARAM context){
+  auto* self=reinterpret_cast<App*>(GetWindowLongPtrW(dialog,DWLP_USER));
+  if(message==WM_INITDIALOG){
+   self=reinterpret_cast<App*>(context);
+   SetWindowLongPtrW(dialog,DWLP_USER,reinterpret_cast<LONG_PTR>(self));
+   self->textEditor=dialog;
+   SendDlgItemMessageW(dialog,IDC_EDIT_TEXT,EM_SETLIMITTEXT,dk::standalone::previewTextLimit,0);
+   const auto& preview=self->previewData.text;
+   const auto text=dk::previewNewlines(std::wstring(preview.begin(),preview.end()));
+   SetDlgItemTextW(dialog,IDC_EDIT_TEXT,text.c_str());
+   return TRUE;
+  }
+  if(!self)return FALSE;
+  if(message==WM_CLOSE||(message==WM_COMMAND&&LOWORD(command)==IDCANCEL)){
+   if(!self->mutationPending)EndDialog(dialog,IDCANCEL);
+   return TRUE;
+  }
+  if(message==WM_COMMAND&&LOWORD(command)==IDOK&&!self->mutationPending){
+   const HWND edit=GetDlgItem(dialog,IDC_EDIT_TEXT);
+   const int length=GetWindowTextLengthW(edit);
+   if(length<=0||static_cast<std::size_t>(length)>dk::standalone::previewTextLimit){
+    MessageBoxW(dialog,L"Enter text within the 65,536-character limit.",L"Daste",MB_OK|MB_ICONINFORMATION);
+    return TRUE;
+   }
+   std::wstring text(static_cast<std::size_t>(length)+1,L'\0');
+   const int read=GetWindowTextW(edit,text.data(),length+1);
+   if(read<=0)return TRUE;
+   if(self->history.saveText(++self->mutationToken,std::u16string(text.begin(),text.begin()+read))){
+    self->mutationPending=true;
+    for(const auto id:{IDOK,IDCANCEL,IDC_EDIT_TEXT})EnableWindow(GetDlgItem(dialog,id),FALSE);
+   }else MessageBoxW(dialog,L"Could not queue the save.",L"Daste",MB_OK|MB_ICONERROR);
+   return TRUE;
+  }
+  return FALSE;
+ }
+ void editPreview(){
+  if(!previewOpen||!previewData.editableText||previewId!=selectedId()||pastePending||mutationPending)return;
+  menuOpen=true;
+  DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_EDIT_TEXT),hwnd,textEditorProc,reinterpret_cast<LPARAM>(this));
+  textEditor=nullptr;menuOpen=false;
  }
  void refreshBackdrop(){
   backdropActive=dk::standalone::applyPanelBackdrop(hwnd,settings.material);
@@ -314,13 +357,14 @@ public:
   const auto* row=selectedRow();if(!row||queryPending||pastePending||mutationPending)return;
   HMENU m=CreatePopupMenu();if(!m)return;
   AppendMenuW(m,MF_STRING,ID_PREVIEW,previewOpen?L"Close preview":L"Preview");
+  if(previewOpen&&previewData.editableText&&previewId==row->id)AppendMenuW(m,MF_STRING,ID_EDIT_PREVIEW,L"Edit preview text...");
   AppendMenuW(m,MF_STRING,ID_PIN,row->pinned?L"Unpin":L"Pin");
   AppendMenuW(m,MF_STRING,ID_FAVORITE,row->favorite?L"Remove favorite":L"Favorite");
   AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,ID_DELETE,L"Delete");
   AppendMenuW(m,MF_STRING,ID_SETTINGS,L"Settings");
   menuOpen=true;const auto command=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);menuOpen=false;DestroyMenu(m);
   using K=dk::standalone::HistoryWorker::MutationKind;
-  if(command==ID_PREVIEW)togglePreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);else if(command==ID_SETTINGS)openSettings();
+  if(command==ID_PREVIEW)togglePreview();else if(command==ID_EDIT_PREVIEW)editPreview();else if(command==ID_PIN)mutateSelected(K::pin);else if(command==ID_FAVORITE)mutateSelected(K::favorite);else if(command==ID_DELETE)mutateSelected(K::remove);else if(command==ID_SETTINGS)openSettings();
  }
  void drawCard(const DRAWITEMSTRUCT& item){
   const auto& rows=item.hwndItem==pinnedList?pinnedRows:visibleRows;
@@ -401,7 +445,19 @@ public:
  }
  void poll(){
   if(auto result=history.takeMutation()){
-   if(result->token==mutationToken){mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");if(IsWindowVisible(hwnd))refresh();}
+   if(result->token==mutationToken){
+    mutationPending=false;notice(result->ok?L"Saved.":L"Change failed.");
+    if(textEditor){
+     if(result->ok)EndDialog(textEditor,IDOK);
+     else{
+      const HWND dialog=textEditor;
+      for(const auto id:{IDOK,IDCANCEL,IDC_EDIT_TEXT})EnableWindow(GetDlgItem(dialog,id),TRUE);
+      MessageBoxW(dialog,L"Could not save. Check the text and try again.",L"Daste",MB_OK|MB_ICONERROR);
+      SetFocus(GetDlgItem(dialog,IDC_EDIT_TEXT));
+     }
+    }
+    if(IsWindowVisible(hwnd))refresh();
+   }
   }
   if(auto result=history.takePreview()){
    if(previewOpen&&IsWindowVisible(hwnd)&&result->token==previewToken&&result->id==previewId&&result->id==selectedId()){

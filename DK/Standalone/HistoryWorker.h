@@ -14,9 +14,9 @@ class HistoryWorker {
  struct Query {std::uint64_t token;std::string text;bool favoritesOnly;};
  struct Load {std::uint64_t token;std::int64_t id;};
 public:
- enum class MutationKind { pin,favorite,remove };
+ enum class MutationKind { pin,favorite,remove,saveText };
 private:
- struct Mutation {std::uint64_t token;std::int64_t id;MutationKind kind;bool value;};
+ struct Mutation {std::uint64_t token;std::int64_t id;MutationKind kind;bool value;std::u16string text;};
 public:
  struct QueryResult {std::uint64_t token;std::vector<ClipSummary> rows;};
  struct LoadResult {std::uint64_t token;std::optional<ClipboardPayload> payload;};
@@ -60,6 +60,10 @@ private:
       case MutationKind::pin:ok=store_.setPinned(mutation->id,mutation->value);break;
       case MutationKind::favorite:ok=store_.setFavorite(mutation->id,mutation->value);break;
       case MutationKind::remove:ok=store_.remove(mutation->id);break;
+      case MutationKind::saveText:{
+       const auto payload=makeEditedText(mutation->text);
+       ok=payload&&store_.save(*payload,"Daste",false).has_value();break;
+      }
      }
     }catch(...){}
     if(ok)revision_.fetch_add(1);
@@ -126,8 +130,14 @@ public:
  }
  bool mutate(std::uint64_t token,std::int64_t id,MutationKind kind,bool value=false){
   std::lock_guard<std::mutex> lock(mutex_);
-  if(!running_||stopping_||mutationBusy_||id<=0)return false;
-  mutationBusy_=true;mutation_=Mutation{token,id,kind,value};mutationResult_.reset();cv_.notify_one();return true;
+  if(!running_||stopping_||mutationBusy_||id<=0||kind==MutationKind::saveText)return false;
+  mutationBusy_=true;mutation_=Mutation{token,id,kind,value,{}};mutationResult_.reset();cv_.notify_one();return true;
+ }
+ bool saveText(std::uint64_t token,std::u16string text){
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(!running_||stopping_||mutationBusy_||text.empty()||text.size()>previewTextLimit)return false;
+  mutationBusy_=true;mutation_=Mutation{token,0,MutationKind::saveText,false,std::move(text)};
+  mutationResult_.reset();cv_.notify_one();return true;
  }
  std::optional<PreviewResult> takePreview(){
   std::lock_guard<std::mutex> lock(mutex_);auto result=std::move(previewResult_);previewResult_.reset();return result;

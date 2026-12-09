@@ -1,5 +1,6 @@
 #pragma once
 #include "../Core/ClipboardPayload.h"
+#include "../Core/TextModel.h"
 #include "../UI/Renderer/DibThumbnail.h"
 #include "../UI/Renderer/PreviewContent.h"
 #include "../UI/Renderer/ReadableHtml.h"
@@ -9,7 +10,23 @@ struct ClipPreview {
  std::u16string text;
  std::string utf8;
  Thumbnail image;
+ bool editableText=false;
 };
+inline constexpr std::size_t previewTextLimit=65536;
+inline std::optional<ClipboardPayload> makeEditedText(std::u16string_view text){
+ if(text.empty()||text.size()>previewTextLimit)return {};
+ std::vector<std::uint8_t> bytes;
+ bytes.reserve((text.size()+1)*2);
+ for(const char16_t unit:text){
+  bytes.push_back(static_cast<std::uint8_t>(unit));
+  bytes.push_back(static_cast<std::uint8_t>(unit>>8));
+ }
+ bytes.insert(bytes.end(),2,0);
+ if(!core::validText(bytes))return {};
+ ClipboardPayload payload;
+ if(payload.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {};
+ return payload;
+}
 using ImageDecoder=std::function<Thumbnail(const std::uint8_t*,std::size_t,unsigned)>;
 inline ClipPreview makeClipPreview(const ClipboardPayload& payload,const ImageDecoder& png={}){
  ClipPreview out;
@@ -40,6 +57,7 @@ inline ClipPreview makeClipPreview(const ClipboardPayload& payload,const ImageDe
    else out.text.push_back(c);
   }
   if(truncated)out.text+=u"\r\n[Preview truncated]";
+  out.editableText=!truncated&&core::validText(b);
   if(!out.text.empty())return out;
  }
  if(const auto* data=payload.find(ClipboardFormatId::html)){

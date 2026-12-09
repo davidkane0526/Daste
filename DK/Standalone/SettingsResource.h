@@ -5,3 +5,5 @@
 #define IDC_WIDTH 204
 #define IDC_AUTOHIDE 205
 #define IDC_MATERIAL 206
+#define IDD_EDIT_TEXT 207
+#define IDC_EDIT_TEXT 208

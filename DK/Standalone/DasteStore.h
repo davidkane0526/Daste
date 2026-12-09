@@ -65,21 +65,24 @@ public:
  }
  void close()noexcept{std::lock_guard<std::mutex> lock(mutex_);if(db_){sqlite3_close(db_);db_=nullptr;}}
  bool ready()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return db_!=nullptr;}
- std::optional<std::int64_t> save(const ClipboardPayload& payload,std::string_view source={}){
+ std::optional<std::int64_t> save(const ClipboardPayload& payload,std::string_view source={},bool coalesce=true){
   if(!payload.valid()||payload.empty())return {};
   auto encoded=sync::encodeClip(payload);if(!encoded)return {};
   const auto hash=fingerprint(*encoded);const auto now=nowMs();const auto preview=previewOf(payload);
   std::lock_guard<std::mutex> lock(mutex_);if(!db_||!exec("BEGIN IMMEDIATE"))return {};
   auto rollback=[&]{exec("ROLLBACK;");};
-  Statement find;if(!prepare(db_,"SELECT id,payload FROM clips WHERE fingerprint=?1 ORDER BY id DESC LIMIT 16",find)){rollback();return {};}
-  sqlite3_bind_int64(find.value,1,static_cast<sqlite3_int64>(hash));std::optional<std::int64_t> duplicate;int rc=SQLITE_ROW;
-  while((rc=sqlite3_step(find.value))==SQLITE_ROW){
-   const auto* blob=static_cast<const std::uint8_t*>(sqlite3_column_blob(find.value,1));const int n=sqlite3_column_bytes(find.value,1);
-   if(blob&&n==static_cast<int>(encoded->size())&&std::memcmp(blob,encoded->data(),encoded->size())==0){duplicate=sqlite3_column_int64(find.value,0);break;}
+  std::optional<std::int64_t> duplicate;
+  if(coalesce){
+   Statement find;if(!prepare(db_,"SELECT id,payload FROM clips WHERE fingerprint=?1 ORDER BY id DESC LIMIT 16",find)){rollback();return {};}
+   sqlite3_bind_int64(find.value,1,static_cast<sqlite3_int64>(hash));int rc=SQLITE_ROW;
+   while((rc=sqlite3_step(find.value))==SQLITE_ROW){
+    const auto* blob=static_cast<const std::uint8_t*>(sqlite3_column_blob(find.value,1));const int n=sqlite3_column_bytes(find.value,1);
+    if(blob&&n==static_cast<int>(encoded->size())&&std::memcmp(blob,encoded->data(),encoded->size())==0){duplicate=sqlite3_column_int64(find.value,0);break;}
+   }
+   if(rc!=SQLITE_DONE&&rc!=SQLITE_ROW){rollback();return {};}
   }
-  if(rc!=SQLITE_DONE&&rc!=SQLITE_ROW){rollback();return {};}
   if(duplicate){
-   sqlite3_finalize(find.value);find.value=nullptr;Statement update;
+   Statement update;
    if(!prepare(db_,"UPDATE clips SET last_seen_ms=?1,copy_count=copy_count+1,source=?2 WHERE id=?3",update)){rollback();return {};}
    sqlite3_bind_int64(update.value,1,now);sqlite3_bind_text(update.value,2,source.empty()?"":source.data(),static_cast<int>(source.size()),SQLITE_TRANSIENT);sqlite3_bind_int64(update.value,3,*duplicate);
    if(sqlite3_step(update.value)!=SQLITE_DONE||!exec("COMMIT;")){rollback();return {};}return duplicate;
