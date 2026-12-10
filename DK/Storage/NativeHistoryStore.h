@@ -113,7 +113,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   using namespace sqlite_write;
   // Protect favorites, both pin scopes, boards and board members. Retention
   // is local and opt-in, and always preserves the just-captured record.
-  constexpr const char* safe="is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 AND parent_id=0";
+  constexpr const char* safe="is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 AND parent_id=0 AND NOT EXISTS(SELECT 1 FROM native_copy_buffers b WHERE b.clip_id=clips.id)";
   if(nativeNumber(db,"DasteNativeExpireEnabled",0)){
    const auto days=std::clamp<std::int64_t>(nativeNumber(db,"DasteNativeRetentionDays",30),1,36500);
    auto q=prepare(db,(std::string("DELETE FROM clips WHERE ")+safe+" AND id<>? AND captured_ms>0 AND captured_ms<?").c_str());
@@ -199,7 +199,7 @@ public:
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
   }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
-  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);");
+  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);CREATE TABLE IF NOT EXISTS native_copy_buffers(slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 4),clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE);");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
@@ -259,6 +259,18 @@ public:
  }
  std::size_t cleanupHistory(std::int64_t now){
   if(readOnly_)return 0;auto* db=db_.get();Tx tx(db);auto before=count();prune(db,now,0);auto after=count();tx.commit();return static_cast<std::size_t>(before-after);
+ }
+ // Five explicit local buffers hold native history IDs. Deleting a clip
+ // clears its slot; retention never silently removes a buffered clip.
+ bool assignCopyBuffer(unsigned slot,ClipId id){
+  if(readOnly_||slot>=5||id<=0)return false;
+  try{auto* db=db_.get();Tx tx(db);auto q=sqlite_write::prepare(db,"SELECT 1 FROM clips WHERE id=? AND is_group=0");sqlite_write::integer(q.get(),1,id);if(sqlite3_step(q.get())!=SQLITE_ROW)return false;q.reset();
+   auto put=sqlite_write::prepare(db,"INSERT INTO native_copy_buffers VALUES(?,?) ON CONFLICT(slot) DO UPDATE SET clip_id=excluded.clip_id");sqlite_write::integer(put.get(),1,slot);sqlite_write::integer(put.get(),2,id);sqlite_write::require(sqlite3_step(put.get())==SQLITE_DONE);put.reset();tx.commit();return true;
+  }catch(...){return false;}
+ }
+ ClipId copyBuffer(unsigned slot){
+  if(slot>=5)return 0;
+  try{auto q=sqlite_write::prepare(db_.get(),"SELECT b.clip_id FROM native_copy_buffers b JOIN clips c ON c.id=b.clip_id WHERE b.slot=? AND c.is_group=0");sqlite_write::integer(q.get(),1,slot);return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):0;}catch(...){return 0;}
  }
  void saveCombined(const ClipboardPayload& payload)override{
   if(readOnly_||payload.empty()||!payload.valid())return;

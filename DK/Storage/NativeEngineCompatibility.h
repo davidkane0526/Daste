@@ -32,6 +32,7 @@ public:
  void stopLegacyNetwork()override{}
  bool protectedBoard(std::int64_t id)override{return id<=0;}
  void pasteDispatched(const std::vector<std::int64_t>& ids)override{try{S store(path_,false);store.recordPaste(ids);}catch(...){}}
+ std::int64_t copyBuffer(unsigned slot)override{try{S store(path_,false);return store.copyBuffer(slot);}catch(...){return 0;}}
  std::size_t cleanupNativeHistory()override{S store(path_,false);return store.cleanupHistory(static_cast<std::int64_t>(std::time(nullptr))*1000);}
  std::int64_t historyPosition(unsigned offset)override{
   if(offset>1000009)return 0;

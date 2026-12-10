@@ -3,6 +3,7 @@
 #include "../../DK/Storage/NativeSyncHistoryStore.h"
 #include "../../DK/Storage/NativeSettingsStore.h"
 #include "../../DK/Storage/NativeTrialJournal.h"
+#include "../../DK/Services/AutoCapturePolicy.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -61,6 +62,8 @@ int main(int argc,char** argv){
    assert(prefs.setInteger(u"DasteNativeLimitEnabled",1)&&prefs.setInteger(u"DasteNativeMaxEntries",1));
    auto third=store.saveLocal({text,"win32:chrome.exe",1004});assert(third.status==LocalSaveStatus::inserted);
    assert(store.count()==2&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded&&store.readPayload(second.id).status==ClipboardLoadStatus::unavailable);
+   assert(store.assignCopyBuffer(0,third.id)&&store.copyBuffer(0)==third.id&&!store.assignCopyBuffer(5,third.id));
+   assert(store.assignCopyBuffer(0,first.id)&&store.copyBuffer(0)==first.id);
    store.recordPaste({third.id});assert(prefs.integer(u"DasteNativeTotalPastes",0)==1);
    assert(prefs.setInteger(u"DasteNativeLimitEnabled",0)&&prefs.setInteger(u"DasteNativeExpireEnabled",1)&&prefs.setInteger(u"DasteNativeRetentionDays",1));
    assert(store.cleanupHistory(172800000)==1&&store.count()==1&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded);

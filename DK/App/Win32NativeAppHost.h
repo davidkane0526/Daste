@@ -32,7 +32,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  bool review_=false,uiOle_=false,namedCapture_=false;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
  static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
- static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else host.ui_.shortcut(slot);}
+ static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else if(slot.group==ShortcutGroup::buffer&&slot.index%3==0){if(host.runtime_)host.runtime_->requestSaveCurrent(static_cast<int>(slot.index/3));}else host.ui_.shortcut(slot);}
  bool openUi()override{
   // The shell owns its own OLE reference; keep a separate UI reference
   // until panel destruction, even when shell startup or capture fails.

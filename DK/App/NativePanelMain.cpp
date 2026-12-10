@@ -69,12 +69,12 @@ public:
  void shortcut(dk::ShortcutSlot slot)noexcept override{
   try{
    if(!backend_||!owner_||quickId_||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
-   if(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly)return;
+   if(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&!(slot.group==dk::ShortcutGroup::buffer&&slot.index%3==1))return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;
    quickTarget_.bind(root,lastFocus_);if(!quickTarget_.focusedTarget())return;
    const auto start=std::clamp<int>(backend_->settings().integer(u"DasteNativeFirstPosition",1),1,1000000);
-   const auto id=backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
+   const auto id=slot.group==dk::ShortcutGroup::buffer?backend_->engineCompatibility().copyBuffer(slot.index/3):backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
    if(id<=0)return;
    auto loader=backend_->clipboardLoader(u"");if(!loader->load({{id},slot.group==dk::ShortcutGroup::textOnly?dk::PasteMode::PlainText:dk::PasteMode::Original}).loaded())return;
    if(slot.group==dk::ShortcutGroup::position&&!backend_->settings().integer(u"DasteNativePasteOnPosition",1))return;

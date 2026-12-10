@@ -17,7 +17,7 @@ class Win32NativeRuntime{
  Notify notify_;void* context_;sync::ICaptureCommitPort* sync_;
  DWORD owner_=GetCurrentThreadId();
  std::thread capture_;
- std::atomic_bool stop_{false},running_{false},saveRequested_{false};
+ std::atomic_bool stop_{false},running_{false};std::atomic_int saveRequested_{-2};
  bool namedCapture_=false;const std::atomic_bool* enabled_=nullptr;
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
@@ -42,7 +42,8 @@ public:
      if(started){
       while(!stop_.load()){
        if(!session.pump())break;
-       if(saveRequested_.exchange(false))session.saveCurrent();
+       const auto requested=saveRequested_.exchange(-2);
+       if(requested>=-1){auto result=session.saveCurrent();if(requested>=0&&(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(static_cast<unsigned>(requested),result.id)){if(notify_)notify_(context_,result.id);}}
        if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED)break;
       }
       session.stop();
@@ -54,7 +55,7 @@ public:
   }catch(...){}
   stop();return false;
  }
- bool requestSaveCurrent()noexcept{if(!running())return false;saveRequested_.store(true);return true;}
+ bool requestSaveCurrent(int buffer=-1)noexcept{if(!running()||buffer< -1||buffer>=5)return false;int expected=-2;return saveRequested_.compare_exchange_strong(expected,buffer);}
  bool running()const noexcept{return running_.load();}
  bool pump()noexcept{return GetCurrentThreadId()==owner_&&running();}
  bool stop()noexcept{

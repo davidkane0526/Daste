@@ -1,18 +1,21 @@
 #pragma once
 #include "../Core/ClipboardPayload.h"
-#include "HostUtf8.h"
 #include <algorithm>
 #include <optional>
 #include <string>
 namespace dk {
 inline std::optional<std::string> richSeparator(std::u16string_view value){
- std::wstring wide;
+ std::string out;
  for(std::size_t i=0;i<value.size();++i){
   auto c=static_cast<std::uint32_t>(value[i]);
-  if(c>=0xd800&&c<=0xdbff){if(i+1==value.size())return {};auto low=static_cast<std::uint32_t>(value[++i]);if(low<0xdc00||low>0xdfff)return {};if constexpr(sizeof(wchar_t)==2){wide.push_back(static_cast<wchar_t>(c));wide.push_back(static_cast<wchar_t>(low));continue;}else c=0x10000+((c-0xd800)<<10)+(low-0xdc00);}
-  wide.push_back(static_cast<wchar_t>(c));
+  if(c>=0xd800&&c<=0xdbff){if(i+1==value.size())return {};auto low=static_cast<std::uint32_t>(value[++i]);if(low<0xdc00||low>0xdfff)return {};c=0x10000+((c-0xd800)<<10)+(low-0xdc00);}
+  if(!c||(c>=0xdc00&&c<=0xdfff))return {};
+  if(c<0x80)out.push_back(static_cast<char>(c));
+  else if(c<0x800){out.push_back(static_cast<char>(0xc0|(c>>6)));out.push_back(static_cast<char>(0x80|(c&63)));}
+  else if(c<0x10000){out.push_back(static_cast<char>(0xe0|(c>>12)));out.push_back(static_cast<char>(0x80|((c>>6)&63)));out.push_back(static_cast<char>(0x80|(c&63)));}
+  else{out.push_back(static_cast<char>(0xf0|(c>>18)));out.push_back(static_cast<char>(0x80|((c>>12)&63)));out.push_back(static_cast<char>(0x80|((c>>6)&63)));out.push_back(static_cast<char>(0x80|(c&63)));}
  }
- return sync::host::hostUtf8(wide);
+ return out;
 }
 inline std::optional<std::string_view> terminatedRich(const std::vector<std::uint8_t>& b){
  auto end=std::find(b.begin(),b.end(),0);if(b.empty()||end==b.end()||end==b.begin())return {};

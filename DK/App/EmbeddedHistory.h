@@ -226,7 +226,7 @@ bool nativeSettingSupported(int i){
  case enginePage:return i==0||i==1||i==4||i==7;
  case filtersPage:return i==0||i==1||i==7;
  case pastePage:return i==0||i==1||i==2||i==4||i==5||i==7;
- case shortcutsPage:return i==0||i==1||i==2||i==3||i==4||i==6||i==7;
+ case shortcutsPage:return true;
  case hotkeyDetailsPage:return i==2||i==6||i==7;
  case statsPage:return true;
  case behaviorPage:return i==0||i==1||i==2||i==3||i==4||i==7;
@@ -2139,14 +2139,14 @@ void selectShortcut(HWND hwnd,int group){
   if(group==0)label=std::wstring(tr(L"Activation"))+L" "+std::to_wstring(i+2);
   else if(group==1)label=std::wstring(tr(L"History position"))+L" "+std::to_wstring(i+1);
   else if(group==2)label=tr(i==0?L"Save clipboard":L"Copy and save clipboard");
-  else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut");
+  else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+(dk::panel::nativeProfile()&&i%3==0?(language?L"保存当前剪贴板":L"Store current clipboard"):tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut"));
   const dk::ShortcutSlot slot{selectedGroup,static_cast<unsigned>(i)};
   label+=L"    "+hotkeyDisplay(slot);AppendMenuW(menu,MF_STRING|(dk::panel::backend().shortcuts().binding(slot).available?0:MF_GRAYED),5800+i,label.c_str());
  }
- if(group==3){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);for(int i=0;i<5;++i){const bool sound=dk::panel::legacyOptions().bufferSound(i);auto label=std::wstring(tr(L"Buffer copy sound"))+L" "+std::to_wstring(i+1);AppendMenuW(menu,MF_STRING|(sound?MF_CHECKED:0),5900+i,label.c_str());}}
+ if(group==3&&!dk::panel::nativeProfile()){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);for(int i=0;i<5;++i){const bool sound=dk::panel::legacyOptions().bufferSound(i);auto label=std::wstring(tr(L"Buffer copy sound"))+L" "+std::to_wstring(i+1);AppendMenuW(menu,MF_STRING|(sound?MF_CHECKED:0),5900+i,label.c_str());}}
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id>=5800&&id<5800+count)editSecondaryKey(hwnd,{selectedGroup,static_cast<unsigned>(id-5800)});
- if(group==3&&id>=5900&&id<5905){dk::panel::legacyOptions().toggleBufferSound(id-5900);}
+ if(group==3&&!dk::panel::nativeProfile()&&id>=5900&&id<5905){dk::panel::legacyOptions().toggleBufferSound(id-5900);}
 }
 void editSeparator(HWND hwnd){
  auto s=dk::panel::legacyOptions().GetMultiPasteSeparator(false);
