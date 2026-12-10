@@ -165,6 +165,12 @@ int main() {
     FORMATETC entry{};ULONG fetched=0;assert(enumeration->Next(1,&entry,&fetched)==S_OK&&fetched==1);CoTaskMemFree(entry.ptd);enumeration->Release();
     ClipboardPayload unsupported;assert(unsupported.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
     assert(writer.write(unsupported).status==ClipboardWriteStatus::unsupported);
+    assert(unsupported.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+    assert(writer.write(unsupported).written()&&writtenObject->QueryGetData(&format)==S_OK);
+    FORMATETC ansi{CF_TEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    assert(writtenObject->QueryGetData(&ansi)!=S_OK); // OS synthesizes ANSI
+    assert(unsupported.formatCount()==2); // stored bytes unchanged
+
     ClipboardPayload files;std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
     for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
     assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok&&writer.write(files).written());
