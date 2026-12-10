@@ -346,6 +346,10 @@ int main(int argc,char** argv) {
      const auto& record=liveStore.records.front();
      assert(record.payload.contains(ClipboardFormatId::unicodeText)&&std::any_of(record.named.begin(),record.named.end(),[](const auto& f){return f.name=="Daste.CI.External";}));
      assert(record.sourceIcon.size()==dk::ownerIconBytes);
+     // The real source path uses Win32 format enumeration and individual
+     // HGLOBAL/IStream queries. Preserve the actual custom bytes as well.
+     const auto external=std::find_if(record.named.begin(),record.named.end(),[](const auto& f){return f.name=="Daste.CI.External";});
+     assert(external!=record.named.end()&&external->bytes.size()>=4&&external->bytes[0]==0&&external->bytes[1]==255&&external->bytes[2]==42&&external->bytes[3]==5);
      copy(L"--ci-copy-locked");assert(liveStore.records.size()==2);
      {Win32ClipboardCapturePort directPort;auto observed=directPort.observe();assert(observed.ready());auto direct=readDirectLocalClipboard(directPort,observed.token,nullptr);assert(direct.status==ClipboardPayloadReadStatus::ok&&direct.localOnly&&direct.payload.contains(ClipboardFormatId::unicodeText));}
      copy(L"--ci-copy-private");assert(liveStore.records.size()==2);

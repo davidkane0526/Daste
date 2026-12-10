@@ -40,14 +40,41 @@ public:
   try{
    if(!current(port,token,cancel))return {S::stale,{}};
    if(!open_)return {S::unavailable,{}};
+   // Ditto COleDataObjectEx::GetAvailableTypes uses EnumClipboardFormats
+   // rather than OLE enumeration (which can omit CF_DIB and other formats).
+   // Use the same native availability list for a real standalone clipboard;
+   // injected IDataObject readers still use their explicit OLE enumeration.
+   std::vector<CLIPFORMAT> nativeTypes;
+   const bool nativeList=tolerant_&&open_==&OleGetClipboard;
+   if(nativeList){
+    if(!OpenClipboard(nullptr))return {S::unavailable,{}};
+    {struct Close{~Close(){CloseClipboard();}} close;
+     if(!current(port,token,cancel))return {S::stale,{}};
+     UINT id=0;while((id=EnumClipboardFormats(id))!=0){
+      if(id==CF_MAX||id>0xffff)continue;
+      if(nativeTypes.size()>=localNamedFormatLimit)break;
+      nativeTypes.push_back(static_cast<CLIPFORMAT>(id));
+     }
+    }
+    if(!current(port,token,cancel))return {S::stale,{}};
+    // Prefer the description format, as Ditto does, without reading it twice.
+    const auto unicode=std::find(nativeTypes.begin(),nativeTypes.end(),CF_UNICODETEXT);
+    if(unicode!=nativeTypes.end())std::rotate(nativeTypes.begin(),unicode,unicode+1);
+   }
    IDataObject* raw=nullptr;auto hr=open_(&raw);std::unique_ptr<IDataObject,Release<IDataObject>> object(raw);
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
-   IEnumFORMATETC* e=nullptr;hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
-   if(FAILED(hr)||!enumeration)return {S::failed,{}};
+   IEnumFORMATETC* e=nullptr;if(!nativeList)hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
+   if(!nativeList&&(FAILED(hr)||!enumeration))return {S::failed,{}};
    LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=false;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
-    Format entry;ULONG fetched=0;hr=enumeration->Next(1,&entry.value,&fetched);
+    Format entry;ULONG fetched=0;
+    if(nativeList){
+     if(i>=nativeTypes.size()){complete=true;break;}
+     const auto id=nativeTypes[i];
+     entry.value={id,nullptr,DVASPECT_CONTENT,-1,gdiStoredName(id)?namedGdiMedium(id):static_cast<DWORD>(TYMED_HGLOBAL|TYMED_ISTREAM)};
+     hr=S_OK;fetched=1;
+    }else hr=enumeration->Next(1,&entry.value,&fetched);
     if(hr==S_FALSE&&!fetched){complete=true;break;}
     if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit){if(tolerant_&&!named.empty()){partial=true;complete=true;break;}return {S::unsupported,{}};}
     auto& f=entry.value;
@@ -63,7 +90,21 @@ public:
     // Fail closed rather than claim a partial original-format snapshot.
     f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
     if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
-    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr)){if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};}medium.owns=true;
+    Medium medium;
+    if(nativeList&&!gdiStoredName(f.cfFormat)){
+     // Match Ditto's HGLOBAL-first, IStream fallback and bounded retry.
+     const auto attempts=f.cfFormat==CF_UNICODETEXT||f.cfFormat==CF_TEXT?10u:2u;
+     for(unsigned attempt=0;attempt<attempts;++attempt){
+      FORMATETC request=f;request.tymed=TYMED_HGLOBAL;
+      hr=object->GetData(&request,&medium.value);
+      if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
+      medium.value={};request.tymed=TYMED_ISTREAM;hr=object->GetData(&request,&medium.value);
+      if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
+      medium.value={};if(!current(port,token,cancel))return {S::stale,{}};
+      if(attempt+1<attempts)Sleep(attempts==10?10:5);
+     }
+    }else hr=object->GetData(&f,&medium.value);
+    if(FAILED(hr)){if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};}medium.owns=true;
     if(!current(port,token,cancel))return {S::stale,{}};
     const auto budget=localNamedByteLimit-total;std::vector<std::uint8_t> bytes;
     if(gdiStoredName(f.cfFormat)){
