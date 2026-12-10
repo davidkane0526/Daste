@@ -12,6 +12,8 @@ class IHistoryPayloadSource{
 public:
  virtual ~IHistoryPayloadSource()=default;
  virtual HistoryPayloadResult readPayload(ClipId)=0;
+ // Explicit plain-text requests may select only the stored Unicode representation.
+ virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
 };
 // Native backend loading: explicit multi-selection plain text only.
 // Original multi-format composition and scripts remain unsupported.
@@ -28,7 +30,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
    if(request.ids.size()>1){
     ClipboardPayload combined;std::vector<std::uint8_t> bytes;
     for(auto id:request.ids){
-     auto read=source_.readPayload(id);if(read.status!=L::loaded)return {read.status};
+     auto read=source_.readPlainPayload(id);if(read.status!=L::loaded)return {read.status};
      const auto* text=read.payload.find(ClipboardFormatId::unicodeText);if(!text||text->bytes.size()<2||text->bytes.size()%2||text->bytes[text->bytes.size()-1]||text->bytes[text->bytes.size()-2])return {L::unsupported};
      const auto n=text->bytes.size()-2;if(n>ClipboardPayload::maxBytes-6||bytes.size()>ClipboardPayload::maxBytes-6-n)return {L::unsupported};
      if(!bytes.empty())bytes.insert(bytes.end(),{13,0,10,0});bytes.insert(bytes.end(),text->bytes.begin(),text->bytes.end()-2);
@@ -36,7 +38,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
     bytes.insert(bytes.end(),{0,0});if(combined.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {L::failed};
     return translate(writer_.write(combined).status);
    }
-   auto read=source_.readPayload(request.ids.front());
+   auto read=request.mode==PasteMode::PlainText?source_.readPlainPayload(request.ids.front()):source_.readPayload(request.ids.front());
    if(read.status!=L::loaded)return {read.status};
    if(!read.payload.valid()||read.payload.empty())return {L::failed};
    if(request.mode==PasteMode::PlainText){
