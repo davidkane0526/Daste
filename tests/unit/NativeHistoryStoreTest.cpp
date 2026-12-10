@@ -189,5 +189,19 @@ int main(int argc,char** argv){
  const auto malformed=bytes(legacy);
  {NativeHistoryStore store(bad);assert(!store.importDitto(legacy).committed&&store.count()==0);}
  assert(bytes(legacy)==malformed);
+ {
+  const auto namedPath=base+"-named.db";std::filesystem::remove(namedPath);
+  {
+   NativeHistoryStore store(namedPath);
+   LocalClipboardRecord record{text,"win32:word.exe",100,{{"CF_UNICODETEXT",{65,0,0,0}},{"Vendor.Custom",{0,255,3}}}};
+   auto first=store.saveLocal(record);assert(first.status==LocalSaveStatus::inserted);
+   auto same=store.saveLocal(record);assert(same.status==LocalSaveStatus::duplicate&&same.id==first.id);
+   record.named.back().bytes[1]=254;assert(store.saveLocal(record).status==LocalSaveStatus::inserted);
+   auto restored=store.readLocalNamed(first.id);assert(restored&&restored->size()==2&&restored->back().bytes[1]==255);
+   assert(store.readPlainPayload(first.id).payload==text);
+  }
+  {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);}
+  std::filesystem::remove(namedPath);
+ }
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
 }

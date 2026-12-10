@@ -82,6 +82,39 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   if(!p||n<0||n>1024*1024)throw std::runtime_error("invalid legacy text");
   return {reinterpret_cast<const char*>(p),static_cast<std::size_t>(n)};
  }
+ // Atomic local named capture. origin=1 excludes these records from the
+ // existing sync provider. No native handles or untrusted wire formats.
+ LocalSaveResult saveNamed(const LocalClipboardRecord& record){
+  using namespace sqlite_write;using R=LocalSaveStatus;
+  if(!validLocalNamedFormats(record.named)||!record.payload.valid())return {R::rejected};
+  for(std::size_t i=0;i<record.named.size();++i)for(std::size_t j=0;j<i;++j)if(record.named[i].name==record.named[j].name)return {R::rejected};
+  try{
+   auto* db=db_.get();Tx tx(db);
+   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=1 AND c.legacy_id IS NULL AND f.ordinal=0 AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
+   text(candidates.get(),1,record.named.front().name);blob(candidates.get(),2,record.named.front().bytes);integer(candidates.get(),3,record.named.size());
+   int rc=0;
+   while((rc=sqlite3_step(candidates.get()))==SQLITE_ROW){
+    const auto id=sqlite3_column_int64(candidates.get(),0);
+    auto q=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(q.get(),1,id);
+    bool same=true;std::size_t index=0;int row=0;
+    while((row=sqlite3_step(q.get()))==SQLITE_ROW){
+     if(index>=record.named.size()){same=false;continue;}
+     const auto& expected=record.named[index++];
+     const auto n=sqlite3_column_bytes(q.get(),1);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
+     if(columnText(q.get(),0)!=expected.name||!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
+    }
+    require(row==SQLITE_DONE);q.reset();
+    if(same&&index==record.named.size()){candidates.reset();tx.commit();return {R::duplicate,id};}
+   }
+   require(rc==SQLITE_DONE);candidates.reset();
+   auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,rank,kind,legacy_crc) VALUES(1,?,?,?,?,?,1)");
+   text(ins.get(),1,record.source);integer(ins.get(),2,record.capturedAt);text16(ins.get(),3,description(record.payload));
+   require(sqlite3_bind_double(ins.get(),4,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),5,kind(record.payload));changed(db,ins.get(),1);ins.reset();
+   const auto id=sqlite3_last_insert_rowid(db);
+   for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
+   tx.commit();return {R::inserted,id,1};
+  }catch(...){return {R::failed};}
+ }
 public:
  struct ImportReport{bool committed=false;std::uint64_t records=0,formats=0,unsupported=0;};
  explicit NativeHistoryStore(const std::string& path,bool allowCreate=true,bool readOnly=false):readOnly_(readOnly){
@@ -132,6 +165,7 @@ public:
   using namespace sqlite_write;using S=LocalSaveStatus;
   if(readOnly_)return {S::rejected};
   if(!sync::sourceIdValid(record.source)||record.capturedAt>static_cast<std::uint64_t>(INT64_MAX))return {S::rejected};
+  if(!record.named.empty())return saveNamed(record);
   const auto& payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
   if(auto* file=payload.find(ClipboardFormatId::fileDrop)){auto list=dropFiles(file->bytes.data(),file->bytes.size());if(list.names.empty()||list.truncated)return {S::rejected};}
   // Canonical ordering makes equal format bytes independent of enumeration order.

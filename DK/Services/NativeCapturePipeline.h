@@ -10,6 +10,7 @@ struct LocalClipboardRecord{
  ClipboardPayload payload;
  std::string source;
  std::uint64_t capturedAt=0;
+ LocalNamedFormats named;
 };
 class ILocalClipboardStore{
 public:
@@ -43,11 +44,11 @@ public:
    auto source=admission_.source(observed.token);
    if(!sync::sourceAllowed(policy_,source))return {S::rejected};
    auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);
-   if(!snapshot.captured()||(!policy_.images&&(snapshot.payload.contains(ClipboardFormatId::png)||snapshot.payload.contains(ClipboardFormatId::dib)||snapshot.payload.contains(ClipboardFormatId::dibV5))))return {S::rejected};
+   if(!snapshot.captured()||(!policy_.images&&(!snapshot.named.empty()||snapshot.payload.contains(ClipboardFormatId::png)||snapshot.payload.contains(ClipboardFormatId::dib)||snapshot.payload.contains(ClipboardFormatId::dibV5))))return {S::rejected};
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
-   const bool permitted=ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,snapshot.payload);
-   LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs};
+   const bool permitted=snapshot.named.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,snapshot.payload);
+   LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named)};
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
     last_=observed.token;

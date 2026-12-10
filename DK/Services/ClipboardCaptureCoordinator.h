@@ -1,19 +1,20 @@
 #pragma once
 #include "ClipboardCapturePort.h"
 #include "../Core/ClipboardPayload.h"
+#include "../Core/LocalNamedClipboard.h"
 #include <atomic>
 #include <cstdint>
 #include <utility>
 namespace dk {
 enum class ClipboardPayloadReadStatus : std::uint8_t { ok,noFormats,unavailable,permissionDenied,unsupported,cancelled,stale,tooLarge,failed };
 enum class ClipboardCaptureOutcome : std::uint8_t { captured,unavailable,permissionDenied,unsupported,cancelled,stale,invalidRequest,tooLarge,failed };
-struct ClipboardPayloadReadResult { ClipboardPayloadReadStatus status=ClipboardPayloadReadStatus::failed; ClipboardPayload payload; };
+struct ClipboardPayloadReadResult { ClipboardPayloadReadStatus status=ClipboardPayloadReadStatus::failed; ClipboardPayload payload; LocalNamedFormats named; };
 class IClipboardPayloadReader {
 public:
  virtual ~IClipboardPayloadReader()=default;
  virtual ClipboardPayloadReadResult read(IClipboardCapturePort&,const ClipboardCaptureToken&,const std::atomic_bool*) noexcept=0;
 };
-struct ClipboardCaptureResult { ClipboardCaptureOutcome outcome=ClipboardCaptureOutcome::failed; ClipboardPayload payload; bool captured()const noexcept{return outcome==ClipboardCaptureOutcome::captured;} };
+struct ClipboardCaptureResult { ClipboardCaptureOutcome outcome=ClipboardCaptureOutcome::failed; ClipboardPayload payload; LocalNamedFormats named; bool captured()const noexcept{return outcome==ClipboardCaptureOutcome::captured;} };
 class ClipboardCaptureCoordinator {
 public:
  static ClipboardCaptureResult capture(IClipboardCapturePort& port,IClipboardPayloadReader& reader,const std::atomic_bool* cancellation=nullptr) noexcept {
@@ -32,11 +33,11 @@ public:
   auto read=reader.read(port,token,cancellation);
   if(read.status!=ClipboardPayloadReadStatus::ok)return {mapReadStatus(read.status),{}};
   if(isCancelled(cancellation))return {ClipboardCaptureOutcome::cancelled,{}};
-  if(read.payload.empty()||!read.payload.valid())return {ClipboardCaptureOutcome::failed,{}};
+  if(!read.payload.valid()||(read.payload.empty()&&read.named.empty())||(!read.named.empty()&&!validLocalNamedFormats(read.named)))return {ClipboardCaptureOutcome::failed,{}};
   const auto finalStatus=port.validate(token);
   if(finalStatus!=ClipboardCaptureStatus::observed)return {mapPortStatus(finalStatus,token.valid()),{}};
   if(isCancelled(cancellation))return {ClipboardCaptureOutcome::cancelled,{}};
-  return {ClipboardCaptureOutcome::captured,std::move(read.payload)};
+  return {ClipboardCaptureOutcome::captured,std::move(read.payload),std::move(read.named)};
  }
 private:
  static bool isCancelled(const std::atomic_bool* c)noexcept{return c&&c->load(std::memory_order_relaxed);}
