@@ -68,7 +68,7 @@ int main(int argc,char** argv){
   exec(src.get(),"CREATE TABLE Main(lID INTEGER PRIMARY KEY,mText TEXT,lDate INTEGER,bIsGroup INTEGER,lParentID INTEGER,lDontAutoDelete INTEGER,clipOrder REAL,clipGroupOrder REAL,stickyClipOrder REAL,stickyClipGroupOrder REAL,CRC INTEGER);"
    "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
    "INSERT INTO Main VALUES(7,'Group',100,1,0,0,1,1,-2147483647,-2147483647,0),(8,'Text',101,0,7,123,2,3,4,5,456),(9,'Unknown',102,0,7,0,6,7,-2147483647,-2147483647,789);"
-   "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102');");
+   "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102'),(4,9,'CF_UNICODETEXT',X'41000000');");
  }
  {
   NativeHistoryRepository repo(local);using K=HistoryMutationKind;
@@ -151,10 +151,12 @@ int main(int argc,char** argv){
  bool refused=false;try{NativeHistoryStore foreign(legacy);}catch(...){refused=true;}assert(refused&&bytes(legacy)==original);
  {
   NativeHistoryStore store(imported);auto report=store.importDitto(legacy);
-  assert(report.committed&&report.records==3&&report.formats==2&&report.unsupported==1&&store.count()==3);
+  assert(report.committed&&report.records==3&&report.formats==3&&report.unsupported==1&&store.count()==3);
   assert(store.readPayload(1).status==ClipboardLoadStatus::unsupported);
   assert(store.readPayload(2).status==ClipboardLoadStatus::loaded);
   assert(store.readPayload(2).payload==text&&store.readPayload(3).status==ClipboardLoadStatus::unsupported);
+   assert(store.readPlainPayload(3).status==ClipboardLoadStatus::loaded&&store.readPlainPayload(3).payload==text);
+   assert(store.readPlainPayload(1).status==ClipboardLoadStatus::unsupported&&store.readPlainPayload(999).status==ClipboardLoadStatus::unavailable);
   assert(!store.importDitto(legacy).committed&&store.count()==3);
   NativeHistoryRepository repository(imported);auto group=repository.queryLayers("",0,48,0,1);assert(group.first.rows.size()==1&&group.first.rows[0].id==2&&group.second.rows.size()==1&&group.second.rows[0].id==3);
   assert(!repository.detail(2).revision.complete);
