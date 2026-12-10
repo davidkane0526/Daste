@@ -6,9 +6,12 @@
 namespace dk {
 // These settings are engine-specific capabilities, not portable clipboard
 // formats. A replacement can implement them without the legacy schema.
+enum class PanelBehavior { confirmDelete, pasteAfterSelection };
 class IEngineCompatibility{
 public:
  virtual ~IEngineCompatibility()=default;
+ virtual bool panelBehavior(PanelBehavior) {return true;}
+ virtual bool setPanelBehavior(PanelBehavior,bool) {return false;}
  virtual bool historyContains(std::int64_t id)=0;
  virtual void previewCreated(std::int64_t id,std::int32_t crc)=0;
  virtual void setLanguage(bool chinese)=0;

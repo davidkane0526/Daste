@@ -6,6 +6,7 @@
 #ifdef _WIN32
 #include "../../DK/App/Win32NativeRuntime.h"
 #include "../../DK/App/Win32NativePlatform.h"
+#include "../../DK/App/Win32NativeAppHost.h"
 #endif
 #include <cassert>
 #include <map>
@@ -172,6 +173,10 @@ int main(int argc,char** argv){
   assert(!runtime.start(false,true)&&!runtime.start(true,false)&&runtime.stop());
   app::Win32NativePlatform nativePlatform(nativePath,std::u16string(nativePath.begin(),nativePath.end()));
   auto nativePorts=nativePlatform.ports();assert(nativePorts.settings.setInteger(u"DasteLanguage",1)&&nativePorts.engine.clipCount()==2);
+  assert(nativePorts.engine.panelBehavior(PanelBehavior::confirmDelete));
+  assert(nativePorts.engine.setPanelBehavior(PanelBehavior::confirmDelete,false));
+  app::Win32NativePlatform reopenedPlatform(nativePath,std::u16string(nativePath.begin(),nativePath.end()));
+  assert(!reopenedPlatform.ports().engine.panelBehavior(PanelBehavior::confirmDelete));
   assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,0}).available);
   assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);
   assert(!nativePlatform.shell().start(false,nullptr,nullptr,nullptr)&&nativePlatform.shell().stop());

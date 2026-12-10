@@ -868,7 +868,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
  } catch(...) { status=tr(L"Database unavailable"); InvalidateRect(hwnd,nullptr,FALSE); return; }
  busy=true;
  if(command==2) {
-   if(!CGetSetOptions::GetPromptWhenDeletingClips()||prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
+   if(!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
      if(startClipMutation(hwnd,dk::ClipMutationKind::remove,{id}))return;
      status=tr(L"Delete failed");
    }
@@ -880,7 +880,7 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
    std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader(scriptGuid);}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
    if(!loaded.loaded())status=tr(L"Cannot load clip");
-   else if(!CGetSetOptions::GetSendPasteAfterSelection()){status=tr(L"Copied without sending paste");}
+   else if(!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)){status=tr(L"Copied without sending paste");}
    else if(!pasteTargetPort.validTarget()){
      dk::app::Profile::SetProfileLong(_T("DasteLastPasteResult"),2);status=tr(L"Target focus not restored; clip copied only");
    }else{
@@ -2249,8 +2249,8 @@ void editScriptList(HWND hwnd,bool paste,bool add){
 }
 bool lastToggle(int i,bool& on){
  if(settingsPage==networkDetailsPage){switch(i){case 2:on=CGetSetOptions::GetRequestFilesUsingIP()!=0;return true;case 3:on=CGetSetOptions::GetShowMsgWhenReceivingManualSentClip();return true;case 4:on=CGetSetOptions::GetAppendRemoveComputerNameAndIPToDescription();return true;}}
- if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=CGetSetOptions::GetMoveClipsOnGlobal10();return true;case 1:on=CGetSetOptions::GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=CGetSetOptions::GetSendPasteAfterSelection();return true;}}
- if(settingsPage==behaviorPage){switch(i){case 0:on=CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=CGetSetOptions::GetSendPasteAfterSelection();return true;case 2:on=CGetSetOptions::GetPromptWhenDeletingClips();return true;case 3:on=CGetSetOptions::GetUpdateTimeOnPaste();return true;case 4:on=dk::app::backend().captureControl().requested();return true;case 5:on=CGetSetOptions::GetShowIconInSysTray();return true;case 6:on=CGetSetOptions::GetShowStartupMessage();return true;}}
+ if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=CGetSetOptions::GetMoveClipsOnGlobal10();return true;case 1:on=CGetSetOptions::GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;}}
+ if(settingsPage==behaviorPage){switch(i){case 0:on=CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;case 2:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;case 3:on=CGetSetOptions::GetUpdateTimeOnPaste();return true;case 4:on=dk::app::backend().captureControl().requested();return true;case 5:on=CGetSetOptions::GetShowIconInSysTray();return true;case 6:on=CGetSetOptions::GetShowStartupMessage();return true;}}
  return false;
 }
 std::wstring lastValue(int i){
@@ -2279,12 +2279,12 @@ void lastSetting(HWND hwnd,int choice){
   case 3:if(editOptionText(hwnd,L"Default cut keys",L"Use the existing SendKeys syntax.",CGetSetOptions::GetDefaultCutString(),value))CGetSetOptions::SetDefaultCutString(value);break;
   case 4:{auto v=editCoreNumber(hwnd,L"Double shortcut timeout (ms)",CGetSetOptions::GetDoubleKeyStrokeTimeout(),600000);if(v>=0)CGetSetOptions::SetDoubleKeyStrokeTimeout(static_cast<int>(v));break;}
   case 5:{auto v=editCoreNumber(hwnd,L"Window activation delay (ms)",CGetSetOptions::SendKeysDelay(),600000);if(v>=0)CGetSetOptions::SetSendKeysDelay(v);break;}
-  case 6:CGetSetOptions::SetSendPasteAfterSelection(!CGetSetOptions::GetSendPasteAfterSelection());break;
+  case 6:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
  }return;}
  if(settingsPage==behaviorPage){switch(choice){
   case 0:CGetSetOptions::SetHideDittoOnHotKeyIfAlreadyShown(!CGetSetOptions::GetHideDittoOnHotKeyIfAlreadyShown());break;
-  case 1:CGetSetOptions::SetSendPasteAfterSelection(!CGetSetOptions::GetSendPasteAfterSelection());break;
-  case 2:CGetSetOptions::SetPromptWhenDeletingClips(!CGetSetOptions::GetPromptWhenDeletingClips());break;
+  case 1:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
+  case 2:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
   case 3:CGetSetOptions::SetUpdateTimeOnPaste(!CGetSetOptions::GetUpdateTimeOnPaste());break;
   case 4:toggleCapture(hwnd);break;
   case 5:if(confirmOption(hwnd,L"Change tray icon visibility? Restart Daste to apply."))CGetSetOptions::SetShowIconInSysTray(!CGetSetOptions::GetShowIconInSysTray());break;
@@ -2354,7 +2354,7 @@ void advancedSetting(HWND hwnd,int choice){
    case 1:CGetSetOptions::SetMultiPasteReverse(!CGetSetOptions::GetMultiPasteReverse());break;
    case 2:editSeparator(hwnd);break;
    case 3:{auto v=editCoreNumber(hwnd,L"Clipboard restore delay (ms)",CGetSetOptions::GetDittoRestoreClipboardDelay(),600000);if(v>=0)CGetSetOptions::SetDittoRestoreClipboardDelay(v);break;}
-   case 4:CGetSetOptions::SetPromptWhenDeletingClips(!CGetSetOptions::GetPromptWhenDeletingClips());break;
+   case 4:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
    case 5:CGetSetOptions::SetUpdateTimeOnPaste(!CGetSetOptions::GetUpdateTimeOnPaste());break;
    case 6:{auto v=editCoreNumber(hwnd,L"Send paste key delay (ms)",CGetSetOptions::RealSendKeysDelay(),600000);if(v>=0)CGetSetOptions::SetRealSendKeysDelay(v);break;}
   }
@@ -2368,7 +2368,7 @@ void advancedSetting(HWND hwnd,int choice){
 bool advancedToggle(int i,bool& on){
  if(settingsPage>=enginePage)return extraToggle(i,on);
  if(settingsPage==capturePage){if(i==1){on=CGetSetOptions::GetAllowDuplicates();return true;}if(i==2){on=CGetSetOptions::GetAllowBackToBackDuplicates();return true;}}
- if(settingsPage==pastePage){if(i==0){on=CGetSetOptions::GetSaveMultiPaste();return true;}if(i==1){on=CGetSetOptions::GetMultiPasteReverse();return true;}if(i==4){on=CGetSetOptions::GetPromptWhenDeletingClips();return true;}if(i==5){on=CGetSetOptions::GetUpdateTimeOnPaste();return true;}}
+ if(settingsPage==pastePage){if(i==0){on=CGetSetOptions::GetSaveMultiPaste();return true;}if(i==1){on=CGetSetOptions::GetMultiPasteReverse();return true;}if(i==4){on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;}if(i==5){on=CGetSetOptions::GetUpdateTimeOnPaste();return true;}}
  if(settingsPage==shortcutsPage&&i==6){on=CGetSetOptions::GetSendPasteOnFirstTenHotKeys();return true;}return false;
 }
 std::wstring advancedValue(int i){

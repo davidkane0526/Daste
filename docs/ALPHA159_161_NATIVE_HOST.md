@@ -1,0 +1,5 @@
+# Alpha 159–161 implementation increment (not a release)
+- 159: independent owner-thread Win32 application host, explicit frontend callbacks, blocking message loop, ordered cleanup after partial startup. Existing shell and capture runtime composed without MFC. Lifecycle fault tests wired into both CMake builds.
+- 160: route delete-confirmation and paste-after-selection behavior of the existing panel through typed backend methods; native provider persists independent preferences. Remaining legacy options, CString, scripts, database dialogs and existing panel composition still require extraction.
+- 161: explicit durable native selection bound to physical source/archive identities, accepted trial journal and fresh readiness gates. Host denies interrupted, unselected, mismatched or unready profiles. No automatic legacy fallback. The independent host is a candidate component, not a new executable or a switch of the shipping app.
+- Existing CI and main-only workflow unchanged. Do not bump release or claim completion before CI and remaining frontend/startup wiring. No production migration, no change to user data or sync state.

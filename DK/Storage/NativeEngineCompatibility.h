@@ -9,6 +9,8 @@ class NativeEngineCompatibility final:public IEngineCompatibility{
  using S=NativeHistoryStore;
 public:
  NativeEngineCompatibility(std::string path,ISettingsStore& settings):path_(std::move(path)),settings_(settings){}
+ bool panelBehavior(PanelBehavior b)override{return settings_.integer(b==PanelBehavior::confirmDelete?u"DasteNativeConfirmDelete":u"DasteNativePasteAfterSelection",1)!=0;}
+ bool setPanelBehavior(PanelBehavior b,bool enabled)override{return settings_.setInteger(b==PanelBehavior::confirmDelete?u"DasteNativeConfirmDelete":u"DasteNativePasteAfterSelection",enabled?1:0);}
  bool historyContains(std::int64_t id)override{
   try{S store(path_,false);auto q=sqlite_write::prepare(store.db_.get(),"SELECT 1 FROM clips WHERE id=?");sqlite_write::integer(q.get(),1,id);return sqlite3_step(q.get())==SQLITE_ROW;}catch(...){return false;}
  }

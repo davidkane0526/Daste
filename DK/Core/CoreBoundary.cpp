@@ -14,6 +14,8 @@
 #include "PanelBackendAccess.h"
 #include "BackendOwner.h"
 #include "NativeTrialLifecycle.h"
+#include "NativeApplicationLifecycle.h"
+#include "NativeStartupSelection.h"
 #include "NativeTrialArchiveContract.h"
 #include "BackendTrialPolicy.h"
 #include "ApplicationHost.h"

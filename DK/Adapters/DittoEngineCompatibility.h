@@ -6,6 +6,8 @@
 namespace dk::ditto {
 class EngineCompatibility final:public IEngineCompatibility{
 public:
+ bool panelBehavior(PanelBehavior b)override{return b==PanelBehavior::confirmDelete?CGetSetOptions::GetPromptWhenDeletingClips()!=FALSE:CGetSetOptions::GetSendPasteAfterSelection()!=FALSE;}
+ bool setPanelBehavior(PanelBehavior b,bool enabled)override{if(b==PanelBehavior::confirmDelete)CGetSetOptions::SetPromptWhenDeletingClips(enabled);else CGetSetOptions::SetSendPasteAfterSelection(enabled);return panelBehavior(b)==enabled;}
  bool historyContains(std::int64_t id)override{return exists(id);}
  void previewCreated(std::int64_t id,std::int32_t crc)override{
   CClip::m_LastAddedCRC=static_cast<DWORD>(crc);CClip::m_lastAddedID=static_cast<int>(id);
