@@ -7,6 +7,7 @@
 #include "../Services/HistoryCommitted.h"
 #include "../Services/Win32NativeTrialCaptureGate.h"
 #include "../Sync/WindowsPayloadStore.h"
+#include "../Sync/WindowsPayloadProtector.h"
 #include <future>
 #include <thread>
 namespace dk::app {
@@ -57,10 +58,11 @@ public:
      win32::NativeCaptureSession session(store,policy_,[](void*,std::int64_t)noexcept{dk::historyCommitted();},nullptr,&sync::autoCaptureMailbox.commitPort(),reader_->archivePath());
      const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
      if(started){
+      ULONGLONG lastVerify=GetTickCount64();
       while(!stop_.load()){
+       // Periodic revocation check; do not reopen SQLite at 10 Hz.
+       if(GetTickCount64()-lastVerify>=1000){if(!valid())break;lastVerify=GetTickCount64();}
        if(!session.pump())break;
-       // A revoked archive cannot continue accepting new captures.
-       if(!valid())break;
        MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT);
       }
       session.stop();

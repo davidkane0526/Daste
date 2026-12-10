@@ -15,6 +15,7 @@ public:
   using namespace sqlite_write;
   require(source_&&archive_&&source_.identity()!=archive_.identity());
   sqlite3* raw=nullptr;auto rc=sqlite3_open_v2(archive_.path().c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);sync::win::HistoryDb db(raw,sqlite3_close);require(rc==SQLITE_OK);
+  sqlite3_busy_timeout(raw,1500);
   require(sqlite3_exec(raw,"PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;",nullptr,nullptr,nullptr)==SQLITE_OK);
   auto q=prepare(raw,"SELECT 1 FROM native_trial WHERE singleton=1 AND source_identity=? AND phase=?");
   require(sqlite3_bind_text(q.get(),1,source_.identity().c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK);integer(q.get(),2,static_cast<int>(BackendTrialPhase::prepared));require(sqlite3_step(q.get())==SQLITE_ROW);

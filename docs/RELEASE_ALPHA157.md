@@ -1,0 +1,3 @@
+# Daste Alpha 157 — writable native core trial
+
+Experimental, explicitly authorized native trial in the existing panel. Prepare native archive, pause legacy capture, start trial and approve local capture allowlist. Native read/write, pin ordering, preview editing, clipboard staging and dedicated native capture. Separate native TLS identity and sidecar, pairing and sync via Native trial menu. Native trial changes retained on return; resume legacy capture manually. No permanent switch or automatic migration of existing pairing. Unsupported formats fail closed; existing host and MFC remain. See docs/ALPHA155_157_NATIVE_TRIAL.md. Back up your history before testing.

@@ -1,0 +1,15 @@
+# Alpha 155–157 — writable native core trial
+
+Baseline Alpha 154 verified six jobs, run 48454255175. Existing application and workflow; main only.
+
+## 155 writable archive
+Existing System > Database > Start native core trial. Prepare the archive first. Pause legacy capture in System settings, verify requested and connected are both false, explicitly approve the trial and local allowlist. Existing panel read and mutation tasks, preview edit/save, pin/favorite/board/reorder/delete and clipboard loader select a single session. Imported raw formats remain archived; imported clips support save-as-new where supported, not overwrite. No legacy deletion notification or preview-create callback for native IDs. Native F2 opens preview, then Edit. Multi-copy is explicitly plain text. Original unsupported payloads (including ANSI companions not reconstructed) reject; use Paste as plain text for supported Unicode. No scripts or advanced legacy search in trial.
+
+## 156 capture
+Real AddClipboardFormatListener on dedicated OLE worker. Explicit application allowlist and image consent, strict known-format capture, privacy/unknown/self filtering, native durable store and notification. Legacy must already be disconnected; process-local staged copy-thread gate blocks new legacy captures during trial. Monitor stops native capture and sync if legacy re-enables or capture stops. In-flight legacy jobs may still finish to their own DB; never reinterpret IDs. Session-local, no automatic activation at startup. Returning retains native changes, restores prior saved legacy sync and leaves capture paused until user manually resumes. Crash restarts with legacy backend, capture preference remains paused; user must resume. No automatic merge back. Existing Daste MFC window, tray/hotkey, focus restoration and legacy profile are retained.
+
+## 157 independent sync
+Separate sibling native archive .sync.db, CREATE_NEW and physically bound; existing bound ledger only, no adopting unknown old sidecar. Fresh identity/certificate, invitation and persistent/manual workers through existing native trial menu. Native history scope, local capture commit and exact peer consent. Native trial permissions never persisted into legacy startup config; no transfer of old identities, queues or receipts. Trial exit cancels/drains network, read workers and capture before dropping session. Both machines must explicitly start trial and pair their trial identities for native-to-native testing. Existing legacy pair remains unchanged.
+
+## Validation
+Added native trial session mutation, denied/authorized listener start/stop and exclusive lease test, sidecar binding and repeat provisioning, persistent native-to-native TLS mailbox fixture in addition to existing manual test. CI pending; actual two physical PCs and UI interaction need acceptance. Native strict capture rejects unknown companion formats, full special-format/shortcut/retention parity remains incomplete. Full standalone host, permanent startup migration, automatic rollback/merge and Ditto/MFC build removal are not complete; do not uninstall vendor source dependencies.

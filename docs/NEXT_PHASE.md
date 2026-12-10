@@ -322,3 +322,8 @@ See [release scope](ALPHA150_153_PINNED_NATIVE.md). Production pinned reorder an
 ## Alpha 154 — native archive in the existing panel
 
 Production panel can explicitly browse the prepared native archive through a physically bound read-only NativeHistoryRepository session, retaining the legacy live capture profile. No native IDs are passed to legacy mutation or paste. Exit via toolbar or next activation. Native capture, mutable backend selection and MFC removal remain open. CI pending.
+
+
+## Alpha 155–157 — writable native core trial
+
+See [trial scope and remaining gates](ALPHA155_157_NATIVE_TRIAL.md). Existing panel can run a writable, explicitly authorized native history session with separate capture worker and TLS sidecar. Legacy capture must already be paused/disconnected; no permanent startup selection. Full standalone host removal remains open. CI pending.
