@@ -82,8 +82,10 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   if(verified!=pid)return {};
   HICON icon=result?CopyIcon(reinterpret_cast<HICON>(result)):nullptr;
   if(icon){ICONINFO info{};if(GetIconInfo(icon,&info)){BITMAP bm{};auto bitmap=info.hbmColor?info.hbmColor:info.hbmMask;int edge=GetObjectW(bitmap,sizeof(bm),&bm)?bm.bmWidth:0;if(info.hbmColor)DeleteObject(info.hbmColor);if(info.hbmMask)DeleteObject(info.hbmMask);if(edge<32){auto larger=executableIcon(pid);if(larger){DestroyIcon(icon);icon=larger;}}}}
-  if(!icon)icon=executableIcon(pid);if(!icon)return {};
-  return renderOwnedIcon(icon);
+  if(icon){auto pixels=renderOwnedIcon(icon);if(!pixels.empty())return pixels;}
+  // An icon handle returned by another process may be unusable. Try the
+  // process image independently rather than treating the first failure as final.
+  return renderOwnedIcon(executableIcon(pid));
  }catch(...){return {};}
 }
 // Capture thread only, bounded to 128 successful application names. A restart

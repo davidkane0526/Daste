@@ -10,6 +10,26 @@ inline bool autoClipboardPrivacyExcluded()noexcept{
  }
  return false;
 }
+// Local history follows Ditto's value-based history marker interpretation.
+// A cloud-upload veto is not a local history veto. Keep the existing
+// stricter auto-sync gate separate; unreadable/malformed markers fail closed.
+inline bool localClipboardPrivacyExcluded()noexcept{
+ const UINT excluded=RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+ const UINT history=RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+ if(!excluded||!history||IsClipboardFormatAvailable(excluded))return true;
+ if(!IsClipboardFormatAvailable(history))return false;
+ if(!OpenClipboard(nullptr))return true;
+ struct Close{~Close(){CloseClipboard();}} close;
+ auto h=GetClipboardData(history);
+ if(!h||GlobalSize(h)<sizeof(DWORD))return true;
+ auto p=static_cast<const DWORD*>(GlobalLock(h));if(!p)return true;
+ const DWORD value=*p;GlobalUnlock(h);return value!=1;
+}
+inline bool clipboardPrivacyMetadata(UINT f)noexcept{
+ return f==RegisterClipboardFormatW(L"CanIncludeInClipboardHistory")||
+ f==RegisterClipboardFormatW(L"CanUploadToCloudClipboard")||
+ f==RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+}
 template<class NativeFormats> bool autoClipboardFormatsKnown(NativeFormats& formats)noexcept{
  const UINT png=::RegisterClipboardFormatW(L"PNG");
  for(INT_PTR i=0;i<formats.GetSize();++i){

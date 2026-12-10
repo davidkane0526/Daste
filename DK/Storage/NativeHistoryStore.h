@@ -279,6 +279,7 @@ public:
   if(readOnly_)return {S::rejected};
   if(!sync::sourceIdValid(record.source)||record.capturedAt>static_cast<std::uint64_t>(INT64_MAX))return {S::rejected};
   if(!record.named.empty())return saveNamed(record);
+  if(record.localOnly){auto local=record;for(const auto& f:local.payload.formats())local.named.push_back({std::string(formatName(f.format)),f.bytes});local.namedSyncEligible=false;return saveNamed(local);}
   const auto& payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
   if(auto* file=payload.find(ClipboardFormatId::fileDrop)){auto list=dropFiles(file->bytes.data(),file->bytes.size());if(list.names.empty()||list.truncated)return {S::rejected};}
   // Canonical ordering makes equal format bytes independent of enumeration order.

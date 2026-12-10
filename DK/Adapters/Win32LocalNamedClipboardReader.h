@@ -1,6 +1,7 @@
 #pragma once
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32ClipboardPayloadWriter.h"
+#include "Win32AutoCaptureHandoff.h"
 #include <algorithm>
 #include <array>
 namespace dk::win32 {
@@ -53,6 +54,7 @@ public:
     // CF_OWNERDISPLAY is an owner-window rendering callback, not clipboard bytes.
     // Exclude the nonpersistent marker; never transfer its owner handle.
     if(f.cfFormat==CF_OWNERDISPLAY)continue;
+    if(tolerant_&&clipboardPrivacyMetadata(f.cfFormat)){partial=true;continue;}
     if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL))){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);

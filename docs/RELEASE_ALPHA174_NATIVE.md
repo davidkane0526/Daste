@@ -8,3 +8,5 @@
 - Restore the material-aware tray menu with working settings, history, hotkeys, pause, database management, import, sync, update and exit commands. Accessibility fallback uses the system menu.
 
 New tests cover source icon persistence, cross-process icon capture, temporary lock and direct recovery, tray command state and previous-version install. No claim that every real application or rapidly replaced clipboard generation is recoverable: protected/unknown owners and unsupported formats remain excluded as appropriate. Physical Office, actual application icons and tray rendering require desktop acceptance. Publication is gated on the existing Windows Acrylic and cross-platform tests.
+
+Follow-up: keep the real icon assertion; use a normal fixture window class with a registered icon and retry executable extraction if a returned window icon cannot be rendered. Local-history permission marker is interpreted by value, cloud-upload veto no longer suppresses local history, automatic sync remains restricted. Added real clipboard marker regression cases.

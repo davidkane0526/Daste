@@ -25,6 +25,7 @@ class ICaptureAdmission{
 public:
  virtual ~ICaptureAdmission()=default;
  virtual sync::CaptureSource source(const ClipboardCaptureToken&)=0;
+ virtual bool syncAllowed(const ClipboardCaptureToken&){return true;}
  virtual std::vector<std::uint8_t> icon(const ClipboardCaptureToken&){return {};}
 };
 // Owner-thread snapshot/read; store and notification may run on a dedicated
@@ -52,8 +53,10 @@ public:
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
+   if(!admission_.syncAllowed(observed.token)){record.localOnly=true;record.namedSyncEligible=false;}
    if(!store_.prepareLocal(record))return {S::rejected};
    try{record.sourceIcon=admission_.icon(observed.token);}catch(...){}
+   if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
