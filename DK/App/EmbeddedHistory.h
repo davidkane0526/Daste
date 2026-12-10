@@ -1552,7 +1552,12 @@ void updateAction(HWND hwnd,int i){
  if(i==0){updateView=false;refreshAccess(hwnd);}
  else if(i==1)requestRemoteUi(hwnd,true);
  else if(i==2&&nativeAvailable>dk::programVersion){
-   if(dk::panel::nativeProfile()){prompt(hwnd,L"Install standalone native builds manually. Compatibility installers are not supported.",L"Daste",MB_OK);return;}
+   if(dk::panel::nativeProfile()){
+    // The independent updater is not yet enabled. Never invoke the legacy
+    // updater, including for a native trial running in the integrated host.
+    auto message=language?L"独立更新安装机制正在验证。请勿安装旧版兼容安装包。":L"The independent updater is not enabled yet. Do not install compatibility packages.";
+    prompt(hwnd,message,L"Daste",MB_OK|MB_ICONINFORMATION);return;
+   }
    if(prompt(hwnd,tr(L"Download the new version and restart automatically after verification?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
    if(!SetTimer(hwnd,nativeUpdateTimer,33,nullptr))return;
    if(!nativeUpdate.start(nativeAvailable,host,language!=0)){KillTimer(hwnd,nativeUpdateTimer);prompt(hwnd,tr(L"Cannot start updater. Use the release page for manual installation."),L"Daste",MB_OK|MB_ICONWARNING);}

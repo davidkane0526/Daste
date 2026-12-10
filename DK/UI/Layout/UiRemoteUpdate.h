@@ -49,7 +49,12 @@ struct UiRemoteResult {UiRemoteStatus status=UiRemoteStatus::error;UiManifest ma
 inline UiRemoteResult fetchUiRemote(int highwater){
  UiRemoteResult result;std::string raw;
  // A failure in one channel must not hide the result from the other.
- std::string nativeRaw;int native=0;if(getUiHttps(remoteManifestHost,nativeManifestPath,64,false,nativeRaw)&&parseNativeVersion(nativeRaw,native))result.nativeVersion=native;
+ std::string nativeRaw;int native=0;
+#ifdef DASTE_STANDALONE_VERSION
+ if(getUiHttps(remoteManifestHost,standaloneManifestPath,64,false,nativeRaw)&&parseStandaloneVersion(nativeRaw,native))result.nativeVersion=native;
+#else
+ if(getUiHttps(remoteManifestHost,nativeManifestPath,64,false,nativeRaw)&&parseNativeVersion(nativeRaw,native))result.nativeVersion=native;
+#endif
  if(!getUiHttps(remoteManifestHost,remoteManifestPath,512,false,raw)||!parseUiManifest(raw,result.manifest))return result;
  if(!newerUi(result.manifest,highwater)){result.status=UiRemoteStatus::current;return result;}
  auto path=remoteAssetPath(result.manifest.revision);

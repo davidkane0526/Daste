@@ -379,3 +379,5 @@ CI #395 passed in all jobs, including the no-vendor standalone configure/build/i
 ## Alpha 167 — independent deployment
 
 Alpha 166 final CI #402 passed, including actual OLE clipboard round trip. First Alpha 167 increment: isolated Inno Setup identity, separate install location, explicit allowlisted payload, version marker, no DB/sidecar installation or removal, reject nonempty foreign directories and downgrade, preserve UI configuration. Current CI adds install/reinstall/uninstall smoke and separate ZIP/setup checksums. Version 167 candidate; no formal release yet. Next increment: isolated native update channel and transactional upgrade with rollback, migration UX, package size and real-machine acceptance. No legacy updater reuse.
+
+Alpha 167 update boundary: standalone executable reads only `ui/standalone-release.txt`, with separate protocol prefix and strict version parser; zero means no release. Legacy updater remains disabled for independent profiles. Added parser regressions; actual verified download/apply/rollback not yet implemented.

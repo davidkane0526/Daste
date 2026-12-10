@@ -24,6 +24,21 @@ inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
  int n=0;for(char c:text){if(c<'0'||c>'9')return false;n=n*10+c-'0';}
  out=n;return true;
 }
+// Separate signed-off publication channel for the independent distribution.
+// Zero means no independent release has been published. Do not interpret a
+// legacy program manifest as a standalone upgrade.
+inline constexpr wchar_t standaloneManifestPath[]=L"/davidkane0526/Daste/main/ui/standalone-release.txt";
+inline bool parseStandaloneVersion(std::string_view text,int& out)noexcept{
+ constexpr std::string_view prefix="DASTE-STANDALONE 1 ";
+ if(text.substr(0,prefix.size())!=prefix)return false;
+ text.remove_prefix(prefix.size());
+ if(!text.empty()&&text.back()=='\n')text.remove_suffix(1);
+ if(!text.empty()&&text.back()=='\r')text.remove_suffix(1);
+ if(text.empty()||text.size()>4||(text.size()>1&&text.front()=='0'))return false;
+ int n=0;for(char c:text){if(c<'0'||c>'9')return false;n=n*10+c-'0';}
+ if(n!=0&&n<167)return false;
+ out=n;return true;
+}
 inline std::wstring nativeReleaseUrl(int n){
  if(n<=0||n>9999)return {};
  return L"https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha."+std::to_wstring(n);
