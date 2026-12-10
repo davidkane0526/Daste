@@ -1,4 +1,10 @@
 // Native candidate uses the SAME card panel, not UiProbe/sample data.
+// The independent executable does not inherit the legacy MFC manifest.
+// EmbeddedHistory imports the Common Controls subclassing API. Select v6
+// at process load time, before wWinMain or any panel/control initialization.
+#ifdef _MSC_VER
+#pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <sqlite3.h>
