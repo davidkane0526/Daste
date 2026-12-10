@@ -326,4 +326,8 @@ Production panel can explicitly browse the prepared native archive through a phy
 
 ## Alpha 155–157 — writable native core trial
 
-See [trial scope and remaining gates](ALPHA155_157_NATIVE_TRIAL.md). Existing panel can run a writable, explicitly authorized native history session with separate capture worker and TLS sidecar. Legacy capture must already be paused/disconnected; no permanent startup selection. Full standalone host removal remains open. CI pending.
+See [trial scope and remaining gates](ALPHA155_157_NATIVE_TRIAL.md). Published candidate and full CI passed in run 48458471221 (all six jobs). Existing panel can run a writable, explicitly authorized native history session with separate capture worker and TLS sidecar. Legacy capture must already be paused/disconnected; no permanent startup selection. Full standalone host removal remains open. Physical two-PC acceptance remains pending.
+
+## Alpha 158 — portable trial lifecycle and path boundary
+
+See [implementation scope](ALPHA158_HOST_DECOUPLING.md). Extract the trial capture lease/state machine from the MFC panel into a platform-neutral service contract; remove wide Windows paths from the shared trial-session interface; keep UTF-8 paths in shared services and convert only inside Windows UI/adapters. Move the legacy-capture exclusion gate into Win32 adapters. Compile the lifecycle contract as part of the portable core and test legacy-active denial, duplicate start, failed start cleanup, spontaneous capture stop, retry and idempotent shutdown. Keep current MFC host, Ditto provider, history and pairing untouched. This is lifecycle/boundary extraction, not permanent backend cutover or standalone UI. CI and actual two-PC acceptance are separate gates.
