@@ -14,6 +14,7 @@ public:
  virtual ~INativeApplicationUi()=default;
  virtual bool open(IApplicationBackend&)=0;
  virtual void activate(bool menu)noexcept=0;
+ virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void close()noexcept=0;
 };
 // Native app owns its message loop, shell, capture worker and provider.
@@ -31,13 +32,14 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  bool review_=false,uiOle_=false,namedCapture_=false;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
  static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
+ static void command(void* context,ShortcutSlot slot)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.shortcut(slot);}
  bool openUi()override{
   // The shell owns its own OLE reference; keep a separate UI reference
   // until panel destruction, even when shell startup or capture fails.
   if(FAILED(OleInitialize(nullptr)))return false;
   uiOle_=true;return ui_.open(runtime_->backend());
  }
- bool openShell()override{return platform_->shell().start(true,icon_,action,this);}
+ bool openShell()override{return platform_->shell().start(true,icon_,action,this,command);}
  bool openCapture()override{
   platform_->captureStatus().setRequested(true);
   const bool started=runtime_->start(true,true);

@@ -7,6 +7,8 @@
 #include <limits>
 #include <cmath>
 #include <stdexcept>
+#include <algorithm>
+#include <ctime>
 namespace dk {
 // Independent schema, not Ditto Main/Data and not the sync sidecar.
 // Connection is worker-owned. Existing non-Daste schemas are never initialized.

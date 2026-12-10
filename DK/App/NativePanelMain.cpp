@@ -23,6 +23,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncRestored_=false;
+ dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
+ static constexpr UINT_PTR quickTimer=9031;
  static bool external(HWND hwnd)noexcept{
   DWORD pid=0;if(!hwnd||!IsWindow(hwnd)||!GetWindowThreadProcessId(hwnd,&pid)||pid==GetCurrentProcessId())return false;
   wchar_t name[128]{};GetClassNameW(hwnd,name,128);
@@ -39,11 +41,37 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  static void CALLBACK foregroundEvent(HWINEVENTHOOK,DWORD,HWND hwnd,LONG,LONG,DWORD,DWORD)noexcept{if(instance_)instance_->remember(hwnd);}
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_CLOSE){PostQuitMessage(0);return 0;}
+  if(msg==WM_TIMER&&wp==quickTimer&&instance_){instance_->completeQuickPaste();return 0;}
   return DefWindowProcW(hwnd,msg,wp,lp);
+ }
+ void completeQuickPaste()noexcept{
+  if(!quickId_)return;
+  if(GetTickCount64()>=quickDeadline_||!quickTarget_.focusedTarget()||GetClipboardSequenceNumber()!=quickSequence_){KillTimer(owner_,quickTimer);quickId_=0;return;}
+  if(dk::win32::modifiersDown())return;
+  KillTimer(owner_,quickTimer);
+  const auto id=quickId_;quickId_=0;
+  if(quickTarget_.sendBoundPaste(quickSequence_))try{backend_->engineCompatibility().pasteDispatched({id});dk::historyCommitted();}catch(...){}
  }
 public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
+ void shortcut(dk::ShortcutSlot slot)noexcept override{
+  try{
+   if(!backend_||!owner_||quickId_||dk_native::busy||dk_native::previewEditing)return;
+   if(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly)return;
+   auto root=GetForegroundWindow();if(!external(root))return;
+   remember(root);if(root!=lastRoot_)return;
+   quickTarget_.bind(root,lastFocus_);if(!quickTarget_.focusedTarget())return;
+   const auto start=std::clamp<int>(backend_->settings().integer(u"DasteNativeFirstPosition",1),1,1000000);
+   const auto id=backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
+   if(id<=0)return;
+   auto loader=backend_->clipboardLoader(u"");if(!loader->load({{id},slot.group==dk::ShortcutGroup::textOnly?dk::PasteMode::PlainText:dk::PasteMode::Original}).loaded())return;
+   if(slot.group==dk::ShortcutGroup::position&&!backend_->settings().integer(u"DasteNativePasteOnPosition",1))return;
+   if(!backend_->engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection))return;
+   quickId_=id;quickSequence_=GetClipboardSequenceNumber();quickDeadline_=GetTickCount64()+1800;
+   if(!SetTimer(owner_,quickTimer,25,nullptr))quickId_=0;else completeQuickPaste();
+  }catch(...){if(owner_)KillTimer(owner_,quickTimer);quickId_=0;}
+ }
  std::wstring localCaptureSummary()noexcept override{
   try{if(!persistentSync_)return L"Review only";dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return L"Not configured";const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;return (saved->allowed==L"*"?(chinese?std::wstring(L"所有普通应用"):std::wstring(L"All ordinary apps")):saved->allowed)+(saved->images?(chinese?L" · 多格式":L" · rich formats"):(chinese?L" · 文本":L" · text"));}catch(...){return L"Unavailable";}
  }
@@ -66,6 +94,27 @@ public:
    if(!dk::win32::saveStandaloneNamedConsent(file,policy,true)||!dk::win32::saveStandalonePolicy(file,policy))return false;
    MessageBoxW(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
+  }catch(...){return false;}
+ }
+ bool manageLocalHistory(HWND hwnd)noexcept override{
+  try{
+   if(!persistentSync_||!backend_)return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   auto path=dk::win32::standalonePath();
+   auto question=path+(chinese?L"\n\n是：备份数据库快照；否：按当前已启用的清理规则清理；取消：返回。":L"\n\nYes: create a database snapshot backup; No: run enabled retention rules; Cancel: return.");
+   const int answer=MessageBoxW(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   if(answer==IDNO){
+    if(MessageBoxW(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+    const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK);return true;
+   }
+   if(answer!=IDYES)return false;
+   wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+   if(!GetSaveFileNameW(&ofn))return false;
+   auto created=CreateFileW(destination,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(created==INVALID_HANDLE_VALUE){MessageBoxW(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
+   CloseHandle(created);
+   auto name=dk::sync::host::hostUtf8(destination);const bool ok=name&&backend_->engineCompatibility().backupNativeHistory(*name);
+   MessageBoxW(hwnd,ok?(chinese?L"数据库快照已保存。恢复需要独立身份验证；请保留原数据库。":L"Snapshot saved. Restore requires explicit profile identity recovery; keep the original database."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
   }catch(...){return false;}
  }
  bool openLocalImport(HWND hwnd)noexcept override{
@@ -101,6 +150,7 @@ public:
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
+  if(owner_)KillTimer(owner_,quickTimer);quickId_=0;
   if(foreground_){UnhookWinEvent(foreground_);foreground_=nullptr;}if(instance_==this)instance_=nullptr;
   if(backend_){try{dk_native::shutdownSyncService();dk_native::close();}catch(...){}dk::panel::unbindHost(*this);}
   if(owner_){DestroyWindow(owner_);owner_=nullptr;}backend_=nullptr;lastRoot_=lastFocus_=nullptr;

@@ -2,6 +2,8 @@
 #include "ClipboardLoadPort.h"
 #include "ClipboardPayloadWriter.h"
 #include <optional>
+#include <algorithm>
+#include <stdexcept>
 namespace dk {
 // A history provider returns owned payloads. Missing/unavailable and
 // unsupported are explicit; no silent conversion or legacy fallback.

@@ -33,5 +33,20 @@ public:
  bool protectedBoard(std::int64_t id)override{return id<=0;}
  void pasteDispatched(const std::vector<std::int64_t>& ids)override{try{S store(path_,false);store.recordPaste(ids);}catch(...){}}
  std::size_t cleanupNativeHistory()override{S store(path_,false);return store.cleanupHistory(static_cast<std::int64_t>(std::time(nullptr))*1000);}
+ std::int64_t historyPosition(unsigned offset)override{
+  if(offset>1000009)return 0;
+  try{S store(path_,false);auto q=sqlite_write::prepare(store.db_.get(),"SELECT id FROM clips WHERE is_group=0 ORDER BY pin DESC,rank DESC,id DESC LIMIT 1 OFFSET ?");sqlite_write::integer(q.get(),1,offset);return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):0;}catch(...){return 0;}
+ }
+ bool backupNativeHistory(const std::string& destination)override{
+  if(destination.empty()||destination==path_)return false;
+  try{
+   S source(path_,false,true);sqlite3* raw=nullptr;const auto rc=sqlite3_open_v2(destination.c_str(),&raw,SQLITE_OPEN_READWRITE|SQLITE_OPEN_NOMUTEX,nullptr);
+   S::Db target(raw,sqlite3_close);if(rc!=SQLITE_OK||S::scalar(raw,"SELECT count(*) FROM sqlite_master")!=0)return false;
+   auto* backup=sqlite3_backup_init(raw,"main",source.db_.get(),"main");if(!backup)return false;
+   const int copied=sqlite3_backup_step(backup,-1);const int finished=sqlite3_backup_finish(backup);
+   if(copied!=SQLITE_DONE||finished!=SQLITE_OK)return false;
+   auto q=sqlite_write::prepare(raw,"PRAGMA quick_check");return sqlite3_step(q.get())==SQLITE_ROW&&S::columnText(q.get(),0)=="ok"&&sqlite3_step(q.get())==SQLITE_DONE;
+  }catch(...){return false;}
+ }
 };
 }

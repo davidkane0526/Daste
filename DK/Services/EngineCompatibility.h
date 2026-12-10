@@ -25,5 +25,7 @@ public:
  virtual bool protectedBoard(std::int64_t id)=0;
  virtual void pasteDispatched(const std::vector<std::int64_t>&){}
  virtual std::size_t cleanupNativeHistory(){return 0;}
+ virtual std::int64_t historyPosition(unsigned){return 0;}
+ virtual bool backupNativeHistory(const std::string&){return false;}
 };
 }

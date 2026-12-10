@@ -226,13 +226,14 @@ bool nativeSettingSupported(int i){
  case enginePage:return i==0||i==1||i==4||i==7;
  case filtersPage:return i==0||i==1||i==7;
  case pastePage:return i==0||i==1||i==2||i==4||i==5||i==7;
- case shortcutsPage:return i==0||i==1||i==7;
+ case shortcutsPage:return i==0||i==1||i==2||i==3||i==6||i==7;
+ case hotkeyDetailsPage:return i==2||i==6||i==7;
  case statsPage:return true;
  case behaviorPage:return i==0||i==1||i==2||i==3||i==4||i==7;
  default:return i==7;
  }
 }
-bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==systemPage&&i==3)||(settingsPage==enginePage&&i==1)||(settingsPage==historyPage&&i==4));}
+bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==enginePage&&i==1)||(settingsPage==historyPage&&i==4));}
 int settingBank(){return (settingsPage/4)*4;}
 int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
 dk::PanelTheme palette=dk::darkPanel;
@@ -2377,6 +2378,8 @@ void extraSetting(HWND hwnd,int choice){
 void advancedSetting(HWND hwnd,int choice){
  if(dk::panel::nativeProfile()){
   if(settingsPage==capturePage&&choice==0){editFormats(hwnd);return;}
+  if(settingsPage==shortcutsPage&&choice==6){auto value=dk::panel::PanelProfile::GetProfileLong(L"DasteNativePasteOnPosition",1);dk::panel::PanelProfile::SetProfileLong(L"DasteNativePasteOnPosition",!value);return;}
+  if(settingsPage==hotkeyDetailsPage&&choice==2){auto v=editCoreNumber(hwnd,L"First history position",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeFirstPosition",1),1000000);if(v>0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeFirstPosition",v);return;}
   if(settingsPage==filtersPage&&(choice==0||choice==1)){dk::panel::services().localCaptureSettings(hwnd);return;}
   if(settingsPage==capturePage&&choice==6){goSettingsPage(hwnd,enginePage);return;}
   if(settingsPage==pastePage&&choice==2){
@@ -2427,6 +2430,8 @@ void advancedSetting(HWND hwnd,int choice){
 bool advancedToggle(int i,bool& on){
  if(dk::panel::nativeProfile()){
   const wchar_t* key=nullptr;long fallback=0;
+  if(settingsPage==shortcutsPage&&i==6){on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativePasteOnPosition",1)!=0;return true;}
+  if(settingsPage==hotkeyDetailsPage&&i==2)return false;
   if(settingsPage==pastePage){if(i==0)key=L"DasteNativeSaveMultiPaste";if(i==1)key=L"DasteNativeReverseMultiPaste";if(i==5)key=L"DasteNativeUpdateOrderOnPaste";}
   if(settingsPage==behaviorPage&&i==3)key=L"DasteNativeUpdateOrderOnPaste";
   if(settingsPage==capturePage){if(i==1)key=L"DasteNativeAllowDuplicates";if(i==2)key=L"DasteNativeAllowConsecutiveDuplicates";}
@@ -2442,6 +2447,7 @@ bool advancedToggle(int i,bool& on){
 std::wstring advancedValue(int i){
  if(dk::panel::nativeProfile()){
   if(settingsPage==pastePage&&i==2)return optionText(dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"));
+  if(settingsPage==hotkeyDetailsPage&&i==2)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeFirstPosition",1));
   if(settingsPage==statsPage&&i<4){const wchar_t* keys[]={L"DasteNativeTotalCopies",L"DasteNativeTotalPastes",L"DasteNativeSessionCopies",L"DasteNativeSessionPastes"};return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(keys[i],0));}
   if(settingsPage==behaviorPage&&i==3)return tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateOrderOnPaste",0)?L"On":L"Off");
   if(settingsPage==capturePage&&i==0)return dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCaptureAllFormats",1)?(language?L"所有格式":L"All formats"):std::to_wstring(captureFormats().size());
@@ -3205,6 +3211,7 @@ void changeSetting(HWND hwnd,int choice){
    if(choice==0)toggleStartup(hwnd);
    else if(choice==1){changePrimaryHotkey(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==2)toggleCapture(hwnd);
+   else if(choice==3&&dk::panel::nativeProfile()){dk::panel::services().manageLocalHistory(hwnd);}
    else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));AppendMenuW(menu,MF_STRING,5,tr(L"Start native core trial..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);else if(selected==5)switchArchiveReader(hwnd,true,true);}if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6){if(dk::panel::nativeProfile())dk::panel::services().openLocalImport(hwnd);else importProtectedClips(hwnd);}

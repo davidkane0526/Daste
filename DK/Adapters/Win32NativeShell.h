@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <array>
+#include <optional>
 namespace dk::win32 {
 // Native shell uses explicit logical action callbacks. Only activation
 // slots have a handler here; copy-buffer/position/save slots remain unavailable
@@ -12,9 +13,11 @@ namespace dk::win32 {
 class NativeShortcutRegistry final:public IShortcutRegistry{
  ISettingsStore& settings_;HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  struct Slot{DWORD code=0,error=0;bool bound=false;};
- std::array<Slot,3> keys_{};
- static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);return -1;}
- static std::u16string key(int i){return i==0?u"DastePrimaryHotkey":i==1?u"DasteNativeActivation2":u"DasteNativeActivation3";}
+ std::array<Slot,14> keys_{};
+ static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;return -1;}
+ static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};return {ShortcutGroup::textOnly,0};}
+ static std::u16string number(int i){auto n=std::to_string(i);return {n.begin(),n.end()};}
+ static std::u16string key(int i){if(i==0)return u"DastePrimaryHotkey";if(i<3)return u"DasteNativeActivation"+number(i+1);if(i<13)return u"DasteNativePosition"+number(i-2);return u"DasteNativeTextOnly";}
  static constexpr int first=0x5b10;
  static bool valid(DWORD code){return !code||(code<=0xffff&&LOBYTE(LOWORD(code))&&!(HIBYTE(LOWORD(code))&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)));}
  bool bind(int i,DWORD code){
@@ -31,10 +34,11 @@ public:
  ~NativeShortcutRegistry(){stop();}
  bool start(HWND host){
   if(GetCurrentThreadId()!=owner_||host_||!IsWindow(host)||GetWindowThreadProcessId(host,nullptr)!=owner_)return false;
-  host_=host;for(int i=0;i<3;++i){auto& k=keys_[i];k.code=static_cast<DWORD>(settings_.integer(key(i),0));bind(i,k.code);}return true;
+  host_=host;for(int i=0;i<static_cast<int>(keys_.size());++i){auto& k=keys_[i];k.code=static_cast<DWORD>(settings_.integer(key(i),0));bind(i,k.code);}return true;
  }
- bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(int i=0;i<3;++i)unbind(i);host_=nullptr;}return true;}
+ bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(int i=0;i<static_cast<int>(keys_.size());++i)unbind(i);host_=nullptr;}return true;}
  bool activation(WPARAM id)const noexcept{return id>=first&&id<first+3&&keys_[static_cast<std::size_t>(id-first)].bound;}
+ std::optional<ShortcutSlot> command(WPARAM id)const noexcept{if(id<first+3||id>=first+keys_.size()||!keys_[id-first].bound)return {};return slot(static_cast<int>(id-first));}
  std::u16string describe(std::uint32_t code)override{
   if(!code)return {};if(!valid(code))return u"Unsupported";
   std::u16string out;auto flags=HIBYTE(LOWORD(code));if(flags&HOTKEYF_CONTROL)out+=u"Ctrl+";if(flags&HOTKEYF_SHIFT)out+=u"Shift+";if(flags&HOTKEYF_ALT)out+=u"Alt+";if(flags&HOTKEYF_EXT)out+=u"Win+";
@@ -47,7 +51,7 @@ public:
  ShortcutEditResult change(ShortcutSlot slot,std::uint32_t code)override{
   using R=ShortcutEditStatus;int i=index(slot);if(i<0||!host_||GetCurrentThreadId()!=owner_||!valid(code))return {R::unavailable};
   auto& k=keys_[i];if(code==k.code&&(!code||k.bound))return {R::unchanged};
-  for(int j=0;j<3;++j)if(j!=i&&code&&keys_[j].code==code)return {R::conflict};
+  for(int j=0;j<static_cast<int>(keys_.size());++j)if(j!=i&&code&&keys_[j].code==code)return {R::conflict};
   const DWORD previous=k.code;if(!unbind(i))return {R::failed,k.error};
   if(bind(i,code)){
    try{if(settings_.setInteger(key(i),static_cast<std::int32_t>(code))){k.code=code;return {R::applied};}}catch(...){}
@@ -56,7 +60,7 @@ public:
   const auto e=k.error;bind(i,previous);return {failure(e)==ShortcutFailure::conflict?R::conflict:R::failed,e};
  }
  std::vector<ShortcutDiagnostic> diagnostics(bool)override{
-  std::vector<ShortcutDiagnostic> result;for(int i=0;i<3;++i){auto s=binding(i==0?ShortcutSlot{}:ShortcutSlot{ShortcutGroup::activation,static_cast<unsigned>(i-1)});result.push_back({i==0?u"Daste":i==1?u"Activation 2":u"Activation 3",s.display,s.report,!s.code});}return result;
+  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):std::u16string(u"Text-only paste");result.push_back({std::move(name),s.display,s.report,!s.code});}return result;
  }
 };
 class NativeTray{
@@ -77,24 +81,26 @@ public:
 class NativeShell{
  HostWindow host_;NativeShortcutRegistry keys_;NativeTray tray_;
  using Action=void(*)(void*,bool)noexcept;
- Action action_=nullptr;void* context_=nullptr;
+ using Command=void(*)(void*,ShortcutSlot)noexcept;
+ Action action_=nullptr;Command command_=nullptr;void* context_=nullptr;
  static void unused(void*,UINT)noexcept{}
  static void dispatch(void* context,UINT msg,WPARAM wp,LPARAM lp)noexcept{
   auto& self=*static_cast<NativeShell*>(context);
   if(!self.action_)return;
   if((msg==WM_HOTKEY&&self.keys_.activation(wp))||(msg==WM_APP+52&&self.tray_.activation(lp)))self.action_(self.context_,false);
+  else if(msg==WM_HOTKEY){auto slot=self.keys_.command(wp);if(slot&&self.command_)self.command_(self.context_,*slot);}
   else if(msg==WM_APP+52&&self.tray_.menu(lp))self.action_(self.context_,true);
  }
 public:
  explicit NativeShell(ISettingsStore& settings):keys_(settings){}
  ~NativeShell(){stop();}
  IShortcutRegistry& shortcuts()noexcept{return keys_;}
- bool start(bool authorized,HICON icon,Action action,void* context){
+ bool start(bool authorized,HICON icon,Action action,void* context,Command command=nullptr){
   if(!authorized||!action||!icon||!host_.start(unused,this,false))return false;
-  action_=action;context_=context;
+  action_=action;context_=context;command_=command;
   if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())||!tray_.start(host_.window(),icon)){stop();return false;}return true;
  }
  bool pump()noexcept{return host_.pump();}
- bool stop()noexcept{tray_.stop();keys_.stop();action_=nullptr;context_=nullptr;return host_.stop();}
+ bool stop()noexcept{tray_.stop();keys_.stop();action_=nullptr;command_=nullptr;context_=nullptr;return host_.stop();}
 };
 }
