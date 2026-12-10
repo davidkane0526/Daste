@@ -341,3 +341,12 @@ See [native candidate and explicit startup selection](ALPHA159_161_NATIVE_CANDID
 ## Alpha 162 — standalone native distribution
 
 Added fresh isolated native profile creation, identity-bound capture policy, a standalone-only CMake configuration, branded resource, component installation and portable packaging script. Existing CI invokes install-tree smoke testing through CTest without a new workflow. The previous prepared archive remains an explicit review path. Legacy build/package is unchanged; full migration, real two-device sync and GPU parity still require acceptance. See [standalone preview](RELEASE_ALPHA162_NATIVE.md). CI pending.
+
+
+## Alpha 163 — independent migration
+
+CI #371 (48512853159) passed. Standalone --import reads a legacy snapshot into a new isolated native profile, verifies counts and quick_check before binding the physical standalone identity, never overwrites an existing destination or switches the legacy file. Unknown formats are retained, not all pasteable. Legacy settings and device grants are not transferred. Original profile remains available for rollback without automatic reverse merge.
+
+## Alpha 164–165 — native format compatibility and persistent sync
+
+Explicit Unicode-only history projection supports mixed imported records without permitting unknown-format original paste or automatic transfer. OLE writer uses Unicode as the authoritative text representation when ANSI is also present; the original stored bytes remain intact. ANSI-only and unknown original formats still fail closed. Native standalone host (not the prepared-archive review or embedded trial) can remember exact peer endpoints and separately consent to restore automatic sync after capture starts. Version 2 native records use separate settings keys and derive only the native history sibling sidecar; workers still verify prior physical history binding, certificate and current trust. No legacy identity/queue migration. Regression fixtures cover mixed imported records, OLE projection, native/legacy startup record isolation and duplicate listener rejection. CI pending. Physical two-PC restart and paste acceptance remain open. Alpha 166 vendor build removal must follow successful validation; the standalone artifact still uses the Alpha 162 preview packaging label until version/publication work is verified.
