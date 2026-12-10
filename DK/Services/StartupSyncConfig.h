@@ -16,6 +16,7 @@ inline bool startupField(std::wstring_view s,std::size_t limit,bool empty=false)
  return true;
 }
 inline bool startupValid(const SyncServiceRequest& r){
+ if(r.historyBackend!=HistoryBackendKind::ditto)return false; // trial permissions are never persisted
  return r.explicitlyConfirmed&&r.queueNewNotepadText&&r.automaticTextTransfer&&r.sidecarDatabasePath.empty()&&
         startupField(r.historyDatabasePath,1024)&&startupField(r.address,15)&&r.port&&
         (r.role==PeerConnectionRole::connect||r.role==PeerConnectionRole::listen)&&

@@ -282,7 +282,8 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     # Runtime auto-capture ticket is obtained at the original clipboard
     # observation, never at a later commit. Only genuine new local inserts.
     edit('src/Clip.h','    dk::ClipboardPayload m_dastePayload;','    dk::ClipboardPayload m_dastePayload;\n    std::uint64_t m_dasteAutoEpoch = 0;')
-    edit('src/CopyThread.cpp','#include "../DK/Services/ClipboardCaptureCoordinator.h"','#include "../DK/Services/ClipboardCaptureCoordinator.h"\n#include "../DK/Adapters/Win32AutoCaptureHandoff.h"')
+    edit('src/CopyThread.cpp','#include "../DK/Services/ClipboardCaptureCoordinator.h"','#include "../DK/Services/ClipboardCaptureCoordinator.h"\n#include "../DK/Adapters/Win32AutoCaptureHandoff.h"\n#include "../DK/Services/Win32NativeTrialCaptureGate.h"')
+    edit('src/CopyThread.cpp','    dk::win32::Win32ClipboardCapturePort dkCapturePort;', '    if(dk::app::nativeTrialOwnsCapture.load()) return;\n    dk::win32::Win32ClipboardCapturePort dkCapturePort;')
     edit('src/CopyThread.cpp','    dk::win32::Win32ClipboardCapturePort dkCapturePort;','    const auto dkAutoEpoch=dk::sync::autoCaptureMailbox.epoch();\n    dk::win32::Win32ClipboardCapturePort dkCapturePort;')
     edit('src/CopyThread.cpp','    if(!dkSameClipboard()) { delete pClip; return; }\n\tif(m_LocalConfig.m_bAsyncCopy)','''    // Only an approved sync lease inspects native privacy metadata.
     if(dkAutoEpoch&&dk::sync::autoCaptureMailbox.allows(dkAutoEpoch,pClip->m_dasteOwnerExe.GetString(),

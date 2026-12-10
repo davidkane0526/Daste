@@ -63,7 +63,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:
- explicit NativeHistoryRepository(std::string path,bool readOnly=false,const std::atomic_bool* cancel=nullptr):store_(path,!readOnly,readOnly),cancelled_(cancel){
+ explicit NativeHistoryRepository(std::string path,bool readOnly=false,const std::atomic_bool* cancel=nullptr,bool allowCreate=true):store_(path,!readOnly&&allowCreate,readOnly),cancelled_(cancel){
   if(cancelled_)sqlite3_progress_handler(db(),1000,[](void* p)->int{return static_cast<const std::atomic_bool*>(p)->load(std::memory_order_relaxed)?1:0;},const_cast<std::atomic_bool*>(cancelled_));
  }
  ~NativeHistoryRepository()override{sqlite3_progress_handler(db(),0,nullptr,nullptr);}

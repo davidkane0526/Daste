@@ -25,7 +25,7 @@ public:
   if(workers_.size()>=8||!r.explicitlyConfirmed||!r.port)return false;
   for(const auto& w:workers_){
    const auto& x=w->request();
-   if(x.local!=r.local||x.historyDatabasePath!=r.historyDatabasePath||x.sidecarDatabasePath!=r.sidecarDatabasePath||
+   if(x.local!=r.local||x.historyDatabasePath!=r.historyDatabasePath||x.sidecarDatabasePath!=r.sidecarDatabasePath||x.historyBackend!=r.historyBackend||
       x.peer.id==r.peer.id||x.peer.pin==r.peer.pin)return false;
    if(x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port)return false;
   }
