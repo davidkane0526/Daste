@@ -4,7 +4,7 @@ add_executable(DasteNativeCandidate WIN32
   DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp)
 target_compile_features(DasteNativeCandidate PRIVATE cxx_std_20)
 target_compile_definitions(DasteNativeCandidate PRIVATE
-  DASTE_STANDALONE_VERSION=162 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  DASTE_STANDALONE_VERSION=166 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(DasteNativeCandidate PRIVATE SQLite::SQLite3 Threads::Threads
   d2d1 dwrite user32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi

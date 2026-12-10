@@ -2,7 +2,11 @@
 #include "../Sync/PayloadOutbox.h"
 #include "../Core/TextModel.h"
 #include "../Sync/WindowsIdentity.h"
+#include "RichHistoryPolicy.h"
+#include "SqliteWrite.h"
+#ifndef DASTE_NATIVE_BACKEND_ONLY
 #include "ReceivedTextHistory.h"
+#endif
 #include "../Services/AutoCapturePolicy.h"
 #include <climits>
 #include <wincodec.h>
@@ -48,6 +52,7 @@ public:
  const std::string& path()const noexcept{return path_;}
 };
 using HistoryDb=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
+ #ifndef DASTE_NATIVE_BACKEND_ONLY
 inline HistoryDb openTextHistory(const HistoryFile& file){
  HistoryDb db(nullptr,sqlite3_close);
  if(!file)return db;
@@ -74,6 +79,7 @@ inline HistoryDb openTextHistory(const HistoryFile& file){
  }catch(...){db.reset();}
  return db;
 }
+ #endif
 // Pin one sidecar to one physical history file before any transfer. A profile
 // replacement requires explicit future rebind; never silently reuse clip IDs.
 inline bool bindTextHistory(sqlite3* sidecar,const HistoryFile& file){
@@ -123,6 +129,7 @@ inline bool decodeHistoryPng(const wire::Bytes& b){
 }
 // Explicitly selected single-format snapshot. Refuse imported IDs, changed CRC,
 // groups, mixed formats, invalid UTF-16 and unknown provenance from this importer.
+ #ifndef DASTE_NATIVE_BACKEND_ONLY
 inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false,bool automatic=false,bool images=false){
  using namespace dk::sqlite_write;
  if(!history||id<=0||id>INT_MAX||!sqlite3_get_autocommit(history))return {};
@@ -181,6 +188,7 @@ inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_
   return payload;
  }catch(...){return {};}
 }
+ #endif
 inline std::optional<std::string> queueSelectedText(sqlite3* sidecar,const PayloadProtector& protector,
  const ClipboardPayload& payload,std::int64_t id,const core::DeviceIdentity& local,const core::DeviceIdentity& peer){
  using namespace dk::sqlite_write;

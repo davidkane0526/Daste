@@ -1,5 +1,8 @@
 #pragma once
+#include "WindowsTextHistory.h"
+#ifndef DASTE_NATIVE_BACKEND_ONLY
 #include "DittoSyncHistoryStore.h"
+#endif
 #include "../Storage/NativeSyncHistoryStore.h"
 #include "../Services/PeerConnectionContract.h"
 namespace dk::sync::win {
@@ -16,8 +19,12 @@ public:
  :file_(history),sidecar_(sidecar),kind_(kind){
   if(!file_||!sidecar_||file_.identity()==sidecar_.identity())return;
   if(kind==HistoryBackendKind::ditto){
+   #ifndef DASTE_NATIVE_BACKEND_ONLY
    auto legacy=std::make_unique<DittoSyncHistoryStore>(history,sidecar,protector);
    if(legacy->ready())store_=std::move(legacy);
+   #else
+   return; // independent binary cannot open a legacy provider for live sync
+   #endif
   }else if(kind==HistoryBackendKind::native){
    // Read-only probe; never let native selection initialize a foreign file.
    sqlite3* raw=nullptr;int rc=sqlite3_open_v2(file_.path().c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);HistoryDb db(raw,sqlite3_close);
