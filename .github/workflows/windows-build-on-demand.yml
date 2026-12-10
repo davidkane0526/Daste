@@ -7,8 +7,8 @@ on:
         description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
         type: boolean
         default: false
-      publish_alpha180:
-        description: 'Publish verified independent Alpha 180 prerelease with Acrylic'
+      publish_alpha185:
+        description: 'Publish verified independent Alpha 185 prerelease with Acrylic'
         type: boolean
         default: false
       publish_alpha158:
@@ -25,7 +25,7 @@ on:
       - 'scripts/build-native.ps1'
       - 'scripts/build-native-acrylic.ps1'
       - 'scripts/DasteNativeUpdate.ps1'
-      - 'scripts/publish-native180.ps1'
+      - 'scripts/publish-native185.ps1'
       - 'scripts/compare-ditto-parity.py'
       - 'scripts/compare-ditto-parity.ps1'
       - 'scripts/package-native-installer.ps1'
@@ -141,30 +141,30 @@ jobs:
             if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
           }
           # Pin the last verified native source, not a mutable legacy release.
-          $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha174-source'
-          git worktree add --detach $previousRoot 116ad65f94f182d678419c45bc5cbcbab01d05f1
-          if ($LASTEXITCODE) { throw 'Alpha 174 source checkout failed' }
+          $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha180-source'
+          git worktree add --detach $previousRoot 9f53c290248daeea2a04b610e269849ace3dccaa
+          if ($LASTEXITCODE) { throw 'Alpha 180 source checkout failed' }
           try {
-            $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha174-build'
+            $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha180-build'
             cmake -S $previousRoot -B $previousBuild -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-            if ($LASTEXITCODE) { throw 'Alpha 174 configure failed' }
+            if ($LASTEXITCODE) { throw 'Alpha 180 configure failed' }
             cmake --build $previousBuild --config Release --parallel 4
-            if ($LASTEXITCODE) { throw 'Alpha 174 build failed' }
+            if ($LASTEXITCODE) { throw 'Alpha 180 build failed' }
             $previousPayload = Join-Path $previousBuild 'package'
             cmake --install $previousBuild --config Release --prefix $previousPayload --component Native
-            if ($LASTEXITCODE) { throw 'Alpha 174 install tree failed' }
-            Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 174' -Encoding ascii
+            if ($LASTEXITCODE) { throw 'Alpha 180 install tree failed' }
+            Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 180 package
+      - name: Preserve verified standalone Alpha 185 package
         uses: actions/upload-artifact@v4
         with:
-          name: DasteNative-alpha180-win-x64
+          name: DasteNative-alpha185-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/DasteNative-alpha180-win-x64.zip
-            build/standalone-only/Testing/Temporary/DasteNative-alpha180-win-x64.zip.sha256
-            build/native-installer/DasteNative-alpha180-setup-x64.exe
-            build/native-installer/DasteNative-alpha180-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip
+            build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip.sha256
+            build/native-installer/DasteNative-alpha185-setup-x64.exe
+            build/native-installer/DasteNative-alpha185-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Upload test logs
@@ -426,7 +426,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
 
   clipboard-parity:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha180]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha180))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha185]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
     needs: [native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
@@ -459,15 +459,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha180:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha180]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha180))
+  publish-alpha185:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha185]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
     needs: [portable-core, native-tests, clipboard-parity]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha180-publication
+      group: daste-alpha185-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -476,10 +476,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: DasteNative-alpha180-win-x64
+          name: DasteNative-alpha185-win-x64
           path: build/verified
       - name: Publish verified independent prerelease
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\publish-native180.ps1 -VerifiedDirectory build/verified
+        run: .\scripts\publish-native185.ps1 -VerifiedDirectory build/verified
