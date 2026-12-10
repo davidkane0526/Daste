@@ -16,16 +16,18 @@ class NativeCaptureSession{
  HostWindow host_;
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
- ULONGLONG retryAt_=0;unsigned retries_=0;DWORD retrySequence_=0;bool active_=false;
+ ULONGLONG retryAt_=0;unsigned retries_=0;DWORD retrySequence_=0;bool active_=false,pending_=false;
  void attempt()noexcept{
   if(active_)return;
   active_=true;const auto result=pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);});active_=false;
+  if(pending_){pending_=false;retries_=5;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+20;return;}
   if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;return;}
   if(retries_){--retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+60;}else retryAt_=0;
  }
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);
-  if(message==WM_CLIPBOARDUPDATE&&!self.active_&&(!self.enabled_||self.enabled_->load())){
+  if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
+   if(self.active_){self.pending_=true;return;}
    self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();self.attempt();
   }
  }

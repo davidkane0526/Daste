@@ -116,6 +116,7 @@ int main(int argc,char** argv) {
      const bool pausedCopy=std::strcmp(argv[1],"--ci-copy-paused")==0;
      HWND owner=CreateWindowExW(0,L"STATIC",L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
      if(!owner)return 91;
+     SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(LoadIconW(nullptr,IDI_APPLICATION)));
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
      const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":L"External clipboard fixture";
@@ -334,6 +335,7 @@ int main(int argc,char** argv) {
      assert(liveStore.records.size()==1);
      const auto& record=liveStore.records.front();
      assert(record.payload.contains(ClipboardFormatId::unicodeText)&&std::any_of(record.named.begin(),record.named.end(),[](const auto& f){return f.name=="Daste.CI.External";}));
+     assert(record.sourceIcon.size()==dk::ownerIconBytes);
      copy(L"--ci-copy-private");assert(liveStore.records.size()==1);
      enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==1);
      assert(listener.stop());

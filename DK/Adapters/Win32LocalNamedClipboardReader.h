@@ -127,6 +127,39 @@ public:
   }catch(...){return {S::failed,{}};}
  }
 };
+// Direct Win32 fallback for applications with non-enumerable or temporarily
+// broken OLE data objects. Only known byte-backed formats are recovered;
+// never invent a clipboard handle or widen the automatic sync envelope.
+inline ClipboardPayloadReadResult readDirectLocalClipboard(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancel)noexcept{
+ using S=ClipboardPayloadReadStatus;
+ try{
+  if(cancel&&cancel->load())return {S::cancelled,{}};
+  if(port.validate(token)!=ClipboardCaptureStatus::observed)return {S::stale,{}};
+  if(!OpenClipboard(nullptr))return {S::unavailable,{}};
+  struct Close{~Close(){CloseClipboard();}} close;
+  if(port.validate(token)!=ClipboardCaptureStatus::observed)return {S::stale,{}};
+  ClipboardPayload preview;LocalNamedFormats named;std::size_t total=0;
+  // Prefer Unicode and file paths before optional rich companions.
+  const UINT formats[]={CF_UNICODETEXT,CF_HDROP,RegisterClipboardFormatW(L"PNG"),CF_DIB,CF_DIBV5,CF_TEXT,RegisterClipboardFormatW(L"Rich Text Format"),RegisterClipboardFormatW(L"HTML Format"),CF_OEMTEXT,CF_LOCALE};
+  DWORD cp=0;
+  if(IsClipboardFormatAvailable(CF_LOCALE)){const auto h=GetClipboardData(CF_LOCALE);if(h&&GlobalSize(h)>=sizeof(LCID)){auto p=static_cast<const LCID*>(GlobalLock(h));if(p){LCID locale=*p;GlobalUnlock(h);GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}}}
+  for(const auto format:formats){
+   if(cancel&&cancel->load())return {S::cancelled,{}};
+   if(!format||!IsClipboardFormatAvailable(format))continue;
+   auto h=GetClipboardData(format);if(!h)continue;
+   const auto n=GlobalSize(h);if(!n||n>localNamedByteLimit-total)continue;
+   auto p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)continue;
+   struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};
+   auto name=localClipboardName(static_cast<CLIPFORMAT>(format));if(name.empty())continue;
+   std::vector<std::uint8_t> bytes(p,p+n);
+   if(auto map=mapClipboardFormat(static_cast<CLIPFORMAT>(format))){if(map->format==ClipboardFormatId::ansiText)map->codePage=cp;preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage);}
+   total+=n;named.push_back({std::move(name),std::move(bytes)});
+  }
+  if(port.validate(token)!=ClipboardCaptureStatus::observed)return {S::stale,{}};
+  if(named.empty()||!validLocalNamedFormats(named))return {S::noFormats,{}};
+  return {S::ok,std::move(preview),std::move(named),false,true};
+ }catch(...){return {S::failed,{}};}
+}
 // Strict successful observations keep the old capture/sync semantics.
 // Fallback requires explicit local rich-format consent and an unchanged token.
 class Win32ExtendedClipboardReader final:public IClipboardPayloadReader{
@@ -153,7 +186,8 @@ public:
      if(name)basic.named.push_back({name,f.bytes});
     }
    }
-   return basic;
+   if(basic.status==ClipboardPayloadReadStatus::ok||basic.status==ClipboardPayloadReadStatus::stale||basic.status==ClipboardPayloadReadStatus::cancelled||basic.status==ClipboardPayloadReadStatus::permissionDenied)return basic;
+   return readDirectLocalClipboard(p,t,cancel);
   }
   auto r=strict_.read(p,t,cancel);
   if(r.status==ClipboardPayloadReadStatus::unsupported||r.status==ClipboardPayloadReadStatus::tooLarge||r.status==ClipboardPayloadReadStatus::noFormats||(r.status==ClipboardPayloadReadStatus::ok&&r.payload.contains(ClipboardFormatId::ansiText)))
