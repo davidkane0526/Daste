@@ -27,6 +27,8 @@ Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 
 
 ## 当前状态
 
+Alpha 180 等价移植候选：捕获快照稳定性、格式顺序无关去重、共同文本及文件多选粘贴、Explorer 重启托盘恢复。新增固定版本 Ditto 实际执行的六种格式对照门禁；并非完整功能对照通过。见 [Alpha 180](docs/RELEASE_ALPHA180_NATIVE.md)。
+
 Alpha 174 回归修复候选：剪贴板读取重试、Win32 回退、真实应用图标、重复复制刷新及材质托盘菜单。见 [Alpha 174](docs/RELEASE_ALPHA174_NATIVE.md)。最终 CI 未确认前不宣称发布成功。
 
 Alpha 173 功能恢复候选：原生格式管理、重复策略、容量与过期清理、数据库备份、批量纯文本粘贴、统计、位置及纯文本快捷键。保留独立 Acrylic 和更新发布门禁。部分旧高级功能仍待移植，不能视为 Ditto 完整功能对照通过。见 [Alpha 173](docs/RELEASE_ALPHA173_NATIVE.md)。

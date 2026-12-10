@@ -384,6 +384,18 @@ int main(int argc,char** argv) {
      }
      if(report.is_open()){report.close();assert(report);}
      assert(listener.stop());
+     // Actual round trip of the compared formats, independent of the
+     // application's history display or any synthetic clipboard owner.
+     LocalNamedFormats selected;
+     for(const auto& name:compare){auto f=std::find_if(parity.named.begin(),parity.named.end(),[&](const auto& entry){return entry.name==name;});selected.push_back(*f);}
+     assert(actual.writeLocalNamed(selected).written());
+     IDataObject* round=nullptr;assert(SUCCEEDED(OleGetClipboard(&round))&&round);
+     for(const auto& f:selected){
+      FORMATETC request{localNamedWriteFormat(f.name),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+      STGMEDIUM medium{};assert(SUCCEEDED(round->GetData(&request,&medium))&&medium.tymed==TYMED_HGLOBAL);
+      auto bytes=static_cast<const std::uint8_t*>(GlobalLock(medium.hGlobal));assert(bytes&&GlobalSize(medium.hGlobal)>=f.bytes.size()&&std::equal(f.bytes.begin(),f.bytes.end(),bytes));GlobalUnlock(medium.hGlobal);ReleaseStgMedium(&medium);
+     }
+     round->Release();
     }
     ::OleUninitialize();
 }
