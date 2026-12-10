@@ -193,6 +193,16 @@ int main(int argc,char** argv){
   PayloadClipboardLoader richLoader(richSource,platform.writer);
   assert(richLoader.load({{1,2},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
   assert(richLoader.load({{1,2},PasteMode::PlainText}).loaded());
+  auto rtf=[](std::string_view value){std::vector<std::uint8_t> v(value.begin(),value.end());v.push_back(0);return v;};
+  auto rich=composeSimpleRtf({rtf("{\\rtf1\\ansi \\b A}"),rtf("{\\rtf1\\ansi \\i B}")},u"\r\n");
+  assert(rich&&simpleRtfBody(*rich)&&!composeSimpleRtf({rtf("{\\rtf1\\ansi {\\fonttbl X}A}")},u""));
+  // Build valid CF_HTML with byte offsets (not character indices).
+  std::string h="Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
+  auto start=h.size(),end=start+8;auto digits=[](std::size_t n){auto x=std::to_string(n);return std::string(10-x.size(),'0')+x;};
+  h.replace(h.find("StartFragment:")+14,10,digits(start));h.replace(h.find("EndFragment:")+12,10,digits(end));h+="<b>A</b>";
+  auto joined=composeHtml({rtf(h),rtf(h)},u"\r\n");
+  assert(joined&&htmlFragment(*joined)==std::optional<std::string_view>("<b>A</b><br><b>A</b>"));
+  assert(!composeHtml({rtf("Version:1.0\r\nStartFragment:9999999999\r\nEndFragment:9999999999\r\n")},u""));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});

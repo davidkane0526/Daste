@@ -2,6 +2,7 @@
 #include "ClipboardLoadPort.h"
 #include "ClipboardPayloadWriter.h"
 #include "MultiFileDrop.h"
+#include "RichClipboardCompose.h"
 #include <optional>
 #include <algorithm>
 #include <stdexcept>
@@ -44,22 +45,25 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
      // Preserve file lists; rich-text composition needs its own aggregator
      // and must not silently be advertised as original rich paste.
      bool allFiles=true,allText=true,allRich=true,allHtml=true;
-     std::vector<std::vector<std::uint8_t>> files;
+     std::vector<std::vector<std::uint8_t>> files,rich,html;
+     std::size_t collected=0;
      for(auto id:ids){
       auto read=source_.readCompositionPayload(id);if(read.status!=L::loaded)return {read.status};
       const auto* drop=read.payload.find(ClipboardFormatId::fileDrop);
       allFiles=allFiles&&drop;if(drop)files.push_back(drop->bytes);
       allText=allText&&read.payload.contains(ClipboardFormatId::unicodeText);
-      allRich=allRich&&read.payload.contains(ClipboardFormatId::richText);
-      allHtml=allHtml&&read.payload.contains(ClipboardFormatId::html);
+      const auto* r=read.payload.find(ClipboardFormatId::richText);const auto* h=read.payload.find(ClipboardFormatId::html);
+      allRich=allRich&&r;allHtml=allHtml&&h;
+      if(read.payload.totalBytes()>ClipboardPayload::maxBytes-collected)return {L::unsupported};collected+=read.payload.totalBytes();
+      if(r)rich.push_back(r->bytes);if(h)html.push_back(h->bytes);
      }
-     if(allRich||allHtml)return {L::unsupported};
+     if(allRich){auto data=composeSimpleRtf(rich,separator_);if(!data||combined.add(ClipboardFormatId::richText,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
+     if(allHtml){auto data=composeHtml(html,separator_);if(!data||combined.add(ClipboardFormatId::html,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
      if(allFiles){
       auto joined=composeFileDrops(files);if(!joined)return {L::unsupported};
       if(combined.add(ClipboardFormatId::fileDrop,std::move(*joined))!=ClipboardPayloadStatus::ok)return {L::failed};
-      auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;
      }
-     if(!allText)return {L::unsupported};
+     if(!allText){if(combined.empty())return {L::unsupported};auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;}
     }
     for(auto id:ids){
      auto read=source_.readPlainPayload(id);if(read.status!=L::loaded)return {read.status};
