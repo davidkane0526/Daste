@@ -23,8 +23,8 @@ public:
  virtual HistoryPayloadResult readCompositionPayload(ClipId id){return readPayload(id);}
  virtual void saveCombined(const ClipboardPayload&){}
 };
-// Native backend loading: explicit multi-selection plain text only.
-// Original multi-format composition and scripts remain unsupported.
+// Native backend loading: single original formats, multi-selection Unicode
+// and file drops. Rich/HTML composition and scripts remain unsupported.
 class PayloadClipboardLoader final:public IClipboardLoadPort{
  IHistoryPayloadSource& source_;IClipboardPayloadWriter& writer_;
  std::u16string separator_;bool reverse_=false,save_=false;

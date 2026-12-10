@@ -21,7 +21,7 @@ def main():
     for _ in range(80):
         try:
             with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1) as db:
-                rows = db.execute("SELECT d.strClipBoardFormat,d.ooData FROM Data d JOIN Main m ON m.lID=d.lParentID WHERE m.mText LIKE 'Daste parity 180%' ORDER BY m.lID DESC,d.lID").fetchall()
+                rows = db.execute("SELECT d.strClipBoardFormat,d.ooData FROM Data d JOIN Main m ON m.lID=d.lParentID WHERE m.lID=(SELECT lID FROM Main WHERE mText LIKE 'Daste parity 180%' ORDER BY lID DESC LIMIT 1) ORDER BY d.lID").fetchall()
                 actual = {}
                 for name, value in rows:
                     actual.setdefault(name, value)
