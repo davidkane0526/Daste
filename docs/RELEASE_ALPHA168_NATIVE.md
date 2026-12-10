@@ -1,0 +1,7 @@
+# Daste Native Alpha 168 — clipboard capture hotfix
+
+Alpha 167 incorrectly carried over trial-only local capture consent (Notepad and Explorer, text only) and disabled multiple native settings. This update prompts existing default profiles once to enable all ordinary applications and rich local formats. New profiles offer that policy by default. Explicit custom allowlists remain intact. Local capture authorization does not expand the separately scoped automatic-sync policy. Known sensitive owners, privacy markers, and self-copy are excluded.
+
+Local named capture retains supported formats even when optional companions cannot be read, with local-only fallback when full fidelity is unavailable. Partial observations are not eligible for automatic sync. The new real cross-process listener fixture exercises a foreign process, Unicode and custom bytes, privacy exclusion and pause. Native settings restore startup, update, pause, capture rules and import guidance; application filtering changes take effect after restart. Unported settings remain explicitly identified rather than silently pretending to work.
+
+Private Desktop Acrylic SDK and controller verification remain required. Upgrades preserve independent history and UI configuration. Release requires the existing CI gate, including Alpha 167-to-168 setup smoke. Physical Office/Explorer and two-device verification remain open.

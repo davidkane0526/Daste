@@ -7,8 +7,8 @@ on:
         description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
         type: boolean
         default: false
-      publish_alpha167:
-        description: 'Publish verified independent Alpha 167 prerelease with Acrylic'
+      publish_alpha168:
+        description: 'Publish verified independent Alpha 168 prerelease with Acrylic'
         type: boolean
         default: false
       publish_alpha158:
@@ -25,7 +25,7 @@ on:
       - 'scripts/build-native.ps1'
       - 'scripts/build-native-acrylic.ps1'
       - 'scripts/DasteNativeUpdate.ps1'
-      - 'scripts/publish-native167.ps1'
+      - 'scripts/publish-native168.ps1'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
       - 'tests/integration/**'
@@ -129,30 +129,30 @@ jobs:
             if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
           }
           # Pin the last verified native source, not a mutable legacy release.
-          $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha166-source'
-          git worktree add --detach $previousRoot 9ebce9ab104cd7afdacba4a88b50a641f6a4cac9
-          if ($LASTEXITCODE) { throw 'Alpha 166 source checkout failed' }
+          $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha167-source'
+          git worktree add --detach $previousRoot 40cfd1b7d6dab7a43ff98842625d2cd1d50c5da7
+          if ($LASTEXITCODE) { throw 'Alpha 167 source checkout failed' }
           try {
-            $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha166-build'
+            $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha167-build'
             cmake -S $previousRoot -B $previousBuild -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-            if ($LASTEXITCODE) { throw 'Alpha 166 configure failed' }
+            if ($LASTEXITCODE) { throw 'Alpha 167 configure failed' }
             cmake --build $previousBuild --config Release --parallel 4
-            if ($LASTEXITCODE) { throw 'Alpha 166 build failed' }
+            if ($LASTEXITCODE) { throw 'Alpha 167 build failed' }
             $previousPayload = Join-Path $previousBuild 'package'
             cmake --install $previousBuild --config Release --prefix $previousPayload --component Native
-            if ($LASTEXITCODE) { throw 'Alpha 166 install tree failed' }
-            Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 166' -Encoding ascii
+            if ($LASTEXITCODE) { throw 'Alpha 167 install tree failed' }
+            Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 167' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 167 package
+      - name: Preserve verified standalone Alpha 168 package
         uses: actions/upload-artifact@v4
         with:
-          name: DasteNative-alpha167-win-x64
+          name: DasteNative-alpha168-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/DasteNative-alpha167-win-x64.zip
-            build/standalone-only/Testing/Temporary/DasteNative-alpha167-win-x64.zip.sha256
-            build/native-installer/DasteNative-alpha167-setup-x64.exe
-            build/native-installer/DasteNative-alpha167-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/DasteNative-alpha168-win-x64.zip
+            build/standalone-only/Testing/Temporary/DasteNative-alpha168-win-x64.zip.sha256
+            build/native-installer/DasteNative-alpha168-setup-x64.exe
+            build/native-installer/DasteNative-alpha168-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Upload test logs
@@ -413,15 +413,15 @@ jobs:
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
 
-  publish-alpha167:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha167]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha167))
+  publish-alpha168:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha168]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha168))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha167-publication
+      group: daste-alpha168-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -430,10 +430,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: DasteNative-alpha167-win-x64
+          name: DasteNative-alpha168-win-x64
           path: build/verified
       - name: Publish verified independent prerelease
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\publish-native167.ps1 -VerifiedDirectory build/verified
+        run: .\scripts\publish-native168.ps1 -VerifiedDirectory build/verified

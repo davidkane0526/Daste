@@ -5,7 +5,7 @@
 #error Output required
 #endif
 #ifndef NativeVersion
-#define NativeVersion "167"
+#define NativeVersion "168"
 #endif
 [Setup]
 AppId={{8B2D26BD-B7F3-4CE0-9C30-40B7E7880D04}
@@ -85,7 +85,7 @@ begin
       exit;
     end;
     Previous := StrToIntDef(Copy(Value, 18, Length(Value)), -1);
-    if (Previous < 166) or (Previous > {#NativeVersion}) then
+    if (Previous < 167) or (Previous > {#NativeVersion}) then
     begin
       Result := 'Invalid installation marker or downgrade. Use the current or newer native installer.';
       exit;

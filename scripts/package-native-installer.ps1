@@ -5,7 +5,7 @@ $Payload=(Resolve-Path -LiteralPath $Payload).Path
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Output=(Resolve-Path -LiteralPath $Output).Path
 $marker=(Get-Content (Join-Path $Payload 'DasteNative-version.txt') -Raw).Trim()
-if($marker -ne 'DASTE-STANDALONE 167'){throw 'Wrong native package version'}
+if($marker -ne 'DASTE-STANDALONE 168'){throw 'Wrong native package version'}
 $source=(Get-Content (Join-Path $Payload 'source-commit.txt') -Raw).Trim()
 if($source -ne (& git -C $root rev-parse HEAD).Trim()){throw 'Native package source mismatch'}
 $exe=Join-Path $Payload 'DasteNativeCandidate.exe'
@@ -14,10 +14,10 @@ foreach($required in @('DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.dll
 if($LASTEXITCODE){throw 'Independent PE check failed'}
 $compiler=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6/ISCC.exe'
 if(-not (Test-Path $compiler)){throw 'Install Inno Setup 6 before packaging'}
-$setup=Join-Path $Output 'DasteNative-alpha167-setup-x64.exe'
+$setup=Join-Path $Output 'DasteNative-alpha168-setup-x64.exe'
 if(Test-Path $setup){throw 'Refusing to overwrite installer'}
 Set-Content -LiteralPath (Join-Path $Payload "DasteNative-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
-& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=167' (Join-Path $root 'installer/DasteNative.iss')
+& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=168' (Join-Path $root 'installer/DasteNative.iss')
 if($LASTEXITCODE -or -not (Test-Path $setup)){throw 'Native setup failed'}
 if($Verify){
   if($env:GITHUB_ACTIONS -ne 'true'){throw 'Installer smoke is restricted to disposable CI'}
@@ -29,10 +29,10 @@ if($Verify){
     finally{if(Test-Path $log){Get-Content -LiteralPath $log | Write-Host}}
   }
   $setupArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$dir+'"'),'/TASKS=')
-  # Run a true upgrade from the previously compiled Alpha 166 package.
+  # Run a true upgrade from the previously compiled Alpha 167 package.
   if($PreviousPayload){
     $previous=(Resolve-Path -LiteralPath $PreviousPayload).Path
-    if((Get-Content (Join-Path $previous 'DasteNative-version.txt') -Raw).Trim() -ne 'DASTE-STANDALONE 166'){throw 'Wrong previous package'}
+    if((Get-Content (Join-Path $previous 'DasteNative-version.txt') -Raw).Trim() -ne 'DASTE-STANDALONE 167'){throw 'Wrong previous package'}
     New-Item -ItemType Directory -Path $dir | Out-Null
     Copy-Item (Join-Path $previous '*') -Destination $dir -Recurse -Force
     $old=Join-Path $dir 'DasteNativeCandidate.exe'
@@ -44,7 +44,7 @@ if($Verify){
     $oldUiHash=(Get-FileHash $oldUi).Hash
   }
   Run-Setup $setup $setupArgs
-  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '166 to 167 upgrade overwrote UI preferences'}
+  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '167 to 168 upgrade overwrote UI preferences'}
   $installed=Join-Path $dir 'DasteNativeCandidate.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
   $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-acrylic' -PassThru
@@ -64,4 +64,4 @@ if($size -gt 536870912){throw 'Installer exceeds independent updater download li
 $expanded=(Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host "Native payload: $expanded expanded bytes; installer: $size bytes"
 $hash=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  DasteNative-alpha167-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii
+"$hash  DasteNative-alpha168-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii

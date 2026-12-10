@@ -387,3 +387,7 @@ Alpha 167 continued: private Desktop Acrylic SDK is now default for the delivera
 Alpha 167 release gate: previous Alpha 166 source is built from its verified immutable commit, installer upgrade preserves UI config, real Acrylic readback required, checksum/rollback fixture runs in Windows PowerShell, package expanded and installer byte sizes logged. Actual CI, release, physical Office/Explorer and 2-PC acceptance remain unverified.
 
 Alpha 167 publication gate requests the immutable independent prerelease only after all required CI jobs succeed. The fixed standalone release pointer is advanced only after verifying all uploaded assets. Legacy release channel remains unchanged. No formal release claimed before the job passes.
+
+## Alpha 168 — urgent Alpha 167 functional regression fix
+
+Trial application scope had incorrectly remained the shipping default. All-ordinary-app local capture with explicit profile consent, rich capture, partial local fallback without automatic sync, actual pause and settings navigation, native startup key, and a cross-process clipboard listener regression are now implemented. Publication requested through the existing gate. No claim of success until CI and Release are verified. Unported legacy settings still require native implementation.
