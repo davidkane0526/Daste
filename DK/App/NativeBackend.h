@@ -30,7 +30,8 @@ class NativeBackend final:public IApplicationBackend{
   NativeHistoryStore store_;PayloadClipboardLoader loader_;
   ClipboardLoadResult loadValidated(const ClipboardLoadRequest& request)noexcept override{return loader_.load(request);}
  public:
-  Loader(const std::string& path,IClipboardPayloadWriter& writer):store_(path),loader_(store_,writer){}
+  Loader(const std::string& path,IClipboardPayloadWriter& writer,ISettingsStore& settings):store_(path),loader_(store_,writer,separator(settings),settings.integer(u"DasteNativeReverseMultiPaste",0)!=0,settings.integer(u"DasteNativeSaveMultiPaste",0)!=0){}
+  static std::u16string separator(ISettingsStore& settings){auto value=settings.text(u"DasteNativeMultiPasteSeparator",u"[LF]");std::size_t at=0;while((at=value.find(u"[LF]",at))!=value.npos){value.replace(at,4,u"\r\n");at+=2;}return value;}
  };
 public:
  NativeBackend(std::string path,NativeBackendPorts ports):path_(std::move(path)),ports_(ports){
@@ -45,7 +46,7 @@ public:
  IEngineCompatibility& engineCompatibility()noexcept override{return ports_.engine;}
  std::unique_ptr<IHistoryViewRepository> openHistory(std::string scope)override{checkScope(scope);return std::make_unique<NativeHistoryRepository>(path_);}
  std::shared_ptr<IHistoryReadSession> openReadSession(std::string scope)override{checkScope(scope);return std::make_shared<ReadSession>(path_);}
- std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)override{if(!script.empty())throw std::invalid_argument("native scripts unsupported");return std::make_unique<Loader>(path_,ports_.writer);}
+ std::unique_ptr<IClipboardLoadPort> clipboardLoader(std::u16string_view script)override{if(!script.empty())throw std::invalid_argument("native scripts unsupported");return std::make_unique<Loader>(path_,ports_.writer,ports_.settings);}
  std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,std::u16string_view text,const std::string& rtf,const PreviewSnapshot& revision)override{
   if(source<=0||text.empty()||text.size()>32768||rtf.size()>65536||(!rtf.empty()&&!safeTextRtf(rtf)))return {};HistoryEditRequest edit;edit.source=source;edit.text=text;edit.rtf=rtf;edit.description=text.substr(0,1024);edit.revision=revision;return edit;
  }

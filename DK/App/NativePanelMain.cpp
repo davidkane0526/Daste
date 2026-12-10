@@ -74,6 +74,7 @@ public:
  bool open(dk::IApplicationBackend& backend)override{
   if(backend_||instance_)return false;
   backend_=&backend;
+  if(persistentSync_){backend.settings().setInteger(u"DasteNativeSessionCopies",0);backend.settings().setInteger(u"DasteNativeSessionPastes",0);}
   if(!dk::panel::bindHost(*this)){backend_=nullptr;return false;}
   WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=ownerProc;cls.lpszClassName=L"Daste.NativePanel.Owner.1";
   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;

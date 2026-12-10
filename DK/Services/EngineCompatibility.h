@@ -23,5 +23,7 @@ public:
  virtual std::int64_t legacySentCount()=0;
  virtual void stopLegacyNetwork()=0;
  virtual bool protectedBoard(std::int64_t id)=0;
+ virtual void pasteDispatched(const std::vector<std::int64_t>&){}
+ virtual std::size_t cleanupNativeHistory(){return 0;}
 };
 }

@@ -249,6 +249,12 @@ public:
  std::size_t cleanupHistory(std::int64_t now){
   if(readOnly_)return 0;auto* db=db_.get();Tx tx(db);auto before=count();prune(db,now,0);auto after=count();tx.commit();return static_cast<std::size_t>(before-after);
  }
+ void saveCombined(const ClipboardPayload& payload)override{
+  if(readOnly_||payload.empty()||!payload.valid())return;
+  auto encoded=sync::encodeClip(payload);if(!encoded)return;
+  auto* db=db_.get();Tx tx(db);
+  insertPayload(db,payload,*encoded,1,"",static_cast<std::int64_t>(std::time(nullptr))*1000);tx.commit();
+ }
  void recordPaste(const std::vector<std::int64_t>& ids){
   if(readOnly_||ids.empty())return;auto* db=db_.get();Tx tx(db);
   countEvent(db,"DasteNativeTotalPastes");countEvent(db,"DasteNativeSessionPastes");

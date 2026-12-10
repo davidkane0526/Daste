@@ -17,11 +17,13 @@ public:
  virtual std::optional<LocalNamedFormats> readLocalNamed(ClipId){return std::nullopt;}
  // Explicit plain-text requests may select only the stored Unicode representation.
  virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
+ virtual void saveCombined(const ClipboardPayload&){}
 };
 // Native backend loading: explicit multi-selection plain text only.
 // Original multi-format composition and scripts remain unsupported.
 class PayloadClipboardLoader final:public IClipboardLoadPort{
  IHistoryPayloadSource& source_;IClipboardPayloadWriter& writer_;
+ std::u16string separator_;bool reverse_=false,save_=false;
  static ClipboardLoadResult translate(ClipboardWriteStatus status)noexcept{
   using L=ClipboardLoadStatus;using W=ClipboardWriteStatus;
   switch(status){case W::written:return {L::loaded};case W::unsupported:return {L::unsupported};case W::permissionDenied:return {L::permissionDenied};case W::unavailable:return {L::unavailable};default:return {L::failed};}
@@ -32,14 +34,18 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
   try{
    if(request.ids.size()>1){
     ClipboardPayload combined;std::vector<std::uint8_t> bytes;
-    for(auto id:request.ids){
+    auto ids=request.ids;if(reverse_)std::reverse(ids.begin(),ids.end());bool first=true;
+    for(auto id:ids){
      auto read=source_.readPlainPayload(id);if(read.status!=L::loaded)return {read.status};
      const auto* text=read.payload.find(ClipboardFormatId::unicodeText);if(!text||text->bytes.size()<2||text->bytes.size()%2||text->bytes[text->bytes.size()-1]||text->bytes[text->bytes.size()-2])return {L::unsupported};
-     const auto n=text->bytes.size()-2;if(n>ClipboardPayload::maxBytes-6||bytes.size()>ClipboardPayload::maxBytes-6-n)return {L::unsupported};
-     if(!bytes.empty())bytes.insert(bytes.end(),{13,0,10,0});bytes.insert(bytes.end(),text->bytes.begin(),text->bytes.end()-2);
+     std::size_t n=0;while(n+1<text->bytes.size()&&(text->bytes[n]||text->bytes[n+1]))n+=2;
+     const auto sep=first?0:separator_.size()*2;
+     if(n>ClipboardPayload::maxBytes-2||sep>ClipboardPayload::maxBytes-2-n||bytes.size()>ClipboardPayload::maxBytes-2-n-sep)return {L::unsupported};
+     if(!first)for(auto c:separator_){bytes.push_back(static_cast<std::uint8_t>(c));bytes.push_back(static_cast<std::uint8_t>(c>>8));}
+     first=false;bytes.insert(bytes.end(),text->bytes.begin(),text->bytes.begin()+n);
     }
     bytes.insert(bytes.end(),{0,0});if(combined.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {L::failed};
-    return translate(writer_.write(combined).status);
+    auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;
    }
    if(request.mode==PasteMode::Original){
     auto named=source_.readLocalNamed(request.ids.front());
@@ -59,6 +65,6 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
   }catch(...){return {L::failed};}
  }
 public:
- PayloadClipboardLoader(IHistoryPayloadSource& source,IClipboardPayloadWriter& writer):source_(source),writer_(writer){}
+ PayloadClipboardLoader(IHistoryPayloadSource& source,IClipboardPayloadWriter& writer,std::u16string separator=u"\r\n",bool reverse=false,bool save=false):source_(source),writer_(writer),separator_(std::move(separator)),reverse_(reverse),save_(save){if(separator_.size()>2048)throw std::invalid_argument("separator too long");}
 };
 }

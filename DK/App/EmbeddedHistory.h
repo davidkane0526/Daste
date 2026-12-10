@@ -225,10 +225,10 @@ bool nativeSettingSupported(int i){
  case capturePage:return i==0||i==1||i==2||i==3||i==6||i==7;
  case enginePage:return i==0||i==1||i==4||i==7;
  case filtersPage:return i==0||i==1||i==7;
- case pastePage:return i==4||i==7;
+ case pastePage:return i==0||i==1||i==2||i==4||i==5||i==7;
  case shortcutsPage:return i==0||i==1||i==7;
- case statsPage:return i==4||i==6||i==7;
- case behaviorPage:return i==0||i==1||i==2||i==4||i==7;
+ case statsPage:return true;
+ case behaviorPage:return i==0||i==1||i==2||i==3||i==4||i==7;
  default:return i==7;
  }
 }
@@ -329,7 +329,7 @@ dk::win32::PasteTarget pasteTarget;
 dk::IPasteTargetPort& pasteTargetPort=pasteTarget;
 bool historyDirty=false,liveRefresh=false,pastePending=false;
 dk::FocusPastePolicy focusPastePolicy;
-std::int64_t refreshSelection=0;unsigned commitEvents=0;DWORD pasteSequence=0;
+std::int64_t refreshSelection=0;unsigned commitEvents=0;DWORD pasteSequence=0;std::vector<std::int64_t> nativePasteIds;
 bool busy=false, legacy=false;
 UINT uiDpi(HWND hwnd){auto dpi=GetDpiForWindow(hwnd);return static_cast<UINT>((std::max)(1,MulDiv(dpi?dpi:96,uiScalePercent,100)));}
 int panelPixels(RECT work,RECT monitor,UINT dpi){return dk::panelHeightPixels(static_cast<int>(work.bottom-work.top),static_cast<int>(monitor.bottom-monitor.top),dpi,panelHeightDip);}
@@ -806,13 +806,14 @@ void finishFocusPaste(HWND hwnd){
    // Adapter revalidates sequence, focus and modifiers immediately before input.
    if(pasteTargetPort.sendBoundPaste(pasteSequence)){
      dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(Outcome::sent));
+     if(!nativePasteIds.empty()&&dk::panel::nativeProfile()){dk::panel::engineCompatibility().pasteDispatched(nativePasteIds);nativePasteIds.clear();}
      historyDirty=true;parkPanel(hwnd);return;
    }
    outcome=Outcome::sendFailed;
  }else if(decision==Decision::targetInvalid)outcome=Outcome::targetInvalid;
  else if(decision==Decision::clipboardChanged)outcome=Outcome::clipboardChanged;
  dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(outcome));
- status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
+ nativePasteIds.clear();status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }
 bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int64_t> ids,
                        bool enabled=false,std::int64_t group=0,bool quick=false,
@@ -874,6 +875,17 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
  if(!currentSearchForAction(hwnd))return;
  if(selection.size()>1){
+   if(dk::panel::nativeProfile()&&command==0){
+    if(!sameDatabase()||!scriptGuid.empty())return;auto ids=selectedIds();
+    if(!plain&&prompt(hwnd,language?L"将选中的条目合并为纯文本后粘贴？原始富文本和图片不会合并。":L"Paste the selected clips as combined plain text? Rich text and images are not merged.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+    busy=true;std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;return;}
+    if(!clipboard->load({ids,dk::PasteMode::PlainText}).loaded()){busy=false;status=tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
+    if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)||!pasteTargetPort.validTarget()){busy=false;status=tr(L"Copied without sending paste");InvalidateRect(hwnd,nullptr,FALSE);return;}
+    nativePasteIds=std::move(ids);pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
+    if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){nativePasteIds.clear();pastePending=false;busy=false;return;}
+    finishFocusPaste(hwnd);return;
+   }
+   if(dk::panel::nativeProfile()&&command==2){if(!sameDatabase())return;auto ids=selectedIds();if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,language?L"删除选中的历史条目？":L"Delete the selected history entries?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)startClipMutation(hwnd,dk::ClipMutationKind::remove,std::move(ids));return;}
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
    busy=true;auto ids=selectedIds();std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -906,6 +918,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
    else if(!pasteTargetPort.validTarget()){
      dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",2);status=tr(L"Target focus not restored; clip copied only");
    }else{
+     if(dk::panel::nativeProfile())nativePasteIds={id};
      pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
      if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){
        pastePending=false;busy=false;status=tr(L"Target focus not restored; clip copied only");
@@ -2366,14 +2379,21 @@ void advancedSetting(HWND hwnd,int choice){
   if(settingsPage==capturePage&&choice==0){editFormats(hwnd);return;}
   if(settingsPage==filtersPage&&(choice==0||choice==1)){dk::panel::services().localCaptureSettings(hwnd);return;}
   if(settingsPage==capturePage&&choice==6){goSettingsPage(hwnd,enginePage);return;}
+  if(settingsPage==pastePage&&choice==2){
+   std::wstring value;if(editOptionText(hwnd,L"Multi-paste separator",L"Use [LF] for a new line. Empty is allowed.",dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"),value))dk::panel::PanelProfile::SetProfileString(L"DasteNativeMultiPasteSeparator",value);return;
+  }
+  if(settingsPage==statsPage&&choice==5){if(confirmOption(hwnd,L"Reset session counters? History will be kept.")){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSessionCopies",0);dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSessionPastes",0);}return;}
+  if(settingsPage==statsPage&&choice==6){auto value=L"Daste Native Alpha "+std::to_wstring(dk::programVersion)+L"\nIndependent Win32 / SQLite / OLE core\nhttps://github.com/davidkane0526/Daste";prompt(hwnd,value.c_str(),L"Daste",MB_OK);return;}
   const wchar_t* key=nullptr;
+  if(settingsPage==pastePage){if(choice==0)key=L"DasteNativeSaveMultiPaste";if(choice==1)key=L"DasteNativeReverseMultiPaste";if(choice==5)key=L"DasteNativeUpdateOrderOnPaste";}
+  if(settingsPage==behaviorPage&&choice==3)key=L"DasteNativeUpdateOrderOnPaste";
   if(settingsPage==capturePage){
    if(choice==1)key=L"DasteNativeAllowDuplicates";
    if(choice==2)key=L"DasteNativeAllowConsecutiveDuplicates";
    if(choice==3){auto v=editCoreNumber(hwnd,L"Maximum clip size (bytes)",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeMaxClipBytes",268435456),268435456);if(v>0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeMaxClipBytes",v);return;}
   }
   if(settingsPage==enginePage){if(choice==0)key=L"DasteNativeCaptureAllFormats";if(choice==4)key=L"DasteNativeUpdateOrderOnCopy";}
-  if(key){const long fallback=choice==0?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
+  if(key){const long fallback=settingsPage==enginePage&&choice==0?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
  }
  if(settingsPage>=enginePage){extraSetting(hwnd,choice);return;}
  if(choice==7){goSettingsPage(hwnd,systemPage);return;}
@@ -2407,6 +2427,8 @@ void advancedSetting(HWND hwnd,int choice){
 bool advancedToggle(int i,bool& on){
  if(dk::panel::nativeProfile()){
   const wchar_t* key=nullptr;long fallback=0;
+  if(settingsPage==pastePage){if(i==0)key=L"DasteNativeSaveMultiPaste";if(i==1)key=L"DasteNativeReverseMultiPaste";if(i==5)key=L"DasteNativeUpdateOrderOnPaste";}
+  if(settingsPage==behaviorPage&&i==3)key=L"DasteNativeUpdateOrderOnPaste";
   if(settingsPage==capturePage){if(i==1)key=L"DasteNativeAllowDuplicates";if(i==2)key=L"DasteNativeAllowConsecutiveDuplicates";}
   if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){on=true;return true;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";}
   if(key){on=dk::panel::PanelProfile::GetProfileLong(key,fallback)!=0;return true;}
@@ -2419,6 +2441,9 @@ bool advancedToggle(int i,bool& on){
 }
 std::wstring advancedValue(int i){
  if(dk::panel::nativeProfile()){
+  if(settingsPage==pastePage&&i==2)return optionText(dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"));
+  if(settingsPage==statsPage&&i<4){const wchar_t* keys[]={L"DasteNativeTotalCopies",L"DasteNativeTotalPastes",L"DasteNativeSessionCopies",L"DasteNativeSessionPastes"};return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(keys[i],0));}
+  if(settingsPage==behaviorPage&&i==3)return tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateOrderOnPaste",0)?L"On":L"Off");
   if(settingsPage==capturePage&&i==0)return dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCaptureAllFormats",1)?(language?L"所有格式":L"All formats"):std::to_wstring(captureFormats().size());
   if(settingsPage==filtersPage&&(i==0||i==1))return dk::panel::services().localCaptureSummary();
   if(settingsPage==capturePage&&i==3)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeMaxClipBytes",268435456));
