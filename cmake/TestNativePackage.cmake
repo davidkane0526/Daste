@@ -1,4 +1,8 @@
 # Validate the installed artifact, not just the build-tree executable.
+set(evidence_dir "${BUILD_DIR}/Testing/Temporary")
+set(archive "${evidence_dir}/DasteNative-alpha162-win-x64.zip")
+file(MAKE_DIRECTORY "${evidence_dir}")
+file(REMOVE "${archive}" "${archive}.sha256")
 file(REMOVE_RECURSE "${PACKAGE_DIR}")
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --config "${CONFIG}" --prefix "${PACKAGE_DIR}" --component Native RESULT_VARIABLE install_result)
 if(NOT install_result EQUAL 0)
@@ -20,4 +24,21 @@ execute_process(COMMAND "${PACKAGE_DIR}/DasteNativeCandidate.exe" --self-test WO
 if(NOT smoke STREQUAL "0")
   message(FATAL_ERROR "Standalone application smoke test failed: ${smoke}")
 endif()
-message(STATUS "Standalone install and native host / real panel smoke test passed")
+# Archive the exact install tree that passed smoke testing. The existing
+# native-test-logs artifact already captures Testing/Temporary.
+set(source_sha "$ENV{GITHUB_SHA}")
+if(source_sha STREQUAL "")
+  execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.." OUTPUT_VARIABLE source_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(source_sha MATCHES "^[0-9a-fA-F]+$")
+  file(WRITE "${PACKAGE_DIR}/source-commit.txt" "${source_sha}\n")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip -- .
+  WORKING_DIRECTORY "${PACKAGE_DIR}" RESULT_VARIABLE packed)
+if(NOT packed STREQUAL "0")
+  file(REMOVE "${archive}")
+  message(FATAL_ERROR "Verified standalone package could not be archived")
+endif()
+file(SHA256 "${archive}" checksum)
+file(WRITE "${archive}.sha256" "${checksum}  DasteNative-alpha162-win-x64.zip\n")
+message(STATUS "Standalone install and native host / real panel smoke test passed: ${archive}")

@@ -30,3 +30,5 @@ No vendor submodule initialization is needed. The install-tree smoke test starts
 the real panel with a temporary native fixture, verifies pinned/ordinary history,
 clean shutdown and remembered profile restart. It does not read/write user
 clipboard data, test cross-device transfer or prove GPU/material parity.
+
+On a successful existing Windows CI run, the verified standalone ZIP and SHA-256 checksum are included in the `native-test-logs` artifact. This is CI evidence, not a tagged public release.

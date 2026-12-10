@@ -10,7 +10,7 @@ target_link_libraries(DasteNativeCandidate PRIVATE SQLite::SQLite3 Threads::Thre
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 if(MSVC)
-  target_compile_options(DasteNativeCandidate PRIVATE /bigobj /utf-8)
+  target_compile_options(DasteNativeCandidate PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_language(RC)
