@@ -7,6 +7,10 @@ on:
         description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
         type: boolean
         default: false
+      publish_alpha167:
+        description: 'Publish verified independent Alpha 167 prerelease with Acrylic'
+        type: boolean
+        default: false
       publish_alpha158:
         description: 'Publish v0.1.0-alpha.158 after successful build and tests (never overwrite)'
         type: boolean
@@ -21,6 +25,7 @@ on:
       - 'scripts/build-native.ps1'
       - 'scripts/build-native-acrylic.ps1'
       - 'scripts/DasteNativeUpdate.ps1'
+      - 'scripts/publish-native167.ps1'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
       - 'tests/integration/**'
@@ -77,6 +82,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Configure tests
         shell: pwsh
         run: |
@@ -124,8 +130,6 @@ jobs:
           }
           # Pin the last verified native source, not a mutable legacy release.
           $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha166-source'
-          git fetch --no-tags origin 9ebce9ab104cd7afdacba4a88b50a641f6a4cac9
-          if ($LASTEXITCODE) { throw 'Alpha 166 source fetch failed' }
           git worktree add --detach $previousRoot 9ebce9ab104cd7afdacba4a88b50a641f6a4cac9
           if ($LASTEXITCODE) { throw 'Alpha 166 source checkout failed' }
           try {
@@ -408,3 +412,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
           python scripts/refresh_release_index.py --published-tag $tag
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
+
+  publish-alpha167:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha167]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha167))
+    needs: [portable-core, native-tests]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: daste-alpha167-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: DasteNative-alpha167-win-x64
+          path: build/verified
+      - name: Publish verified independent prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\scripts\publish-native167.ps1 -VerifiedDirectory build/verified

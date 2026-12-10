@@ -1,6 +1,6 @@
 param([int]$Current,[int]$Target,[int]$ParentId,[UInt64]$HostHandle,[int]$Chinese=0,[switch]$Embedded,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
-function ProgressLine([int]$Phase,[long]$Done=0,[long]$Total=0){Write-Output "P $Phase $Done $Total"}
+function ProgressLine([int]$Phase,[long]$Done=0,[long]$Total=0){try{[Console]::WriteLine("P $Phase $Done $Total")}catch{}}
 function Parse-Checksum([string]$Text,[string]$Name){
  $lines=@($Text.Trim() -split "\r?\n")
  if($lines.Count -ne 1 -or $lines[0] -notmatch ('^([a-fA-F0-9]{64})  '+[regex]::Escape($Name)+'$')){throw 'Malformed standalone checksum'}

@@ -27,6 +27,8 @@ Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 
 
 ## 当前状态
 
+Alpha 167 独立安装候选：默认随包提供私有 Desktop Acrylic SDK，独立更新通道和安装版更新脚本，旧历史导入入口，固定 Alpha 166→167 升级验证及失败恢复测试。候选构建与发布门禁正在验证；正式发行以 GitHub Releases 实际状态为准。详见 [Alpha 167 独立说明](docs/RELEASE_ALPHA167_NATIVE.md)。
+
 Alpha 166 独立预览：CI #400 已通过。Windows 默认 CMake 入口为原生程序，完整历史比较测试可显式指定 `-DDASTE_NATIVE_ONLY=OFF`。常规推送不再编译 Ditto/MFC，历史对照构建仅按需运行。最新候选尚需 CI 与真实 Office/Explorer 及双机验收；旧版远程文件抓取协议不属于原生同步。见 [Alpha 166 独立说明](docs/RELEASE_ALPHA166_NATIVE.md)。
 
 以下是早期开发记录（非当前功能状态）：
