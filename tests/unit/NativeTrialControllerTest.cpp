@@ -3,10 +3,10 @@
 #include <memory>
 using namespace dk::app;
 struct FakeCapture final:INativeTrialCapture{
- bool good=true,startOk=true,running=false;
+ bool good=true,startOk=true,runAfterStart=true,running=false;
  int starts=0,stops=0;
  bool valid()noexcept override{return good;}
- bool startCapture()noexcept override{++starts;if(startOk)running=true;return startOk;}
+ bool startCapture()noexcept override{++starts;if(startOk)running=runAfterStart;return startOk;}
  bool capturing()const noexcept override{return running;}
  void stopCapture()noexcept override{++stops;running=false;}
 };
@@ -20,6 +20,8 @@ int main(){
  assert(!c.start(invalid,false,false)&&invalid->starts==0);
  auto failed=std::make_shared<FakeCapture>();failed->startOk=false;
  assert(!c.start(failed,false,false)&&failed->starts==1&&failed->stops==1&&!c.active());
+ auto notRunning=std::make_shared<FakeCapture>();notRunning->runAfterStart=false;
+ assert(!c.start(notRunning,false,false)&&notRunning->starts==1&&notRunning->stops==1&&!c.active());
  assert(c.start(f,false,false)&&c.active()&&c.owns(f.get())&&c.generation()==1);
  auto second=std::make_shared<FakeCapture>();
  assert(!c.start(second,false,false)&&second->starts==0&&c.active());

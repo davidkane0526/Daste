@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeTrialLifecycle.h"
 #include "ApplicationBackend.h"
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>

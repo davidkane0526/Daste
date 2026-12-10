@@ -7,7 +7,7 @@
 - Preserve the current MFC panel, Ditto provider, source database, legacy startup settings, sync identities and existing UI.
 
 ## Lifecycle contract
-The controller refuses activation when legacy capture is requested or connected, rejects invalid sessions, owns exactly one capture lease, rejects duplicate activation, verifies the worker after startup, cleans up a failed partial start, and drains the worker on stop. It is a single-owner-thread coordinator; the capture implementation remains responsible for its own OLE thread and shutdown.
+The controller refuses activation when legacy capture is requested or connected, rejects invalid sessions, owns exactly one capture lease, rejects duplicate activation, verifies the worker after startup (including a worker that returns success but is not actually running), cleans up a failed partial start, and drains the worker on stop. It is a single-owner-thread coordinator; the capture implementation remains responsible for its own OLE thread and shutdown.
 
 ## Boundary changes
 `INativeTrialSession` now exposes `historyPathUtf8()` and `sidecarPathUtf8()`; the service interface no longer contains `std::wstring`. Win32 archive dialogs and MFC convert paths at the UI edge. The legacy CopyThread exclusion flag is housed in `DK/Adapters/Win32NativeTrialCaptureGate.h`; the old service include remains only as a compatibility forwarding header. The portable core compiles the trial contract without including Windows or SQLite SDK headers.
