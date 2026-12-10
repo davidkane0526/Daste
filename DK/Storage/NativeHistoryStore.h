@@ -172,6 +172,25 @@ public:
    return {L::loaded,std::move(p)};
   }catch(...){return {L::failed,{}};}
  }
+ // Explicit plain text can recover Unicode from a mixed imported record
+ // without dropping formats from the archive or broadening original/sync load.
+ HistoryPayloadResult readPlainPayload(ClipId id)override{
+  using L=ClipboardLoadStatus;using namespace sqlite_write;
+  if(id<=0)return {L::invalidRequest,{}};
+  try{
+   auto* db=db_.get();auto q=prepare(db,"SELECT is_group,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,id);
+   const auto rc=sqlite3_step(q.get());if(rc!=SQLITE_ROW)return {rc==SQLITE_DONE?L::unavailable:L::failed,{}};
+   if(sqlite3_column_int(q.get(),0))return {L::unsupported,{}};
+   const bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
+   if(native)return readPayload(id);
+   auto raw=prepare(db,"SELECT length(bytes),bytes FROM imported_formats WHERE clip_id=? AND format_name='CF_UNICODETEXT'");integer(raw.get(),1,id);
+   if(sqlite3_step(raw.get())!=SQLITE_ROW)return {L::unsupported,{}};
+   const auto n=sqlite3_column_int64(raw.get(),0);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw.get(),1));
+   if(!p||n<2||n%2||n>static_cast<std::int64_t>(ClipboardPayload::maxBytes)||p[n-2]||p[n-1])return {L::unsupported,{}};
+   ClipboardPayload plain;if(plain.addCopy(ClipboardFormatId::unicodeText,p,static_cast<std::size_t>(n))!=ClipboardPayloadStatus::ok||sqlite3_step(raw.get())!=SQLITE_DONE)return {L::unsupported,{}};
+   return {L::loaded,std::move(plain)};
+  }catch(...){return {L::failed,{}};}
+ }
  // One-time import into an EMPTY native store. Source is a read-only
  // snapshot, never attached as writable, and all raw format names/bytes
  // are retained even if the current writer cannot load them. IDs of
