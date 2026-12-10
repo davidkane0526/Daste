@@ -19,6 +19,8 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'scripts/build-native.ps1'
+      - 'scripts/build-native-acrylic.ps1'
+      - 'scripts/DasteNativeUpdate.ps1'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
       - 'tests/integration/**'
@@ -69,7 +71,7 @@ jobs:
 
   native-tests:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,7 +104,9 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path 'vendor/Ditto/src/Clip.cpp') { throw 'Standalone CI must not initialize the Ditto submodule' }
-          cmake -S . -B build/standalone-only -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          .\scripts\build-native-acrylic.ps1 -Output build/standalone-acrylic
+          $acrylic = (Resolve-Path 'build/standalone-acrylic').Path
+          cmake -S . -B build/standalone-only -A x64 "-DDASTE_NATIVE_ACRYLIC_RUNTIME=$acrylic" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'Standalone-only configure failed' }
           cmake --build build/standalone-only --config Release --parallel 4
           if ($LASTEXITCODE) { throw 'Standalone-only build failed' }

@@ -40,6 +40,7 @@ Source: "{#Payload}\DasteNative-version.txt"; DestDir: "{app}"; Flags: ignorever
 Source: "{#Payload}\source-commit.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\READ-FIRST.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\AcrylicRuntime\*"; DestDir: "{app}\AcrylicRuntime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Payload}\ui\Daste.ui.json"; DestDir: "{app}\ui"; Flags: onlyifdoesntexist uninsneveruninstall
 [Icons]
 Name: "{autoprograms}\Daste Native"; Filename: "{app}\DasteNativeCandidate.exe"; WorkingDir: "{app}"

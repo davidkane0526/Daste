@@ -35,7 +35,7 @@ if(DASTE_NATIVE_ACRYLIC_RUNTIME)
     message(FATAL_ERROR "Incomplete private acrylic runtime")
   endif()
   install(DIRECTORY "${DASTE_NATIVE_ACRYLIC_RUNTIME}/" DESTINATION AcrylicRuntime COMPONENT Native
-    PATTERN "*.pdb" EXCLUDE PATTERN "*.lib" EXCLUDE PATTERN "*.exp" EXCLUDE PATTERN "*.obj" EXCLUDE)
+    PATTERN "*.pdb" EXCLUDE PATTERN "*.lib" EXCLUDE PATTERN "*.exp" EXCLUDE PATTERN "*.obj" EXCLUDE PATTERN "*.ilk" EXCLUDE PATTERN "*.tlog" EXCLUDE)
 endif()
 if(BUILD_TESTING)
   add_test(NAME standalone_native_package
