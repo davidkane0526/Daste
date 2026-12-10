@@ -171,6 +171,18 @@ int main() {
     assert(writtenObject->QueryGetData(&ansi)!=S_OK); // OS synthesizes ANSI
     assert(unsupported.formatCount()==2); // stored bytes unchanged
 
+    // Exact named registered data and predefined HGLOBAL formats, with no
+    // dependency on session-specific IDs or the Ditto clipboard writer.
+    LocalNamedFormats named{{"CF_UNICODETEXT",{65,0,0,0}},{"CF_OEMTEXT",{65,0}},{"CF_WAVE",{1,2,3,4}},{"Daste.Test.CustomFormat",{0,255,1,2}}};
+    assert(writer.writeLocalNamed(named).written());
+    FORMATETC custom{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Daste.Test.CustomFormat")),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM raw{};assert(writtenObject->GetData(&custom,&raw)==S_OK);
+    const auto* exact=static_cast<const std::uint8_t*>(GlobalLock(raw.hGlobal));
+    assert(exact&&std::memcmp(exact,named.back().bytes.data(),4)==0);GlobalUnlock(raw.hGlobal);ReleaseStgMedium(&raw);
+    auto* prior=writtenObject;
+    assert(writer.writeLocalNamed({{"CF_BITMAP",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
+    assert(writer.writeLocalNamed({{"CanIncludeInClipboardHistory",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
+    assert(writer.writeLocalNamed({named.front(),named.front()}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     ClipboardPayload files;std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
     for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
     assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok&&writer.write(files).written());
