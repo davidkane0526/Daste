@@ -1,6 +1,7 @@
 #pragma once
 #include "Win32ClipboardFormatMap.h"
 #include "Win32ClipboardGdiMedia.h"
+#include "Win32VirtualFileMedia.h"
 #include "../UI/Renderer/PreviewContent.h"
 #include "../Services/ClipboardPayloadWriter.h"
 #include <shlobj.h>
@@ -40,6 +41,7 @@ inline bool nativeWritable(const ClipboardFormatData& item)noexcept{
 // not the session-specific registered numeric IDs. Resolve on paste.
 inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
  if(auto typed=gdiStoredId(name))return typed;
+ if(name==virtualDescriptorW)return virtualW();if(name==virtualDescriptorA)return virtualA();if(virtualIndex(name))return virtualContent();
  if(name.rfind("Daste.Media.V1/",0)==0)return 0;
  if(name.empty()||name.size()>1024||name.find('\0')!=name.npos)return 0;
  const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),nullptr,0);
@@ -62,13 +64,15 @@ inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
   if(_wcsicmp(wide.c_str(),blocked)==0)return 0;
  return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(wide.c_str()));
 }
-struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;};
+struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;LONG index=-1;
+ DWORD medium()const noexcept{return index>=0?TYMED_ISTREAM:namedGdiMedium(format);}
+};
 class PayloadDataObject final:public IDataObject{
  std::atomic<ULONG> refs_{1};
  std::vector<NativeLocalFormat> formats_;
  const NativeLocalFormat* find(const FORMATETC* f)const noexcept{
-  if(!f||f->ptd||f->dwAspect!=DVASPECT_CONTENT||f->lindex!=-1 )return nullptr;
-  for(const auto& item:formats_)if(item.format==f->cfFormat&&(f->tymed&namedGdiMedium(item.format)))return &item;
+  if(!f||f->ptd||f->dwAspect!=DVASPECT_CONTENT )return nullptr;
+  for(const auto& item:formats_)if(item.format==f->cfFormat&&item.index==f->lindex&&(f->tymed&item.medium()))return &item;
   return nullptr;
  }
 public:
@@ -84,6 +88,7 @@ public:
  HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* f)override{return find(f)?S_OK:DV_E_FORMATETC;}
  HRESULT STDMETHODCALLTYPE GetData(FORMATETC* f,STGMEDIUM* medium)override{
   if(!medium)return E_POINTER;*medium={};auto* item=find(f);if(!item)return DV_E_FORMATETC;
+  if(item->index>=0)return restoreVirtualStream(item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(gdiStoredName(item->format))return restoreGdiBytes(item->format,item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,item->bytes.size());if(!h)return E_OUTOFMEMORY;
   auto* bytes=GlobalLock(h);if(!bytes){GlobalFree(h);return E_OUTOFMEMORY;}
@@ -95,7 +100,7 @@ public:
  HRESULT STDMETHODCALLTYPE SetData(FORMATETC*,STGMEDIUM*,BOOL)override{return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** out)override{
   if(!out)return E_POINTER;*out=nullptr;if(direction!=DATADIR_GET)return E_NOTIMPL;
-  try{std::vector<FORMATETC> entries;for(const auto& item:formats_)entries.push_back({item.format,nullptr,DVASPECT_CONTENT,-1,namedGdiMedium(item.format)});
+  try{std::vector<FORMATETC> entries;for(const auto& item:formats_)entries.push_back({item.format,nullptr,DVASPECT_CONTENT,item.index,item.medium()});
    return SHCreateStdEnumFmtEtc(static_cast<UINT>(entries.size()),entries.data(),out);
   }catch(...){return E_OUTOFMEMORY;}
  }
@@ -112,17 +117,19 @@ public:
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
   if(!validLocalNamedFormats(formats))return {S::invalidPayload};
   try{
+   if(!validateVirtualFiles(formats))return {S::unsupported};
    std::vector<NativeLocalFormat> native;
    for(const auto& item:formats){
     const auto id=localNamedWriteFormat(item.name);
     if(!id)return {S::unsupported};
-    for(const auto& previous:native)if(previous.format==id)return {S::unsupported};
+    const LONG index=virtualIndex(item.name).value_or(-1);
+    for(const auto& previous:native)if(previous.format==id&&previous.index==index)return {S::unsupported};
     const auto n=item.bytes.size();
     if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return {S::unsupported};ReleaseStgMedium(&check);}
     if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return {S::unsupported};
     if(id==CF_LOCALE&&n!=sizeof(LCID))return {S::unsupported};
     if(id==CF_HDROP){auto list=dropFiles(item.bytes.data(),n);if(list.names.empty()||list.truncated)return {S::unsupported};}
-    native.push_back({id,item.bytes});
+    native.push_back({id,item.bytes,index});
    }
    return publish(new PayloadDataObject(std::move(native)));
   }catch(...){return {S::failed};}

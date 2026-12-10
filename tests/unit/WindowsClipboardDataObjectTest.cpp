@@ -192,7 +192,17 @@ int main() {
     assert(writtenObject->GetData(&bf,&restored)==S_OK&&restored.tymed==TYMED_GDI&&restored.hBitmap);ReleaseStgMedium(&restored);
     auto capturedBitmap=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(capturedBitmap.captured()&&capturedBitmap.named.front().name==gdiStoredName(CF_BITMAP));
+    FILEGROUPDESCRIPTORW group{};group.cItems=1;group.fgd[0].dwFlags=FD_FILESIZE;group.fgd[0].nFileSizeLow=3;wcscpy_s(group.fgd[0].cFileName,L"sample.txt");
+    const auto* gp=reinterpret_cast<const std::uint8_t*>(&group);
+    LocalNamedFormats virtualFiles{{std::string(virtualDescriptorW),{gp,gp+sizeof(group)}},{virtualContentName(0),{1,10,20,30}}};
+    assert(writer.writeLocalNamed(virtualFiles).written());
+    FORMATETC vf{virtualContent(),nullptr,DVASPECT_CONTENT,0,TYMED_ISTREAM};STGMEDIUM stream{};
+    assert(writtenObject->GetData(&vf,&stream)==S_OK&&stream.tymed==TYMED_ISTREAM);
+    std::uint8_t data[3]{};ULONG count=0;assert(stream.pstm->Read(data,3,&count)==S_OK&&count==3&&data[2]==30);ReleaseStgMedium(&stream);
+    auto copiedFiles=ClipboardCaptureCoordinator::capture(port,localReader);
+    assert(copiedFiles.captured()&&copiedFiles.named.size()==2&&copiedFiles.named.back().bytes==virtualFiles.back().bytes);
     auto* prior=writtenObject;
+    auto broken=virtualFiles;broken.back().bytes.pop_back();assert(writer.writeLocalNamed(broken).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CF_BITMAP",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CanIncludeInClipboardHistory",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({named.front(),named.front()}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);

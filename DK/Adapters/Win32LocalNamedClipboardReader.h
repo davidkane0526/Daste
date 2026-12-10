@@ -43,16 +43,18 @@ public:
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
    IEnumFORMATETC* e=nullptr;hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(FAILED(hr)||!enumeration)return {S::failed,{}};
-   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false;
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;hr=enumeration->Next(1,&entry.value,&fetched);
     if(hr==S_FALSE&&!fetched){complete=true;break;}
     if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit)return {S::unsupported,{}};
     auto& f=entry.value;
+    if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL)))return {S::unsupported,{}};hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);
     if(auto typed=gdiStoredName(f.cfFormat))name=typed;
+    if(f.cfFormat==virtualW())name=virtualDescriptorW;else if(f.cfFormat==virtualA())name=virtualDescriptorA;
     // Fail closed rather than claim a partial original-format snapshot.
     f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
     if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd)return {S::unsupported,{}};
@@ -78,7 +80,37 @@ public:
     if(bytes.empty())return {S::failed,{}};
     total+=bytes.size();ids.push_back(f.cfFormat);named.push_back({std::move(name),std::move(bytes)});
    }
-   if(!complete||!validLocalNamedFormats(named)||!current(port,token,cancel))return {S::unsupported,{}};
+   if(!complete||!current(port,token,cancel))return {S::unsupported,{}};
+   std::vector<std::optional<std::uint64_t>> sizes,other;
+   for(const auto& f:named){
+    if(f.name==virtualDescriptorW&&!virtualSizes<FILEDESCRIPTORW>(f.bytes,sizes))return {S::unsupported,{}};
+    if(f.name==virtualDescriptorA&&!virtualSizes<FILEDESCRIPTORA>(f.bytes,other))return {S::unsupported,{}};
+   }
+   if(sizes.empty())sizes=other;
+   if(hasVirtualContents!=!sizes.empty()||(!other.empty()&&other.size()!=sizes.size()))return {S::unsupported,{}};
+   for(std::size_t i=0;i<sizes.size();++i){
+    if(!current(port,token,cancel))return {S::stale,{}};
+    if(named.size()>=localNamedFormatLimit||total>=localNamedByteLimit)return {S::tooLarge,{}};
+    FORMATETC f{virtualContent(),nullptr,DVASPECT_CONTENT,static_cast<LONG>(i),TYMED_ISTREAM|TYMED_HGLOBAL};
+    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return {S::unsupported,{}};medium.owns=true;
+    std::vector<std::uint8_t> bytes{1};const auto budget=localNamedByteLimit-total;
+    if(medium.value.tymed==TYMED_HGLOBAL){
+     const auto h=medium.value.hGlobal;const auto n=GlobalSize(h);if(!h||!n||n>budget-1)return {S::unsupported,{}};
+     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
+     struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.insert(bytes.end(),p,p+n);
+    }else if(medium.value.tymed==TYMED_ISTREAM){
+     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return {S::failed,{}};
+     std::array<std::uint8_t,65536> buffer{};
+     for(;;){
+      if(!current(port,token,cancel))return {S::stale,{}};
+      const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
+      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted)return {S::failed,{}};if(got>remaining)return {S::tooLarge,{}};
+      bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
+     }
+    }else return {S::unsupported,{}};
+    total+=bytes.size();named.push_back({virtualContentName(static_cast<LONG>(i)),std::move(bytes)});
+   }
+   if(!validLocalNamedFormats(named)||!validateVirtualFiles(named)||!current(port,token,cancel))return {S::unsupported,{}};
    ClipboardPayload preview;
    for(std::size_t i=0;i<ids.size();++i){
     auto map=mapClipboardFormat(ids[i]);if(!map)continue;

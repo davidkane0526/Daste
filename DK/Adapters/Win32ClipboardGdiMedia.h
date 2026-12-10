@@ -4,6 +4,8 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <climits>
+#include <string_view>
 #include "../Core/LocalNamedClipboard.h"
 namespace dk::win32 {
 // Stable byte encoding of GDI media, not a serialized handle. Names are
