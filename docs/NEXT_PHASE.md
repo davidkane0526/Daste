@@ -336,3 +336,8 @@ See [implementation scope](ALPHA158_HOST_DECOUPLING.md). Extract the trial captu
 ## Alpha 159–161 — independent same-panel native application candidate
 
 See [native candidate and explicit startup selection](ALPHA159_161_NATIVE_CANDIDATE.md). Native Win32 host, injected existing panel, dedicated capture worker, persistent scoped review selection, original/archived physical identities, and existing CI build target added. No automatic permanent switch or release claim. Existing compatibility path stays intact until build and actual-device acceptance. Alpha 162 remains vendor-free packaging and removal of the legacy build dependency. CI pending.
+
+
+## Alpha 162 — standalone native distribution
+
+Added fresh isolated native profile creation, identity-bound capture policy, a standalone-only CMake configuration, branded resource, component installation and portable packaging script. Existing CI invokes install-tree smoke testing through CTest without a new workflow. The previous prepared archive remains an explicit review path. Legacy build/package is unchanged; full migration, real two-device sync and GPU parity still require acceptance. See [standalone preview](RELEASE_ALPHA162_NATIVE.md). CI pending.

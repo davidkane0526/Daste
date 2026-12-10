@@ -3,7 +3,11 @@
 #include <string>
 #include <utility>
 namespace dk {
+#ifdef DASTE_STANDALONE_VERSION
+inline constexpr int programVersion=DASTE_STANDALONE_VERSION;
+#else
 inline constexpr int programVersion=158;
+#endif
 // Alpha 42 still uses the Alpha 34 UI bundle contract.
 inline constexpr int remoteNative=34;
 inline constexpr wchar_t remoteManifestHost[]=L"raw.githubusercontent.com";

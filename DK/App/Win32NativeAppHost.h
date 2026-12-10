@@ -5,6 +5,7 @@
 #include "../Storage/NativeTrialJournal.h"
 #include "../Adapters/WindowsTextHistory.h"
 #include "../Adapters/Win32NativeHostGuard.h"
+#include "../Adapters/Win32StandaloneProfile.h"
 #include "../Services/HistoryCommitted.h"
 #include "../Services/AutoCaptureMailbox.h"
 namespace dk::app {
@@ -63,6 +64,26 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   }
   return {value.begin(),value.end()};
  }
+ bool startStandaloneImpl(const sync::AutoCapturePolicy& approved,bool newlyConfirmed,bool remember)noexcept{
+  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||source_||!candidate_||!icon_||!sync::autoPolicyValid(approved)||policy_.allowed.empty())return false;
+  try{
+   const auto exact=sync::windowsCapturePolicy(approved);
+   if(exact.allowed!=policy_.allowed||exact.excluded!=policy_.excluded||exact.images!=policy_.images)return false;
+   lease_=std::make_unique<win32::NativeHostLease>();
+   if(!*lease_||win32::otherClipboardHostRunning()||!win32::standaloneIdentity(candidate_)){lease_.reset();return false;}
+   const auto saved=win32::loadStandalonePolicy(candidate_);
+   if(!newlyConfirmed&&(!saved||win32::standalonePolicyBinding(candidate_,*saved)!=win32::standalonePolicyBinding(candidate_,approved))){lease_.reset();return false;}
+   NativeSettingsStore settings(candidate_.path());
+   if(settings.integer(u"DastePrimaryHotkey",-1)==-1&&!settings.setInteger(u"DastePrimaryHotkey",MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL))){lease_.reset();return false;}
+   platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
+   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort());
+   if(lifecycle_.start(true,true)){
+    if(remember&&!win32::saveStandalonePolicy(candidate_,approved)){stop();return false;}
+    return true;
+   }
+  }catch(...){if(lifecycle_.state()==NativeApplicationState::running)stop();}
+  runtime_.reset();platform_.reset();lease_.reset();return false;
+ }
  bool startImpl(const BackendTrialGates& gates,bool legacyStopped,bool review,bool newlyConfirmed)noexcept{
   if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||!legacyStopped||!(review?NativeStartupSelection::reviewReady(gates):backendTrialReady(gates))||!icon_||!source_||!candidate_||source_.identity()==candidate_.identity()||policy_.allowed.empty()||!sync::capturePolicyValid(policy_))return false;
   try{
@@ -93,6 +114,7 @@ public:
  Win32NativeAppHost& operator=(const Win32NativeAppHost&)=delete;
  bool start(const BackendTrialGates& gates,bool legacyStopped)noexcept{return startImpl(gates,legacyStopped,false,false);}
  bool startReview(const BackendTrialGates& gates,bool legacyStopped,bool newlyConfirmed)noexcept{return startImpl(gates,legacyStopped,true,newlyConfirmed);}
+ bool startStandalone(const sync::AutoCapturePolicy& approved,bool newlyConfirmed,bool remember)noexcept{return startStandaloneImpl(approved,newlyConfirmed,remember);}
  bool rememberReview(const BackendTrialGates& gates,bool explicitlyConfirmed)noexcept{
   if(GetCurrentThreadId()!=owner_||!review_||!runtime_||!runtime_->running()||lifecycle_.state()!=NativeApplicationState::running||win32::otherClipboardHostRunning())return false;
   try{NativeTrialJournal journal(candidate_.path(),source_.identity());NativeStartupSelection choice(runtime_->backend().settings());return choice.selectReview(binding(true),journal.phase(),gates,explicitlyConfirmed);}catch(...){return false;}

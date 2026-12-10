@@ -4,6 +4,7 @@
 #include <sqlite3.h>
 #include <shellapi.h>
 #include <commdlg.h>
+#include <filesystem>
 #include "Win32NativeAppHost.h"
 #include "../Adapters/Win32NativeStartupChoice.h"
 #include "PanelHostServices.h"
@@ -82,7 +83,7 @@ public:
  bool darkSystem()noexcept override{
   DWORD value=1,bytes=sizeof(value);return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&value,&bytes)==ERROR_SUCCESS&&value==0;
  }
- HICON windowIcon()noexcept override{return LoadIconW(nullptr,IDI_APPLICATION);}
+ HICON windowIcon()noexcept override{auto icon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));return icon?icon:LoadIconW(nullptr,IDI_APPLICATION);}
  HICON ownedBrandIcon()noexcept override{return CopyIcon(windowIcon());}
  void discardException()noexcept override{}
  void stopHotkeys()noexcept override{} // Win32NativeAppHost owns shell shutdown.
@@ -95,13 +96,83 @@ std::wstring chooseSource(){
  ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste database with its prepared native archive";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
-int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste native candidate",MB_OK|MB_ICONWARNING);return 1;}
+int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste Native",MB_OK|MB_ICONWARNING);return 1;}
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy){
+ if(path.empty())return warning(L"Native local profile location unavailable.");
+ const auto attr=GetFileAttributesW(path.c_str());
+ const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
+ if(!exists&&GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND)return warning(L"Could not inspect native history location.");
+ if(exists){
+  dk::sync::win::HistoryFile file(path);
+  if(!dk::win32::standaloneIdentity(file))return warning(L"Existing history is not an initialized standalone profile. It was not overwritten.");
+  if(!explicitPolicy)if(auto saved=dk::win32::loadStandalonePolicy(file)){
+   NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(*saved));
+   if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
+   ui.activate(false);return host.run();
+  }
+ }
+ if(!dk::sync::autoPolicyValid(raw)||dk::sync::windowsCapturePolicy(raw).allowed.empty())return warning(L"Invalid capture application list.");
+ const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nCapture only these applications: "+raw.allowed+(raw.images?L"\nImages enabled":L"\nText only")+L"\n\nThis does not import, replace or open a Ditto database. Remember this exact capture policy for future launches?";
+ if(MessageBoxW(nullptr,prompt.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
+ if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
+ NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(raw));
+ if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
+ ui.activate(false);return host.run();
+}
+int selfTest(){
+ // No registry writes, no user history, no clipboard writes. The randomly
+ // named allowed executable does not exist; actual capture admission denies
+ // the ambient clipboard. Exercise the installed real frontend and host.
+ namespace fs=std::filesystem;
+ wchar_t temp[MAX_PATH]{},name[MAX_PATH]{};
+ if(!GetTempPathW(MAX_PATH,temp)||!GetTempFileNameW(temp,L"dst",0,name))return 10;
+ if(!DeleteFileW(name)||!CreateDirectoryW(name,nullptr))return 11;
+ struct Cleanup{std::wstring path;~Cleanup(){std::error_code error;fs::remove_all(path,error);}} cleanup{name};
+ const auto path=std::wstring(name)+L"\\History.db";
+ if(!dk::win32::createStandaloneProfile(path)||dk::win32::createStandaloneProfile(path))return 12;
+ dk::sync::AutoCapturePolicy policy{L"daste-smoke-"+fs::path(name).filename().wstring()+L".exe",{},false};
+ if(!dk::sync::autoPolicyValid(policy))return 13;
+ {
+  dk::sync::win::HistoryFile file(path);if(!dk::win32::standaloneIdentity(file))return 14;
+  dk::NativeSettingsStore settings(file.path());
+  if(!settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DasteAnimations",0)||!settings.setInteger(u"DasteAcrylic",0))return 15;
+  dk::NativeHistoryStore store(file.path(),false);
+  dk::ClipboardPayload a,b;
+  if(a.add(dk::ClipboardFormatId::unicodeText,{65,0,0,0})!=dk::ClipboardPayloadStatus::ok||b.add(dk::ClipboardFormatId::unicodeText,{66,0,0,0})!=dk::ClipboardPayloadStatus::ok)return 16;
+  if(store.saveLocal({a,"win32:fixture.exe",1000}).status!=dk::LocalSaveStatus::inserted||store.saveLocal({b,"win32:fixture.exe",2000}).status!=dk::LocalSaveStatus::inserted)return 17;
+  dk::NativeHistoryRepository repository(file.path());
+  auto records=repository.query({"",0,20});if(records.records.size()!=2)return 18;
+  dk::HistoryMutationRequest pin;pin.kind=dk::HistoryMutationKind::pin;pin.ids={records.records.front().id};pin.enabled=true;
+  if(!repository.mutate(pin).committed())return 19;
+ }
+ {
+  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(policy));
+  if(!host.startStandalone(policy,true,true))return 20;
+  ui.activate(false);
+  const auto deadline=GetTickCount64()+15000;bool shown=false;
+  while(GetTickCount64()<deadline){
+   MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)return 21;TranslateMessage(&msg);DispatchMessageW(&msg);}
+   if(dk_native::panel&&IsWindow(dk_native::panel)&&dk_native::historyReady&&dk_native::page.rows.size()==2&&dk_native::page.pinned==1){shown=true;break;}
+   MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
+  }
+  if(!shown)return 22;
+  if(!host.stop()||dk_native::panel||dk::win32::nativeHostPresent())return 23;
+ }
+ {
+  dk::sync::win::HistoryFile file(path);auto saved=dk::win32::loadStandalonePolicy(file);if(!saved||saved->allowed!=policy.allowed)return 24;
+  dk::NativeHistoryStore store(file.path(),false,true);if(store.count()!=2)return 25;
+ }
+ // Restart the same physical profile without a new consent prompt.
+ {NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(policy));if(!host.startStandalone(policy,false,false)||!host.stop())return 26;}
+ return 0;
+}
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  try{
   int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
   struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
+  if(argc==2&&std::wstring_view(argv[1])==L"--self-test"){try{return selfTest();}catch(...){return 99;}}
   if(argc==2&&std::wstring_view(argv[1])==L"--forget"){
    // Remove the discovery pointer first; no silent native auto-start remains.
    const auto saved=dk::win32::loadReviewLaunch();
@@ -115,8 +186,20 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    MessageBoxW(nullptr,L"Native startup selection cleared. History is retained.",L"Daste",MB_OK);return 0;
   }
   if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
+  bool reviewRequested=false,freshRequested=false,explicitPolicy=false;
+  dk::sync::AutoCapturePolicy standalone{L"notepad.exe;explorer.exe",{},false};
+  for(int i=1;i<argc;++i){
+   std::wstring_view arg(argv[i]);
+   if(arg==L"--source"&&i+1<argc){reviewRequested=true;++i;}
+   else if(arg==L"--fresh"){freshRequested=true;}
+   else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
+   else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
+   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images], or --source <original.db>, or --forget.");
+  }
+  if(freshRequested&&reviewRequested)return warning(L"Choose fresh native history or an imported review, not both.");
   dk::win32::NativeReviewLaunch launch;bool restored=false;
   if(argc==1){if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}}
+  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy);
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";
    for(int i=1;i<argc;++i){

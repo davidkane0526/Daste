@@ -37,6 +37,9 @@ def icon(path,state):
 
 if __name__=="__main__":
     import sys
+    if len(sys.argv)==3 and sys.argv[1]=="--standalone":
+        icon(Path(sys.argv[2]),"normal")
+        sys.exit(0)
     root=Path(sys.argv[1])
     for name,state in [("Ditto2.ico","normal"),("Ditto2_NoCopyCb.ico","paused"),("Ditto2_NoDb.ico","error")]:
         target=root/"res"/name
