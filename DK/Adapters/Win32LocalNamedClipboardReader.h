@@ -44,7 +44,7 @@ public:
    // rather than OLE enumeration (which can omit CF_DIB and other formats).
    // Use the same native availability list for a real standalone clipboard;
    // injected IDataObject readers still use their explicit OLE enumeration.
-   std::vector<CLIPFORMAT> nativeTypes;
+   std::vector<CLIPFORMAT> nativeTypes;bool truncated=false;
    const bool nativeList=tolerant_&&open_==&OleGetClipboard;
    if(nativeList){
     if(!OpenClipboard(nullptr))return {S::unavailable,{}};
@@ -52,7 +52,7 @@ public:
      if(!current(port,token,cancel))return {S::stale,{}};
      UINT id=0;while((id=EnumClipboardFormats(id))!=0){
       if(id==CF_MAX||id>0xffff)continue;
-      if(nativeTypes.size()>=localNamedFormatLimit)break;
+      if(nativeTypes.size()>=localNamedFormatLimit){truncated=true;break;}
       nativeTypes.push_back(static_cast<CLIPFORMAT>(id));
      }
     }
@@ -65,7 +65,7 @@ public:
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
    IEnumFORMATETC* e=nullptr;if(!nativeList)hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(!nativeList&&(FAILED(hr)||!enumeration))return {S::failed,{}};
-   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=false;
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=truncated;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;
@@ -193,12 +193,17 @@ inline ClipboardPayloadReadResult readDirectLocalClipboard(IClipboardCapturePort
   if(port.validate(token)!=ClipboardCaptureStatus::observed)return {S::stale,{}};
   ClipboardPayload preview;LocalNamedFormats named;std::size_t total=0;
   // Prefer Unicode and file paths before optional rich companions.
-  const UINT formats[]={CF_UNICODETEXT,CF_HDROP,RegisterClipboardFormatW(L"PNG"),CF_DIB,CF_DIBV5,CF_TEXT,RegisterClipboardFormatW(L"Rich Text Format"),RegisterClipboardFormatW(L"HTML Format"),CF_OEMTEXT,CF_LOCALE};
+  std::vector<UINT> formats{CF_UNICODETEXT,CF_HDROP,RegisterClipboardFormatW(L"PNG"),CF_DIB,CF_DIBV5,CF_TEXT,RegisterClipboardFormatW(L"Rich Text Format"),RegisterClipboardFormatW(L"HTML Format"),CF_OEMTEXT,CF_LOCALE};
+  UINT id=0;while((id=EnumClipboardFormats(id))!=0&&formats.size()<localNamedFormatLimit){
+   if(id>0xffff||gdiStoredName(static_cast<CLIPFORMAT>(id))||id==virtualW()||id==virtualA()||id==virtualContent()||clipboardPrivacyMetadata(id))continue;
+   if(localClipboardName(static_cast<CLIPFORMAT>(id)).empty())continue;
+   if(std::find(formats.begin(),formats.end(),id)==formats.end())formats.push_back(id);
+  }
   DWORD cp=0;
   if(IsClipboardFormatAvailable(CF_LOCALE)){const auto h=GetClipboardData(CF_LOCALE);if(h&&GlobalSize(h)>=sizeof(LCID)){auto p=static_cast<const LCID*>(GlobalLock(h));if(p){LCID locale=*p;GlobalUnlock(h);GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}}}
   for(const auto format:formats){
    if(cancel&&cancel->load())return {S::cancelled,{}};
-   if(!format||!IsClipboardFormatAvailable(format))continue;
+   if(!format||!IsClipboardFormatAvailable(format)||clipboardPrivacyMetadata(format)||format==RegisterClipboardFormatW(L"Clipboard Viewer Ignore"))continue;
    auto h=GetClipboardData(format);if(!h)continue;
    const auto n=GlobalSize(h);if(!n||n>localNamedByteLimit-total)continue;
    auto p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)continue;

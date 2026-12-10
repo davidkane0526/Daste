@@ -95,10 +95,10 @@ public:
    if(choose==IDCANCEL)return false;
    auto policy=*saved;
    if(choose==IDYES)policy.allowed=L"*";
-   else if(choose==IDNO){std::wstring list;if(!dk_native::syncInput(hwnd,chinese?L"允许捕获的应用":L"Allowed local applications",L"notepad.exe;chrome.exe;winword.exe",saved->allowed==L"*"?L"notepad.exe;explorer.exe":saved->allowed,list,128))return false;policy.allowed=list;}
+   else if(choose==IDNO){std::wstring list;if(!dk_native::syncInput(hwnd,chinese?L"允许捕获的应用":L"Allowed local applications",L"notepad.exe;chrome*.exe;winword.exe",saved->allowed==L"*"?L"notepad.exe;explorer.exe":saved->allowed,list,128))return false;policy.allowed=list;}
    else return false;
    std::wstring excludes;
-   if(!dk_native::syncInput(hwnd,chinese?L"排除的应用":L"Excluded local applications",chinese?L"用分号分隔 exe 名称；输入 * 清空":L"Semicolon-separated exe names; enter * to clear",policy.excluded.empty()?L"*":policy.excluded,excludes,128))return false;
+   if(!dk_native::syncInput(hwnd,chinese?L"排除的应用":L"Excluded local applications",chinese?L"用分号分隔 exe 名称或通配符；输入 * 清空":L"Semicolon-separated exe names or globs; enter * to clear",policy.excluded.empty()?L"*":policy.excluded,excludes,128))return false;
    if(excludes==L"*")excludes.clear();
    policy.excluded=excludes;policy.images=true;
    if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return false;

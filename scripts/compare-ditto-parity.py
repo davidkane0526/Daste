@@ -14,7 +14,7 @@ def main():
     if database.parent.parent != Path(os.environ["RUNNER_TEMP"]).resolve() or not database.parent.name.startswith("ditto-parity-"):
         raise ValueError("Unexpected reference database")
     expected = dict((name, bytes.fromhex(value)) for name, value in (line.split("\t") for line in reference.read_text().splitlines()))
-    required = {"CF_UNICODETEXT", "Rich Text Format", "HTML Format", "CF_HDROP", "CF_DIB", "Daste.CI.External"}
+    required = {"CF_UNICODETEXT", "Rich Text Format", "HTML Format", "CF_HDROP", "CF_DIB", "Daste.CI.External", "CF_TEXT", "CF_OEMTEXT", "CF_LOCALE", "CF_SYLK", "PNG"}
     if set(expected) != required:
         raise ValueError("Incomplete native reference")
     actual = {}

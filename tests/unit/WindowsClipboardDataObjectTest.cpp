@@ -142,6 +142,11 @@ int main(int argc,char** argv) {
       for(auto c:std::u16string(u"C:\\DasteParity\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
       BITMAPINFOHEADER header{};header.biSize=sizeof(header);header.biWidth=1;header.biHeight=1;header.biPlanes=1;header.biBitCount=32;header.biSizeImage=4;
       std::vector<std::uint8_t> dib(sizeof(header)+4);std::memcpy(dib.data(),&header,sizeof(header));dib[sizeof(header)]=64;dib[sizeof(header)+1]=128;dib[sizeof(header)+2]=192;dib[sizeof(header)+3]=255;
+      const char ansi[]="Daste parity 180";
+      const LCID locale=0x0409;
+      const char sylk[]="ID;P\nC;X1;Y1;K42\nE\n";
+      const unsigned char png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,8,215,99,248,207,192,240,31,0,5,0,1,255,137,153,61,29,0,0,0,0,73,69,78,68,174,66,96,130};
+      ok=ok&&write(CF_TEXT,ansi,sizeof(ansi))&&write(CF_OEMTEXT,ansi,sizeof(ansi))&&write(CF_LOCALE,&locale,sizeof(locale))&&write(CF_SYLK,sylk,sizeof(sylk))&&write(RegisterClipboardFormatW(L"PNG"),png,sizeof(png));
       ok=ok&&write(RegisterClipboardFormatW(L"Rich Text Format"),rtf,sizeof(rtf))&&write(RegisterClipboardFormatW(L"HTML Format"),html,sizeof(html))&&write(CF_HDROP,drop.data(),drop.size())&&write(CF_DIB,dib.data(),dib.size());
      }
      CloseClipboard();if(!ok)return 93;
@@ -371,7 +376,7 @@ int main(int argc,char** argv) {
      enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==4);
      enabled.store(true);copy(L"--ci-copy-parity");assert(liveStore.records.size()==5);
      const auto& parity=liveStore.records.back();
-     const std::vector<std::string> compare{"CF_UNICODETEXT","Rich Text Format","HTML Format","CF_HDROP","CF_DIB","Daste.CI.External"};
+     const std::vector<std::string> compare{"CF_UNICODETEXT","Rich Text Format","HTML Format","CF_HDROP","CF_DIB","Daste.CI.External","CF_TEXT","CF_OEMTEXT","CF_LOCALE","CF_SYLK","PNG"};
      wchar_t output[32768]{};
      const auto length=GetEnvironmentVariableW(L"DASTE_PARITY_OUTPUT",output,32768);
      std::ofstream report;

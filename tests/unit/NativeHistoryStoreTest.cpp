@@ -81,6 +81,14 @@ int main(int argc,char** argv){
    auto uncertain=admission.value;uncertain.uncertainOwner=true;
    assert(!sync::sourceAllowed({{"win32:notepad.exe"},{},true},uncertain));
    sync::CapturePolicy localAll{{},{},true,true};assert(sync::sourceAllowed(localAll,uncertain));
+   sync::AutoCapturePolicy patterns{L"chrome*.exe;word?.exe",L"chromehelper.exe",true};
+   assert(sync::standalonePolicyValid(patterns)&&!sync::autoPolicyValid(patterns));
+   auto local=sync::windowsStandaloneCapturePolicy(patterns);
+   assert(sync::sourceAllowed(local,sync::windowsCaptureSource(L"chrome.exe")));
+   assert(!sync::sourceAllowed(local,sync::windowsCaptureSource(L"chromehelper.exe")));
+   assert(sync::sourceAllowed(local,sync::windowsCaptureSource(L"word1.exe")));
+   assert(!sync::sourceAllowed(local,sync::windowsCaptureSource(L"word12.exe")));
+   assert(!sync::sourceAllowed(sync::windowsCapturePolicy(patterns),sync::windowsCaptureSource(L"chrome.exe")));
   }std::filesystem::remove(fixture);
  }
  {

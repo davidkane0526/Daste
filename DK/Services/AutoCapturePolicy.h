@@ -63,8 +63,20 @@ inline CapturePolicy windowsCapturePolicy(const AutoCapturePolicy& p){
  return result;
 }
 // Wildcard is only valid for explicitly authorized standalone LOCAL history.
+inline bool localPatternListValid(std::wstring_view list,bool emptyAllowed)noexcept{
+ if(list.empty())return emptyAllowed;if(list.size()>128)return false;
+ for(;;){
+  auto pos=list.find(L';');auto part=list.substr(0,pos);
+  if(part.empty())return false;
+  if(!autoNameValid(part)){
+   if(part.find_first_of(L"*?")==part.npos)return false;
+   for(auto c:part)if(!((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'.'||c==L'_'||c==L'-'||c==L'*'||c==L'?'))return false;
+  }
+  if(pos==list.npos)return true;list.remove_prefix(pos+1);
+ }
+}
 inline bool standalonePolicyValid(const AutoCapturePolicy& p)noexcept{
- return p.allowed==L"*" ? autoListValid(p.excluded,true) : autoPolicyValid(p);
+ return localPatternListValid(p.allowed,false)&&localPatternListValid(p.excluded,true);
 }
 // Ordinary Windows process basenames may contain spaces or non-ASCII characters.
 inline CaptureSource windowsLocalCaptureSource(std::wstring_view name){
@@ -76,14 +88,17 @@ inline CaptureSource windowsLocalCaptureSource(std::wstring_view name){
  return {std::move(id),false,true};
 }
 inline CapturePolicy windowsStandaloneCapturePolicy(const AutoCapturePolicy& p){
- if(p.allowed!=L"*"){auto result=windowsCapturePolicy(p);std::wstring_view list=p.excluded;while(!list.empty()){auto pos=list.find(L';');result.excluded.push_back(windowsCaptureSource(list.substr(0,pos)).id);if(pos==list.npos)break;list.remove_prefix(pos+1);}return result;}
  CapturePolicy result;if(!standalonePolicyValid(p))return result;
- result.images=p.images;result.allLocalApplications=true;
- std::wstring_view list=p.excluded;
- while(!list.empty()){
-  auto pos=list.find(L';');result.excluded.push_back(windowsCaptureSource(list.substr(0,pos)).id);
-  if(pos==list.npos)break;list.remove_prefix(pos+1);
- }
+ result.images=p.images;result.allLocalApplications=p.allowed==L"*";result.localPatterns=true;
+ auto add=[](std::wstring_view list,std::vector<std::string>& out){
+  while(!list.empty()){
+   auto pos=list.find(L';');std::string id="win32:";
+   for(auto c:list.substr(0,pos))id.push_back(static_cast<char>(autoLower(c)));
+   out.push_back(std::move(id));if(pos==list.npos)break;list.remove_prefix(pos+1);
+  }
+ };
+ if(!result.allLocalApplications)add(p.allowed,result.allowed);
+ add(p.excluded,result.excluded);
  return result;
 }
 inline bool localPolicyHasSources(const CapturePolicy& p)noexcept{return p.allLocalApplications||!p.allowed.empty();}
