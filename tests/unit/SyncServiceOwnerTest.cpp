@@ -30,6 +30,17 @@ int main(){
  const auto data=encodeStartupSync({r,other});auto restored=decodeStartupSync(data);
  assert(restored.size()==2&&restored[0].peer==r.peer&&restored[1].capturePolicy.images&&restored[1].startupRestore);
  assert(decodeStartupSync(L"1|broken").empty());
+ auto native=r;native.historyBackend=HistoryBackendKind::native;native.sidecarDatabasePath=native.historyDatabasePath+L".sync.db";
+ const auto nativeData=encodeStartupSync({native});
+ assert(!nativeData.empty()&&decodeStartupSync(nativeData).empty());
+ auto nativeRestored=decodeStartupSync(nativeData,false,HistoryBackendKind::native);
+ assert(nativeRestored.size()==1&&nativeRestored[0].startupRestore&&nativeRestored[0].historyBackend==HistoryBackendKind::native&&nativeRestored[0].sidecarDatabasePath==native.sidecarDatabasePath&&nativeRestored[0].peer==native.peer);
+ assert(decodeStartupSync(data,false,HistoryBackendKind::native).empty());
+ assert(encodeStartupSync({r,native}).empty());
+ auto wrongSidecar=native;wrongSidecar.sidecarDatabasePath=L"legacy.sync.db";assert(!startupValid(wrongSidecar)&&encodeStartupSync({wrongSidecar}).empty());
+ auto nativeOther=native;nativeOther.peer=other.peer;
+ assert(decodeStartupSync(encodeStartupSync({native,nativeOther}),false,HistoryBackendKind::native).empty());
+
  auto duplicate=other;duplicate.port=r.port;
  assert(decodeStartupSync(encodeStartupSync({r,duplicate})).empty());
  SyncServiceFleet fleet;
