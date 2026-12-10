@@ -322,6 +322,7 @@ public:
  }
  // Display-only bounded projection. Raw formats are authoritative for
  // original paste; never use this projection for outbound sync or edits.
+ HistoryPayloadResult readCompositionPayload(ClipId id)override{return readLocalPreview(id);}
  HistoryPayloadResult readLocalPreview(ClipId id){
   using L=ClipboardLoadStatus;using namespace sqlite_write;
   auto ordinary=readPayload(id);if(ordinary.status==L::loaded)return ordinary;

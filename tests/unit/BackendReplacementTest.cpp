@@ -176,12 +176,17 @@ int main(int argc,char** argv){
   auto second=capture.saveLocal({secondPayload,"win32:notepad.exe",2000});assert(second.status==LocalSaveStatus::inserted);
   assert(loader->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{65,0,13,0,10,0,66,0,0,0}));
-  assert(loader->load({{saved.id,second.id},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
+  assert(loader->load({{saved.id,second.id},PasteMode::Original}).loaded());
+  assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{65,0,13,0,10,0,66,0,0,0}));
   assert(platform.setting.setText(u"DasteNativeMultiPasteSeparator",u" | ")&&platform.setting.setInteger(u"DasteNativeReverseMultiPaste",1));
   auto reverse=panel.loader();assert(reverse->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,32,0,124,0,32,0,65,0,0,0}));
   assert(platform.setting.setText(u"DasteNativeMultiPasteSeparator",u""));auto noSeparator=panel.loader();assert(noSeparator->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,65,0,0,0}));
+  // Same common-format aggregation contract as Ditto's CF_HDROP aggregator.
+  auto drop=[](char16_t suffix){std::vector<std::uint8_t> b(20);b[0]=20;b[16]=1;for(auto c:std::u16string{u'C',u':',u'\\',suffix}){b.push_back(static_cast<std::uint8_t>(c));b.push_back(static_cast<std::uint8_t>(c>>8));}b.insert(b.end(),{0,0,0,0});return b;};
+  auto files=composeFileDrops({drop(u'a'),drop(u'b')});assert(files&&files->size()==42&&(*files)[26]=='a'&&(*files)[36]=='b');
+  auto malformed=drop(u'a');malformed.resize(22);assert(!composeFileDrops({malformed,drop(u'b')}));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});

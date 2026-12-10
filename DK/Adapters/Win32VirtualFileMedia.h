@@ -16,7 +16,7 @@ inline bool validNamedFileDrop(const std::vector<std::uint8_t>& bytes)noexcept{
  bool previousZero=false,hasName=false;std::size_t entries=0;
  for(std::size_t i=d.pFiles;i<bytes.size();i+=unit){
   const bool zero=bytes[i]==0&&(unit==1||bytes[i+1]==0);
-  if(zero){if(previousZero)return hasName&&entries>0;previousZero=true;if(hasName)++entries;}
+  if(zero){if(!hasName)return false;if(previousZero)return entries>0;previousZero=true;++entries;}
   else{if(entries>=4096)return false;previousZero=false;hasName=true;}
  }
  return false;

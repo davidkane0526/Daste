@@ -43,7 +43,7 @@ public:
       while(!stop_.load()){
        if(!session.pump())break;
        if(saveRequested_.exchange(false))session.saveCurrent();
-       if(MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT)==WAIT_FAILED)break;
+       if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED)break;
       }
       session.stop();
      }

@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipboardLoadPort.h"
 #include "ClipboardPayloadWriter.h"
+#include "MultiFileDrop.h"
 #include <optional>
 #include <algorithm>
 #include <stdexcept>
@@ -19,6 +20,7 @@ public:
  virtual std::optional<LocalNamedFormats> readLocalNamed(ClipId){return std::nullopt;}
  // Explicit plain-text requests may select only the stored Unicode representation.
  virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
+ virtual HistoryPayloadResult readCompositionPayload(ClipId id){return readPayload(id);}
  virtual void saveCombined(const ClipboardPayload&){}
 };
 // Native backend loading: explicit multi-selection plain text only.
@@ -32,11 +34,33 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
  }
  ClipboardLoadResult loadValidated(const ClipboardLoadRequest& request)noexcept override{
   using L=ClipboardLoadStatus;
-  if(request.ids.size()!=1&&request.mode!=PasteMode::PlainText)return {L::unsupported};
+
   try{
    if(request.ids.size()>1){
     ClipboardPayload combined;std::vector<std::uint8_t> bytes;
     auto ids=request.ids;if(reverse_)std::reverse(ids.begin(),ids.end());bool first=true;
+    if(request.mode==PasteMode::Original){
+     // Ditto CClipIDs::GetTypes intersects formats common to all entries.
+     // Preserve file lists; rich-text composition needs its own aggregator
+     // and must not silently be advertised as original rich paste.
+     bool allFiles=true,allText=true,allRich=true,allHtml=true;
+     std::vector<std::vector<std::uint8_t>> files;
+     for(auto id:ids){
+      auto read=source_.readCompositionPayload(id);if(read.status!=L::loaded)return {read.status};
+      const auto* drop=read.payload.find(ClipboardFormatId::fileDrop);
+      allFiles=allFiles&&drop;if(drop)files.push_back(drop->bytes);
+      allText=allText&&read.payload.contains(ClipboardFormatId::unicodeText);
+      allRich=allRich&&read.payload.contains(ClipboardFormatId::richText);
+      allHtml=allHtml&&read.payload.contains(ClipboardFormatId::html);
+     }
+     if(allRich||allHtml)return {L::unsupported};
+     if(allFiles){
+      auto joined=composeFileDrops(files);if(!joined)return {L::unsupported};
+      if(combined.add(ClipboardFormatId::fileDrop,std::move(*joined))!=ClipboardPayloadStatus::ok)return {L::failed};
+      auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;
+     }
+     if(!allText)return {L::unsupported};
+    }
     for(auto id:ids){
      auto read=source_.readPlainPayload(id);if(read.status!=L::loaded)return {read.status};
      const auto* text=read.payload.find(ClipboardFormatId::unicodeText);if(!text||text->bytes.size()<2||text->bytes.size()%2||text->bytes[text->bytes.size()-1]||text->bytes[text->bytes.size()-2])return {L::unsupported};

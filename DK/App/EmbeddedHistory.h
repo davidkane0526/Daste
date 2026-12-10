@@ -878,9 +878,12 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  if(selection.size()>1){
    if(dk::panel::nativeProfile()&&command==0){
     if(!sameDatabase()||!scriptGuid.empty())return;auto ids=selectedIds();
-    if(!plain&&prompt(hwnd,language?L"将选中的条目合并为纯文本后粘贴？原始富文本和图片不会合并。":L"Paste the selected clips as combined plain text? Rich text and images are not merged.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
     busy=true;std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;return;}
-    if(!clipboard->load({ids,dk::PasteMode::PlainText}).loaded()){busy=false;status=tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
+    auto loaded=clipboard->load({ids,plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
+    if(!plain&&loaded.status==dk::ClipboardLoadStatus::unsupported){
+     if(prompt(hwnd,language?L"原始多选格式暂不支持。是否合并为纯文本？":L"Original multi-paste is unavailable for these formats. Combine as plain text instead?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)loaded=clipboard->load({ids,dk::PasteMode::PlainText});
+    }
+    if(!loaded.loaded()){busy=false;status=tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
     if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)||!pasteTargetPort.validTarget()){busy=false;status=tr(L"Copied without sending paste");InvalidateRect(hwnd,nullptr,FALSE);return;}
     nativePasteIds=std::move(ids);pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
     if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){nativePasteIds.clear();pastePending=false;busy=false;return;}
@@ -890,8 +893,8 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
    busy=true;auto ids=selectedIds();std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
-   const auto loaded=clipboard->load({std::move(ids),(plain||nativeScope())?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
-   status=loaded.loaded()?tr(nativeScope()?L"Selected clips copied as plain text":L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
+   const auto loaded=clipboard->load({std::move(ids),plain?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
+   status=loaded.loaded()?tr(L"Selected clips copied to clipboard"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  const auto id=page.rows[layout.selected].id;
  if(!selection.contains(layout.selected))return;
