@@ -24,7 +24,7 @@ class Win32ClipboardPayloadReader final : public IClipboardPayloadReader {
 
 public:
     using Open = HRESULT (WINAPI*)(IDataObject**);
-    explicit Win32ClipboardPayloadReader(Open open,bool strictFormats=false) noexcept : open_(open),strict_(strictFormats) {}
+    explicit Win32ClipboardPayloadReader(Open open,bool strictFormats=false,bool localFallback=false) noexcept : open_(open),strict_(strictFormats),localFallback_(localFallback) {}
 
     ClipboardPayloadReadResult read(
         IClipboardCapturePort& port, const ClipboardCaptureToken& token,
@@ -76,7 +76,7 @@ public:
                 if(strict_&&f.cfFormat!=CF_LOCALE)return {S::unsupported,{}};
                 continue;
             }
-            if(mapping->format==ClipboardFormatId::fileDrop&&!strict_)continue; // do not expand the legacy capture path
+            if(mapping->format==ClipboardFormatId::fileDrop&&!strict_&&!localFallback_)continue; // do not expand the legacy capture path
             if(payload.contains(mapping->format))continue;
             f.tymed &= (TYMED_HGLOBAL | TYMED_ISTREAM);
             if (!f.tymed){if(strict_)return {S::unsupported,{}};continue;}
@@ -92,7 +92,7 @@ public:
 
             OwnedMedium medium;
             const HRESULT dataStatus = object->GetData(&f, &medium.data);
-            if (FAILED(dataStatus)) return {fromHRESULT(dataStatus), {}};
+            if (FAILED(dataStatus)){if(localFallback_&&dataStatus!=E_ACCESSDENIED)continue;return {fromHRESULT(dataStatus), {}};}
             medium.acquired = true;
             status = checkpoint(port, token, cancellation);
             if (status != S::ok) return {status, {}};
@@ -104,15 +104,14 @@ public:
             }
             const auto appended = Win32ClipboardMediumReader::append(
                 *mapping, medium.data, payload, port, token, cancellation);
-            if (appended != ClipboardMediumReadStatus::ok)
-                return {fromMedium(appended), {}};
+            if (appended != ClipboardMediumReadStatus::ok){if(localFallback_&&appended!=ClipboardMediumReadStatus::permissionDenied&&appended!=ClipboardMediumReadStatus::stale&&appended!=ClipboardMediumReadStatus::cancelled)continue;return {fromMedium(appended), {}};}
         }
         return {S::failed, {}};
     }
 
 private:
     Open open_;
-    bool strict_=false;
+    bool strict_=false,localFallback_=false;
     static std::uint32_t ansiCodePage(IDataObject& object) noexcept {
         FORMATETC locale{CF_LOCALE, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         OwnedMedium medium;

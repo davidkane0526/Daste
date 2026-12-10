@@ -164,14 +164,40 @@ public:
    if(!menu){dk_native::show(owner_);if(persistentSync_&&!syncRestored_&&dk_native::nativeCaptureActive()){syncRestored_=true;dk_native::restoreSyncService(owner_);}return;}
    HMENU popup=CreatePopupMenu();if(!popup)return;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   AppendMenuW(popup,MF_STRING,1,chinese?L"打开 Daste":L"Open Daste");
+   const bool capturing=backend_->captureControl().requested();
+   AppendMenuW(popup,MF_STRING,1,chinese?L"打开剪贴板历史":L"Open clipboard history");
    AppendMenuW(popup,MF_STRING,2,chinese?L"设置":L"Settings");
+   AppendMenuW(popup,MF_STRING,4,chinese?L"全局快捷键":L"Global hotkeys");
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-   AppendMenuW(popup,MF_STRING,3,chinese?L"退出原生核心":L"Exit native core");
-   POINT pt{};GetCursorPos(&pt);SetForegroundWindow(owner_);
-   auto cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);
+   AppendMenuW(popup,MF_STRING|(capturing?MF_CHECKED:0),5,chinese?L"剪贴板捕获":L"Clipboard capture");
+   if(persistentSync_){AppendMenuW(popup,MF_STRING,6,chinese?L"数据库管理":L"Database management");AppendMenuW(popup,MF_STRING,7,chinese?L"导入旧版历史":L"Import legacy history");AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");}
+   AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+   AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
+   AppendMenuW(popup,MF_STRING,10,chinese?L"关于 Daste":L"About Daste");
+   AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+   AppendMenuW(popup,MF_STRING,3,chinese?L"退出 Daste":L"Exit Daste");
+   POINT pt{};GetCursorPos(&pt);SetForegroundWindow(owner_);UINT cmd=0;bool shown=false;
+   const auto appearance=backend_->settings().integer(u"DasteAppearance",0);
+   const bool dark=appearance==2||(appearance==0&&darkSystem());
+   const bool material=backend_->settings().integer(u"DasteAcrylic",1)!=0;
+   const int mode=backend_->settings().integer(u"DasteMaterialMode",3),opacity=backend_->settings().integer(u"DasteAcrylicTint",12);
+   HIGHCONTRASTW hc{sizeof(hc)};BOOL screenReader=FALSE;
+   const bool accessible=(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))||(SystemParametersInfoW(SPI_GETSCREENREADER,0,&screenReader,0)&&screenReader);
+   if(!accessible&&!dk_native::activeMenu){
+    try{dk_native::loadPersistentGlassParameters();const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
+     if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity)){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
+    }catch(...){dk_native::activeMenu=nullptr;}
+   }
+   if(!shown)cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);
    DestroyMenu(popup);PostMessageW(owner_,WM_NULL,0,0);
-   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3)PostQuitMessage(0);
+   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
+   else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
+   else if(cmd==5)dk_native::toggleCapture(owner_);
+   else if(cmd==6)manageLocalHistory(owner_);
+   else if(cmd==7)openLocalImport(owner_);
+   else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
+   else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
+   else if(cmd==10){auto about=L"Daste Native Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{

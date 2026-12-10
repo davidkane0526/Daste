@@ -233,6 +233,7 @@ int main(int argc,char** argv){
   {
    NativeHistoryStore store(namedPath);
    LocalClipboardRecord record{text,"win32:word.exe",100,{{"CF_UNICODETEXT",{65,0,0,0}},{"Vendor.Custom",{0,255,3}}}};
+   record.sourceIcon.assign(ownerIconBytes,255);
    auto first=store.saveLocal(record);assert(first.status==LocalSaveStatus::inserted);
    auto same=store.saveLocal(record);assert(same.status==LocalSaveStatus::duplicate&&same.id==first.id);
    record.named.back().bytes[1]=254;assert(store.saveLocal(record).status==LocalSaveStatus::inserted);
@@ -240,6 +241,7 @@ int main(int argc,char** argv){
    assert(store.readPlainPayload(first.id).payload==text);
   }
   {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);
+   {NativeHistoryRepository icons(namedPath);auto page=icons.queryLayers("",0,48,0).second;assert(page.rows.size()==2&&page.rows.front().ownerExe=="word.exe"&&page.rows.front().appIcon&&page.rows.front().appIcon->width==64);assert(page.rows[0].appIcon==page.rows[1].appIcon);}
    LocalClipboardRecord safe{text,"win32:notepad.exe",200,{{"CF_UNICODETEXT",{65,0,0,0}},{"CF_LOCALE",{9,4,0,0}}},true};
    auto saved=reopened.saveLocal(safe);assert(saved.status==LocalSaveStatus::inserted&&reopened.readPayload(saved.id).payload==text&&reopened.readLocalNamed(saved.id)->size()==2);
    assert(reopened.saveLocal(safe).status==LocalSaveStatus::duplicate);

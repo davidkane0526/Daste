@@ -25,7 +25,7 @@ class NativeCaptureSession{
  }
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);
-  if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
+  if(message==WM_CLIPBOARDUPDATE&&!self.active_&&(!self.enabled_||self.enabled_->load())){
    self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();self.attempt();
   }
  }

@@ -134,7 +134,7 @@ class Win32ExtendedClipboardReader final:public IClipboardPayloadReader{
  Win32LocalNamedClipboardReader named_;
  Win32ClipboardPayloadReader fallback_;bool tolerant_=false;
 public:
- explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard,bool tolerant=false):strict_(open,true),named_(open,tolerant),fallback_(open,false),tolerant_(tolerant){}
+ explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard,bool tolerant=false):strict_(open,true),named_(open,tolerant),fallback_(open,false,true),tolerant_(tolerant){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& p,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept override{
   if(tolerant_){
    auto r=named_.read(p,t,cancel);
