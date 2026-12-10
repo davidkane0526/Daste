@@ -1,0 +1,56 @@
+#pragma once
+#include <windows.h>
+#include <cwchar>
+#include "../Services/PanelBackendAccess.h"
+#include "../Services/LegacyPanelOptions.h"
+namespace dk::panel {
+// Host owns the backend and optional compatibility capabilities. The
+// owner thread binds once, drains all panel work, then unbinds.
+class IPanelHostServices{
+public:
+ virtual ~IPanelHostServices()=default;
+ virtual IApplicationBackend& backend()noexcept=0;
+ virtual app::ILegacyPanelOptions* legacy()noexcept=0;
+ virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
+ virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;
+ virtual void requestLegacyEdit(HWND,std::int64_t)noexcept=0;
+ virtual void openLegacySettings(HWND)noexcept=0;
+ virtual void reopenDatabase(HWND)noexcept=0;
+ virtual bool darkSystem()noexcept=0;
+ virtual HICON windowIcon()noexcept=0; // shared, not destroyed
+ virtual HICON ownedBrandIcon()noexcept=0; // caller destroys
+ virtual void discardException()noexcept=0;
+ virtual void stopHotkeys()noexcept=0;
+ virtual bool hotkeyBound()noexcept=0;
+ virtual bool hotkeyRegistered()noexcept=0;
+ virtual DWORD hotkeyError()noexcept=0;
+};
+inline IPanelHostServices* boundHost=nullptr;
+inline bool bindHost(IPanelHostServices& host)noexcept{if(boundHost&&boundHost!=&host)return false;boundHost=&host;return true;}
+inline bool unbindHost(IPanelHostServices& host)noexcept{if(boundHost!=&host)return false;boundHost=nullptr;return true;}
+inline IPanelHostServices& services(){if(!boundHost)throw std::logic_error("panel host not bound");return *boundHost;}
+inline IApplicationBackend& backend(){return services().backend();}
+inline bool nativeProfile(){return services().legacy()==nullptr;}
+inline app::ILegacyPanelOptions& legacyOptions(){auto* port=services().legacy();if(!port)throw std::logic_error("legacy capability unavailable");return *port;}
+inline PanelBackendAccess panelBackend(){return PanelBackendAccess(backend());}
+inline std::wstring nativeText(std::u16string_view text){return {text.begin(),text.end()};}
+inline IEngineCompatibility& engineCompatibility(){return backend().engineCompatibility();}
+inline void resolvePasteTarget(HWND& root,HWND& child,DWORD pid){services().resolvePasteTarget(root,child,pid);}
+inline void notifyHistoryDeleted(std::int64_t id){services().notifyHistoryDeleted(id);}
+inline void requestLegacyEdit(HWND owner,std::int64_t id){services().requestLegacyEdit(owner,id);}
+inline void discardPanelException()noexcept{if(boundHost)boundHost->discardException();}
+inline bool hideOnActivation(){return nativeProfile()?backend().settings().integer(u"DasteNativeHideOnActivation",1)!=0:legacyOptions().GetHideDittoOnHotKeyIfAlreadyShown();}
+inline bool setHideOnActivation(bool value){if(nativeProfile())return backend().settings().setInteger(u"DasteNativeHideOnActivation",value?1:0);legacyOptions().SetHideDittoOnHotKeyIfAlreadyShown(value);return true;}
+struct PanelProfile{
+ static std::u16string key(const wchar_t* value){return {value,value+wcslen(value)};}
+ static long GetProfileLong(const wchar_t* name,long fallback){return backend().settings().integer(key(name),static_cast<std::int32_t>(fallback));}
+ static void SetProfileLong(const wchar_t* name,long value){backend().settings().setInteger(key(name),static_cast<std::int32_t>(value));}
+ static std::wstring GetProfileString(const wchar_t* name,const wchar_t* fallback){return nativeText(backend().settings().text(key(name),key(fallback)));}
+ static bool SetProfileString(const wchar_t* name,const std::wstring& value){return backend().settings().setText(key(name),std::u16string(value.begin(),value.end()));}
+ static std::wstring GetDBPath(){return nativeText(backend().historyLocation().activeLocation());}
+};
+inline std::unique_ptr<IClipboardLoadPort> clipboardLoader(const std::wstring& script){return panelBackend().loader(std::u16string(script.begin(),script.end()));}
+inline std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,const std::wstring& value,const std::string& rtf,const PreviewSnapshot& revision){
+ return backend().prepareHistoryEdit(source,std::u16string(value.begin(),value.end()),rtf,revision);
+}
+}

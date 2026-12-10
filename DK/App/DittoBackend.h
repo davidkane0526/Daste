@@ -98,14 +98,3 @@ inline std::optional<HistoryEditRequest> prepareHistoryEdit(std::int64_t source,
 }
 }
 
-namespace dk::app {
-// Windows UI text boundary; no MFC string in the panel.
-struct PanelProfile{
- static long GetProfileLong(const wchar_t* key,long fallback){return backend().settings().integer(std::u16string(key,key+wcslen(key)),static_cast<std::int32_t>(fallback));}
- static void SetProfileLong(const wchar_t* key,long value){backend().settings().setInteger(std::u16string(key,key+wcslen(key)),static_cast<std::int32_t>(value));}
- static std::wstring GetProfileString(const wchar_t* key,const wchar_t* fallback){return nativeText(backend().settings().text(std::u16string(key,key+wcslen(key)),std::u16string(fallback,fallback+wcslen(fallback))));}
- static bool SetProfileString(const wchar_t* key,const std::wstring& value){return backend().settings().setText(std::u16string(key,key+wcslen(key)),std::u16string(value.begin(),value.end()));}
- static std::wstring GetDBPath(){return nativeText(backend().historyLocation().activeLocation());}
-};
-inline std::unique_ptr<IClipboardLoadPort> clipboardLoader(const std::wstring& script){return panelBackend().loader(std::u16string(script.begin(),script.end()));}
-}

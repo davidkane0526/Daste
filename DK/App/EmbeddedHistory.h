@@ -26,7 +26,7 @@
 #include "../Services/AiTextClient.h"
 #include "../UI/Renderer/OwnedTextSurface.h"
 #include <richedit.h>
-#include "../Adapters/DittoPanelOptions.h"
+#include "PanelHostServices.h"
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
 #include "../UI/Layout/CardLayout.h"
@@ -56,7 +56,7 @@
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/Win32PasteTarget.h"
 #include "../Adapters/Win32TrayCommandPort.h"
-#include "DittoBackend.h"
+// The host supplies the selected backend and optional legacy capabilities.
 #include "../Services/LatestQuery.h"
 #include "../Services/FocusPastePolicy.h"
 #include "../Services/BackgroundTask.h"
@@ -195,6 +195,8 @@ std::unique_ptr<Worker> worker;
 bool archivePreview=false;
 std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
 dk::app::NativeTrialController nativeTrialController;
+bool nativeScope(){return nativeTrial||dk::panel::nativeProfile();}
+bool nativeCaptureActive(){return nativeTrial?nativeTrialController.active():dk::panel::backend().captureControl().connected();}
 constexpr UINT_PTR nativeCaptureMonitor=527;
 void stopLiveSync();
 void restoreSyncService(HWND owner);
@@ -212,6 +214,20 @@ int themeMode=0,accentIndex=0;
 constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
 int settingCount(){return settingsPage==layoutPage?6:8;}
+bool nativeSettingSupported(int i){
+ if(!dk::panel::nativeProfile())return true;
+ switch(settingsPage){
+ case appearancePage:case layoutPage:case displayPage:case syncPage:case syncDevicesPage:return true;
+ case systemPage:return i==1||i==2||i==3||i==4||i==7;
+ case historyPage:return i==4||i==7;
+ case pastePage:return i==4||i==7;
+ case shortcutsPage:return i==0||i==1||i==7;
+ case statsPage:return i==4||i==6||i==7;
+ case behaviorPage:return i==0||i==1||i==2||i==7;
+ default:return i==7;
+ }
+}
+bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==systemPage&&(i==2||i==3))||(settingsPage==historyPage&&i==4));}
 int settingBank(){return (settingsPage/4)*4;}
 int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
 dk::PanelTheme palette=dk::darkPanel;
@@ -444,9 +460,9 @@ void focusSearchInput(HWND hwnd){
   SetFocus(hwnd);
   SetPropW(hwnd,L"Daste.ActivationForeground",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(GetForegroundWindow()==hwnd?1:0)));
   SetPropW(hwnd,L"Daste.ActivationSearchFocus",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(searchBox&&GetFocus()==searchBox?1:0)));
-  SetPropW(hwnd,L"Daste.HotkeyBound",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.bound()?1:0)));
-  SetPropW(hwnd,L"Daste.HotkeyRegistered",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.registered()?1:0)));
-  SetPropW(hwnd,L"Daste.HotkeyError",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::primaryHotkey.error())));
+  SetPropW(hwnd,L"Daste.HotkeyBound",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::panel::services().hotkeyBound()?1:0)));
+  SetPropW(hwnd,L"Daste.HotkeyRegistered",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::panel::services().hotkeyRegistered()?1:0)));
+  SetPropW(hwnd,L"Daste.HotkeyError",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(dk::panel::services().hotkeyError())));
   InvalidateRect(hwnd,nullptr,FALSE);
 }
 void stopForegroundWatch(HWND hwnd){
@@ -720,11 +736,11 @@ std::vector<std::int64_t> selectedIds(){
 }
 bool sameDatabase(){
  if(archivePreview)return false;
- try{auto current=dk::app::PanelProfile::GetDBPath();return path==utf8(std::wstring_view(current.c_str(),current.size()))&&(!nativeTrial||nativeTrial->valid());}catch(...){return false;}
+ try{auto current=dk::panel::PanelProfile::GetDBPath();return path==utf8(std::wstring_view(current.c_str(),current.size()))&&(!nativeTrial||nativeTrial->valid());}catch(...){return false;}
 }
 std::unique_ptr<dk::IClipboardLoadPort> panelClipboardLoader(const std::wstring& script=std::wstring()){
  if(nativeTrial){if(!script.empty())throw std::invalid_argument("native scripts unavailable");return nativeTrial->loader();}
- return dk::app::clipboardLoader(script);
+ return dk::panel::clipboardLoader(script);
 }
 std::wstring nativePathWide(std::string_view value){
  if(value.empty())return {};
@@ -734,7 +750,8 @@ std::wstring nativePathWide(std::string_view value){
  if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n)!=n)throw std::runtime_error("native path conversion failed");
  return out;
 }
-std::wstring syncHistoryPath(){return nativeTrial?std::wstring(nativePathWide(nativeTrial->historyPathUtf8()).c_str()):dk::app::PanelProfile::GetDBPath();}
+std::wstring syncHistoryPath(){return nativeTrial?nativePathWide(nativeTrial->historyPathUtf8()):dk::panel::PanelProfile::GetDBPath();}
+std::wstring nativeSidecar(){return nativeTrial?nativePathWide(nativeTrial->sidecarPathUtf8()):syncHistoryPath()+L".sync.db";}
 void resetTrialSyncView(HWND hwnd){
  syncSettingsReady=false;syncSettingsLoading=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncLocalName.clear();syncEnabled=false;syncReceiveToClipboard=false;syncSetup.clear();
  RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");
@@ -742,12 +759,12 @@ void resetTrialSyncView(HWND hwnd){
 void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
  if(!currentSearchForAction(hwnd))return;
- if(nativeTrial){requestPreview(hwnd);return;}
+ if(nativeScope()){requestPreview(hwnd);return;}
  auto id=page.rows[layout.selected].id;
- try{if(!dk::app::engineCompatibility().historyContains(id))return;}catch(...){return;}
+ try{if(!dk::panel::engineCompatibility().historyContains(id))return;}catch(...){return;}
  auto owner=host;DestroyWindow(hwnd);
  // The existing Ditto editor handles original formats and persistence.
- dk::app::requestLegacyEdit(owner,id);
+ dk::panel::requestLegacyEdit(owner,id);
 }
 void showProperties(HWND hwnd){
  if(busy||loading||settingsOpen||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected))return;
@@ -783,13 +800,13 @@ void finishFocusPaste(HWND hwnd){
  if(decision==Decision::send){
    // Adapter revalidates sequence, focus and modifiers immediately before input.
    if(pasteTargetPort.sendBoundPaste(pasteSequence)){
-     dk::app::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(Outcome::sent));
+     dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(Outcome::sent));
      historyDirty=true;parkPanel(hwnd);return;
    }
    outcome=Outcome::sendFailed;
  }else if(decision==Decision::targetInvalid)outcome=Outcome::targetInvalid;
  else if(decision==Decision::clipboardChanged)outcome=Outcome::clipboardChanged;
- dk::app::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(outcome));
+ dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(outcome));
  status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }
 bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int64_t> ids,
@@ -799,7 +816,7 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
- if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request),trial=nativeTrial]{auto repository=trial?trial->repository():dk::app::panelBackend().history(request.path);
+ if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request),trial=nativeTrial]{auto repository=trial?trial->repository():dk::panel::panelBackend().history(request.path);
    const auto result=repository->mutate(dk::historyMutation(request));
    return dk::ClipMutationResult{result.committed(),result.count,result.createdId};})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
@@ -825,7 +842,7 @@ void completeClipMutation(HWND hwnd){
   return;
  }
  const auto id=request.ids.empty()?result.createdId:request.ids.front();
- if(!nativeTrial&&(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard))dk::app::notifyHistoryDeleted(id);
+ if(!nativeTrial&&(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard))dk::panel::notifyHistoryDeleted(id);
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
@@ -855,34 +872,34 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
    busy=true;auto ids=selectedIds();std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
-   const auto loaded=clipboard->load({std::move(ids),(plain||nativeTrial)?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
-   status=loaded.loaded()?tr(nativeTrial?L"Selected clips copied as plain text":L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
+   const auto loaded=clipboard->load({std::move(ids),(plain||nativeScope())?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
+   status=loaded.loaded()?tr(nativeScope()?L"Selected clips copied as plain text":L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  const auto id=page.rows[layout.selected].id;
  if(!selection.contains(layout.selected))return;
  try {
-   auto current=dk::app::PanelProfile::GetDBPath();
+   auto current=dk::panel::PanelProfile::GetDBPath();
    if(path!=utf8(std::wstring_view(current.c_str(),current.size()))||(nativeTrial&&!nativeTrial->valid())) {
      status=tr(L"Database changed; reopen panel"); InvalidateRect(hwnd,nullptr,FALSE); return;
    }
  } catch(...) { status=tr(L"Database unavailable"); InvalidateRect(hwnd,nullptr,FALSE); return; }
  busy=true;
  if(command==2) {
-   if(!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
+   if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,tr(L"Delete this history entry from this device?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES) {
      if(startClipMutation(hwnd,dk::ClipMutationKind::remove,{id}))return;
      status=tr(L"Delete failed");
    }
  } else if(command==1) {
    std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
-   status=loaded.loaded()?tr(nativeTrial?L"Copied to clipboard":L"Ditto reported clipboard load"):tr(L"Copy failed");
+   status=loaded.loaded()?tr(nativeScope()?L"Copied to clipboard":L"Ditto reported clipboard load"):tr(L"Copy failed");
  } else {
    std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader(scriptGuid);}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
    if(!loaded.loaded())status=tr(L"Cannot load clip");
-   else if(!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)){status=tr(L"Copied without sending paste");}
+   else if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)){status=tr(L"Copied without sending paste");}
    else if(!pasteTargetPort.validTarget()){
-     dk::app::PanelProfile::SetProfileLong(L"DasteLastPasteResult",2);status=tr(L"Target focus not restored; clip copied only");
+     dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",2);status=tr(L"Target focus not restored; clip copied only");
    }else{
      pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
      if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){
@@ -1218,7 +1235,7 @@ void completePreviewSave(HWND hwnd){
  previewSaveWasEditing=true;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveIsNew=false;
  RemovePropW(hwnd,L"Daste.PreviewSavePending");busy=false;
  if(result.saved&&isNew&&path==savedPath&&sameDatabase()){
-  if(!nativeTrial)dk::app::engineCompatibility().previewCreated(result.saved,result.crc);
+  if(!nativeTrial)dk::panel::engineCompatibility().previewCreated(result.saved,result.crc);
  }
  if(!previewing||!previewEdit||(!wasEditing&&!aiResult)||detail.id!=source||path!=savedPath||!sameDatabase()){
   if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
@@ -1234,14 +1251,14 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   // MFC format preparation and CRC stay on their owning UI thread. The
   // immutable request and independent SQLite transaction run in the worker.
   auto revision=overwrite?detail.revision:dk::PreviewSnapshot{};
-  auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::app::prepareHistoryEdit(source,value,rtf,revision);
+  auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::panel::prepareHistoryEdit(source,value,rtf,revision);
   if(!prepared)return false;
   auto request=std::move(*prepared);
   previewSavePath=path;previewSaveSource=source;
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
   if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path,trial=nativeTrial]{
-      auto repository=trial?trial->repository():dk::app::panelBackend().history(dbPath);return repository->saveEdit(request,overwrite);
+      auto repository=trial?trial->repository():dk::panel::panelBackend().history(dbPath);return repository->saveEdit(request,overwrite);
   })){
    KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;
    previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;
@@ -1249,7 +1266,7 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   busy=true;SendMessageW(previewEdit,EM_SETREADONLY,TRUE,0);
   SetPropW(hwnd,L"Daste.PreviewSavePending",reinterpret_cast<HANDLE>(1));
   InvalidateRect(hwnd,nullptr,FALSE);return true;
- }catch(...){dk::app::discardPanelException();}
+ }catch(...){dk::panel::discardPanelException();}
  previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;
  return false;
 }
@@ -1407,25 +1424,25 @@ HRESULT presentPanel(HWND hwnd){
 }
 void loadPersistentGlassParameters(){
  dk::PersistentGlassParameters p;
- p.blur=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteLiveBlur",26));
- p.tint=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteLiveTint",12));
- p.saturation=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteLiveSaturation",100));
- p.brightness=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteLiveBrightness",100));
- p.overlay=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12));
- p.color=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1));
+ p.blur=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveBlur",26));
+ p.tint=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveTint",12));
+ p.saturation=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveSaturation",100));
+ p.brightness=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveBrightness",100));
+ p.overlay=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12));
+ p.color=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1));
  dk::LiquidGlass::setPersistentParameters(p);
 }
 void savePersistentGlassParameters(dk::PersistentGlassParameters p){
- dk::app::PanelProfile::SetProfileLong(L"DasteLiveBlur",p.blur);
- dk::app::PanelProfile::SetProfileLong(L"DasteLiveTint",p.tint);
- dk::app::PanelProfile::SetProfileLong(L"DasteLiveSaturation",p.saturation);
- dk::app::PanelProfile::SetProfileLong(L"DasteLiveBrightness",p.brightness);
- dk::app::PanelProfile::SetProfileLong(L"DasteAcrylicTint",p.overlay);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteLiveBlur",p.blur);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteLiveTint",p.tint);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteLiveSaturation",p.saturation);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteLiveBrightness",p.brightness);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",p.overlay);
 }
 void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;
- darkAppearance=themeMode==2||(themeMode==0&&DarkAppWindows10Setting());palette=darkAppearance?uiStyle.dark:uiStyle.light;
+ darkAppearance=themeMode==2||(themeMode==0&&dk::panel::services().darkSystem());palette=darkAppearance?uiStyle.dark:uiStyle.light;
  if(high){
    auto rgb=[](int i){auto c=GetSysColor(i);return std::uint32_t(GetRValue(c))*65536u+std::uint32_t(GetGValue(c))*256u+GetBValue(c);};
    palette={rgb(COLOR_WINDOW),rgb(COLOR_BTNFACE),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOW),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOW)};
@@ -1487,7 +1504,7 @@ void completeRemoteUi(HWND hwnd){
    if(dk::parseUiStyle(result.bytes,candidate)&&dk::installUiBundle(dk::uiDirectory(),result,previous)){
      reloadUiStyle(hwnd);
      if(uiLastText==result.bytes){
-       remoteHighwater=result.manifest.revision;dk::app::PanelProfile::SetProfileLong(L"DasteUiRemoteRevision29",remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
+       remoteHighwater=result.manifest.revision;dk::panel::PanelProfile::SetProfileLong(L"DasteUiRemoteRevision29",remoteHighwater);remoteStatus=dk::UiRemoteStatus::applied;
      }else{
        dk::rollbackUiBundle(dk::uiDirectory());reloadUiStyle(hwnd);remoteStatus=dk::UiRemoteStatus::error;
      }
@@ -1538,9 +1555,9 @@ void updateAction(HWND hwnd,int i){
    if(!nativeUpdate.start(nativeAvailable,host,language!=0)){KillTimer(hwnd,nativeUpdateTimer);prompt(hwnd,tr(L"Cannot start updater. Use the release page for manual installation."),L"Daste",MB_OK|MB_ICONWARNING);}
    else {updateDisplay=0;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
  }
- else if(i==3){remoteAuto=!remoteAuto;dk::app::PanelProfile::SetProfileLong(L"DasteUiAutoUpdate",remoteAuto?1:0);remoteManual=false;
+ else if(i==3){remoteAuto=!remoteAuto;dk::panel::PanelProfile::SetProfileLong(L"DasteUiAutoUpdate",remoteAuto?1:0);remoteManual=false;
    if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}else{KillTimer(hwnd,remoteCheckTimer);remoteStatus=dk::UiRemoteStatus::paused;}}
- else if(i==4){remoteAuto=remoteManual=false;dk::app::PanelProfile::SetProfileLong(L"DasteUiAutoUpdate",0);KillTimer(hwnd,remoteCheckTimer);
+ else if(i==4){remoteAuto=remoteManual=false;dk::panel::PanelProfile::SetProfileLong(L"DasteUiAutoUpdate",0);KillTimer(hwnd,remoteCheckTimer);
    if(dk::rollbackUiBundle(dk::uiDirectory())){reloadUiStyle(hwnd);remoteStatus=dk::UiRemoteStatus::rolledBack;}else remoteStatus=dk::UiRemoteStatus::error;}
  else if(i==5)ShellExecuteW(hwnd,L"open",L"https://github.com/davidkane0526/Daste/releases",nullptr,nullptr,SW_SHOWNORMAL);
  InvalidateRect(hwnd,nullptr,FALSE);
@@ -1560,7 +1577,7 @@ bool nameBoard(HWND hwnd,bool rename,std::wstring& value){
 void createBoard(HWND hwnd){
  if(busy||loading||previewing||!sameDatabase())return;
  busy=true;std::wstring value;bool accepted=false;
- try{accepted=nameBoard(hwnd,false,value);}catch(...){dk::app::discardPanelException();}
+ try{accepted=nameBoard(hwnd,false,value);}catch(...){dk::panel::discardPanelException();}
  busy=false;
  if(accepted&&!startClipMutation(hwnd,dk::ClipMutationKind::createBoard,{},false,0,false,std::u16string(value.begin(),value.end()))){
   status=tr(L"Create pinboard failed");InvalidateRect(hwnd,nullptr,FALSE);
@@ -1612,10 +1629,10 @@ const wchar_t* settingName(int i){
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  return tr(names[settingsPage][i]);
 }
-int startupState(){return static_cast<int>(dk::app::backend().startup().state());}
+int startupState(){return static_cast<int>(dk::panel::backend().startup().state());}
 void toggleStartup(HWND hwnd){
  wchar_t debug[4]{};if(GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1'){prompt(hwnd,tr(L"Startup changes are disabled in debug sessions."),L"Daste",MB_OK);return;}
- auto& startup=dk::app::backend().startup();const auto state=startup.state();
+ auto& startup=dk::panel::backend().startup();const auto state=startup.state();
  if(state==dk::StartupState::otherOrUnavailable&&prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
  if(startup.setEnabled(state==dk::StartupState::disabled)==dk::StartupChange::failed)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
@@ -1632,14 +1649,14 @@ void resizePanelWidth(HWND hwnd){
 void endHeightResize(HWND hwnd){
  if(!resizingHeight)return;resizingHeight=false;
  GetWindowRect(hwnd,&restingRect);
- dk::app::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);
+ dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);
  if(GetCapture()==hwnd)ReleaseCapture();
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void updateLanguage(HWND hwnd){
  renderer.typography(language==1,uiStyle);rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
  SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
- dk::app::engineCompatibility().setLanguage(language==1);
+ dk::panel::engineCompatibility().setLanguage(language==1);
  if(host&&IsWindow(host))PostMessageW(host,WM_APP+0x53,0,0);
  refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -1650,27 +1667,27 @@ bool legacySettingsRequested=false;
 void openCoreSettings(HWND hwnd){
  if(!host||!IsWindow(host))return;
  auto owner=host;DestroyWindow(hwnd);
- legacySettingsRequested=true;SendMessageW(owner,WM_COMMAND,ID_FIRST_OPTION,0);legacySettingsRequested=false;
+ legacySettingsRequested=true;dk::panel::services().openLegacySettings(owner);legacySettingsRequested=false;
 }
 bool editRetentionNumber(HWND hwnd,bool days){
- const long current=days?dk::app::legacyOptions().GetExpiredEntries():dk::app::legacyOptions().GetMaxEntries();
+ const long current=days?dk::panel::legacyOptions().GetExpiredEntries():dk::panel::legacyOptions().GetMaxEntries();
  dk::NameDialog dialog{tr(days?L"Retention days":L"Maximum records"),tr(days?L"Retention days":L"Maximum records"),tr(L"Enter a positive integer (1-1000000)."),tr(L"Apply"),tr(L"Cancel"),std::to_wstring(current),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return false;
  long n=0;for(auto c:dialog.value){if(c<L'0'||c>L'9'||n>100000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}n=n*10+(c-L'0');}
  if(n<1||n>1000000){prompt(hwnd,tr(L"Enter a positive integer (1-1000000)."),L"Daste",MB_OK);return false;}
  if(n==current)return true;
- if((days?dk::app::legacyOptions().GetCheckForExpiredEntries():dk::app::legacyOptions().GetCheckForMaxEntries())&&!confirmRetention(hwnd))return false;
- if(dk::app::legacyOptions().GetDisableExpireClipsConfig()){prompt(hwnd,tr(L"Retention changes are disabled by configuration."),L"Daste",MB_OK);return false;}
- if(days)dk::app::legacyOptions().SetExpiredEntries(n);else dk::app::legacyOptions().SetMaxEntries(n);
+ if((days?dk::panel::legacyOptions().GetCheckForExpiredEntries():dk::panel::legacyOptions().GetCheckForMaxEntries())&&!confirmRetention(hwnd))return false;
+ if(dk::panel::legacyOptions().GetDisableExpireClipsConfig()){prompt(hwnd,tr(L"Retention changes are disabled by configuration."),L"Daste",MB_OK);return false;}
+ if(days)dk::panel::legacyOptions().SetExpiredEntries(n);else dk::panel::legacyOptions().SetMaxEntries(n);
  return true;
 }
 void editCaptureFilter(HWND hwnd,bool exclude){
- auto current=exclude?dk::app::legacyOptions().GetCopyAppExclude():dk::app::legacyOptions().GetCopyAppInclude();
+ auto current=exclude?dk::panel::legacyOptions().GetCopyAppExclude():dk::panel::legacyOptions().GetCopyAppInclude();
  std::wstring value(current.c_str(),current.size());
  dk::NameDialog dialog{tr(exclude?L"Excluded applications":L"Included applications"),tr(exclude?L"Excluded applications":L"Included applications"),tr(L"Separate executable names with semicolons."),tr(L"Apply"),tr(L"Cancel"),value,palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
  dialog.allowEmpty=true;dialog.maxLength=2048;
  busy=true;const bool ok=dialog.run(hwnd);busy=false;if(!ok)return;
- std::wstring updated(dialog.value.c_str());if(exclude)dk::app::legacyOptions().SetCopyAppExclude(updated);else dk::app::legacyOptions().SetCopyAppInclude(updated);
+ std::wstring updated(dialog.value.c_str());if(exclude)dk::panel::legacyOptions().SetCopyAppExclude(updated);else dk::panel::legacyOptions().SetCopyAppInclude(updated);
 }
 void captureRules(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -1681,17 +1698,17 @@ void captureRules(HWND hwnd){
  AppendMenuW(menu,MF_STRING,5603,tr(L"Legacy advanced settings"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+190,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id==5600||id==5601)editCaptureFilter(hwnd,id==5601);
- else if(id==5602){dk::app::legacyOptions().SetCopyAppInclude(L"*");dk::app::legacyOptions().SetCopyAppExclude(L"");}
+ else if(id==5602){dk::panel::legacyOptions().SetCopyAppInclude(L"*");dk::panel::legacyOptions().SetCopyAppExclude(L"");}
  else if(id==5603)openCoreSettings(hwnd);
 }
 void changePrimaryHotkey(HWND hwnd){
  if(busy)return;
- auto& registry=dk::app::backend().shortcuts();
+ auto& registry=dk::panel::backend().shortcuts();
  const auto key=registry.binding({dk::ShortcutGroup::primary,0});
  const DWORD presets[]={MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_SHIFT),MAKEWORD('V',HOTKEYF_CONTROL|HOTKEYF_ALT),MAKEWORD('H',HOTKEYF_CONTROL|HOTKEYF_SHIFT),0,MAKEWORD(VK_OEM_3,HOTKEYF_ALT)};
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<static_cast<int>(std::size(presets));++i){
-   auto label=dk::app::nativeText(registry.describe(presets[i]));
+   auto label=dk::panel::nativeText(registry.describe(presets[i]));
    const bool checked=key.code==presets[i]||(i==0&&key.code==dk::DasteHotkeyManager::physicalGrave);
    AppendMenuW(menu,MF_STRING|(checked?MF_CHECKED:0),3000+i,i==4?tr(L"Disabled"):label.c_str());
  }
@@ -1714,9 +1731,9 @@ void changePrimaryHotkey(HWND hwnd){
 }
 void toggleCapture(HWND hwnd){
  if(busy)return;
- const bool enable=!dk::app::backend().captureControl().requested();busy=true;
+ const bool enable=!dk::panel::backend().captureControl().requested();busy=true;
  auto message=enable?L"Resume saving new clipboard content on this device?":L"Pause clipboard capture? Existing history is retained.";
- if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)dk::app::backend().captureControl().setRequested(enable);
+ if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)dk::panel::backend().captureControl().setRequested(enable);
  busy=false;
 }
 std::wstring pickDittoDatabase(HWND hwnd,bool active=false){
@@ -1743,7 +1760,7 @@ void protectedImportError(HWND hwnd){
 void importProtectedClips(HWND hwnd,bool browse=false){
  auto source=browse?pickDittoDatabase(hwnd):std::wstring{};
  if(browse&&source.empty())return;
- auto current=std::wstring(dk::app::PanelProfile::GetDBPath().c_str());
+ auto current=std::wstring(dk::panel::PanelProfile::GetDBPath().c_str());
  if(dk::sameDatabasePath(current,source)){protectedImportError(hwnd);return;}
  if(!startProtectedImport(hwnd,[source,current]() mutable {
     if(source.empty())source=dk::discoverDittoDb();
@@ -1759,7 +1776,7 @@ void completeProtectedImport(HWND hwnd){
  ProtectedImportResult result;
  try{result=protectedImport.get();}catch(...){protectedImportError(hwnd);return;}
  if(!result.current.empty()&&result.source.empty()){importProtectedClips(hwnd,true);return;}
- if(result.count<0||!dk::sameDatabasePath(result.current,dk::app::PanelProfile::GetDBPath().c_str())){
+ if(result.count<0||!dk::sameDatabasePath(result.current,dk::panel::PanelProfile::GetDBPath().c_str())){
    protectedImportError(hwnd);return;
  }
  if(result.destination.empty()){
@@ -1774,21 +1791,21 @@ void completeProtectedImport(HWND hwnd){
    }))protectedImportError(hwnd);
    return;
  }
- if(!dk::app::legacyOptions().SetDBPath(std::wstring(result.destination.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
- dk::app::PanelProfile::SetProfileString(L"DastePreviousDBPath",std::wstring(result.current.c_str()));
+ if(!dk::panel::legacyOptions().SetDBPath(std::wstring(result.destination.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ dk::panel::PanelProfile::SetProfileString(L"DastePreviousDBPath",std::wstring(result.current.c_str()));
  std::wstring info;
  if(result.full){
-   dk::app::PanelProfile::SetProfileString(L"DasteImportedDittoSource",std::wstring(result.source.c_str()));
-   dk::app::legacyOptions().SetCheckForMaxEntries(FALSE);dk::app::legacyOptions().SetCheckForExpiredEntries(FALSE);
+   dk::panel::PanelProfile::SetProfileString(L"DasteImportedDittoSource",std::wstring(result.source.c_str()));
+   dk::panel::legacyOptions().SetCheckForMaxEntries(FALSE);dk::panel::legacyOptions().SetCheckForExpiredEntries(FALSE);
    info=language==1?L"\u5408\u5e76\u540e\u5386\u53f2\u6761\u76ee\u603b\u6570\uff1a":L"Total clips after merge: ";
    info+=std::to_wstring(result.count)+L"\n\n";
  }
  info+=std::wstring(tr(L"Your previous Daste database remains at:"))+L"\n"+result.current+L"\n\n"+tr(L"Daste will reopen using the imported database.");
  busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;
- requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
+ requestClose(hwnd);if(host&&IsWindow(host))dk::panel::services().reopenDatabase(host);
 }
 void switchActiveDatabase(HWND hwnd){
- auto old=dk::app::PanelProfile::GetDBPath();
+ auto old=dk::panel::PanelProfile::GetDBPath();
  auto selected=pickDittoDatabase(hwnd,true);if(selected.empty())return;
  if(dk::sameDatabasePath(std::wstring(old.c_str(),old.size()),selected))return;
  if(!dk::compatibleDittoDb(selected.c_str())){
@@ -1797,19 +1814,19 @@ void switchActiveDatabase(HWND hwnd){
  auto question=std::wstring(tr(L"Switch to this existing database? Current history remains in the old file. Automatic cleanup will be disabled."))+L"\n\n"+selected;
  busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;
  if(answer!=IDYES)return;
- dk::app::PanelProfile::SetProfileString(L"DastePreviousDBPath",old);
- if(!dk::app::legacyOptions().SetDBPath(std::wstring(selected.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
- dk::app::legacyOptions().SetCheckForMaxEntries(FALSE);dk::app::legacyOptions().SetCheckForExpiredEntries(FALSE);
- requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
+ dk::panel::PanelProfile::SetProfileString(L"DastePreviousDBPath",old);
+ if(!dk::panel::legacyOptions().SetDBPath(std::wstring(selected.c_str()))){prompt(hwnd,tr(L"Could not save database path."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+ dk::panel::legacyOptions().SetCheckForMaxEntries(FALSE);dk::panel::legacyOptions().SetCheckForExpiredEntries(FALSE);
+ requestClose(hwnd);if(host&&IsWindow(host))dk::panel::services().reopenDatabase(host);
 }
 void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
  if(busy||(enter&&loading)||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||(enter==archivePreview&&!editable&&!nativeTrial))return;
  try{
-  auto current=dk::app::PanelProfile::GetDBPath();auto livePath=utf8(std::wstring_view(current.c_str(),current.size()));
+  auto current=dk::panel::PanelProfile::GetDBPath();auto livePath=utf8(std::wstring_view(current.c_str(),current.size()));
   if(livePath!=path)throw std::runtime_error("history scope changed");
   std::shared_ptr<dk::app::INativeTrialSession> trial;
   if(editable){
-   auto& legacyCapture=dk::app::backend().captureControl();
+   auto& legacyCapture=dk::panel::backend().captureControl();
    if(legacyCapture.requested()||legacyCapture.connected()){
     prompt(hwnd,tr(L"Pause legacy capture in System settings and wait until it disconnects before starting the native trial."),L"Daste",MB_OK|MB_ICONWARNING);return;
    }
@@ -1822,7 +1839,7 @@ void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
    if(!nativeTrialController.start(trial,legacyCapture.requested(),legacyCapture.connected()))throw std::runtime_error("native capture unavailable");
    if(!SetTimer(hwnd,nativeCaptureMonitor,250,nullptr)){nativeTrialController.stop();throw std::runtime_error("native capture monitor");}
   }
-  auto reader=trial?trial->reader():enter?dk::app::openNativeArchiveReader(std::wstring(current.c_str(),current.size())):dk::app::panelBackend().reader(path);
+  auto reader=trial?trial->reader():enter?dk::app::openNativeArchiveReader(std::wstring(current.c_str(),current.size())):dk::panel::panelBackend().reader(path);
   if(!reader)throw std::runtime_error("archive unavailable");
   auto next=makePanelWorker(hwnd,std::move(reader));
   // Drain the old worker before exposing the new IDs. No stale results,
@@ -1838,7 +1855,7 @@ void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
 }
 void nativeArchiveAction(HWND hwnd,bool rollback){
  if(databaseTaskGate.occupied()||busy)return;
- auto source=std::wstring(dk::app::PanelProfile::GetDBPath().c_str());if(source.empty())return;
+ auto source=std::wstring(dk::panel::PanelProfile::GetDBPath().c_str());if(source.empty())return;
  auto question=std::wstring(tr(rollback?L"Roll back the native trial state? Both databases are retained.":L"Prepare a separate native history archive? The active database and device pairing will not change."))+L"\n\n"+source+L".native-trial.db";
  busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;
  if(answer!=IDYES||!SetTimer(hwnd,nativeTrialTimer,100,nullptr))return;
@@ -1855,12 +1872,12 @@ void completeNativeArchive(HWND hwnd){
  if(IsWindowVisible(hwnd)){busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;}InvalidateRect(hwnd,nullptr,FALSE);
 }
 void databaseInfo(HWND hwnd){
- auto db=dk::app::PanelProfile::GetDBPath();
+ auto db=dk::panel::PanelProfile::GetDBPath();
  std::wstring current(db.c_str(),db.size());
  std::wstring info=tr(L"Current database:");info+=L"\r\n";info+=current;
  info+=L"\r\n\r\n";info+=tr(L"History is stored locally. Changing the active database uses the existing core database manager.");
  auto source=dk::discoverDittoDb();
- auto importedSource=dk::app::PanelProfile::GetProfileString(L"DasteImportedDittoSource",L"");
+ auto importedSource=dk::panel::PanelProfile::GetProfileString(L"DasteImportedDittoSource",L"");
  if(!importedSource.empty()&&!source.empty()&&dk::sameDatabasePath(source,std::wstring(importedSource.c_str(),importedSource.size())))source.clear();
  if(dk::sameDatabasePath(current,source))source.clear();
  if(source.empty()){
@@ -1889,7 +1906,7 @@ void databaseInfo(HWND hwnd){
    if(result==IDNO)switchActiveDatabase(hwnd);
    return;
  }
- auto previous=dk::app::PanelProfile::GetProfileString(L"DastePreviousDBPath",L"");
+ auto previous=dk::panel::PanelProfile::GetProfileString(L"DastePreviousDBPath",L"");
  if(!previous.empty()&&!dk::sameDatabasePath(current,std::wstring(previous.c_str(),previous.size()))){
    info+=L"\r\n\r\n";info+=tr(L"Your previous Daste database remains at:");info+=L"\r\n";info+=previous.c_str();
  }
@@ -1901,9 +1918,9 @@ const wchar_t* materialName(int mode){
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
 void saveAcrylicParameters(){
- dk::app::PanelProfile::SetProfileLong(L"DasteSystemAcrylicTint",systemAcrylicTint);
- dk::app::PanelProfile::SetProfileLong(L"DasteSystemAcrylicLuminosity",systemAcrylicLuminosity);
- dk::app::PanelProfile::SetProfileLong(L"DasteAcrylicTint",acrylicTint);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteSystemAcrylicTint",systemAcrylicTint);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteSystemAcrylicLuminosity",systemAcrylicLuminosity);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",acrylicTint);
 }
 void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
  systemAcrylicTint=tint;systemAcrylicLuminosity=luminosity;acrylicTint=overlay;
@@ -1958,11 +1975,11 @@ void chooseMaterial(HWND hwnd){
      if(!ok)return;
      const auto c=picker.rgbResult;backgroundColor=(GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
    }else backgroundColor=-1;
-   dk::app::PanelProfile::SetProfileLong(L"DasteBackgroundColor",backgroundColor);applyTheme(hwnd);return;
+   dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",backgroundColor);applyTheme(hwnd);return;
  }
  if(id<4200||id>4208||id==4205)return;
  materialPreference=id!=4200;materialMode=id==4200?3:static_cast<int>(id-4200);
- dk::app::PanelProfile::SetProfileLong(L"DasteAcrylic",materialPreference?1:0);dk::app::PanelProfile::SetProfileLong(L"DasteMaterialMode",materialMode);applyTheme(hwnd);
+ dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",materialPreference?1:0);dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",materialMode);applyTheme(hwnd);
 }
 int chooseRange(HWND hwnd,const wchar_t* title,int value,int minimum,int maximum,const wchar_t* unit=L"%",void(*preview)(HWND,int)=nullptr){
  auto hint=std::to_wstring(minimum)+L" \u2013 "+std::to_wstring(maximum)+L" "+unit;
@@ -1998,7 +2015,7 @@ void chooseOpacity(HWND hwnd){
  const int old=acrylicTint;
  const int value=chooseRange(hwnd,tr(L"Background opacity"),old,0,100,L"%",previewOpacity);
  if(value<0){previewOpacity(hwnd,old);return;}
- previewOpacity(hwnd,value);dk::app::PanelProfile::SetProfileLong(L"DasteAcrylicTint",value);
+ previewOpacity(hwnd,value);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",value);
 }
 void chooseAccent(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -2007,7 +2024,7 @@ void chooseAccent(HWND hwnd){
  auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+190,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
  if(id<5200||id>5205)return;
- accentIndex=static_cast<int>(id-5200);dk::app::PanelProfile::SetProfileLong(L"DasteAccentColor",accentIndex);applyTheme(hwnd);
+ accentIndex=static_cast<int>(id-5200);dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",accentIndex);applyTheme(hwnd);
 }
 void animateSettings(HWND hwnd);
 void loadSyncSettings(HWND hwnd,const std::string& renameTo={},dk::sync::win::WindowsSyncSettingsRequest request={});
@@ -2042,7 +2059,7 @@ long editCoreNumber(HWND hwnd,const wchar_t* label,long current,long maximum){
 }
 std::vector<std::wstring> captureFormats(){
  std::vector<std::wstring> result;
- for(const auto& value:dk::app::engineCompatibility().captureFormats())result.push_back(dk::app::nativeText(value));
+ for(const auto& value:dk::panel::engineCompatibility().captureFormats())result.push_back(dk::panel::nativeText(value));
  return result;
 }
 void editFormats(HWND hwnd){
@@ -2068,15 +2085,15 @@ void editFormats(HWND hwnd){
   }else return;
   if(!sameDatabase())return;
   std::vector<std::u16string> names;for(const auto& name:formats)names.emplace_back(name.begin(),name.end());
-  dk::app::engineCompatibility().replaceCaptureFormats(names);
+  dk::panel::engineCompatibility().replaceCaptureFormats(names);
  }catch(...){busy=false;prompt(hwnd,tr(L"Could not update clipboard formats."),L"Daste",MB_OK|MB_ICONWARNING);}
 }
 std::wstring hotkeyDisplay(dk::ShortcutSlot slot){
- const auto key=dk::app::backend().shortcuts().binding(slot);
- return key.code?dk::app::nativeText(key.display):std::wstring(tr(L"Disabled"));
+ const auto key=dk::panel::backend().shortcuts().binding(slot);
+ return key.code?dk::panel::nativeText(key.display):std::wstring(tr(L"Disabled"));
 }
 void editSecondaryKey(HWND hwnd,dk::ShortcutSlot slot){
- auto& registry=dk::app::backend().shortcuts();const auto key=registry.binding(slot);
+ auto& registry=dk::panel::backend().shortcuts();const auto key=registry.binding(slot);
  if(!key.available)return;
  dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=key.code;
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;
@@ -2096,17 +2113,17 @@ void selectShortcut(HWND hwnd,int group){
   else if(group==2)label=tr(i==0?L"Save clipboard":L"Copy and save clipboard");
   else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut");
   const dk::ShortcutSlot slot{selectedGroup,static_cast<unsigned>(i)};
-  label+=L"    "+hotkeyDisplay(slot);AppendMenuW(menu,MF_STRING|(dk::app::backend().shortcuts().binding(slot).available?0:MF_GRAYED),5800+i,label.c_str());
+  label+=L"    "+hotkeyDisplay(slot);AppendMenuW(menu,MF_STRING|(dk::panel::backend().shortcuts().binding(slot).available?0:MF_GRAYED),5800+i,label.c_str());
  }
- if(group==3){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);for(int i=0;i<5;++i){const bool sound=dk::app::legacyOptions().bufferSound(i);auto label=std::wstring(tr(L"Buffer copy sound"))+L" "+std::to_wstring(i+1);AppendMenuW(menu,MF_STRING|(sound?MF_CHECKED:0),5900+i,label.c_str());}}
+ if(group==3){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);for(int i=0;i<5;++i){const bool sound=dk::panel::legacyOptions().bufferSound(i);auto label=std::wstring(tr(L"Buffer copy sound"))+L" "+std::to_wstring(i+1);AppendMenuW(menu,MF_STRING|(sound?MF_CHECKED:0),5900+i,label.c_str());}}
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id>=5800&&id<5800+count)editSecondaryKey(hwnd,{selectedGroup,static_cast<unsigned>(id-5800)});
- if(group==3&&id>=5900&&id<5905){dk::app::legacyOptions().toggleBufferSound(id-5900);}
+ if(group==3&&id>=5900&&id<5905){dk::panel::legacyOptions().toggleBufferSound(id-5900);}
 }
 void editSeparator(HWND hwnd){
- auto s=dk::app::legacyOptions().GetMultiPasteSeparator(false);
+ auto s=dk::panel::legacyOptions().GetMultiPasteSeparator(false);
  dk::NameDialog d{tr(L"Multi-paste separator"),tr(L"Multi-paste separator"),tr(L"Use [LF] for a new line. Empty is allowed."),tr(L"Apply"),tr(L"Cancel"),std::wstring(s.c_str(),s.size()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
- d.allowEmpty=true;busy=true;bool ok=d.run(hwnd);busy=false;if(ok)dk::app::legacyOptions().SetMultiPasteSeparator(std::wstring(d.value.c_str()));
+ d.allowEmpty=true;busy=true;bool ok=d.run(hwnd);busy=false;if(ok)dk::panel::legacyOptions().SetMultiPasteSeparator(std::wstring(d.value.c_str()));
 }
 bool editOptionText(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& result,bool password=false){
  dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(initial.c_str(),initial.size()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
@@ -2123,15 +2140,15 @@ void restartNetworkNotice(HWND hwnd){
 }
 void editFriend(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
- for(int i=0;i<dk::app::legacyOptions().friendCount();++i){
-  const auto& c=dk::app::legacyOptions().GetSendClients(i);
+ for(int i=0;i<dk::panel::legacyOptions().friendCount();++i){
+  const auto& c=dk::panel::legacyOptions().GetSendClients(i);
   std::wstring s=std::to_wstring(i+1)+L"  "+(c.csIP.empty()?std::wstring(tr(L"Empty")):std::wstring(c.csIP.c_str()));
   if(!c.csDescription.empty())s+=L" / "+std::wstring(c.csDescription.c_str());
   AppendMenuW(menu,MF_STRING|(c.bSendAll?MF_CHECKED:0),6100+i,s.c_str());
  }
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
- if(id<6100||id>=6100+dk::app::legacyOptions().friendCount())return;
- int slot=id-6100;auto c=dk::app::legacyOptions().GetSendClients(slot);
+ if(id<6100||id>=6100+dk::panel::legacyOptions().friendCount())return;
+ int slot=id-6100;auto c=dk::panel::legacyOptions().GetSendClients(slot);
  menu=CreatePopupMenu();if(!menu)return;
  AppendMenuW(menu,MF_STRING,6200,tr(L"Friend host or IP"));
  AppendMenuW(menu,MF_STRING,6201,tr(L"Friend description"));
@@ -2149,11 +2166,11 @@ void editFriend(HWND hwnd){
   c.bSendAll=!c.bSendAll;
  }else if(id==6203){if(!confirmOption(hwnd,L"Remove this friend and stop automatic sending?"))return;c=dk::app::LegacyFriend{};c.reset=true;}
  else return;
- dk::app::legacyOptions().SetSendClients(c,slot);
+ dk::panel::legacyOptions().SetSendClients(c,slot);
 }
 void editRegexRule(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
- for(int i=0;i<15;++i){auto re=dk::app::legacyOptions().GetRegexFilter(i);auto s=std::wstring(tr(L"Rule"))+L" "+std::to_wstring(i+1)+L" / "+tr(re.empty()?L"Empty":L"Configured");AppendMenuW(menu,MF_STRING,6300+i,s.c_str());}
+ for(int i=0;i<15;++i){auto re=dk::panel::legacyOptions().GetRegexFilter(i);auto s=std::wstring(tr(L"Rule"))+L" "+std::to_wstring(i+1)+L" / "+tr(re.empty()?L"Empty":L"Configured");AppendMenuW(menu,MF_STRING,6300+i,s.c_str());}
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id<6300||id>=6315)return;
  int slot=id-6300;menu=CreatePopupMenu();if(!menu)return;
@@ -2161,26 +2178,26 @@ void editRegexRule(HWND hwnd){
  busy=true;id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  std::wstring value;
  if(id==6400){
-  if(!editOptionText(hwnd,L"Exclusion regular expression",L"Full text match excludes the clip. Empty disables the rule.",dk::app::legacyOptions().GetRegexFilter(slot),value))return;
+  if(!editOptionText(hwnd,L"Exclusion regular expression",L"Full text match excludes the clip. Empty disables the rule.",dk::panel::legacyOptions().GetRegexFilter(slot),value))return;
   try{if(!value.empty()){std::wregex test(value.c_str());}}catch(const std::regex_error&){prompt(hwnd,tr(L"Invalid regular expression; no change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}
-  dk::app::legacyOptions().SetRegexFilter(value,slot);
+  dk::panel::legacyOptions().SetRegexFilter(value,slot);
  }else if(id==6401){
-  if(editOptionText(hwnd,L"Matching process names",L"Separate executable names with semicolons.",dk::app::legacyOptions().GetRegexFilterByProcessName(slot),value))dk::app::legacyOptions().SetRegexFilterByProcessName(value,slot);
- }else if(id==6402){dk::app::legacyOptions().SetRegexFilter(L"",slot);dk::app::legacyOptions().SetRegexFilterByProcessName(L"",slot);}
+  if(editOptionText(hwnd,L"Matching process names",L"Separate executable names with semicolons.",dk::panel::legacyOptions().GetRegexFilterByProcessName(slot),value))dk::panel::legacyOptions().SetRegexFilterByProcessName(value,slot);
+ }else if(id==6402){dk::panel::legacyOptions().SetRegexFilter(L"",slot);dk::panel::legacyOptions().SetRegexFilterByProcessName(L"",slot);}
 }
 bool lastToggle(int i,bool& on);
 bool extraToggle(int i,bool& on){
  if(settingsPage>=scriptsPage)return lastToggle(i,on);
  if(settingsPage==enginePage){switch(i){
-  case 0:on=dk::app::legacyOptions().GetSupportAllTypes();return true;
-  case 1:on=dk::app::legacyOptions().GetEnforceClipboardIgnoreFormats();return true;
-  case 2:on=dk::app::legacyOptions().GetEnsureConnectToClipboard();return true;
-  case 3:on=dk::app::legacyOptions().GetUpdateDescWhenSavingClip();return true;
-  case 4:on=dk::app::legacyOptions().GetUpdateClipOrderOnCtrlC();return true;
-  case 6:on=dk::app::legacyOptions().GetAddCFHDROP_OnDrag();return true;
+  case 0:on=dk::panel::legacyOptions().GetSupportAllTypes();return true;
+  case 1:on=dk::panel::legacyOptions().GetEnforceClipboardIgnoreFormats();return true;
+  case 2:on=dk::panel::legacyOptions().GetEnsureConnectToClipboard();return true;
+  case 3:on=dk::panel::legacyOptions().GetUpdateDescWhenSavingClip();return true;
+  case 4:on=dk::panel::legacyOptions().GetUpdateClipOrderOnCtrlC();return true;
+  case 6:on=dk::panel::legacyOptions().GetAddCFHDROP_OnDrag();return true;
  }}
- if(settingsPage==networkPage){if(i==0){on=dk::app::legacyOptions().GetAllowFriends();return true;}if(i==1){on=!dk::app::legacyOptions().GetDisableRecieve();return true;}if(i==6){on=dk::app::legacyOptions().GetLogSendReceiveErrors();return true;}}
- if(settingsPage==toolsPage){if(i==5){on=dk::app::legacyOptions().GetPreferUtf8ForCompare();return true;}if(i==6){on=dk::app::legacyOptions().GetEnableDebugLogging();return true;}}
+ if(settingsPage==networkPage){if(i==0){on=dk::panel::legacyOptions().GetAllowFriends();return true;}if(i==1){on=!dk::panel::legacyOptions().GetDisableRecieve();return true;}if(i==6){on=dk::panel::legacyOptions().GetLogSendReceiveErrors();return true;}}
+ if(settingsPage==toolsPage){if(i==5){on=dk::panel::legacyOptions().GetPreferUtf8ForCompare();return true;}if(i==6){on=dk::panel::legacyOptions().GetEnableDebugLogging();return true;}}
  return false;
 }
 std::wstring optionText(const std::wstring& s){return s.empty()?std::wstring(tr(L"Empty")):std::wstring(s.c_str(),s.size());}
@@ -2189,17 +2206,17 @@ std::wstring extraValue(int i){
  if(settingsPage>=scriptsPage)return lastValue(i);
  bool on=false;if(extraToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(settingsPage==toolsPage?L"Open scripts and details":L"Open more settings");
- if(settingsPage==enginePage&&i==5)return std::to_wstring(dk::app::legacyOptions().GetCopyAndSveDelay());
- if(settingsPage==networkPage){switch(i){case 2:{int n=0;for(int j=0;j<dk::app::legacyOptions().friendCount();++j)if(!dk::app::legacyOptions().GetSendClients(j).csIP.empty())++n;return std::to_wstring(n)+L" / "+std::to_wstring(dk::app::legacyOptions().friendCount());}case 3:return std::to_wstring(dk::app::legacyOptions().GetPort());case 4:return optionText(dk::app::legacyOptions().GetNetworkBindIPAddress());case 5:return tr(L"Change password");}}
- if(settingsPage==filtersPage){switch(i){case 0:return optionText(dk::app::legacyOptions().GetCopyAppInclude());case 1:return optionText(dk::app::legacyOptions().GetCopyAppExclude());case 2:{int n=0;for(int j=0;j<15;++j)if(!dk::app::legacyOptions().GetRegexFilter(j).empty())++n;return std::to_wstring(n)+L" / 15";}case 3:return optionText(dk::app::legacyOptions().GetIgnoreAnnoyingCFDIB());case 4:return tr(L"Reset");case 5:return optionText(dk::app::legacyOptions().GetDefaultCopyString());case 6:return optionText(dk::app::legacyOptions().GetDefaultPasteString());}}
- if(settingsPage==toolsPage){switch(i){case 0:return optionText(dk::app::legacyOptions().GetTextEditorPath());case 1:return optionText(dk::app::legacyOptions().GetImageEditorPath());case 2:return optionText(dk::app::legacyOptions().GetRTFEditorPath());case 3:return optionText(dk::app::legacyOptions().GetDiffApp());case 4:return optionText(dk::app::legacyOptions().GetPlaySoundOnCopy());}}
+ if(settingsPage==enginePage&&i==5)return std::to_wstring(dk::panel::legacyOptions().GetCopyAndSveDelay());
+ if(settingsPage==networkPage){switch(i){case 2:{int n=0;for(int j=0;j<dk::panel::legacyOptions().friendCount();++j)if(!dk::panel::legacyOptions().GetSendClients(j).csIP.empty())++n;return std::to_wstring(n)+L" / "+std::to_wstring(dk::panel::legacyOptions().friendCount());}case 3:return std::to_wstring(dk::panel::legacyOptions().GetPort());case 4:return optionText(dk::panel::legacyOptions().GetNetworkBindIPAddress());case 5:return tr(L"Change password");}}
+ if(settingsPage==filtersPage){switch(i){case 0:return optionText(dk::panel::legacyOptions().GetCopyAppInclude());case 1:return optionText(dk::panel::legacyOptions().GetCopyAppExclude());case 2:{int n=0;for(int j=0;j<15;++j)if(!dk::panel::legacyOptions().GetRegexFilter(j).empty())++n;return std::to_wstring(n)+L" / 15";}case 3:return optionText(dk::panel::legacyOptions().GetIgnoreAnnoyingCFDIB());case 4:return tr(L"Reset");case 5:return optionText(dk::panel::legacyOptions().GetDefaultCopyString());case 6:return optionText(dk::panel::legacyOptions().GetDefaultPasteString());}}
+ if(settingsPage==toolsPage){switch(i){case 0:return optionText(dk::panel::legacyOptions().GetTextEditorPath());case 1:return optionText(dk::panel::legacyOptions().GetImageEditorPath());case 2:return optionText(dk::panel::legacyOptions().GetRTFEditorPath());case 3:return optionText(dk::panel::legacyOptions().GetDiffApp());case 4:return optionText(dk::panel::legacyOptions().GetPlaySoundOnCopy());}}
  return {};
 }
-dk::app::LegacyScripts readScriptSettings(bool paste){return dk::app::legacyOptions().readScripts(paste);}
+dk::app::LegacyScripts readScriptSettings(bool paste){return dk::panel::legacyOptions().readScripts(paste);}
 void persistScriptSettings(HWND hwnd,bool paste,const dk::app::LegacyScripts& xml){
  // Do not replace a script vector that may be read by the capture thread.
  // Persist only; apply during normal engine startup.
- if(!dk::app::legacyOptions().saveScripts(paste,xml)){
+ if(!dk::panel::legacyOptions().saveScripts(paste,xml)){
   prompt(hwnd,tr(L"Could not save script settings."),L"Daste",MB_OK|MB_ICONWARNING);return;
  }
  prompt(hwnd,tr(L"Script settings saved. Restart Daste to apply changes."),L"Daste",MB_OK|MB_ICONINFORMATION);
@@ -2246,17 +2263,17 @@ void editScriptList(HWND hwnd,bool paste,bool add){
  persistScriptSettings(hwnd,paste,xml);
 }
 bool lastToggle(int i,bool& on){
- if(settingsPage==networkDetailsPage){switch(i){case 2:on=dk::app::legacyOptions().GetRequestFilesUsingIP()!=0;return true;case 3:on=dk::app::legacyOptions().GetShowMsgWhenReceivingManualSentClip();return true;case 4:on=dk::app::legacyOptions().GetAppendRemoveComputerNameAndIPToDescription();return true;}}
- if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=dk::app::legacyOptions().GetMoveClipsOnGlobal10();return true;case 1:on=dk::app::legacyOptions().GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;}}
- if(settingsPage==behaviorPage){switch(i){case 0:on=dk::app::legacyOptions().GetHideDittoOnHotKeyIfAlreadyShown();return true;case 1:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;case 2:on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;case 3:on=dk::app::legacyOptions().GetUpdateTimeOnPaste();return true;case 4:on=dk::app::backend().captureControl().requested();return true;case 5:on=dk::app::legacyOptions().GetShowIconInSysTray();return true;case 6:on=dk::app::legacyOptions().GetShowStartupMessage();return true;}}
+ if(settingsPage==networkDetailsPage){switch(i){case 2:on=dk::panel::legacyOptions().GetRequestFilesUsingIP()!=0;return true;case 3:on=dk::panel::legacyOptions().GetShowMsgWhenReceivingManualSentClip();return true;case 4:on=dk::panel::legacyOptions().GetAppendRemoveComputerNameAndIPToDescription();return true;}}
+ if(settingsPage==hotkeyDetailsPage){switch(i){case 0:on=dk::panel::legacyOptions().GetMoveClipsOnGlobal10();return true;case 1:on=dk::panel::legacyOptions().GetUseUISelectedGroupForLastTenCopies();return true;case 6:on=dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;}}
+ if(settingsPage==behaviorPage){switch(i){case 0:on=dk::panel::hideOnActivation();return true;case 1:on=dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection);return true;case 2:on=dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;case 3:on=dk::panel::legacyOptions().GetUpdateTimeOnPaste();return true;case 4:on=dk::panel::backend().captureControl().requested();return true;case 5:on=dk::panel::legacyOptions().GetShowIconInSysTray();return true;case 6:on=dk::panel::legacyOptions().GetShowStartupMessage();return true;}}
  return false;
 }
 std::wstring lastValue(int i){
  bool on=false;if(lastToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(L"Open advanced settings");
  if(settingsPage==scriptsPage){if(i==0||i==1||i==4||i==5){auto xml=readScriptSettings(i==1||i==5);auto n=xml.m_list.size();if(i>=4)n=std::count_if(xml.m_list.begin(),xml.m_list.end(),[](const dk::app::LegacyScript& item){return item.m_active!=FALSE;});return std::to_wstring(n);}if(i==6)return tr(L"Restart to apply");return tr(L"Add");}
- if(settingsPage==networkDetailsPage){if(i==0)return optionText(dk::app::legacyOptions().GetListToPutOnClipboard());if(i==1)return tr(L"Change passwords");if(i==5)return std::to_wstring(dk::app::engineCompatibility().legacyReceivedCount());if(i==6)return std::to_wstring(dk::app::engineCompatibility().legacySentCount());}
- if(settingsPage==hotkeyDetailsPage){switch(i){case 2:return std::to_wstring(dk::app::legacyOptions().GetFirstTenHotKeysStart());case 3:return optionText(dk::app::legacyOptions().GetDefaultCutString());case 4:return std::to_wstring(dk::app::legacyOptions().GetDoubleKeyStrokeTimeout());case 5:return std::to_wstring(dk::app::legacyOptions().SendKeysDelay());}}
+ if(settingsPage==networkDetailsPage){if(i==0)return optionText(dk::panel::legacyOptions().GetListToPutOnClipboard());if(i==1)return tr(L"Change passwords");if(i==5)return std::to_wstring(dk::panel::engineCompatibility().legacyReceivedCount());if(i==6)return std::to_wstring(dk::panel::engineCompatibility().legacySentCount());}
+ if(settingsPage==hotkeyDetailsPage){switch(i){case 2:return std::to_wstring(dk::panel::legacyOptions().GetFirstTenHotKeysStart());case 3:return optionText(dk::panel::legacyOptions().GetDefaultCutString());case 4:return std::to_wstring(dk::panel::legacyOptions().GetDoubleKeyStrokeTimeout());case 5:return std::to_wstring(dk::panel::legacyOptions().SendKeysDelay());}}
  return {};
 }
 void lastSetting(HWND hwnd,int choice){
@@ -2264,29 +2281,29 @@ void lastSetting(HWND hwnd,int choice){
  std::wstring value;
  if(settingsPage==scriptsPage){if(choice<4)editScriptList(hwnd,choice%2!=0,choice>=2);return;}
  if(settingsPage==networkDetailsPage){switch(choice){
-  case 0:if(editOptionText(hwnd,L"Trusted incoming devices",L"Hosts allowed to place received clips on the clipboard.",dk::app::legacyOptions().GetListToPutOnClipboard(),value)&&confirmOption(hwnd,L"Change devices allowed to replace the local clipboard?"))dk::app::legacyOptions().SetListToPutOnClipboard(value);break;
-  case 1:if(editOptionText(hwnd,L"Additional network passwords",L"Comma-separated passwords; empty clears all.",std::wstring(),value,true)&&confirmOption(hwnd,L"Replace additional network passwords?")){dk::app::legacyOptions().SetExtraNetworkPassword(value);dk::app::legacyOptions().GetExtraNetworkPassword(true);}break;
-  case 2:dk::app::legacyOptions().SetRequestFilesUsingIP(!dk::app::legacyOptions().GetRequestFilesUsingIP());break;
-  case 3:dk::app::legacyOptions().SetShowMsgWhenReceivingManualSentClip(!dk::app::legacyOptions().GetShowMsgWhenReceivingManualSentClip());break;
-  case 4:dk::app::legacyOptions().SetAppendRemoveComputerNameAndIPToDescription(!dk::app::legacyOptions().GetAppendRemoveComputerNameAndIPToDescription());break;
+  case 0:if(editOptionText(hwnd,L"Trusted incoming devices",L"Hosts allowed to place received clips on the clipboard.",dk::panel::legacyOptions().GetListToPutOnClipboard(),value)&&confirmOption(hwnd,L"Change devices allowed to replace the local clipboard?"))dk::panel::legacyOptions().SetListToPutOnClipboard(value);break;
+  case 1:if(editOptionText(hwnd,L"Additional network passwords",L"Comma-separated passwords; empty clears all.",std::wstring(),value,true)&&confirmOption(hwnd,L"Replace additional network passwords?")){dk::panel::legacyOptions().SetExtraNetworkPassword(value);dk::panel::legacyOptions().GetExtraNetworkPassword(true);}break;
+  case 2:dk::panel::legacyOptions().SetRequestFilesUsingIP(!dk::panel::legacyOptions().GetRequestFilesUsingIP());break;
+  case 3:dk::panel::legacyOptions().SetShowMsgWhenReceivingManualSentClip(!dk::panel::legacyOptions().GetShowMsgWhenReceivingManualSentClip());break;
+  case 4:dk::panel::legacyOptions().SetAppendRemoveComputerNameAndIPToDescription(!dk::panel::legacyOptions().GetAppendRemoveComputerNameAndIPToDescription());break;
  }return;}
  if(settingsPage==hotkeyDetailsPage){switch(choice){
-  case 0:dk::app::legacyOptions().SetMoveClipsOnGlobal10(!dk::app::legacyOptions().GetMoveClipsOnGlobal10());break;
-  case 1:dk::app::legacyOptions().SetUseUISelectedGroupForLastTenCopies(!dk::app::legacyOptions().GetUseUISelectedGroupForLastTenCopies());break;
-  case 2:{auto v=editCoreNumber(hwnd,L"First history position",dk::app::legacyOptions().GetFirstTenHotKeysStart(),1000000);if(v>=1)dk::app::legacyOptions().SetFirstTenHotKeysStart(static_cast<int>(v));break;}
-  case 3:if(editOptionText(hwnd,L"Default cut keys",L"Use the existing SendKeys syntax.",dk::app::legacyOptions().GetDefaultCutString(),value))dk::app::legacyOptions().SetDefaultCutString(value);break;
-  case 4:{auto v=editCoreNumber(hwnd,L"Double shortcut timeout (ms)",dk::app::legacyOptions().GetDoubleKeyStrokeTimeout(),600000);if(v>=0)dk::app::legacyOptions().SetDoubleKeyStrokeTimeout(static_cast<int>(v));break;}
-  case 5:{auto v=editCoreNumber(hwnd,L"Window activation delay (ms)",dk::app::legacyOptions().SendKeysDelay(),600000);if(v>=0)dk::app::legacyOptions().SetSendKeysDelay(v);break;}
-  case 6:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
+  case 0:dk::panel::legacyOptions().SetMoveClipsOnGlobal10(!dk::panel::legacyOptions().GetMoveClipsOnGlobal10());break;
+  case 1:dk::panel::legacyOptions().SetUseUISelectedGroupForLastTenCopies(!dk::panel::legacyOptions().GetUseUISelectedGroupForLastTenCopies());break;
+  case 2:{auto v=editCoreNumber(hwnd,L"First history position",dk::panel::legacyOptions().GetFirstTenHotKeysStart(),1000000);if(v>=1)dk::panel::legacyOptions().SetFirstTenHotKeysStart(static_cast<int>(v));break;}
+  case 3:if(editOptionText(hwnd,L"Default cut keys",L"Use the existing SendKeys syntax.",dk::panel::legacyOptions().GetDefaultCutString(),value))dk::panel::legacyOptions().SetDefaultCutString(value);break;
+  case 4:{auto v=editCoreNumber(hwnd,L"Double shortcut timeout (ms)",dk::panel::legacyOptions().GetDoubleKeyStrokeTimeout(),600000);if(v>=0)dk::panel::legacyOptions().SetDoubleKeyStrokeTimeout(static_cast<int>(v));break;}
+  case 5:{auto v=editCoreNumber(hwnd,L"Window activation delay (ms)",dk::panel::legacyOptions().SendKeysDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetSendKeysDelay(v);break;}
+  case 6:dk::panel::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
  }return;}
  if(settingsPage==behaviorPage){switch(choice){
-  case 0:dk::app::legacyOptions().SetHideDittoOnHotKeyIfAlreadyShown(!dk::app::legacyOptions().GetHideDittoOnHotKeyIfAlreadyShown());break;
-  case 1:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
-  case 2:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
-  case 3:dk::app::legacyOptions().SetUpdateTimeOnPaste(!dk::app::legacyOptions().GetUpdateTimeOnPaste());break;
+  case 0:dk::panel::setHideOnActivation(!dk::panel::hideOnActivation());break;
+  case 1:dk::panel::engineCompatibility().setPanelBehavior(dk::PanelBehavior::pasteAfterSelection,!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection));break;
+  case 2:dk::panel::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
+  case 3:dk::panel::legacyOptions().SetUpdateTimeOnPaste(!dk::panel::legacyOptions().GetUpdateTimeOnPaste());break;
   case 4:toggleCapture(hwnd);break;
-  case 5:if(confirmOption(hwnd,L"Change tray icon visibility? Restart Daste to apply."))dk::app::legacyOptions().SetShowIconInSysTray(!dk::app::legacyOptions().GetShowIconInSysTray());break;
-  case 6:dk::app::legacyOptions().SetShowStartupMessage(!dk::app::legacyOptions().GetShowStartupMessage());break;
+  case 5:if(confirmOption(hwnd,L"Change tray icon visibility? Restart Daste to apply."))dk::panel::legacyOptions().SetShowIconInSysTray(!dk::panel::legacyOptions().GetShowIconInSysTray());break;
+  case 6:dk::panel::legacyOptions().SetShowStartupMessage(!dk::panel::legacyOptions().GetShowStartupMessage());break;
  }}
 }
 void extraSetting(HWND hwnd,int choice){
@@ -2295,41 +2312,41 @@ void extraSetting(HWND hwnd,int choice){
  std::wstring value;
  if(settingsPage==enginePage){
   switch(choice){
-   case 0:dk::app::legacyOptions().SetSupportAllTypes(!dk::app::legacyOptions().GetSupportAllTypes());dk::app::engineCompatibility().reloadCaptureFormats();break;
-   case 1:if(dk::app::legacyOptions().GetEnforceClipboardIgnoreFormats()&&!confirmOption(hwnd,L"Disable clipboard ignore formats? Sensitive apps may no longer be excluded."))return;dk::app::legacyOptions().SetEnforceClipboardIgnoreFormats(!dk::app::legacyOptions().GetEnforceClipboardIgnoreFormats());break;
-   case 2:dk::app::legacyOptions().SetEnsureConnectToClipboard(!dk::app::legacyOptions().GetEnsureConnectToClipboard());break;
-   case 3:dk::app::legacyOptions().SetUpdateDescWhenSavingClip(!dk::app::legacyOptions().GetUpdateDescWhenSavingClip());break;
-   case 4:dk::app::legacyOptions().SetUpdateClipOrderOnCtrlC(!dk::app::legacyOptions().GetUpdateClipOrderOnCtrlC());break;
-   case 5:{auto v=editCoreNumber(hwnd,L"Copy and save delay (ms)",dk::app::legacyOptions().GetCopyAndSveDelay(),600000);if(v>=0)dk::app::legacyOptions().SetCopyAndSveDelay(static_cast<int>(v));break;}
-   case 6:dk::app::legacyOptions().SetAddCFHDROP_OnDrag(!dk::app::legacyOptions().GetAddCFHDROP_OnDrag());break;
+   case 0:dk::panel::legacyOptions().SetSupportAllTypes(!dk::panel::legacyOptions().GetSupportAllTypes());dk::panel::engineCompatibility().reloadCaptureFormats();break;
+   case 1:if(dk::panel::legacyOptions().GetEnforceClipboardIgnoreFormats()&&!confirmOption(hwnd,L"Disable clipboard ignore formats? Sensitive apps may no longer be excluded."))return;dk::panel::legacyOptions().SetEnforceClipboardIgnoreFormats(!dk::panel::legacyOptions().GetEnforceClipboardIgnoreFormats());break;
+   case 2:dk::panel::legacyOptions().SetEnsureConnectToClipboard(!dk::panel::legacyOptions().GetEnsureConnectToClipboard());break;
+   case 3:dk::panel::legacyOptions().SetUpdateDescWhenSavingClip(!dk::panel::legacyOptions().GetUpdateDescWhenSavingClip());break;
+   case 4:dk::panel::legacyOptions().SetUpdateClipOrderOnCtrlC(!dk::panel::legacyOptions().GetUpdateClipOrderOnCtrlC());break;
+   case 5:{auto v=editCoreNumber(hwnd,L"Copy and save delay (ms)",dk::panel::legacyOptions().GetCopyAndSveDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetCopyAndSveDelay(static_cast<int>(v));break;}
+   case 6:dk::panel::legacyOptions().SetAddCFHDROP_OnDrag(!dk::panel::legacyOptions().GetAddCFHDROP_OnDrag());break;
   }
  }else if(settingsPage==networkPage){
   switch(choice){
-   case 0:{bool enable=!dk::app::legacyOptions().GetAllowFriends();if(enable&&!confirmOption(hwnd,L"Enable network clipboard sharing? Existing automatic-send rules may resume."))return;dk::app::legacyOptions().SetAllowFriends(enable);if(!enable)dk::app::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
-   case 1:{bool enable=dk::app::legacyOptions().GetDisableRecieve()!=FALSE;if(enable&&!confirmOption(hwnd,L"Allow incoming clipboard connections on trusted networks?"))return;dk::app::legacyOptions().SetDisableRecieve(!enable);if(!enable)dk::app::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
+   case 0:{bool enable=!dk::panel::legacyOptions().GetAllowFriends();if(enable&&!confirmOption(hwnd,L"Enable network clipboard sharing? Existing automatic-send rules may resume."))return;dk::panel::legacyOptions().SetAllowFriends(enable);if(!enable)dk::panel::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
+   case 1:{bool enable=dk::panel::legacyOptions().GetDisableRecieve()!=FALSE;if(enable&&!confirmOption(hwnd,L"Allow incoming clipboard connections on trusted networks?"))return;dk::panel::legacyOptions().SetDisableRecieve(!enable);if(!enable)dk::panel::engineCompatibility().stopLegacyNetwork();restartNetworkNotice(hwnd);break;}
    case 2:editFriend(hwnd);break;
-   case 3:{auto v=editCoreNumber(hwnd,L"Network port",dk::app::legacyOptions().GetPort(),65535);if(v>0){dk::app::legacyOptions().SetPort(v);restartNetworkNotice(hwnd);}else if(v==0)prompt(hwnd,tr(L"Value is out of range."),L"Daste",MB_OK);break;}
-   case 4:if(editOptionText(hwnd,L"Network bind address",L"Use * for all interfaces, or a local IP address.",dk::app::legacyOptions().GetNetworkBindIPAddress(),value)){dk::app::legacyOptions().SetNetworkBindIPAddress(value.empty()?std::wstring(L"*"):value);restartNetworkNotice(hwnd);}break;
-   case 5:if(editOptionText(hwnd,L"Network password",L"Enter a new password. Empty clears the existing password.",std::wstring(),value,true)){if(value.empty()&&!confirmOption(hwnd,L"Clear the network password?"))return;dk::app::legacyOptions().SetNetworkPassword(value);}break;
-   case 6:dk::app::legacyOptions().SetLogSendReceiveErrors(!dk::app::legacyOptions().GetLogSendReceiveErrors());break;
+   case 3:{auto v=editCoreNumber(hwnd,L"Network port",dk::panel::legacyOptions().GetPort(),65535);if(v>0){dk::panel::legacyOptions().SetPort(v);restartNetworkNotice(hwnd);}else if(v==0)prompt(hwnd,tr(L"Value is out of range."),L"Daste",MB_OK);break;}
+   case 4:if(editOptionText(hwnd,L"Network bind address",L"Use * for all interfaces, or a local IP address.",dk::panel::legacyOptions().GetNetworkBindIPAddress(),value)){dk::panel::legacyOptions().SetNetworkBindIPAddress(value.empty()?std::wstring(L"*"):value);restartNetworkNotice(hwnd);}break;
+   case 5:if(editOptionText(hwnd,L"Network password",L"Enter a new password. Empty clears the existing password.",std::wstring(),value,true)){if(value.empty()&&!confirmOption(hwnd,L"Clear the network password?"))return;dk::panel::legacyOptions().SetNetworkPassword(value);}break;
+   case 6:dk::panel::legacyOptions().SetLogSendReceiveErrors(!dk::panel::legacyOptions().GetLogSendReceiveErrors());break;
   }
  }else if(settingsPage==filtersPage){
   switch(choice){
    case 0:editCaptureFilter(hwnd,false);break;case 1:editCaptureFilter(hwnd,true);break;case 2:editRegexRule(hwnd);break;
-   case 3:if(editOptionText(hwnd,L"Ignore bitmap from apps",L"Separate executable names with semicolons.",dk::app::legacyOptions().GetIgnoreAnnoyingCFDIB(),value))dk::app::legacyOptions().SetIgnoreAnnoyingCFDIB(value);break;
-   case 4:if(confirmOption(hwnd,L"Reset application include and exclude lists?")){dk::app::legacyOptions().SetCopyAppInclude(L"*");dk::app::legacyOptions().SetCopyAppExclude(L"");}break;
-   case 5:if(editOptionText(hwnd,L"Default copy keys",L"Use the existing SendKeys syntax.",dk::app::legacyOptions().GetDefaultCopyString(),value))dk::app::legacyOptions().SetDefaultCopyString(value);break;
-   case 6:if(editOptionText(hwnd,L"Default paste keys",L"Use the existing SendKeys syntax.",dk::app::legacyOptions().GetDefaultPasteString(),value))dk::app::legacyOptions().SetDefaultPasteString(value);break;
+   case 3:if(editOptionText(hwnd,L"Ignore bitmap from apps",L"Separate executable names with semicolons.",dk::panel::legacyOptions().GetIgnoreAnnoyingCFDIB(),value))dk::panel::legacyOptions().SetIgnoreAnnoyingCFDIB(value);break;
+   case 4:if(confirmOption(hwnd,L"Reset application include and exclude lists?")){dk::panel::legacyOptions().SetCopyAppInclude(L"*");dk::panel::legacyOptions().SetCopyAppExclude(L"");}break;
+   case 5:if(editOptionText(hwnd,L"Default copy keys",L"Use the existing SendKeys syntax.",dk::panel::legacyOptions().GetDefaultCopyString(),value))dk::panel::legacyOptions().SetDefaultCopyString(value);break;
+   case 6:if(editOptionText(hwnd,L"Default paste keys",L"Use the existing SendKeys syntax.",dk::panel::legacyOptions().GetDefaultPasteString(),value))dk::panel::legacyOptions().SetDefaultPasteString(value);break;
   }
  }else if(settingsPage==toolsPage){
   switch(choice){
-   case 0:if(editOptionText(hwnd,L"Text editor path",L"Empty uses the system default.",dk::app::legacyOptions().GetTextEditorPath(),value))dk::app::legacyOptions().SetTextEditorPath(value);break;
-   case 1:if(editOptionText(hwnd,L"Image editor path",L"Empty uses the system default.",dk::app::legacyOptions().GetImageEditorPath(),value))dk::app::legacyOptions().SetImageEditorPath(value);break;
-   case 2:if(editOptionText(hwnd,L"RTF editor path",L"Empty uses the system default.",dk::app::legacyOptions().GetRTFEditorPath(),value))dk::app::legacyOptions().SetRTFEditorPath(value);break;
-   case 3:if(editOptionText(hwnd,L"Compare application",L"Enter an executable path.",dk::app::legacyOptions().GetDiffApp(),value))dk::app::legacyOptions().SetDiffApp(value);break;
-   case 4:if(editOptionText(hwnd,L"Copy sound file",L"Enter a WAV file path or leave empty.",dk::app::legacyOptions().GetPlaySoundOnCopy(),value))dk::app::legacyOptions().SetPlaySoundOnCopy(value);break;
-   case 5:dk::app::legacyOptions().SetPreferUtf8ForCompare(!dk::app::legacyOptions().GetPreferUtf8ForCompare());break;
-   case 6:if(!dk::app::legacyOptions().GetEnableDebugLogging()&&!confirmOption(hwnd,L"Enable debug logging? Logs may contain clipboard-related information."))return;dk::app::legacyOptions().SetEnableDebugLogging(!dk::app::legacyOptions().GetEnableDebugLogging());break;
+   case 0:if(editOptionText(hwnd,L"Text editor path",L"Empty uses the system default.",dk::panel::legacyOptions().GetTextEditorPath(),value))dk::panel::legacyOptions().SetTextEditorPath(value);break;
+   case 1:if(editOptionText(hwnd,L"Image editor path",L"Empty uses the system default.",dk::panel::legacyOptions().GetImageEditorPath(),value))dk::panel::legacyOptions().SetImageEditorPath(value);break;
+   case 2:if(editOptionText(hwnd,L"RTF editor path",L"Empty uses the system default.",dk::panel::legacyOptions().GetRTFEditorPath(),value))dk::panel::legacyOptions().SetRTFEditorPath(value);break;
+   case 3:if(editOptionText(hwnd,L"Compare application",L"Enter an executable path.",dk::panel::legacyOptions().GetDiffApp(),value))dk::panel::legacyOptions().SetDiffApp(value);break;
+   case 4:if(editOptionText(hwnd,L"Copy sound file",L"Enter a WAV file path or leave empty.",dk::panel::legacyOptions().GetPlaySoundOnCopy(),value))dk::panel::legacyOptions().SetPlaySoundOnCopy(value);break;
+   case 5:dk::panel::legacyOptions().SetPreferUtf8ForCompare(!dk::panel::legacyOptions().GetPreferUtf8ForCompare());break;
+   case 6:if(!dk::panel::legacyOptions().GetEnableDebugLogging()&&!confirmOption(hwnd,L"Enable debug logging? Logs may contain clipboard-related information."))return;dk::panel::legacyOptions().SetEnableDebugLogging(!dk::panel::legacyOptions().GetEnableDebugLogging());break;
   }
  }
 }
@@ -2339,44 +2356,44 @@ void advancedSetting(HWND hwnd,int choice){
  if(settingsPage==capturePage){
   switch(choice){
    case 0:editFormats(hwnd);break;
-   case 1:dk::app::legacyOptions().SetAllowDuplicates(!dk::app::legacyOptions().GetAllowDuplicates());break;
-   case 2:dk::app::legacyOptions().SetAllowBackToBackDuplicates(!dk::app::legacyOptions().GetAllowBackToBackDuplicates());break;
-   case 3:{auto v=editCoreNumber(hwnd,L"Maximum clip size (bytes)",dk::app::legacyOptions().GetMaxClipSizeInBytes(),2147483647L);if(v>=0)dk::app::legacyOptions().SetMaxClipSizeInBytes(v);break;}
-   case 4:{auto v=editCoreNumber(hwnd,L"Ignore rapid copies (ms)",dk::app::legacyOptions().GetSaveClipDelay(),600000);if(v>=0)dk::app::legacyOptions().SetSaveClipDelay(v);break;}
-   case 5:{auto v=editCoreNumber(hwnd,L"Clipboard save delay (ms)",dk::app::legacyOptions().GetProcessDrawClipboardDelay(),600000);if(v>=0)dk::app::legacyOptions().SetProcessDrawClipboardDelay(v);break;}
+   case 1:dk::panel::legacyOptions().SetAllowDuplicates(!dk::panel::legacyOptions().GetAllowDuplicates());break;
+   case 2:dk::panel::legacyOptions().SetAllowBackToBackDuplicates(!dk::panel::legacyOptions().GetAllowBackToBackDuplicates());break;
+   case 3:{auto v=editCoreNumber(hwnd,L"Maximum clip size (bytes)",dk::panel::legacyOptions().GetMaxClipSizeInBytes(),2147483647L);if(v>=0)dk::panel::legacyOptions().SetMaxClipSizeInBytes(v);break;}
+   case 4:{auto v=editCoreNumber(hwnd,L"Ignore rapid copies (ms)",dk::panel::legacyOptions().GetSaveClipDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetSaveClipDelay(v);break;}
+   case 5:{auto v=editCoreNumber(hwnd,L"Clipboard save delay (ms)",dk::panel::legacyOptions().GetProcessDrawClipboardDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetProcessDrawClipboardDelay(v);break;}
    case 6:goSettingsPage(hwnd,enginePage);break;
   }
  }else if(settingsPage==pastePage){
   switch(choice){
-   case 0:dk::app::legacyOptions().SetSaveMultiPaste(!dk::app::legacyOptions().GetSaveMultiPaste());break;
-   case 1:dk::app::legacyOptions().SetMultiPasteReverse(!dk::app::legacyOptions().GetMultiPasteReverse());break;
+   case 0:dk::panel::legacyOptions().SetSaveMultiPaste(!dk::panel::legacyOptions().GetSaveMultiPaste());break;
+   case 1:dk::panel::legacyOptions().SetMultiPasteReverse(!dk::panel::legacyOptions().GetMultiPasteReverse());break;
    case 2:editSeparator(hwnd);break;
-   case 3:{auto v=editCoreNumber(hwnd,L"Clipboard restore delay (ms)",dk::app::legacyOptions().GetDittoRestoreClipboardDelay(),600000);if(v>=0)dk::app::legacyOptions().SetDittoRestoreClipboardDelay(v);break;}
-   case 4:dk::app::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
-   case 5:dk::app::legacyOptions().SetUpdateTimeOnPaste(!dk::app::legacyOptions().GetUpdateTimeOnPaste());break;
-   case 6:{auto v=editCoreNumber(hwnd,L"Send paste key delay (ms)",dk::app::legacyOptions().RealSendKeysDelay(),600000);if(v>=0)dk::app::legacyOptions().SetRealSendKeysDelay(v);break;}
+   case 3:{auto v=editCoreNumber(hwnd,L"Clipboard restore delay (ms)",dk::panel::legacyOptions().GetDittoRestoreClipboardDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetDittoRestoreClipboardDelay(v);break;}
+   case 4:dk::panel::engineCompatibility().setPanelBehavior(dk::PanelBehavior::confirmDelete,!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete));break;
+   case 5:dk::panel::legacyOptions().SetUpdateTimeOnPaste(!dk::panel::legacyOptions().GetUpdateTimeOnPaste());break;
+   case 6:{auto v=editCoreNumber(hwnd,L"Send paste key delay (ms)",dk::panel::legacyOptions().RealSendKeysDelay(),600000);if(v>=0)dk::panel::legacyOptions().SetRealSendKeysDelay(v);break;}
   }
  }else if(settingsPage==shortcutsPage){
-  switch(choice){case 0:changePrimaryHotkey(hwnd);break;case 1:selectShortcut(hwnd,0);break;case 2:selectShortcut(hwnd,1);break;case 3:editSecondaryKey(hwnd,{dk::ShortcutGroup::textOnly,0});break;case 4:selectShortcut(hwnd,2);break;case 5:selectShortcut(hwnd,3);break;case 6:dk::app::legacyOptions().SetSendPasteOnFirstTenHotKeys(!dk::app::legacyOptions().GetSendPasteOnFirstTenHotKeys());break;}
+  switch(choice){case 0:changePrimaryHotkey(hwnd);break;case 1:selectShortcut(hwnd,0);break;case 2:selectShortcut(hwnd,1);break;case 3:editSecondaryKey(hwnd,{dk::ShortcutGroup::textOnly,0});break;case 4:selectShortcut(hwnd,2);break;case 5:selectShortcut(hwnd,3);break;case 6:dk::panel::legacyOptions().SetSendPasteOnFirstTenHotKeys(!dk::panel::legacyOptions().GetSendPasteOnFirstTenHotKeys());break;}
  }else if(settingsPage==statsPage){
-  if(choice==5){busy=true;auto yes=prompt(hwnd,tr(L"Reset session counters? History will be kept."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;if(yes==IDYES){dk::app::legacyOptions().SetTripCopyCount(0);dk::app::legacyOptions().SetTripPasteCount(0);dk::app::legacyOptions().SetTripDate(0);}}
+  if(choice==5){busy=true;auto yes=prompt(hwnd,tr(L"Reset session counters? History will be kept."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;if(yes==IDYES){dk::panel::legacyOptions().SetTripCopyCount(0);dk::panel::legacyOptions().SetTripPasteCount(0);dk::panel::legacyOptions().SetTripDate(0);}}
   if(choice==6){auto text=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\nhttps://github.com/davidkane0526/Daste\n\n"+tr(L"Clipboard engine based on Ditto (GPL).");busy=true;prompt(hwnd,text.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;}
  }
 }
 bool advancedToggle(int i,bool& on){
  if(settingsPage>=enginePage)return extraToggle(i,on);
- if(settingsPage==capturePage){if(i==1){on=dk::app::legacyOptions().GetAllowDuplicates();return true;}if(i==2){on=dk::app::legacyOptions().GetAllowBackToBackDuplicates();return true;}}
- if(settingsPage==pastePage){if(i==0){on=dk::app::legacyOptions().GetSaveMultiPaste();return true;}if(i==1){on=dk::app::legacyOptions().GetMultiPasteReverse();return true;}if(i==4){on=dk::app::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;}if(i==5){on=dk::app::legacyOptions().GetUpdateTimeOnPaste();return true;}}
- if(settingsPage==shortcutsPage&&i==6){on=dk::app::legacyOptions().GetSendPasteOnFirstTenHotKeys();return true;}return false;
+ if(settingsPage==capturePage){if(i==1){on=dk::panel::legacyOptions().GetAllowDuplicates();return true;}if(i==2){on=dk::panel::legacyOptions().GetAllowBackToBackDuplicates();return true;}}
+ if(settingsPage==pastePage){if(i==0){on=dk::panel::legacyOptions().GetSaveMultiPaste();return true;}if(i==1){on=dk::panel::legacyOptions().GetMultiPasteReverse();return true;}if(i==4){on=dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;}if(i==5){on=dk::panel::legacyOptions().GetUpdateTimeOnPaste();return true;}}
+ if(settingsPage==shortcutsPage&&i==6){on=dk::panel::legacyOptions().GetSendPasteOnFirstTenHotKeys();return true;}return false;
 }
 std::wstring advancedValue(int i){
  if(settingsPage>=enginePage)return extraValue(i);
  bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(L"Open basic settings");
- if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(dk::app::legacyOptions().GetMaxClipSizeInBytes());case 4:return std::to_wstring(dk::app::legacyOptions().GetSaveClipDelay());case 5:return std::to_wstring(dk::app::legacyOptions().GetProcessDrawClipboardDelay());case 6:return tr(L"Engine / network / filters / tools");}}
- if(settingsPage==pastePage){switch(i){case 2:{auto s=dk::app::legacyOptions().GetMultiPasteSeparator(false);return s.empty()?tr(L"Empty"):s.c_str();}case 3:return std::to_wstring(dk::app::legacyOptions().GetDittoRestoreClipboardDelay());case 6:return std::to_wstring(dk::app::legacyOptions().RealSendKeysDelay());}}
+ if(settingsPage==capturePage){switch(i){case 0:return tr(L"Choose formats");case 3:return std::to_wstring(dk::panel::legacyOptions().GetMaxClipSizeInBytes());case 4:return std::to_wstring(dk::panel::legacyOptions().GetSaveClipDelay());case 5:return std::to_wstring(dk::panel::legacyOptions().GetProcessDrawClipboardDelay());case 6:return tr(L"Engine / network / filters / tools");}}
+ if(settingsPage==pastePage){switch(i){case 2:{auto s=dk::panel::legacyOptions().GetMultiPasteSeparator(false);return s.empty()?tr(L"Empty"):s.c_str();}case 3:return std::to_wstring(dk::panel::legacyOptions().GetDittoRestoreClipboardDelay());case 6:return std::to_wstring(dk::panel::legacyOptions().RealSendKeysDelay());}}
  if(settingsPage==shortcutsPage){if(i==0)return hotkeyDisplay({dk::ShortcutGroup::primary,0});if(i==3)return hotkeyDisplay({dk::ShortcutGroup::textOnly,0});return tr(L"Configure");}
- if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(dk::app::legacyOptions().GetTotalCopyCount());case 1:return std::to_wstring(dk::app::legacyOptions().GetTotalPasteCount());case 2:return std::to_wstring(dk::app::legacyOptions().GetTripCopyCount());case 3:return std::to_wstring(dk::app::legacyOptions().GetTripPasteCount());case 4:try{return std::to_wstring(dk::app::engineCompatibility().clipCount());}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
+ if(settingsPage==statsPage){switch(i){case 0:return std::to_wstring(dk::panel::legacyOptions().GetTotalCopyCount());case 1:return std::to_wstring(dk::panel::legacyOptions().GetTotalPasteCount());case 2:return std::to_wstring(dk::panel::legacyOptions().GetTripCopyCount());case 3:return std::to_wstring(dk::panel::legacyOptions().GetTripPasteCount());case 4:try{return std::to_wstring(dk::panel::engineCompatibility().clipCount());}catch(...){return tr(L"Unavailable");}case 5:return tr(L"Reset");case 6:return L"Alpha "+std::to_wstring(dk::programVersion);}}
  return {};
 }
 // Native setup-only UI. Do not connect to legacy network friends or mutate live history.
@@ -2432,25 +2449,25 @@ std::wstring liveSyncDetails(){
  return result;
 }
 std::vector<dk::sync::SyncServiceRequest> loadStartupSync(){
- if(nativeTrial)return {};
- const auto value=dk::app::PanelProfile::GetProfileString(L"DasteSyncStartupV1",L"");
+ if(nativeScope())return {};
+ const auto value=dk::panel::PanelProfile::GetProfileString(L"DasteSyncStartupV1",L"");
  return dk::sync::decodeStartupSync(std::wstring_view(value.c_str(),value.size()));
 }
 void saveStartupSync(const std::vector<dk::sync::SyncServiceRequest>& entries){
- if(nativeTrial)return;
+ if(nativeScope())return;
  const auto value=dk::sync::encodeStartupSync(entries);
- dk::app::PanelProfile::SetProfileString(L"DasteSyncStartupV1",std::wstring(value.c_str()));
+ dk::panel::PanelProfile::SetProfileString(L"DasteSyncStartupV1",std::wstring(value.c_str()));
 }
 void clearStartupSync(){saveStartupSync({});}
 std::vector<dk::sync::SyncServiceRequest> rememberedSync(){
- if(nativeTrial)return {};
- const auto value=dk::app::PanelProfile::GetProfileString(L"DasteSyncRememberedV1",L"");
+ if(nativeScope())return {};
+ const auto value=dk::panel::PanelProfile::GetProfileString(L"DasteSyncRememberedV1",L"");
  return dk::sync::decodeStartupSync(std::wstring_view(value.c_str(),value.size()),true);
 }
 void saveRememberedSync(const std::vector<dk::sync::SyncServiceRequest>& entries){
- if(nativeTrial)return;
+ if(nativeScope())return;
  const auto value=dk::sync::encodeStartupSync(entries);
- dk::app::PanelProfile::SetProfileString(L"DasteSyncRememberedV1",std::wstring(value.c_str()));
+ dk::panel::PanelProfile::SetProfileString(L"DasteSyncRememberedV1",std::wstring(value.c_str()));
 }
 void forgetStartupPeer(const dk::core::DeviceIdentity& peer){
  auto entries=loadStartupSync();
@@ -2487,12 +2504,12 @@ void stopLiveSync(){
 void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
  std::wstring db=syncHistoryPath();
- for(const auto& w:liveSync.workers())if((nativeTrial&&(!sameDatabase()||!nativeTrialController.active()))||!dk::sameDatabasePath(std::wstring(db.c_str(),db.size()),w->request().historyDatabasePath))w->cancel();
+ for(const auto& w:liveSync.workers())if((nativeScope()&&(!sameDatabase()||!nativeCaptureActive()))||!dk::sameDatabasePath(std::wstring(db.c_str(),db.size()),w->request().historyDatabasePath))w->cancel();
  if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;}
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
 }
 bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request){
- if(!owner||!IsWindow(owner)||(nativeTrial&&(request.historyBackend!=dk::sync::HistoryBackendKind::native||!nativeTrialController.active())))return false;
+ if(!owner||!IsWindow(owner)||(nativeScope()&&(request.historyBackend!=dk::sync::HistoryBackendKind::native||!nativeCaptureActive())))return false;
  const bool fresh=!liveSync.active();
  if(!fresh&&owner!=liveSyncHost)return false;
  constexpr UINT_PTR timerId=0xDA57;
@@ -2507,7 +2524,7 @@ bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request){
  return true;
 }
 void restoreSyncService(HWND owner){
- if(nativeTrial)return;
+ if(nativeScope())return;
  try{
   const auto db=syncHistoryPath();const std::wstring path(db.c_str(),db.size());
   for(const auto& request:loadStartupSync())if(request.historyDatabasePath==path)startLiveRequest(owner,request);
@@ -2604,7 +2621,7 @@ void completeSyncSettings(HWND hwnd){
   }else{
    syncSettingsReady=true;syncDeviceId=std::move(result.deviceId);syncCertificatePin=std::move(result.certificatePin);syncTrustedPeers=std::move(result.trustedPeers);syncLocalName=wide(result.displayName);
    syncEnabled=result.preferences.enabled;syncReceiveToClipboard=result.preferences.receiveToClipboard;
-   if(!nativeTrial)dk::app::PanelProfile::SetProfileString(L"DasteSyncDisplayName",std::wstring(syncLocalName.c_str()));
+   if(!nativeScope())dk::panel::PanelProfile::SetProfileString(L"DasteSyncDisplayName",std::wstring(syncLocalName.c_str()));
    SetPropW(hwnd,L"Daste.SyncIdentityReady",reinterpret_cast<HANDLE>(INT_PTR(1)));
    SetPropW(hwnd,L"Daste.SyncDeviceIdLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncDeviceId.size())));
    SetPropW(hwnd,L"Daste.SyncCertificatePinLength",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(syncCertificatePin.size())));
@@ -2640,12 +2657,12 @@ void loadSyncSettings(HWND hwnd,const std::string& renameTo,dk::sync::win::Windo
  }
  std::wstring current=syncHistoryPath();
  request.historyDatabasePath.assign(current.c_str(),current.size());
- if(nativeTrial){if(!sameDatabase())return;request.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());}
+ if(nativeScope()){if(!sameDatabase())return;request.sidecarDatabasePath=nativeSidecar();}
  request.defaultDisplayName=syncLocalName.empty()?"Windows PC":utf8(syncLocalName);
  request.renameDisplayName=renameTo;
  syncSettingsLoading=true;syncSettingsReady=false;
  RemovePropW(hwnd,L"Daste.SyncIdentityReady");
- if(!syncSettingsTask.start([request,trial=bool(nativeTrial)]() {if(trial&&!dk::app::prepareNativeTrialSync(request.historyDatabasePath,request.sidecarDatabasePath))return dk::sync::win::WindowsSyncSettingsResult{};return dk::sync::win::runWindowsSyncSettingsJob(request);})){
+ if(!syncSettingsTask.start([request,trial=nativeScope()]() {if(trial&&!dk::app::prepareNativeTrialSync(request.historyDatabasePath,request.sidecarDatabasePath))return dk::sync::win::WindowsSyncSettingsResult{};return dk::sync::win::runWindowsSyncSettingsJob(request);})){
   syncSettingsLoading=false;syncSettingsReady=false;
   prompt(hwnd,tr(L"Could not start local sync storage."),L"Daste",MB_OK|MB_ICONWARNING);
   return;
@@ -2657,7 +2674,7 @@ void pollPeerConnection(HWND hwnd){
  if(!peerConnectionTask.valid())return;
  std::wstring active=syncHistoryPath();
  std::wstring current(active.c_str(),active.size());
- if(((nativeTrial&&!sameDatabase())||!dk::sameDatabasePath(current,peerConnectionHistoryPath))&&peerConnectionControl)peerConnectionControl->cancel();
+ if(((nativeScope()&&!sameDatabase())||!dk::sameDatabasePath(current,peerConnectionHistoryPath))&&peerConnectionControl)peerConnectionControl->cancel();
  if(peerConnectionTask.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
   KillTimer(hwnd,peerConnectionTimer);
   try{auto result=peerConnectionTask.get();peerConnectionLast=result.phase;if(result.boundPort)peerConnectionPort=result.boundPort;}
@@ -2679,7 +2696,7 @@ void pollPeerConnection(HWND hwnd){
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
                          std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false,bool autoImages=false){
- if(archivePreview||(nativeTrial&&(!sameDatabase()||!nativeTrialController.active())))return;
+ if(archivePreview||(nativeScope()&&(!sameDatabase()||!nativeCaptureActive())))return;
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
@@ -2728,10 +2745,10 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  std::wstring defaultPort=peerConnectionPort?std::to_wstring(peerConnectionPort):L"42620";
  const auto endpointKey=wide(local.id+"/"+local.pin+"/"+peer.id+"/"+peer.pin)+(listen?L"/listen/":L"/connect/")+initialHistory;
  if(persistent){
-  const auto saved=dk::app::PanelProfile::GetProfileString(L"DasteLiveEndpointKey",L"");
+  const auto saved=dk::panel::PanelProfile::GetProfileString(L"DasteLiveEndpointKey",L"");
   if(std::wstring(saved.c_str(),saved.size())==endpointKey){
-   const auto a=dk::app::PanelProfile::GetProfileString(L"DasteLiveEndpointAddress",L"");
-   const auto p=dk::app::PanelProfile::GetProfileString(L"DasteLiveEndpointPort",L"42620");
+   const auto a=dk::panel::PanelProfile::GetProfileString(L"DasteLiveEndpointAddress",L"");
+   const auto p=dk::panel::PanelProfile::GetProfileString(L"DasteLiveEndpointPort",L"42620");
    defaultAddress=a.c_str();defaultPort=p.c_str();
   }
  }
@@ -2755,8 +2772,8 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  AutoCapturePolicy capturePolicy;
  if(autoQueue){
   std::wstring allow,exclude;
-  const auto savedAllow=dk::app::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"notepad.exe");
-  const auto savedExclude=dk::app::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
+  const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"notepad.exe");
+  const auto savedExclude=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
   if(!syncInput(hwnd,L"Automatic sync allowed apps",L"Exact executable names separated by semicolons, e.g. notepad.exe;wordpad.exe",savedPeer?savedPeer->capturePolicy.allowed:std::wstring(savedAllow.c_str()),allow))return;
   if(!syncInput(hwnd,L"Automatic sync excluded apps",L"Excluded executable names separated by semicolons. Exclusions override allowed apps.",savedPeer?savedPeer->capturePolicy.excluded:std::wstring(savedExclude.c_str()),exclude))return;
   capturePolicy={allow,exclude,autoImages};
@@ -2787,31 +2804,31 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.address=address;request.port=static_cast<std::uint16_t>(port);
  request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
- if(nativeTrial){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());}
+ if(nativeScope()){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativeSidecar();}
  if(persistent){
   if(!host||!IsWindow(host))return;
   SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer,capturePolicy};live.historyBackend=request.historyBackend;
   if(!startLiveRequest(host,live)){
    prompt(hwnd,tr(L"Could not start background connection. Check duplicate peer or listener port."),L"Daste",MB_OK);return;
   }
-  if(autoTransfer&&!nativeTrial){
+  if(autoTransfer&&!nativeScope()){
    auto remembered=rememberedSync();
    remembered.erase(std::remove_if(remembered.begin(),remembered.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),remembered.end());
    if(startupValid(live)&&remembered.size()<8)remembered.push_back(live);
    saveRememberedSync(remembered);
-   const bool resume=!nativeTrial&&prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+   const bool resume=!nativeScope()&&prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
    auto saved=loadStartupSync();
    saved.erase(std::remove_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),saved.end());
    if(resume&&startupValid(live)&&saved.size()<8)saved.push_back(live);
    saveStartupSync(saved);
   }
-  if(autoQueue&&!nativeTrial){
-   dk::app::PanelProfile::SetProfileString(L"DasteAutoAllowedApps",std::wstring(capturePolicy.allowed.c_str()));
-   dk::app::PanelProfile::SetProfileString(L"DasteAutoExcludedApps",std::wstring(capturePolicy.excluded.c_str()));
+  if(autoQueue&&!nativeScope()){
+   dk::panel::PanelProfile::SetProfileString(L"DasteAutoAllowedApps",std::wstring(capturePolicy.allowed.c_str()));
+   dk::panel::PanelProfile::SetProfileString(L"DasteAutoExcludedApps",std::wstring(capturePolicy.excluded.c_str()));
   }
-  if(!nativeTrial){dk::app::PanelProfile::SetProfileString(L"DasteLiveEndpointAddress",std::wstring(address.c_str()));
-  dk::app::PanelProfile::SetProfileString(L"DasteLiveEndpointPort",std::wstring(portText.c_str()));
-  dk::app::PanelProfile::SetProfileString(L"DasteLiveEndpointKey",std::wstring(endpointKey.c_str()));}
+  if(!nativeScope()){dk::panel::PanelProfile::SetProfileString(L"DasteLiveEndpointAddress",std::wstring(address.c_str()));
+  dk::panel::PanelProfile::SetProfileString(L"DasteLiveEndpointPort",std::wstring(portText.c_str()));
+  dk::panel::PanelProfile::SetProfileString(L"DasteLiveEndpointKey",std::wstring(endpointKey.c_str()));}
   InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  auto control=std::make_shared<PeerConnectionControl>();
@@ -2866,7 +2883,7 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  using namespace dk::sync;
  if(owner!=inviteHost||id!=inviteTimer||!inviteTask.valid())return;
  const auto db=syncHistoryPath();const std::wstring current(db.c_str(),db.size());
- if(((nativeTrial&&!sameDatabase())||!dk::sameDatabasePath(current,pendingInvite.historyDatabasePath))&&inviteControl)inviteControl->cancel();
+ if(((nativeScope()&&!sameDatabase())||!dk::sameDatabasePath(current,pendingInvite.historyDatabasePath))&&inviteControl)inviteControl->cancel();
  if(inviteTask.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready){
   if(inviteControl&&inviteControl->phase.load()==InvitePhase::listening&&inviteControl->boundPort.load()==invitePort(pendingInvite.invitation)){
    inviteStatus=tr(L"Invitation waiting for the other device.");
@@ -2881,12 +2898,12 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  InviteResult result;try{result=inviteTask.get();}catch(...){}
  inviteControl.reset();
  const auto request=pendingInvite;pendingInvite={};
- if(result.phase==InvitePhase::paired&&(!nativeTrial||sameDatabase())&&dk::sameDatabasePath(current,request.historyDatabasePath)){
+ if(result.phase==InvitePhase::paired&&(!nativeScope()||sameDatabase())&&dk::sameDatabasePath(current,request.historyDatabasePath)){
   SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.invitation.address,request.invitation.port,
-   request.listen?PeerConnectionRole::listen:PeerConnectionRole::connect,request.local,result.peer,true,true,true,invitePolicy};if(nativeTrial)live.historyBackend=HistoryBackendKind::native;
+   request.listen?PeerConnectionRole::listen:PeerConnectionRole::connect,request.local,result.peer,true,true,true,invitePolicy};if(nativeScope())live.historyBackend=HistoryBackendKind::native;
   if(startLiveRequest(owner,live)){
-   if(!nativeTrial){dk::app::PanelProfile::SetProfileString(L"DasteAutoAllowedApps",std::wstring(invitePolicy.allowed.c_str()));
-   dk::app::PanelProfile::SetProfileString(L"DasteAutoExcludedApps",std::wstring(invitePolicy.excluded.c_str()));
+   if(!nativeScope()){dk::panel::PanelProfile::SetProfileString(L"DasteAutoAllowedApps",std::wstring(invitePolicy.allowed.c_str()));
+   dk::panel::PanelProfile::SetProfileString(L"DasteAutoExcludedApps",std::wstring(invitePolicy.excluded.c_str()));
    auto entries=rememberedSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),entries.end());
    if(startupValid(live)&&entries.size()<8)entries.push_back(live);saveRememberedSync(entries);
    auto saved=loadStartupSync();saved.erase(std::remove_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==live.peer||r.local!=live.local||r.historyDatabasePath!=live.historyDatabasePath;}),saved.end());
@@ -2898,7 +2915,7 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel)){status=inviteStatus;InvalidateRect(panel,nullptr,FALSE);}
 }
 void startInvitation(HWND hwnd,bool listen){
- if(nativeTrial&&(!sameDatabase()||!nativeTrialController.active()))return;
+ if(nativeScope()&&(!sameDatabase()||!nativeCaptureActive()))return;
  using namespace dk::sync;
  if(inviteTask.valid()){prompt(hwnd,tr(L"An invitation is already active. Cancel it first."),L"Daste",MB_OK);return;}
  if(!host||!IsWindow(host)||!syncSettingsReady||syncSettingsLoading||!dk::core::validIdentity({syncDeviceId,syncCertificatePin})){
@@ -2906,7 +2923,7 @@ void startInvitation(HWND hwnd,bool listen){
   prompt(hwnd,tr(L"Device identity is not ready. Retry after loading."),L"Daste",MB_OK);return;
  }
  const auto db=syncHistoryPath();
- InviteRequest r;r.historyDatabasePath.assign(db.c_str(),db.size());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;if(nativeTrial)r.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());
+ InviteRequest r;r.historyDatabasePath.assign(db.c_str(),db.size());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;if(nativeScope())r.sidecarDatabasePath=nativeSidecar();
  std::wstring code;
  if(listen){
   std::wstring address,portText;
@@ -2924,8 +2941,8 @@ void startInvitation(HWND hwnd,bool listen){
   r.invitation=std::move(*decoded);
   if(r.invitation.inviter.id==r.local.id||r.invitation.inviter.pin==r.local.pin){prompt(hwnd,tr(L"Cannot pair this device with itself."),L"Daste",MB_OK);return;}
  }
- const auto savedAllow=dk::app::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"notepad.exe");
- const auto savedExclude=dk::app::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
+ const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"notepad.exe");
+ const auto savedExclude=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
  AutoCapturePolicy policy;
  if(!syncInput(hwnd,L"Automatic sync allowed apps",L"Exact executable names separated by semicolons, e.g. notepad.exe;wordpad.exe",savedAllow.c_str(),policy.allowed)||
     !syncInput(hwnd,L"Automatic sync excluded apps",L"Excluded executable names separated by semicolons. Exclusions override allowed apps.",savedExclude.c_str(),policy.excluded))return;
@@ -2934,7 +2951,7 @@ void startInvitation(HWND hwnd,bool listen){
  std::wstring consent=tr(L"Authorize one trusted device and automatic bidirectional sync to history?")+
   std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+policy.allowed+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+tr(policy.images?L"Text and images":L"Text only");
  if(prompt(hwnd,consent.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
- const bool resume=!nativeTrial&&prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+ const bool resume=!nativeScope()&&prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
  const auto active=syncHistoryPath();
  if(!IsWindow(host)||!dk::sameDatabasePath(r.historyDatabasePath,std::wstring(active.c_str(),active.size()))||
     r.local!=dk::core::DeviceIdentity{syncDeviceId,syncCertificatePin})return;
@@ -2980,7 +2997,7 @@ void chooseDeviceTransfer(HWND hwnd){
  AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6977,tr(L"Sync status and queue"));
  AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6978,tr(L"Clear pending automatic queues"));
  AppendMenuW(menu,MF_STRING|(active?0:MF_GRAYED),6979,tr(L"Stop all background connections"));
- if(!nativeTrial)AppendMenuW(menu,MF_STRING,6980,tr(L"Disable sync on startup"));
+ if(!nativeScope())AppendMenuW(menu,MF_STRING,6980,tr(L"Disable sync on startup"));
  AppendMenuW(menu,MF_STRING,6981,tr(L"Manage sync devices"));
  AppendMenuW(menu,MF_STRING,6982,tr(L"Capture diagnostics"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
@@ -3001,7 +3018,7 @@ void chooseDeviceTransfer(HWND hwnd){
  else if(selected==6978&&liveSync.active()){
   if(prompt(hwnd,tr(L"Clear pending automatic deliveries for active peers? Local history and manual queues are unchanged. New copies may still be queued."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){autoCaptureMailbox.invalidatePending();liveSync.purge();}
  }else if(selected==6979&&liveSync.active()){
-  if(prompt(hwnd,tr(nativeTrial?L"Stop native trial connections?":L"Stop all background connections and disable sync on startup?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){clearStartupSync();liveSync.cancel();}
+  if(prompt(hwnd,tr(nativeScope()?L"Stop native trial connections?":L"Stop all background connections and disable sync on startup?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){clearStartupSync();liveSync.cancel();}
  }else if(selected==6980){clearStartupSync();prompt(hwnd,tr(L"Sync on startup disabled."),L"Daste",MB_OK);}
  else if(selected==6981)manageSyncDevices(hwnd);
  else if(selected==6982)prompt(hwnd,captureDetails().c_str(),tr(L"Capture diagnostics"),MB_OK);
@@ -3026,7 +3043,7 @@ void syncSetupSetting(HWND hwnd,int choice){
     if(name!=syncLocalName)loadSyncSettings(hwnd,encoded);
    }
   }else if(choice==2)goSettingsPage(hwnd,syncDevicesPage);
-  else if(choice==6)goSettingsPage(hwnd,filtersPage);
+  else if(choice==6)goSettingsPage(hwnd,dk::panel::nativeProfile()?systemPage:filtersPage);
   else if(choice==7)goSettingsPage(hwnd,systemPage);
   return;
  }
@@ -3089,25 +3106,25 @@ void syncSetupSetting(HWND hwnd,int choice){
 
 void changeSetting(HWND hwnd,int choice){
  if(archivePreview)return;
- if(choice<0||choice>=settingCount()||busy)return;
+ if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==displayPage){if(choice==6){renderer.requestHdr(!renderer.hdrRequested());refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}else if(choice==7)goSettingsPage(hwnd,systemPage);}
  else if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
  else if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
  else if(settingsPage==appearancePage){
    switch(choice){
-   case 0:themeMode=(themeMode+1)%3;dk::app::PanelProfile::SetProfileLong(L"DasteAppearance",themeMode);applyTheme(hwnd);break;
-   case 1:language=1-language;dk::app::PanelProfile::SetProfileLong(L"DasteLanguage",language);updateLanguage(hwnd);break;
-   case 2:animationPreference=!animationPreference;dk::app::PanelProfile::SetProfileLong(L"DasteAnimations",animationPreference?1:0);if(!animationPreference){resetNavigation(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.active())settleTransition(hwnd);}break;
+   case 0:themeMode=(themeMode+1)%3;dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",themeMode);applyTheme(hwnd);break;
+   case 1:language=1-language;dk::panel::PanelProfile::SetProfileLong(L"DasteLanguage",language);updateLanguage(hwnd);break;
+   case 2:animationPreference=!animationPreference;dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",animationPreference?1:0);if(!animationPreference){resetNavigation(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.active())settleTransition(hwnd);}break;
    case 3:chooseMaterial(hwnd);break;
-   case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)dk::app::PanelProfile::SetProfileLong(L"DastePanelWidth",value);break;}
-   case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);dk::app::PanelProfile::SetProfileLong(L"DasteCacheMiB",cacheMiB);renderer.cacheBudget(cacheMiB);break;}
+   case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",value);break;}
+   case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",cacheMiB);renderer.cacheBudget(cacheMiB);break;}
    case 6:chooseAccent(hwnd);break;
    case 7:chooseOpacity(hwnd);break;
    }
  }else if(settingsPage==historyPage){
-   if(choice==0){auto enabled=dk::app::legacyOptions().GetCheckForMaxEntries();if(enabled||confirmRetention(hwnd))dk::app::legacyOptions().SetCheckForMaxEntries(!enabled);}
+   if(choice==0){auto enabled=dk::panel::legacyOptions().GetCheckForMaxEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForMaxEntries(!enabled);}
    else if(choice==1)editRetentionNumber(hwnd,false);
-   else if(choice==2){auto enabled=dk::app::legacyOptions().GetCheckForExpiredEntries();if(enabled||confirmRetention(hwnd))dk::app::legacyOptions().SetCheckForExpiredEntries(!enabled);}
+   else if(choice==2){auto enabled=dk::panel::legacyOptions().GetCheckForExpiredEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForExpiredEntries(!enabled);}
    else if(choice==3)editRetentionNumber(hwnd,true);
    else if(choice==5){captureRules(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==6)goSettingsPage(hwnd,capturePage);
@@ -3119,18 +3136,18 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));AppendMenuW(menu,MF_STRING,5,tr(L"Start native core trial..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);else if(selected==5)switchArchiveReader(hwnd,true,true);}if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)importProtectedClips(hwnd);
-   else if(choice==7)goSettingsPage(hwnd,capturePage);
-   else if(choice==4){backgroundColor=-1;dk::app::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::app::PanelProfile::SetProfileLong(L"DasteAccentColor",0);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::app::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::app::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::app::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::app::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::app::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::app::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==7)goSettingsPage(hwnd,dk::panel::nativeProfile()?shortcutsPage:capturePage);
+   else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
-   if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::app::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
-   else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)dk::app::PanelProfile::SetProfileLong(L"DasteCardWidth",value);}
-   else if(choice==3){const int value=chooseRange(hwnd,tr(L"Display scaling"),uiScalePercent,80,125,L"%",previewUiScale);if(value>=0)dk::app::PanelProfile::SetProfileLong(L"DasteUiScale",value);}
+   if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
+   else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",value);}
+   else if(choice==3){const int value=chooseRange(hwnd,tr(L"Display scaling"),uiScalePercent,80,125,L"%",previewUiScale);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",value);}
    else if(choice==5){
      layout.stackPins=!layout.stackPins;
-     dk::app::PanelProfile::SetProfileLong(L"DastePinnedStack",layout.stackPins?1:0);
+     dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",layout.stackPins?1:0);
      hovered=std::size_t(-1);cardActionHover=0;resetPinStack(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);
    }
-   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;dk::app::PanelProfile::SetProfileLong(L"DastePinnedStack",1);resetPinStack(hwnd);dk::app::PanelProfile::SetProfileLong(L"DasteUiScale",100);dk::app::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::app::PanelProfile::SetProfileLong(L"DastePanelHeight",0);dk::app::PanelProfile::SetProfileLong(L"DasteCardWidth",220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
+   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",1);resetPinStack(hwnd);dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",0);dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
@@ -3146,7 +3163,7 @@ void selectSettings(HWND hwnd){
   else if(selected==3)prompt(hwnd,tr(nativeTrial->capturing()?L"Native capture is active":L"Native capture is stopped"),L"Daste",MB_OK);
   return;
  }
- auto savedName=dk::app::PanelProfile::GetProfileString(L"DasteSyncDisplayName",L"");syncLocalName=savedName.c_str();
+ auto savedName=dk::panel::PanelProfile::GetProfileString(L"DasteSyncDisplayName",L"");syncLocalName=savedName.c_str();
  if(!dk::core::validDeviceName(utf8(syncLocalName)))syncLocalName.clear();
  resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");updateView=false;settingsPage=appearancePage;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);
  setSearchVisible(hwnd,false);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
@@ -3156,6 +3173,8 @@ float settingInset(float w){return settingsGeometry(w).edge;}
 dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(i);}
 dk::PanelRect settingTab(float w,int i){return settingsGeometry(w).tab(i);}
 std::wstring settingValue(int i){
+ if(!nativeSettingSupported(i))return tr(L"Unavailable in native core");
+ if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
@@ -3171,10 +3190,10 @@ std::wstring settingValue(int i){
     case 7:return std::to_wstring(acrylicTint)+L"%";
    }
  }else if(settingsPage==historyPage){
-   switch(i){case 0:return on(dk::app::legacyOptions().GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(dk::app::legacyOptions().GetMaxEntries());case 2:return on(dk::app::legacyOptions().GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(dk::app::legacyOptions().GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");case 6:return tr(L"Open");case 7:return tr(L"Open");}
+   switch(i){case 0:return on(dk::panel::legacyOptions().GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(dk::panel::legacyOptions().GetMaxEntries());case 2:return on(dk::panel::legacyOptions().GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(dk::panel::legacyOptions().GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");case 6:return tr(L"Open");case 7:return tr(L"Open");}
  }else if(settingsPage==systemPage){
-   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{const auto key=dk::app::backend().shortcuts().binding({dk::ShortcutGroup::primary,0});if(!key.code)return tr(L"Not configured");std::wstring display=dk::app::nativeText(key.display);display+=L" | ";if(key.report.bound()&&!(key.report.state==dk::ShortcutState::registered))display+=tr(L"Physical key priority");else if((key.report.state==dk::ShortcutState::registered))display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.report.nativeError)+L")";}return display;}
-   case 2:return dk::app::backend().captureControl().requested()?tr(dk::app::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
+   switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{const auto key=dk::panel::backend().shortcuts().binding({dk::ShortcutGroup::primary,0});if(!key.code)return tr(L"Not configured");std::wstring display=dk::panel::nativeText(key.display);display+=L" | ";if(key.report.bound()&&!(key.report.state==dk::ShortcutState::registered))display+=tr(L"Physical key priority");else if((key.report.state==dk::ShortcutState::registered))display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.report.nativeError)+L")";}return display;}
+   case 2:return dk::panel::backend().captureControl().requested()?tr(dk::panel::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 3:return protectedImport.valid()? (language==1?L"\u6b63\u5728\u5904\u7406\u6570\u636e\u5e93...":L"Working on database..."):tr(L"View / switch / import database");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
@@ -3224,7 +3243,7 @@ void drawSearch(const dk::PanelRect& full){
 }
 void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      if(panel)SetPropW(panel,L"Daste.ToolbarFontDip",reinterpret_cast<HANDLE>(INT_PTR(renderer.mediumFontSize())));
-     if(!brandIcon.width){auto icon=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCE(IDR_MAINFRAME),IMAGE_ICON,64,64,LR_DEFAULTCOLOR));if(!icon)icon=dk::executableIcon(GetCurrentProcessId());auto pixels=dk::renderOwnedIcon(icon);if(!pixels.empty())brandIcon=dk::sharedOwnerIcon(pixels.data(),pixels.size());}
+     if(!brandIcon.width){auto icon=dk::panel::services().ownedBrandIcon();if(!icon)icon=dk::executableIcon(GetCurrentProcessId());auto pixels=dk::renderOwnedIcon(icon);if(!pixels.empty())brandIcon=dk::sharedOwnerIcon(pixels.data(),pixels.size());}
      if(!renderer.thumbnail(brandIcon,D2D1::RectF(16,15,42,41),-1,9))renderer.glyph(13,20,19,18,palette.foreground);
      renderer.middle(L"Daste",D2D1::RectF(49,12,106,46),palette.foreground);
      if(!boardsOpen&&!settingsOpen&&!previewing)drawSearch(g.search);
@@ -3329,14 +3348,19 @@ void drawSettings(float w,float h){
    else renderer.medium(text,D2D1::RectF(left,row.top+5,right,row.top+25),color);
  };
  for(int i=0;i<settingCount();++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left+5,r.top+3,r.right-5,r.bottom-3);
-   const bool readOnly=syncReadOnly(i)||(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5)||(settingsPage==scriptsPage&&i>=4&&i<=6)||(settingsPage==networkDetailsPage&&(i==5||i==6));
+   const bool readOnly=nativeSettingReadOnly(i)||syncReadOnly(i)||(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5)||(settingsPage==scriptsPage&&i>=4&&i<=6)||(settingsPage==networkDetailsPage&&(i==5||i==6));
    const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
    bool toggle=(settingsPage==appearancePage&&i==2)||(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
-   bool on=settingsPage==appearancePage?animationPreference:settingsPage==historyPage?(i==0?dk::app::legacyOptions().GetCheckForMaxEntries()!=0:dk::app::legacyOptions().GetCheckForExpiredEntries()!=0):(i==0?startupState()==1:dk::app::backend().captureControl().requested());
+   bool on=false;
+   if(toggle&&nativeSettingSupported(i)){
+    if(settingsPage==appearancePage)on=animationPreference;
+    else if(settingsPage==historyPage)on=i==0?dk::panel::legacyOptions().GetCheckForMaxEntries():dk::panel::legacyOptions().GetCheckForExpiredEntries();
+    else on=i==0?startupState()==1:dk::panel::backend().captureControl().requested();
+   }
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
-   if(settingsPage>=syncPage)toggle=false;else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
+   if(readOnly||settingsPage>=syncPage)toggle=false;else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
    if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
    else{drawSettingLabel(settingName(i),r,r.left+14,r.right-42,palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+14,r.top+25,r.right-42,r.bottom-4),palette.cardMuted);}
@@ -3366,7 +3390,7 @@ void drawSettings(float w,float h){
  }
 }
 void applyVisualSearch(HWND hwnd,int command){
- if(archivePreview||nativeTrial)return; // native reader supports literal search, not legacy advanced syntax
+ if(archivePreview||nativeScope())return; // native reader supports literal search, not legacy advanced syntax
  if(!searchBox||busy||settingsOpen||boardsOpen||previewing||transition.closing()||composing(searchBox))return;
  std::string app;
  if(command==3){
@@ -3385,7 +3409,7 @@ void selectFilter(HWND hwnd){
  if(busy)return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,tr(kinds[k]));
- if(!archivePreview&&!nativeTrial){
+ if(!archivePreview&&!nativeScope()){
  const auto advanced=dk::parseAdvancedSearch(utf8(searchText().c_str()));
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(advanced.favorite?MF_CHECKED:0),1011,language?L"\u4ec5\u6536\u85cf":L"Only favorites");
@@ -3407,7 +3431,7 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  busy=true;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     const bool protectedBoard=!nativeTrial&&dk::app::engineCompatibility().protectedBoard(id);
+     const bool protectedBoard=!nativeTrial&&dk::panel::engineCompatibility().protectedBoard(id);
      if(protectedBoard)operationNotice=tr(L"Pinboard is in use and cannot be removed");
      else if(startClipMutation(hwnd,dk::ClipMutationKind::removeBoard,{id}))return;
      else operationNotice=tr(L"Pinboard is not empty, in use, or unavailable");
@@ -3419,7 +3443,7 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
        if(startClipMutation(hwnd,dk::ClipMutationKind::renameBoard,{id},false,0,false,std::u16string(value.begin(),value.end())))return;
        operationNotice=tr(L"Rename failed");
      }
-   }catch(...){dk::app::discardPanelException();}
+   }catch(...){dk::panel::discardPanelException();}
  }
  busy=false;cursors.assign(1,0);requestPage(hwnd);
 }
@@ -3583,8 +3607,8 @@ void cardMenu(HWND hwnd,POINT pt){
  const bool richCandidate=kind!=4;
  AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
  std::vector<std::wstring> scriptGuids;
- if(!multiple&&!nativeTrial){
-  for(const auto& script:dk::app::legacyOptions().activePasteScripts().m_list){
+ if(!multiple&&!nativeScope()){
+  for(const auto& script:dk::panel::legacyOptions().activePasteScripts().m_list){
    if(!script.m_active||script.m_guid.empty()||scriptGuids.size()>=99)continue;
    auto label=std::wstring(tr(L"Paste with script"))+L": "+std::wstring(script.m_name.c_str());
    for(auto& c:label)if(c==L'&'||c==L'\t'||c==L'\r'||c==L'\n')c=L' ';
@@ -3648,7 +3672,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
      result.focused=settingsIndexSelection+1;return result;
    }
    for(int i=0;i<settingTabCount();++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingBank()+i]));
-   for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(syncReadOnly(i)?STATE_SYSTEM_READONLY:0),settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
+   for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeSettingReadOnly(i)||syncReadOnly(i))?STATE_SYSTEM_READONLY:0),settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
    add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"All settings categories"));
    result.focused=settingsSelection+settingTabCount()+1;
  }else if(!previewing){
@@ -3730,15 +3754,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
-     backgroundColor=dk::app::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1);loadPersistentGlassParameters();
-     systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteSystemAcrylicTint",12))));
-     systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteSystemAcrylicLuminosity",65))));
-     layout.stackPins=dk::app::PanelProfile::GetProfileLong(L"DastePinnedStack",1)!=0;
-     themeMode=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAppearance",0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=dk::app::PanelProfile::GetProfileLong(L"DasteAnimations",1)!=0;materialPreference=dk::app::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0;materialMode=(std::max)(1,(std::min)(8,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12)));accentIndex=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAccentColor",0));if(accentIndex<0||accentIndex>5)accentIndex=0;language=dk::app::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1?1:0;panelWidthPercent=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DastePanelWidth",100));if(panelWidthPercent<72||panelWidthPercent>100)panelWidthPercent=100;panelHeightDip=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DastePanelHeight",0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteUiScale",100))));cardWidthDip=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteCardWidth",220));if(cardWidthDip<184||cardWidthDip>268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteCacheMiB",4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
+     backgroundColor=dk::panel::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1);loadPersistentGlassParameters();
+     systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicTint",12))));
+     systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicLuminosity",65))));
+     layout.stackPins=dk::panel::PanelProfile::GetProfileLong(L"DastePinnedStack",1)!=0;
+     themeMode=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAnimations",1)!=0;materialPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0;materialMode=(std::max)(1,(std::min)(8,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12)));accentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0));if(accentIndex<0||accentIndex>5)accentIndex=0;language=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1?1:0;panelWidthPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelWidth",100));if(panelWidthPercent<72||panelWidthPercent>100)panelWidthPercent=100;panelHeightDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelHeight",0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100))));cardWidthDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCardWidth",220));if(cardWidthDip<184||cardWidthDip>268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCacheMiB",4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
-     remoteAuto=dk::app::PanelProfile::GetProfileLong(L"DasteUiAutoUpdate",1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteUiRemoteRevision31",0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
+     remoteAuto=dk::panel::PanelProfile::GetProfileLong(L"DasteUiAutoUpdate",1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiRemoteRevision31",0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
-     worker=makePanelWorker(hwnd,dk::app::panelBackend().reader(path));
+     worker=makePanelWorker(hwnd,dk::panel::panelBackend().reader(path));
      SetPropW(hwnd,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(hwnd,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
      commitEvents=0;dk::bindHistoryPanel(hwnd);historyDirty=liveRefresh=false;refreshSelection=0;pastePending=false;
      placeSearch(hwnd);submit(hwnd);
@@ -3861,7 +3885,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);if(nativeUpdate.phase()==5&&IsWindowVisible(hwnd)&&updateView&&!nativeUpdate.error().empty()){busy=true;prompt(hwnd,nativeUpdate.error().c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==protectedImportTimer){completeProtectedImport(hwnd);return 0;}
    if(wp==nativeTrialTimer){completeNativeArchive(hwnd);return 0;}
-   if(wp==nativeCaptureMonitor){if(nativeTrial){auto& legacy=dk::app::backend().captureControl();if(legacy.requested()||legacy.connected()||!nativeTrial->capturing()){nativeTrialController.stop();stopLiveSync();KillTimer(hwnd,nativeCaptureMonitor);status=tr(L"Native capture stopped; return to live history before retrying");InvalidateRect(hwnd,nullptr,FALSE);}}return 0;}
+   if(wp==nativeCaptureMonitor){if(nativeTrial){auto& legacy=dk::panel::backend().captureControl();if(legacy.requested()||legacy.connected()||!nativeTrial->capturing()){nativeTrialController.stop();stopLiveSync();KillTimer(hwnd,nativeCaptureMonitor);status=tr(L"Native capture stopped; return to live history before retrying");InvalidateRect(hwnd,nullptr,FALSE);}}return 0;}
    if(wp==focusDismissTimer){checkFocusDismiss(hwnd);return 0;}
    if(wp==historyRefreshTimer){KillTimer(hwnd,historyRefreshTimer);refreshCommittedHistory(hwnd);return 0;}
    if(wp==pasteFocusTimer){finishFocusPaste(hwnd);return 0;}
@@ -4355,7 +4379,7 @@ bool show(HWND owner,bool toggle=true) {
    if(busy||databaseTaskGate.occupied()||nativeUpdate.installing())return true;
    if(previewEditing){activatePanelWindow(panel);if(previewEdit)SetFocus(previewEdit);watchVisiblePanel();return true;}
    if(IsWindowVisible(panel)){
-     if(toggle&&dk::app::legacyOptions().GetHideDittoOnHotKeyIfAlreadyShown())requestClose(panel);
+     if(toggle&&dk::panel::hideOnActivation())requestClose(panel);
      else{if(transition.closing())settleTransition(panel);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();}
      return true;
    }
@@ -4367,9 +4391,9 @@ bool show(HWND owner,bool toggle=true) {
    const auto thread=GetWindowThreadProcessId(root,&pid);
    GUITHREADINFO info{sizeof(info)};
    HWND child=thread&&GetGUIThreadInfo(thread,&info)?info.hwndFocus:nullptr;
-   dk::app::resolvePasteTarget(root,child,pid);
+   dk::panel::resolvePasteTarget(root,child,pid);
    pasteTarget.bind(root,child?child:root);
-   auto dbPath=dk::app::PanelProfile::GetDBPath();
+   auto dbPath=dk::panel::PanelProfile::GetDBPath();
    auto newPath=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
    if(panel&&IsWindow(panel)&&newPath==path&&worker&&!archivePreview){
@@ -4401,7 +4425,7 @@ bool show(HWND owner,bool toggle=true) {
    boardsOpen=false;boardSelection=0;pickedOrder={};settingsOpen=false;settingsIndexOpen=false;transition.cancel();filter=0; board=0;favorites=false;hovered=static_cast<std::size_t>(-1);previewing=detailLoading=false;detail={}; cursors.assign(1,0); query.clear(); page={};selection.reset(0);operationNotice.clear(); layout={};motion.reset(0); activeGeneration=0; loading=false;historyReady=false;toolbarHover=-1;
    HINSTANCE instance=GetModuleHandleW(nullptr);
    WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=proc; cls.lpszClassName=L"DasteEmbeddedHistory";
-   cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(instance,MAKEINTRESOURCE(IDR_MAINFRAME)); cls.hbrBackground=static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)); cls.style=CS_DBLCLKS;
+   cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=dk::panel::services().windowIcon(); cls.hbrBackground=static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)); cls.style=CS_DBLCLKS;
    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){MessageBoxW(owner,L"Daste window registration failed.",L"Daste",MB_OK|MB_ICONWARNING);return true;}
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(2)));
    MONITORINFO mi{}; mi.cbSize=sizeof(mi);
@@ -4434,21 +4458,21 @@ bool showGlobalHotkeys(HWND owner){
  wchar_t mode[4]{};if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",mode,4)==1&&mode[0]==L'0')return false;
  if(busy)return true;
  dk::GlobalHotkeyDialog d;
- d.chinese=dk::app::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1;
- const int appearance=static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAppearance",0));
- d.dark=appearance==2||(appearance==0&&DarkAppWindows10Setting());
+ d.chinese=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1;
+ const int appearance=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));
+ d.dark=appearance==2||(appearance==0&&dk::panel::services().darkSystem());
  HIGHCONTRASTW hc{sizeof(hc)};d.high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
  d.theme=d.dark?uiStyle.dark:uiStyle.light;
- const int accent=(std::clamp)(static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5);
+ const int accent=(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5);
  d.theme.selection=accentColors[accent];
- d.materialMode=dk::popupMaterialMode(dk::app::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0,static_cast<int>(dk::app::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial)));
+ d.materialMode=dk::popupMaterialMode(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial)));
  if(!panel)loadPersistentGlassParameters();
  // Always show Daste's primary activation, even when disabled or
  // when the legacy hotkey list has not yet populated its primary object.
  const wchar_t* disabled=d.chinese?L"\u5df2\u7981\u7528":L"Disabled";
- for(const auto& item:dk::app::backend().shortcuts().diagnostics(d.chinese)){
+ for(const auto& item:dk::panel::backend().shortcuts().diagnostics(d.chinese)){
   const bool physical=item.report.state==dk::ShortcutState::physicalFallback;
-  auto name=dk::app::nativeText(item.name);auto chord=dk::app::nativeText(item.chord);
+  auto name=dk::panel::nativeText(item.name);auto chord=dk::panel::nativeText(item.chord);
   d.rows.push_back({name.c_str(),item.disabled?disabled:chord.c_str(),item.disabled?disabled:physical?(d.chinese?L"\u7269\u7406\u952e":L"Physical"):item.report.bound()?(d.chinese?L"\u662f":L"Yes"):(d.chinese?L"\u5931\u8d25":L"Error"),item.report.bound(),item.disabled});
  }
  busy=true;const bool shown=d.run(owner);busy=false;return shown;
@@ -4466,6 +4490,6 @@ void close() { if(panel && IsWindow(panel)) DestroyWindow(panel);if(host&&IsWind
 // never stop a paired background service. Keep the native shutdown order.
 inline dk::HostLifecycle appLifecycle;
 void startApplicationHost(HWND owner){appLifecycle.start([&]{restoreSyncService(owner);});}
-void stopApplicationHost(){appLifecycle.stop([]{dk::primaryHotkey.stop();shutdownSyncService();close();});}
+void stopApplicationHost(){appLifecycle.stop([]{dk::panel::services().stopHotkeys();shutdownSyncService();close();});}
 }
 

@@ -31,7 +31,7 @@ def stage(checkout):
         p=checkout/name
         data=changes.get(p,p.read_bytes())
         changes[p]=replace_once(data,old,new)
-    edit('src/MainFrm.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/App/EmbeddedHistory.h"')
+    edit('src/MainFrm.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#define DASTE_EMBEDDED_SQLITE 1\n#include "../DK/App/DittoPanelHost.h"\n#undef DASTE_EMBEDDED_SQLITE\n#include "../DK/App/EmbeddedHistory.h"')
     edit('src/MainFrm.cpp','        //If they still have the shift/ctrl keys down','        if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return 0; }\n        //If they still have the shift/ctrl keys down')
     # Native activation is independent of Ditto's legacy CHotKey object.
     # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
