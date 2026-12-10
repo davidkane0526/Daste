@@ -11,6 +11,7 @@ class IPanelHostServices{
 public:
  virtual ~IPanelHostServices()=default;
  virtual IApplicationBackend& backend()noexcept=0;
+ virtual bool allowsPersistentNativeSync()const noexcept{return false;}
  virtual app::ILegacyPanelOptions* legacy()noexcept=0;
  virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
  virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;
