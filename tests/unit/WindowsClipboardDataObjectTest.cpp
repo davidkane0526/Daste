@@ -182,6 +182,16 @@ int main() {
     Win32LocalNamedClipboardReader localReader([](IDataObject** out)->HRESULT{if(!out)return E_POINTER;*out=writtenObject;if(!*out)return E_FAIL;(*out)->AddRef();return S_OK;});
     auto namedRead=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(namedRead.captured()&&namedRead.named.size()==named.size()&&namedRead.named.back().name==named.back().name&&namedRead.named.back().bytes==named.back().bytes);
+    // Typed GDI data: pixels and not a process-local HBITMAP are stored.
+    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=2;info.bmiHeader.biHeight=-2;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void* pixels=nullptr;auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);assert(bitmap&&pixels);
+    std::memset(pixels,0x4d,16);STGMEDIUM bm{};bm.tymed=TYMED_GDI;bm.hBitmap=bitmap;
+    std::vector<std::uint8_t> packed;assert(captureGdiBytes(CF_BITMAP,bm,1024,packed));DeleteObject(bitmap);
+    assert(writer.writeLocalNamed({{gdiStoredName(CF_BITMAP),packed}}).written());
+    FORMATETC bf{CF_BITMAP,nullptr,DVASPECT_CONTENT,-1,TYMED_GDI};STGMEDIUM restored{};
+    assert(writtenObject->GetData(&bf,&restored)==S_OK&&restored.tymed==TYMED_GDI&&restored.hBitmap);ReleaseStgMedium(&restored);
+    auto capturedBitmap=ClipboardCaptureCoordinator::capture(port,localReader);
+    assert(capturedBitmap.captured()&&capturedBitmap.named.front().name==gdiStoredName(CF_BITMAP));
     auto* prior=writtenObject;
     assert(writer.writeLocalNamed({{"CF_BITMAP",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CanIncludeInClipboardHistory",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);

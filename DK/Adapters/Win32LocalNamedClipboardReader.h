@@ -52,13 +52,16 @@ public:
     auto& f=entry.value;
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);
+    if(auto typed=gdiStoredName(f.cfFormat))name=typed;
     // Fail closed rather than claim a partial original-format snapshot.
-    f.tymed&=TYMED_HGLOBAL|TYMED_ISTREAM;
+    f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
     if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd)return {S::unsupported,{}};
     Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};medium.owns=true;
     if(!current(port,token,cancel))return {S::stale,{}};
     const auto budget=localNamedByteLimit-total;std::vector<std::uint8_t> bytes;
-    if(medium.value.tymed==TYMED_HGLOBAL){
+    if(gdiStoredName(f.cfFormat)){
+     if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes))return {S::unsupported,{}};
+    }else if(medium.value.tymed==TYMED_HGLOBAL){
      const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size)return {S::failed,{}};if(size>budget)return {S::tooLarge,{}};
      const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
      struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
@@ -95,7 +98,7 @@ public:
  explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard):strict_(open,true),named_(open){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& p,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept override{
   auto r=strict_.read(p,t,cancel);
-  if(r.status==ClipboardPayloadReadStatus::unsupported||r.status==ClipboardPayloadReadStatus::tooLarge||r.status==ClipboardPayloadReadStatus::noFormats)
+  if(r.status==ClipboardPayloadReadStatus::unsupported||r.status==ClipboardPayloadReadStatus::tooLarge||r.status==ClipboardPayloadReadStatus::noFormats||(r.status==ClipboardPayloadReadStatus::ok&&r.payload.contains(ClipboardFormatId::ansiText)))
    return named_.read(p,t,cancel);
   return r;
  }
