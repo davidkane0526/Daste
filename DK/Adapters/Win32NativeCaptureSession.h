@@ -18,7 +18,10 @@ class NativeCaptureSession{
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);
-  if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load()))self.pipeline_.capture([&](std::int64_t id){if(self.notify_)self.notify_(self.context_,id);});
+  if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
+   auto result=self.pipeline_.capture([&](std::int64_t id){if(self.notify_)self.notify_(self.context_,id);});
+   (void)result;
+  }
  }
 public:
  NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr)

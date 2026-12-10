@@ -66,6 +66,15 @@ inline CapturePolicy windowsCapturePolicy(const AutoCapturePolicy& p){
 inline bool standalonePolicyValid(const AutoCapturePolicy& p)noexcept{
  return p.allowed==L"*" ? autoListValid(p.excluded,true) : autoPolicyValid(p);
 }
+// Ordinary Windows process basenames may contain spaces or non-ASCII characters.
+inline CaptureSource windowsLocalCaptureSource(std::wstring_view name){
+ auto ordinary=windowsCaptureSource(name);if(!ordinary.id.empty())return ordinary;
+ if(name.empty()||name.size()>128)return {};
+ auto utf8=host::hostUtf8(std::wstring(name));if(!utf8||utf8->size()>160)return {};
+ static constexpr char hex[]="0123456789abcdef";std::string id="win32:";
+ for(unsigned char c:*utf8){id.push_back('%');id.push_back(hex[c>>4]);id.push_back(hex[c&15]);}
+ return {std::move(id),false,true};
+}
 inline CapturePolicy windowsStandaloneCapturePolicy(const AutoCapturePolicy& p){
  if(p.allowed!=L"*")return windowsCapturePolicy(p);
  CapturePolicy result;if(!standalonePolicyValid(p))return result;

@@ -91,7 +91,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   try{
    auto* db=db_.get();Tx tx(db);
    std::optional<std::vector<std::uint8_t>> envelope;
-   if(record.namedSyncEligible&&!record.payload.empty()){envelope=sync::encodeClip(record.payload);if(!envelope)return {R::rejected};}
+   if(!record.localOnly&&record.namedSyncEligible&&!record.payload.empty()){envelope=sync::encodeClip(record.payload);if(!envelope)return {R::rejected};}
    auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.ordinal=0 AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
    integer(candidates.get(),1,envelope?0:1);text(candidates.get(),2,record.named.front().name);blob(candidates.get(),3,record.named.front().bytes);integer(candidates.get(),4,record.named.size());
    int rc=0;

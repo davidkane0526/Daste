@@ -227,7 +227,7 @@ bool nativeSettingSupported(int i){
  case pastePage:return i==4||i==7;
  case shortcutsPage:return i==0||i==1||i==7;
  case statsPage:return i==4||i==6||i==7;
- case behaviorPage:return i==0||i==1||i==2||i==7;
+ case behaviorPage:return i==0||i==1||i==2||i==4||i==7;
  default:return i==7;
  }
 }

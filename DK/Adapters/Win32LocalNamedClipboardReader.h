@@ -118,7 +118,7 @@ public:
    for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){
     if(ids[i]==CF_LOCALE)continue;
-    auto map=mapClipboardFormat(ids[i]);if(!map){eligible=false;continue;}
+    auto map=mapClipboardFormat(ids[i]);if(!map){if(ids[i]!=CF_OEMTEXT)eligible=false;continue;}
     if(map->format==ClipboardFormatId::ansiText)map->codePage=cp;
     const auto& bytes=named[i].bytes;
     if(preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage)!=ClipboardPayloadStatus::ok)eligible=false;

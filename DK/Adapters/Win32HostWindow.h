@@ -39,7 +39,7 @@ public:
  // Pump on the owning worker; no application-wide quit messages are posted.
  bool pump()noexcept{
   if(GetCurrentThreadId()!=owner_||!hwnd_)return false;
-  MSG message{};while(PeekMessageW(&message,hwnd_,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+  MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
   return true;
  }
  bool wake()noexcept{return GetCurrentThreadId()==owner_&&hwnd_&&PostMessageW(hwnd_,WM_APP+51,0,0)!=FALSE;}

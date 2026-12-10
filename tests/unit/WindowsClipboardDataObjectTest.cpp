@@ -107,7 +107,26 @@ HRESULT WINAPI openMock(IDataObject** out) {
 }
 }
 
-int main() {
+int main(int argc,char** argv) {
+    // External source process, owned HWND and normal Win32 clipboard data.
+    // Only the disposable CI parent invokes this mode.
+    if(argc==2&&std::strncmp(argv[1],"--ci-copy-",10)==0){
+     wchar_t ci[16]{};if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)||wcscmp(ci,L"true"))return 90;
+     const bool privateCopy=std::strcmp(argv[1],"--ci-copy-private")==0;
+     const bool pausedCopy=std::strcmp(argv[1],"--ci-copy-paused")==0;
+     HWND owner=CreateWindowExW(0,L"STATIC",L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+     if(!owner)return 91;
+     bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
+     auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
+     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":L"External clipboard fixture";
+     const std::uint8_t raw[]{0,255,42,5};
+     bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t))&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
+     if(privateCopy)ok=ok&&write(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),raw,sizeof(raw));
+     CloseClipboard();if(!ok)return 93;
+     const auto until=GetTickCount64()+1800;
+     while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(20);}
+     DestroyWindow(owner);return 0;
+    }
     // Compiles and links without a vendor/MFC host; invalid native targets
     // fail closed and cannot dispatch paste. Full focus/paste behavior is
     // still exercised by the existing integrated cross-process UI gates.
@@ -289,6 +308,35 @@ int main() {
      assert(captured.captured());
      auto item=std::find_if(captured.named.begin(),captured.named.end(),[](const auto& f){return f.name=="Daste.CI.NativeFormat";});
      assert(item!=captured.named.end()&&item->bytes.size()>=4&&std::equal(fixture.back().bytes.begin(),fixture.back().bytes.end(),item->bytes.begin()));
+     OleSetClipboard(nullptr);
+     struct LiveStore final:ILocalClipboardStore{
+      std::vector<LocalClipboardRecord> records;
+      LocalSaveResult saveLocal(const LocalClipboardRecord& r)override{records.push_back(r);return {LocalSaveStatus::inserted,static_cast<std::int64_t>(records.size()),1};}
+     } liveStore;
+     sync::AutoCapturePolicy all{L"*",{},true};
+     assert(sync::standalonePolicyValid(all)&&!sync::autoPolicyValid(all));
+     auto localPolicy=sync::windowsStandaloneCapturePolicy(all);
+     assert(localPolicy.allLocalApplications&&sync::sourceAllowed(localPolicy,sync::windowsCaptureSource(L"chrome.exe")));
+     auto excluded=all;excluded.excluded=L"chrome.exe";
+     assert(!sync::sourceAllowed(sync::windowsStandaloneCapturePolicy(excluded),sync::windowsCaptureSource(L"chrome.exe")));
+     std::atomic_bool enabled{true};
+     NativeCaptureSession listener(liveStore,localPolicy,nullptr,nullptr,nullptr,{},true,&enabled);
+     assert(listener.start(true));
+     auto copy=[&](const wchar_t* arg){
+      wchar_t exe[32768]{};assert(GetModuleFileNameW(nullptr,exe,32768));
+      std::wstring cmd=L"\""+std::wstring(exe)+L"\" "+arg;STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+      assert(CreateProcessW(exe,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
+      CloseHandle(pi.hThread);const auto deadline=GetTickCount64()+7000;
+      while(WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT&&GetTickCount64()<deadline){assert(listener.pump());MsgWaitForMultipleObjects(0,nullptr,FALSE,20,QS_ALLINPUT);}
+      assert(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0);DWORD code=99;assert(GetExitCodeProcess(pi.hProcess,&code)&&code==0);CloseHandle(pi.hProcess);assert(listener.pump());
+     };
+     copy(L"--ci-copy-public");
+     assert(liveStore.records.size()==1);
+     const auto& record=liveStore.records.front();
+     assert(record.payload.contains(ClipboardFormatId::unicodeText)&&std::any_of(record.named.begin(),record.named.end(),[](const auto& f){return f.name=="Daste.CI.External";}));
+     copy(L"--ci-copy-private");assert(liveStore.records.size()==1);
+     enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==1);
+     assert(listener.stop());
     }
     ::OleUninitialize();
 }
