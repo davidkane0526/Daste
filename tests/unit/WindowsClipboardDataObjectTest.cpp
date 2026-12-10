@@ -182,6 +182,20 @@ int main() {
     Win32LocalNamedClipboardReader localReader([](IDataObject** out)->HRESULT{if(!out)return E_POINTER;*out=writtenObject;if(!*out)return E_FAIL;(*out)->AddRef();return S_OK;});
     auto namedRead=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(namedRead.captured()&&namedRead.named.size()==named.size()&&namedRead.named.back().name==named.back().name&&namedRead.named.back().bytes==named.back().bytes);
+    // Compare the pinned Ditto default format list and standard name
+    // resolver; registered names must round-trip independently of IDs.
+    for(const auto& entry:std::vector<std::pair<std::string,CLIPFORMAT>>{
+     {"CF_TEXT",CF_TEXT},{"CF_UNICODETEXT",CF_UNICODETEXT},{"CF_HDROP",CF_HDROP},{"CF_DIB",CF_DIB},
+     {"Rich Text Format",static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Rich Text Format"))},
+     {"HTML Format",static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"HTML Format"))},{"PNG",static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"PNG"))},
+     {"CF_SYLK",CF_SYLK},{"CF_DIF",CF_DIF},{"CF_TIFF",CF_TIFF},{"CF_OEMTEXT",CF_OEMTEXT},{"CF_PENDATA",CF_PENDATA},
+     {"CF_RIFF",CF_RIFF},{"CF_WAVE",CF_WAVE},{"CF_LOCALE",CF_LOCALE},{"CF_DSPTEXT",CF_DSPTEXT},{"CF_DIBV5",CF_DIBV5}}){
+      assert(entry.second&&localNamedWriteFormat(entry.first)==entry.second&&localClipboardName(entry.second)==entry.first);
+    }
+    LocalNamedFormats localeText{{"CF_UNICODETEXT",{65,0,0,0}},{"CF_TEXT",{65,0}},{"CF_LOCALE",{9,4,0,0}}};
+    assert(writer.writeLocalNamed(localeText).written());
+    auto localeRead=ClipboardCaptureCoordinator::capture(port,localReader);
+    assert(localeRead.captured()&&localeRead.namedSyncEligible&&localeRead.named.size()==3&&localeRead.payload.find(ClipboardFormatId::ansiText)->codePage==1252);
     // Typed GDI data: pixels and not a process-local HBITMAP are stored.
     BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=2;info.bmiHeader.biHeight=-2;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     void* pixels=nullptr;auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);assert(bitmap&&pixels);

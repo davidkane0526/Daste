@@ -81,8 +81,8 @@ public:
  }
  ClipDetail detail(std::int64_t id)override{
   using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
-  auto q=prepare(db(),"SELECT title,legacy_crc,payload IS NOT NULL FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
-  auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::loaded){
+  auto q=prepare(db(),"SELECT title,legacy_crc,(payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id)) FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
+  auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
    d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
    if(store_.readOnly_)d.revision.complete=false;
    d.image=thumbnail(data.payload,640);if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
@@ -142,7 +142,7 @@ public:
   try{
    S::Tx tx(db());if(!exists(edit.source,false))return {};
    if(!overwrite){auto id=S::insertPayload(db(),p,*encoded,1,"",now());tx.commit();return {id,0,false,1};}
-   auto q=prepare(db(),"SELECT legacy_crc,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,edit.source);require(sqlite3_step(q.get())==SQLITE_ROW);int crc=sqlite3_column_int(q.get(),0);bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
+   auto q=prepare(db(),"SELECT legacy_crc,(payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id)) FROM clips WHERE id=?");integer(q.get(),1,edit.source);require(sqlite3_step(q.get())==SQLITE_ROW);int crc=sqlite3_column_int(q.get(),0);bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
    auto old=store_.readPayload(edit.source);
    if(!native||old.status!=ClipboardLoadStatus::loaded||!editable(old.payload)||(old.payload.contains(ClipboardFormatId::richText)&&edit.rtf.empty())||!sameRevision(edit.revision,revision(old.payload,crc)))return {0,0,true,0};
    require(crc<INT32_MAX);auto oldBytes=sync::encodeClip(old.payload);require(oldBytes.has_value());

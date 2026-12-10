@@ -82,16 +82,18 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   if(!p||n<0||n>1024*1024)throw std::runtime_error("invalid legacy text");
   return {reinterpret_cast<const char*>(p),static_cast<std::size_t>(n)};
  }
- // Atomic local named capture. origin=1 excludes these records from the
- // existing sync provider. No native handles or untrusted wire formats.
+ // Atomic local named capture. Only a fully mapped snapshot is eligible
+ // for the existing narrow sync policy. The exact raw data is always local.
  LocalSaveResult saveNamed(const LocalClipboardRecord& record){
   using namespace sqlite_write;using R=LocalSaveStatus;
   if(!validLocalNamedFormats(record.named)||!record.payload.valid())return {R::rejected};
   for(std::size_t i=0;i<record.named.size();++i)for(std::size_t j=0;j<i;++j)if(record.named[i].name==record.named[j].name)return {R::rejected};
   try{
    auto* db=db_.get();Tx tx(db);
-   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=1 AND c.legacy_id IS NULL AND f.ordinal=0 AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
-   text(candidates.get(),1,record.named.front().name);blob(candidates.get(),2,record.named.front().bytes);integer(candidates.get(),3,record.named.size());
+   std::optional<std::vector<std::uint8_t>> envelope;
+   if(record.namedSyncEligible&&!record.payload.empty()){envelope=sync::encodeClip(record.payload);if(!envelope)return {R::rejected};}
+   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.ordinal=0 AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
+   integer(candidates.get(),1,envelope?0:1);text(candidates.get(),2,record.named.front().name);blob(candidates.get(),3,record.named.front().bytes);integer(candidates.get(),4,record.named.size());
    int rc=0;
    while((rc=sqlite3_step(candidates.get()))==SQLITE_ROW){
     const auto id=sqlite3_column_int64(candidates.get(),0);
@@ -107,9 +109,10 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
     if(same&&index==record.named.size()){candidates.reset();tx.commit();return {R::duplicate,id};}
    }
    require(rc==SQLITE_DONE);candidates.reset();
-   auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,rank,kind,legacy_crc) VALUES(1,?,?,?,?,?,1)");
-   text(ins.get(),1,record.source);integer(ins.get(),2,record.capturedAt);text16(ins.get(),3,description(record.payload));
-   require(sqlite3_bind_double(ins.get(),4,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),5,kind(record.payload));changed(db,ins.get(),1);ins.reset();
+   auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
+   integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);text16(ins.get(),4,description(record.payload));
+   if(envelope)blob(ins.get(),5,*envelope);else require(sqlite3_bind_null(ins.get(),5)==SQLITE_OK);
+   require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,kind(record.payload));changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
    tx.commit();return {R::inserted,id,1};
@@ -177,7 +180,7 @@ public:
    auto* db=db_.get();Tx tx(db);
    // Exact envelope equality, not hash/CRC. Scope only to local records;
    // imported clips never become fresh local observations.
-   auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
+   auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
    const int rc=sqlite3_step(q.get());
    if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();tx.commit();return {S::duplicate,id};}
    require(rc==SQLITE_DONE);q.reset();
@@ -213,12 +216,12 @@ public:
   if(id<=0)return LocalNamedFormats{};
   try{
    auto* db=db_.get();Tx tx(db,"BEGIN");
-   auto q=prepare(db,"SELECT is_group,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,id);
+   auto q=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) FROM clips WHERE id=?");integer(q.get(),1,id);
    const auto rc=sqlite3_step(q.get());
    if(rc==SQLITE_DONE)return std::nullopt;
    require(rc==SQLITE_ROW);
    if(sqlite3_column_int(q.get(),0))return LocalNamedFormats{};
-   if(sqlite3_column_int(q.get(),1))return std::nullopt;
+   if(sqlite3_column_int(q.get(),1)&&!sqlite3_column_int(q.get(),2))return std::nullopt;
    q.reset();
    auto data=prepare(db,"SELECT format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
    LocalNamedFormats formats;std::size_t total=0;int step=0;

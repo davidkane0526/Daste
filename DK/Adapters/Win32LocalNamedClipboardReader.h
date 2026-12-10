@@ -111,13 +111,16 @@ public:
     total+=bytes.size();named.push_back({virtualContentName(static_cast<LONG>(i)),std::move(bytes)});
    }
    if(!validLocalNamedFormats(named)||!validateVirtualFiles(named)||!current(port,token,cancel))return {S::unsupported,{}};
-   ClipboardPayload preview;
+   ClipboardPayload preview;bool eligible=sizes.empty();DWORD cp=0;
+   for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){
-    auto map=mapClipboardFormat(ids[i]);if(!map)continue;
+    if(ids[i]==CF_LOCALE)continue;
+    auto map=mapClipboardFormat(ids[i]);if(!map){eligible=false;continue;}
+    if(map->format==ClipboardFormatId::ansiText)map->codePage=cp;
     const auto& bytes=named[i].bytes;
-    (void)preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage);
+    if(preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage)!=ClipboardPayloadStatus::ok)eligible=false;
    }
-   return {S::ok,std::move(preview),std::move(named)};
+   return {S::ok,std::move(preview),std::move(named),eligible};
   }catch(...){return {S::failed,{}};}
  }
 };
