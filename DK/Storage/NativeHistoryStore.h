@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <algorithm>
 #include <ctime>
+#include <map>
+#include <set>
 namespace dk {
 // Independent schema, not Ditto Main/Data and not the sync sidecar.
 // Connection is worker-owned. Existing non-Daste schemas are never initialized.
@@ -384,11 +386,13 @@ public:
  // imported records remain distinct from new local history and sync events.
  // Scope: Main clip/group metadata + Data; not legacy scripts, copy buffers,
  // app icons, settings or trust/outbox/receipt migration. Keep source backup.
- ImportReport importDitto(const std::string& source){
+ ImportReport importDitto(const std::string& source,std::string_view mergeIdentity={}){
   using namespace sqlite_write;
-  if(readOnly_||source.empty()||source.find('\0')!=source.npos)return {};
+  if(readOnly_||source.empty()||source.find('\0')!=source.npos||mergeIdentity.size()>512||mergeIdentity.find('\0')!=mergeIdentity.npos)return {};
   try{
-   auto* dst=db_.get();Tx target(dst);if(count()!=0)return {};
+   auto* dst=db_.get();Tx target(dst);const bool merging=!mergeIdentity.empty();if(!merging&&count()!=0)return {};
+   if(merging){exec(dst,"CREATE TABLE IF NOT EXISTS native_import_sources(identity TEXT PRIMARY KEY,records INTEGER NOT NULL,formats INTEGER NOT NULL)");auto prior=prepare(dst,"SELECT 1 FROM native_import_sources WHERE identity=?");text(prior.get(),1,mergeIdentity);require(sqlite3_step(prior.get())==SQLITE_DONE);}
+   std::map<std::int64_t,std::int64_t> ids,parents;std::set<std::int64_t> groups;
    sqlite3* raw=nullptr;int rc=sqlite3_open_v2(source.c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);Db src(raw,sqlite3_close);require(rc==SQLITE_OK);
    sqlite3_busy_timeout(raw,1500);exec(raw,"PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;");
    Tx snapshot(raw,"BEGIN");ImportReport report;
@@ -396,12 +400,13 @@ public:
    while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
     auto id=sqlite3_column_int64(rows.get(),0);require(id>0);
     auto ins=prepare(dst,"INSERT INTO clips(legacy_id,origin,title,captured_ms,is_group,parent_legacy,favorite,rank,group_rank,pin,group_pin,legacy_crc) VALUES(?,1,?,?,?,?,?,?,?,?,?,?)");
-    integer(ins.get(),1,id);text(ins.get(),2,columnText(rows.get(),1));auto sec=sqlite3_column_int64(rows.get(),2);
+    if(merging)require(sqlite3_bind_null(ins.get(),1)==SQLITE_OK);else integer(ins.get(),1,id);text(ins.get(),2,columnText(rows.get(),1));auto sec=sqlite3_column_int64(rows.get(),2);
     require(sec>=0&&sec<=INT64_MAX/1000);integer(ins.get(),3,sec*1000);
     for(int i=3;i<=5;++i)integer(ins.get(),i+1,sqlite3_column_int64(rows.get(),i));
     for(int i=6;i<=9;++i)require(sqlite3_bind_double(ins.get(),i+1,sqlite3_column_double(rows.get(),i))==SQLITE_OK);
     integer(ins.get(),11,sqlite3_column_int64(rows.get(),10));changed(dst,ins.get(),1);
     auto local=sqlite3_last_insert_rowid(dst);++report.records;ins.reset();
+    if(merging){require(ids.emplace(id,local).second);parents[id]=sqlite3_column_int64(rows.get(),4);if(sqlite3_column_int64(rows.get(),3))groups.insert(id);}
     auto data=prepare(raw,"SELECT lID,strClipBoardFormat,length(ooData),ooData FROM Data WHERE lParentID=? ORDER BY lID");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
@@ -415,9 +420,24 @@ public:
    }
    require(rc==SQLITE_DONE);rows.reset();
    require(report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Main"))&&report.formats==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Data")));
+   if(merging){
+    // Remap only the newly imported rows; existing native hierarchy is untouched.
+    for(const auto& [sourceId,local]:ids){
+     const auto parent=parents.at(sourceId);
+     if(parent>0){
+      require(groups.count(parent)==1&&ids.count(parent)==1);
+      std::set<std::int64_t> visited{sourceId};auto node=parent;
+      while(node>0){require(visited.insert(node).second&&groups.count(node)==1&&parents.count(node)==1);node=parents.at(node);}
+     }
+     auto q=prepare(dst,"UPDATE clips SET parent_id=?,parent_legacy=0,kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END WHERE id=?");
+     integer(q.get(),1,parent>0?ids.at(parent):0);integer(q.get(),2,local);changed(dst,q.get(),1);
+    }
+    auto ledger=prepare(dst,"INSERT INTO native_import_sources VALUES(?,?,?)");text(ledger.get(),1,mergeIdentity);integer(ledger.get(),2,report.records);integer(ledger.get(),3,report.formats);changed(dst,ledger.get(),1);ledger.reset();
+   }else{
    exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
     "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
+   }
    snapshot.commit();target.commit();report.committed=true;return report;
   }catch(...){return {};}
  }

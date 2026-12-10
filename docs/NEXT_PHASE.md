@@ -395,3 +395,5 @@ Trial application scope had incorrectly remained the shipping default. All-ordin
 ## Alpha 169–173 functional restoration candidate
 
 169: native capture format selection/all-format switch, max bytes, duplicates and copy-order. 170: opt-in protected retention and manual cleanup/SQLite snapshot. 171: multi-selection text paste and separator/reverse/save, multi-delete, paste-order. 172: native counters/session reset, ten positional and latest text-only hotkeys. 173: supported settings traversal and portable/native regression, immutable Acrylic release gate. Remaining legacy-only controls are not falsely enabled: scripts, buffers, manual save shortcuts, complete rich multi-paste, DB merge/restore, delays and advanced filters. Actual CI and physical desktop parity pending.
+
+Alpha 173 follow-up: corrected portable test fixture variable, native manual-save shortcut and transactional legacy merge into an existing history with fresh IDs, source ledger and parent remapping, async UI, paused capture during merge. Restore and buffer/copy-and-save shortcuts remain separate work. Re-run final publication gate.

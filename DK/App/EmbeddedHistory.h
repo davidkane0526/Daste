@@ -226,7 +226,7 @@ bool nativeSettingSupported(int i){
  case enginePage:return i==0||i==1||i==4||i==7;
  case filtersPage:return i==0||i==1||i==7;
  case pastePage:return i==0||i==1||i==2||i==4||i==5||i==7;
- case shortcutsPage:return i==0||i==1||i==2||i==3||i==6||i==7;
+ case shortcutsPage:return i==0||i==1||i==2||i==3||i==4||i==6||i==7;
  case hotkeyDetailsPage:return i==2||i==6||i==7;
  case statsPage:return true;
  case behaviorPage:return i==0||i==1||i==2||i==3||i==4||i==7;
@@ -3257,7 +3257,7 @@ std::wstring settingValue(int i){
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i<4){const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};const auto v=dk::panel::PanelProfile::GetProfileLong(keys[i],i==1?1000:i==3?30:0);return i==0||i==2?std::wstring(tr(v?L"On":L"Off")):std::to_wstring(v);}
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==5)return dk::panel::services().localCaptureSummary();
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==4)return language?L"收藏及置顶保留":L"Favorites and pins retained";
- if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"导入说明":L"Import guide";
+ if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"合并旧版历史":L"Merge legacy history";
  if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage>=syncPage)return syncSettingValue(i);

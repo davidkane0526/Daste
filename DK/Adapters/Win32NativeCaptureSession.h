@@ -27,6 +27,7 @@ public:
  NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr)
  :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled){}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
+ void saveCurrent()noexcept{pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true);}
  bool pump()noexcept{return host_.pump();}
  bool stop()noexcept{return host_.stop();}
 };

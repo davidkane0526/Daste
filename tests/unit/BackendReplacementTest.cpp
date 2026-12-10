@@ -177,10 +177,10 @@ int main(int argc,char** argv){
   assert(loader->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{65,0,13,0,10,0,66,0,0,0}));
   assert(loader->load({{saved.id,second.id},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
-  assert(settings.setText(u"DasteNativeMultiPasteSeparator",u" | ")&&settings.setInteger(u"DasteNativeReverseMultiPaste",1));
+  assert(platform.setting.setText(u"DasteNativeMultiPasteSeparator",u" | ")&&platform.setting.setInteger(u"DasteNativeReverseMultiPaste",1));
   auto reverse=panel.loader();assert(reverse->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,32,0,124,0,32,0,65,0,0,0}));
-  assert(settings.setText(u"DasteNativeMultiPasteSeparator",u""));auto noSeparator=panel.loader();assert(noSeparator->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
+  assert(platform.setting.setText(u"DasteNativeMultiPasteSeparator",u""));auto noSeparator=panel.loader();assert(noSeparator->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,65,0,0,0}));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32

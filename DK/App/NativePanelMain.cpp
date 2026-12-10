@@ -24,7 +24,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncRestored_=false;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
- static constexpr UINT_PTR quickTimer=9031;
+ static constexpr UINT_PTR quickTimer=9031,importTimer=9032;
+ std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
  static bool external(HWND hwnd)noexcept{
   DWORD pid=0;if(!hwnd||!IsWindow(hwnd)||!GetWindowThreadProcessId(hwnd,&pid)||pid==GetCurrentProcessId())return false;
   wchar_t name[128]{};GetClassNameW(hwnd,name,128);
@@ -42,7 +43,17 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_CLOSE){PostQuitMessage(0);return 0;}
   if(msg==WM_TIMER&&wp==quickTimer&&instance_){instance_->completeQuickPaste();return 0;}
+  if(msg==WM_TIMER&&wp==importTimer&&instance_){instance_->completeLocalImport();return 0;}
   return DefWindowProcW(hwnd,msg,wp,lp);
+ }
+ void completeLocalImport()noexcept{
+  if(!importTask_.valid()||importTask_.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+  KillTimer(owner_,importTimer);
+  dk::NativeHistoryStore::ImportReport report;try{report=importTask_.get();}catch(...){}
+  if(backend_)backend_->captureControl().setRequested(resumeCapture_);
+  dk_native::busy=false;dk::historyCommitted();
+  const auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
+  MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void completeQuickPaste()noexcept{
   if(!quickId_)return;
@@ -118,7 +129,21 @@ public:
   }catch(...){return false;}
  }
  bool openLocalImport(HWND hwnd)noexcept override{
-  try{if(!persistentSync_)return false;MessageBoxW(hwnd,L"Existing native history is never overwritten. To import a legacy database into a new profile, use Daste Native - Import legacy history from the Start menu after exiting Daste. Merge into an existing profile is not available yet.",L"Daste",MB_OK|MB_ICONINFORMATION);return true;}catch(...){return false;}
+  try{
+   if(!persistentSync_||!backend_||importTask_.valid()||dk_native::databaseTaskGate.occupied())return false;
+   wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Legacy clipboard database (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+   if(!GetOpenFileNameW(&ofn))return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   if(MessageBoxW(hwnd,chinese?L"合并旧版历史到当前数据库？旧文件只读，现有条目不会被覆盖。复制捕获将暂时暂停；曾导入的源会被拒绝。可能保留重复条目。":L"Merge legacy history into the active native profile? Source is read-only; existing entries are not overwritten. Capture pauses during import. Previously merged sources are rejected. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   const auto destination=dk::win32::standalonePath();const std::wstring source=path;
+   resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
+   if(!SetTimer(owner_,importTimer,100,nullptr)){backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
+   try{importTask_=std::async(std::launch::async,[source,destination]{
+    dk::sync::win::HistoryFile original(source),target(destination);if(!original||!target||original.identity()==target.identity()||!dk::win32::standaloneIdentity(target))return dk::NativeHistoryStore::ImportReport{};
+    dk::NativeHistoryStore store(target.path(),false);return store.importDitto(original.path(),original.identity());
+   });}catch(...){KillTimer(owner_,importTimer);backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
+   return true;
+  }catch(...){return false;}
  }
  bool open(dk::IApplicationBackend& backend)override{
   if(backend_||instance_)return false;
@@ -150,7 +175,8 @@ public:
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
-  if(owner_)KillTimer(owner_,quickTimer);quickId_=0;
+  if(owner_){KillTimer(owner_,quickTimer);KillTimer(owner_,importTimer);}quickId_=0;
+  if(importTask_.valid()){try{importTask_.wait();(void)importTask_.get();}catch(...){}dk_native::busy=false;}
   if(foreground_){UnhookWinEvent(foreground_);foreground_=nullptr;}if(instance_==this)instance_=nullptr;
   if(backend_){try{dk_native::shutdownSyncService();dk_native::close();}catch(...){}dk::panel::unbindHost(*this);}
   if(owner_){DestroyWindow(owner_);owner_=nullptr;}backend_=nullptr;lastRoot_=lastFocus_=nullptr;
