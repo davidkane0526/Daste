@@ -7,6 +7,7 @@
 #include "../Services/ClipboardPayloadWriter.h"
 #include <shlobj.h>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <cwchar>
@@ -66,7 +67,11 @@ inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
  return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(wide.c_str()));
 }
 struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;LONG index=-1;
- DWORD medium()const noexcept{return index>=0?TYMED_ISTREAM:namedGdiMedium(format);}
+ DWORD medium()const noexcept{
+  if(index>=0)return TYMED_ISTREAM;
+  if(format>=0xc000&&format!=virtualW()&&format!=virtualA())return TYMED_HGLOBAL|TYMED_ISTREAM;
+  return namedGdiMedium(format);
+ }
 };
 class PayloadDataObject final:public IDataObject{
  std::atomic<ULONG> refs_{1};
@@ -91,6 +96,7 @@ public:
   if(!medium)return E_POINTER;*medium={};auto* item=find(f);if(!item)return DV_E_FORMATETC;
   if(item->index>=0)return restoreVirtualStream(item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(gdiStoredName(item->format))return restoreGdiBytes(item->format,item->bytes,*medium)?S_OK:DV_E_FORMATETC;
+  if(!(f->tymed&TYMED_HGLOBAL)&&(f->tymed&TYMED_ISTREAM))return restoreNamedStream(item->bytes,*medium,false)?S_OK:DV_E_FORMATETC;
   HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,item->bytes.size());if(!h)return E_OUTOFMEMORY;
   auto* bytes=GlobalLock(h);if(!bytes){GlobalFree(h);return E_OUTOFMEMORY;}
   std::memcpy(bytes,item->bytes.data(),item->bytes.size());GlobalUnlock(h);

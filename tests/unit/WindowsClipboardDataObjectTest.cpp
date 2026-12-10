@@ -196,6 +196,12 @@ int main() {
     assert(writer.writeLocalNamed(localeText).written());
     auto localeRead=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(localeRead.captured()&&localeRead.namedSyncEligible&&localeRead.named.size()==3&&localeRead.payload.find(ClipboardFormatId::ansiText)->codePage==1252);
+    assert(virtualIndex(virtualContentName(255))==255&&!virtualIndex(virtualContentName(256)));
+    LocalNamedFormats customStream{{"Daste.Test.Stream",{1,2,3,4}}};
+    assert(writer.writeLocalNamed(customStream).written());
+    FORMATETC cs{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Daste.Test.Stream")),nullptr,DVASPECT_CONTENT,-1,TYMED_ISTREAM};STGMEDIUM sm{};
+    assert(writtenObject->GetData(&cs,&sm)==S_OK&&sm.tymed==TYMED_ISTREAM);
+    std::uint8_t streamBytes[4]{};ULONG streamRead=0;assert(sm.pstm->Read(streamBytes,4,&streamRead)==S_OK&&streamRead==4&&streamBytes[3]==4);ReleaseStgMedium(&sm);
     // Typed GDI data: pixels and not a process-local HBITMAP are stored.
     BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=2;info.bmiHeader.biHeight=-2;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     void* pixels=nullptr;auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);assert(bitmap&&pixels);

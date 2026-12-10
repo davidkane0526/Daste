@@ -28,7 +28,7 @@ inline CLIPFORMAT virtualA()noexcept{return static_cast<CLIPFORMAT>(RegisterClip
 inline CLIPFORMAT virtualContent()noexcept{return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents"));}
 inline std::optional<LONG> virtualIndex(std::string_view name)noexcept{
  if(name.substr(0,virtualContentPrefix.size())!=virtualContentPrefix)return {};
- name.remove_prefix(virtualContentPrefix.size());if(name.empty()||name.size()>2||(name.size()>1&&name.front()=='0'))return {};
+ name.remove_prefix(virtualContentPrefix.size());if(name.empty()||name.size()>3||(name.size()>1&&name.front()=='0'))return {};
  LONG n=0;for(auto c:name){if(c<'0'||c>'9')return {};n=n*10+c-'0';}if(n>=virtualFileLimit)return {};return n;
 }
 inline std::string virtualContentName(LONG i){return std::string(virtualContentPrefix)+std::to_string(i);}
@@ -70,12 +70,13 @@ inline bool validateVirtualFiles(const LocalNamedFormats& formats){
 }
 // Byte marker supports a zero-length virtual file without weakening the
 // generic nonempty format contract. Output is always an owned IStream.
-inline bool restoreVirtualStream(const std::vector<std::uint8_t>& bytes,STGMEDIUM& m)noexcept{
- if(bytes.empty()||bytes[0]!=1||bytes.size()>localNamedByteLimit)return false;
+inline bool restoreNamedStream(const std::vector<std::uint8_t>& bytes,STGMEDIUM& m,bool indexed)noexcept{
+ if(bytes.empty()||(indexed&&bytes[0]!=1)||bytes.size()>localNamedByteLimit)return false;
  IStream* stream=nullptr;if(FAILED(CreateStreamOnHGlobal(nullptr,TRUE,&stream))||!stream)return false;
- ULONG n=0;const auto size=static_cast<ULONG>(bytes.size()-1);
- if(size&&(FAILED(stream->Write(bytes.data()+1,size,&n))||n!=size)){stream->Release();return false;}
+ ULONG n=0;const auto offset=indexed?1u:0u;const auto size=static_cast<ULONG>(bytes.size()-offset);
+ if(size&&(FAILED(stream->Write(bytes.data()+offset,size,&n))||n!=size)){stream->Release();return false;}
  LARGE_INTEGER zero{};if(FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))){stream->Release();return false;}
  m={};m.tymed=TYMED_ISTREAM;m.pstm=stream;return true;
 }
+inline bool restoreVirtualStream(const std::vector<std::uint8_t>& bytes,STGMEDIUM& m)noexcept{return restoreNamedStream(bytes,m,true);}
 }

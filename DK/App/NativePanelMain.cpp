@@ -259,6 +259,18 @@ int selfTest(){
   q.reset();
   if(sqlite3_exec(raw,"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000')",nullptr,nullptr,nullptr)!=SQLITE_OK)return 33;
  }
+ // Rich capture approval must survive restart only for this exact policy.
+ {
+  dk::sync::win::HistoryFile file(path);
+  auto extended=policy;extended.images=true;
+  if(dk::win32::loadStandaloneNamedConsent(file,extended))return 35;
+  if(!dk::win32::saveStandalonePolicy(file,extended)||!dk::win32::saveStandaloneNamedConsent(file,extended,true)||!dk::win32::loadStandaloneNamedConsent(file,extended))return 36;
+  auto changed=extended;changed.allowed+=L";other-fixture.exe";
+  if(dk::win32::loadStandaloneNamedConsent(file,changed))return 37;
+  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(extended),true);
+  if(!host.startStandalone(extended,false,false)||!host.stop())return 38;
+  if(!dk::win32::saveStandaloneNamedConsent(file,extended,false)||dk::win32::loadStandaloneNamedConsent(file,extended))return 39;
+ }
  const auto failed=std::wstring(name)+L"\\failed.db";
  if(importStandalone(legacy,failed).committed||dk::win32::standaloneIdentity(dk::sync::win::HistoryFile(failed)))return 34;
  return 0;
