@@ -22,6 +22,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  DWORD lastPid_=0,lastTid_=0;
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
+ bool persistentSync_=false,syncRestored_=false;
  static bool external(HWND hwnd)noexcept{
   DWORD pid=0;if(!hwnd||!IsWindow(hwnd)||!GetWindowThreadProcessId(hwnd,&pid)||pid==GetCurrentProcessId())return false;
   wchar_t name[128]{};GetClassNameW(hwnd,name,128);
@@ -41,6 +42,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   return DefWindowProcW(hwnd,msg,wp,lp);
  }
 public:
+ explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
+ bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
  bool open(dk::IApplicationBackend& backend)override{
   if(backend_||instance_)return false;
   backend_=&backend;
@@ -56,7 +59,7 @@ public:
  void activate(bool menu)noexcept override{
   if(!owner_||!backend_)return;
   try{
-   if(!menu){dk_native::show(owner_);return;}
+   if(!menu){dk_native::show(owner_);if(persistentSync_&&!syncRestored_&&dk_native::nativeCaptureActive()){syncRestored_=true;dk_native::restoreSyncService(owner_);}return;}
    HMENU popup=CreatePopupMenu();if(!popup)return;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    AppendMenuW(popup,MF_STRING,1,chinese?L"打开 Daste":L"Open Daste");
@@ -112,7 +115,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
   dk::sync::win::HistoryFile file(path);
   if(!dk::win32::standaloneIdentity(file))return warning(L"Existing history is not an initialized standalone profile. It was not overwritten.");
   if(!explicitPolicy)if(auto saved=dk::win32::loadStandalonePolicy(file)){
-   NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(*saved));
+   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(*saved));
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
    ui.activate(false);return host.run();
   }
@@ -121,7 +124,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nCapture only these applications: "+raw.allowed+(raw.images?L"\nImages enabled":L"\nText only")+L"\n\nThis does not import, replace or open a Ditto database. Remember this exact capture policy for future launches?";
  if(MessageBoxW(nullptr,prompt.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
- NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(raw));
+ NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(raw));
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
  ui.activate(false);return host.run();
 }
