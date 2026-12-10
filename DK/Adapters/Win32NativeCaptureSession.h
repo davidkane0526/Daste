@@ -2,6 +2,7 @@
 #include "Win32HostWindow.h"
 #include "Win32NativeCaptureAdmission.h"
 #include "Win32ClipboardPayloadReader.h"
+#include "Win32LocalNamedClipboardReader.h"
 namespace dk::win32 {
 // Native worker entry component, not a second app. Construct, start, pump,
 // stop and destroy on one dedicated thread. Caller owns store lifetime;
@@ -9,6 +10,7 @@ namespace dk::win32 {
 class NativeCaptureSession{
  Win32ClipboardCapturePort port_;
  Win32ClipboardPayloadReader reader_{&OleGetClipboard,true};
+ Win32ExtendedClipboardReader extended_;
  NativeCaptureAdmission admission_;
  NativeCapturePipeline pipeline_;
  HostWindow host_;
@@ -19,8 +21,8 @@ class NativeCaptureSession{
   if(message==WM_CLIPBOARDUPDATE)self.pipeline_.capture([&](std::int64_t id){if(self.notify_)self.notify_(self.context_,id);});
  }
 public:
- NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={})
- :pipeline_(port_,reader_,admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context){}
+ NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false)
+ :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context){}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
  bool pump()noexcept{return host_.pump();}
  bool stop()noexcept{return host_.stop();}

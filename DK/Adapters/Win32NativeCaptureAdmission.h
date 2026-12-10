@@ -9,7 +9,8 @@ namespace dk::win32 {
 class NativeCaptureAdmission final:public ICaptureAdmission{
 public:
  sync::CaptureSource source(const ClipboardCaptureToken& token)override{
-  if(!token.valid()||autoClipboardPrivacyExcluded())return {{},true,false};
+  const auto ignore=RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+  if(!token.valid()||!ignore||IsClipboardFormatAvailable(ignore)||autoClipboardPrivacyExcluded())return {{},true,false};
   const auto owner=reinterpret_cast<HWND>(static_cast<std::uintptr_t>(token.owner));
   DWORD pid=0;if(!owner||!GetWindowThreadProcessId(owner,&pid)||!pid||pid==GetCurrentProcessId())return {};
   HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};

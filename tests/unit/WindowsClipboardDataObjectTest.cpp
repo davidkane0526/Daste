@@ -179,6 +179,9 @@ int main() {
     STGMEDIUM raw{};assert(writtenObject->GetData(&custom,&raw)==S_OK);
     const auto* exact=static_cast<const std::uint8_t*>(GlobalLock(raw.hGlobal));
     assert(exact&&std::memcmp(exact,named.back().bytes.data(),4)==0);GlobalUnlock(raw.hGlobal);ReleaseStgMedium(&raw);
+    Win32LocalNamedClipboardReader localReader([](IDataObject** out)->HRESULT{if(!out)return E_POINTER;*out=writtenObject;if(!*out)return E_FAIL;(*out)->AddRef();return S_OK;});
+    auto namedRead=ClipboardCaptureCoordinator::capture(port,localReader);
+    assert(namedRead.captured()&&namedRead.named.size()==named.size()&&namedRead.named.back().name==named.back().name&&namedRead.named.back().bytes==named.back().bytes);
     auto* prior=writtenObject;
     assert(writer.writeLocalNamed({{"CF_BITMAP",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CanIncludeInClipboardHistory",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);

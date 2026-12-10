@@ -1,0 +1,103 @@
+#pragma once
+#include "Win32ClipboardPayloadReader.h"
+#include "Win32ClipboardPayloadWriter.h"
+#include <algorithm>
+#include <array>
+namespace dk::win32 {
+// Local-only named capture for byte-backed formats. A strict reader remains
+// the only path that can automatically publish portable sync data.
+inline std::string localClipboardName(CLIPFORMAT id){
+ switch(id){
+ case CF_TEXT:return "CF_TEXT";case CF_OEMTEXT:return "CF_OEMTEXT";case CF_UNICODETEXT:return "CF_UNICODETEXT";
+ case CF_SYLK:return "CF_SYLK";case CF_DIF:return "CF_DIF";case CF_TIFF:return "CF_TIFF";
+ case CF_DIB:return "CF_DIB";case CF_DIBV5:return "CF_DIBV5";case CF_PENDATA:return "CF_PENDATA";
+ case CF_RIFF:return "CF_RIFF";case CF_WAVE:return "CF_WAVE";case CF_HDROP:return "CF_HDROP";
+ case CF_LOCALE:return "CF_LOCALE";case CF_DSPTEXT:return "CF_DSPTEXT";
+ }
+ if(id<0xc000)return {};
+ wchar_t name[256]{};const int n=GetClipboardFormatNameW(id,name,256);
+ if(n<=0||n>=256)return {};
+ const int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name,n,nullptr,0,nullptr,nullptr);
+ if(size<=0)return {};
+ std::string utf8(static_cast<std::size_t>(size),'\0');
+ if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name,n,utf8.data(),size,nullptr,nullptr)!=size)return {};
+ return utf8;
+}
+class Win32LocalNamedClipboardReader final:public IClipboardPayloadReader{
+ using Open=Win32ClipboardPayloadReader::Open;
+ Open open_;
+ template<class T> struct Release{void operator()(T* p)const noexcept{if(p)p->Release();}};
+ struct Medium{STGMEDIUM value{};bool owns=false;~Medium(){if(owns)ReleaseStgMedium(&value);}};
+ struct Format{FORMATETC value{};~Format(){CoTaskMemFree(value.ptd);}};
+ static bool current(IClipboardCapturePort& port,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept{
+  return !(cancel&&cancel->load())&&port.validate(t)==ClipboardCaptureStatus::observed;
+ }
+public:
+ explicit Win32LocalNamedClipboardReader(Open open=&OleGetClipboard):open_(open){}
+ ClipboardPayloadReadResult read(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancel)noexcept override{
+  using S=ClipboardPayloadReadStatus;
+  try{
+   if(!current(port,token,cancel))return {S::stale,{}};
+   if(!open_)return {S::unavailable,{}};
+   IDataObject* raw=nullptr;auto hr=open_(&raw);std::unique_ptr<IDataObject,Release<IDataObject>> object(raw);
+   if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
+   IEnumFORMATETC* e=nullptr;hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
+   if(FAILED(hr)||!enumeration)return {S::failed,{}};
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false;
+   for(std::size_t i=0;i<=localNamedFormatLimit;++i){
+    if(!current(port,token,cancel))return {S::stale,{}};
+    Format entry;ULONG fetched=0;hr=enumeration->Next(1,&entry.value,&fetched);
+    if(hr==S_FALSE&&!fetched){complete=true;break;}
+    if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit)return {S::unsupported,{}};
+    auto& f=entry.value;
+    if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
+    auto name=localClipboardName(f.cfFormat);
+    // Fail closed rather than claim a partial original-format snapshot.
+    f.tymed&=TYMED_HGLOBAL|TYMED_ISTREAM;
+    if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd)return {S::unsupported,{}};
+    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};medium.owns=true;
+    if(!current(port,token,cancel))return {S::stale,{}};
+    const auto budget=localNamedByteLimit-total;std::vector<std::uint8_t> bytes;
+    if(medium.value.tymed==TYMED_HGLOBAL){
+     const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size)return {S::failed,{}};if(size>budget)return {S::tooLarge,{}};
+     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
+     struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
+    }else if(medium.value.tymed==TYMED_ISTREAM){
+     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return {S::failed,{}};
+     std::array<std::uint8_t,65536> buffer{};
+     for(;;){
+      if(!current(port,token,cancel))return {S::stale,{}};
+      const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
+      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted)return {S::failed,{}};if(got>remaining)return {S::tooLarge,{}};
+      bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
+     }
+    }else return {S::unsupported,{}};
+    if(bytes.empty())return {S::failed,{}};
+    total+=bytes.size();ids.push_back(f.cfFormat);named.push_back({std::move(name),std::move(bytes)});
+   }
+   if(!complete||!validLocalNamedFormats(named)||!current(port,token,cancel))return {S::unsupported,{}};
+   ClipboardPayload preview;
+   for(std::size_t i=0;i<ids.size();++i){
+    auto map=mapClipboardFormat(ids[i]);if(!map)continue;
+    const auto& bytes=named[i].bytes;
+    (void)preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage);
+   }
+   return {S::ok,std::move(preview),std::move(named)};
+  }catch(...){return {S::failed,{}};}
+ }
+};
+// Strict successful observations keep the old capture/sync semantics.
+// Fallback requires explicit local rich-format consent and an unchanged token.
+class Win32ExtendedClipboardReader final:public IClipboardPayloadReader{
+ Win32ClipboardPayloadReader strict_;
+ Win32LocalNamedClipboardReader named_;
+public:
+ explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard):strict_(open,true),named_(open){}
+ ClipboardPayloadReadResult read(IClipboardCapturePort& p,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept override{
+  auto r=strict_.read(p,t,cancel);
+  if(r.status==ClipboardPayloadReadStatus::unsupported||r.status==ClipboardPayloadReadStatus::tooLarge||r.status==ClipboardPayloadReadStatus::noFormats)
+   return named_.read(p,t,cancel);
+  return r;
+ }
+};
+}
