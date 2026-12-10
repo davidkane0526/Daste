@@ -85,35 +85,45 @@ public:
    }
    if(!complete||!current(port,token,cancel))return {S::unsupported,{}};
    std::vector<std::optional<std::uint64_t>> sizes,other;
+   auto virtualRead=[&]()->S{
    for(const auto& f:named){
-    if(f.name==virtualDescriptorW&&!virtualSizes<FILEDESCRIPTORW>(f.bytes,sizes))return {S::unsupported,{}};
-    if(f.name==virtualDescriptorA&&!virtualSizes<FILEDESCRIPTORA>(f.bytes,other))return {S::unsupported,{}};
+    if(f.name==virtualDescriptorW&&!virtualSizes<FILEDESCRIPTORW>(f.bytes,sizes))return S::unsupported;
+    if(f.name==virtualDescriptorA&&!virtualSizes<FILEDESCRIPTORA>(f.bytes,other))return S::unsupported;
    }
    if(sizes.empty())sizes=other;
-   if(hasVirtualContents!=!sizes.empty()||(!other.empty()&&other.size()!=sizes.size()))return {S::unsupported,{}};
+   if(hasVirtualContents!=!sizes.empty()||(!other.empty()&&other.size()!=sizes.size()))return S::unsupported;
    for(std::size_t i=0;i<sizes.size();++i){
-    if(!current(port,token,cancel))return {S::stale,{}};
-    if(named.size()>=localNamedFormatLimit||total>=localNamedByteLimit)return {S::tooLarge,{}};
+    if(!current(port,token,cancel))return S::stale;
+    if(named.size()>=localNamedFormatLimit||total>=localNamedByteLimit)return S::tooLarge;
     FORMATETC f{virtualContent(),nullptr,DVASPECT_CONTENT,static_cast<LONG>(i),TYMED_ISTREAM|TYMED_HGLOBAL};
-    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return {S::unsupported,{}};medium.owns=true;
+    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return S::unsupported;medium.owns=true;
     std::vector<std::uint8_t> bytes{1};const auto budget=localNamedByteLimit-total;
     if(medium.value.tymed==TYMED_HGLOBAL){
-     const auto h=medium.value.hGlobal;const auto n=GlobalSize(h);if(!h||!n||n>budget-1)return {S::unsupported,{}};
-     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
+     const auto h=medium.value.hGlobal;const auto n=GlobalSize(h);if(!h||!n||n>budget-1)return S::unsupported;
+     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return S::failed;
      struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.insert(bytes.end(),p,p+n);
     }else if(medium.value.tymed==TYMED_ISTREAM){
-     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return {S::failed,{}};
+     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return S::failed;
      std::array<std::uint8_t,65536> buffer{};
      for(;;){
-      if(!current(port,token,cancel))return {S::stale,{}};
+      if(!current(port,token,cancel))return S::stale;
       const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
-      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted)return {S::failed,{}};if(got>remaining)return {S::tooLarge,{}};
+      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted)return S::failed;if(got>remaining)return S::tooLarge;
       bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
      }
-    }else return {S::unsupported,{}};
+    }else return S::unsupported;
     total+=bytes.size();named.push_back({virtualContentName(static_cast<LONG>(i)),std::move(bytes)});
    }
-   if(!validLocalNamedFormats(named)||!validateVirtualFiles(named)||!current(port,token,cancel))return {S::unsupported,{}};
+   if(!current(port,token,cancel))return S::stale;
+   return validateVirtualFiles(named)?S::ok:S::unsupported;
+   };
+   const auto virtualStatus=virtualRead();
+   if(virtualStatus!=S::ok){
+    if(!tolerant_||virtualStatus==S::stale)return {virtualStatus,{}};
+    partial=true;sizes.clear();
+    for(std::size_t i=named.size();i>0;--i){const auto& name=named[i-1].name;if(name==virtualDescriptorW||name==virtualDescriptorA||virtualIndex(name)){named.erase(named.begin()+i-1);if(i-1<ids.size())ids.erase(ids.begin()+i-1);}}
+   }
+   if(!validLocalNamedFormats(named))return {S::unsupported,{}};
    ClipboardPayload preview;bool eligible=sizes.empty()&&!partial;DWORD cp=0;
    for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){

@@ -4,7 +4,7 @@ add_executable(DasteNativeCandidate WIN32
   DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp)
 target_compile_features(DasteNativeCandidate PRIVATE cxx_std_20)
 target_compile_definitions(DasteNativeCandidate PRIVATE
-  DASTE_STANDALONE_VERSION=173 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  DASTE_STANDALONE_VERSION=174 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(DasteNativeCandidate PRIVATE SQLite::SQLite3 Threads::Threads
   d2d1 dwrite user32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
@@ -26,7 +26,7 @@ install(TARGETS DasteNativeCandidate RUNTIME DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/Daste.ui.json" DESTINATION ui COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/DasteNativeUpdate.ps1" DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA173_NATIVE.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA174_NATIVE.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
 # Optional SDK bridge, built independently by the packaging script. When
 # absent, the native panel retains its Direct2D/Win32 material fallback.
 set(DASTE_NATIVE_ACRYLIC_RUNTIME "" CACHE PATH "Optional private Windows App SDK runtime directory")

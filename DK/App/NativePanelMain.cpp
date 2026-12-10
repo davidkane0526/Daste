@@ -158,11 +158,8 @@ public:
   foreground_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,foregroundEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
   return true;
  }
- void activate(bool menu)noexcept override{
-  if(!owner_||!backend_)return;
-  try{
-   if(!menu){dk_native::show(owner_);if(persistentSync_&&!syncRestored_&&dk_native::nativeCaptureActive()){syncRestored_=true;dk_native::restoreSyncService(owner_);}return;}
-   HMENU popup=CreatePopupMenu();if(!popup)return;
+ HMENU buildTrayMenu(){
+   HMENU popup=CreatePopupMenu();if(!popup)return nullptr;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    const bool capturing=backend_->captureControl().requested();
    AppendMenuW(popup,MF_STRING,1,chinese?L"打开剪贴板历史":L"Open clipboard history");
@@ -176,6 +173,20 @@ public:
    AppendMenuW(popup,MF_STRING,10,chinese?L"关于 Daste":L"About Daste");
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING,3,chinese?L"退出 Daste":L"Exit Daste");
+   return popup;
+ }
+ bool trayMenuSelfTest(){
+  auto menu=buildTrayMenu();if(!menu)return false;
+  const auto state=GetMenuState(menu,5,MF_BYCOMMAND);
+  bool good=GetMenuItemCount(menu)>=9&&GetMenuState(menu,1,MF_BYCOMMAND)!=UINT(-1)&&GetMenuState(menu,4,MF_BYCOMMAND)!=UINT(-1)&&GetMenuState(menu,9,MF_BYCOMMAND)!=UINT(-1)&&state!=UINT(-1)&&bool(state&MF_CHECKED)==backend_->captureControl().requested();
+  DestroyMenu(menu);return good;
+ }
+ void activate(bool menu)noexcept override{
+  if(!owner_||!backend_)return;
+  try{
+   if(!menu){dk_native::show(owner_);if(persistentSync_&&!syncRestored_&&dk_native::nativeCaptureActive()){syncRestored_=true;dk_native::restoreSyncService(owner_);}return;}
+   HMENU popup=buildTrayMenu();if(!popup)return;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    POINT pt{};GetCursorPos(&pt);SetForegroundWindow(owner_);UINT cmd=0;bool shown=false;
    const auto appearance=backend_->settings().integer(u"DasteAppearance",0);
    const bool dark=appearance==2||(appearance==0&&darkSystem());
@@ -359,6 +370,7 @@ int selfTest(bool acrylic=false){
    MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
   }
   if(!shown)return 22;
+  if(!ui.trayMenuSelfTest())return 42;
   // Exercise every supported native settings value and toggle without
   // calling the compatibility option facade or changing the real profile.
   {

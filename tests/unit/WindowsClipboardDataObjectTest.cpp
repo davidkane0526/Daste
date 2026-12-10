@@ -114,16 +114,18 @@ int main(int argc,char** argv) {
      wchar_t ci[16]{};if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)||wcscmp(ci,L"true"))return 90;
      const bool privateCopy=std::strcmp(argv[1],"--ci-copy-private")==0;
      const bool pausedCopy=std::strcmp(argv[1],"--ci-copy-paused")==0;
+     const bool lockedCopy=std::strcmp(argv[1],"--ci-copy-locked")==0;
      HWND owner=CreateWindowExW(0,L"STATIC",L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
      if(!owner)return 91;
      SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(LoadIconW(nullptr,IDI_APPLICATION)));
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
-     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":L"External clipboard fixture";
+     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t))&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
      if(privateCopy)ok=ok&&write(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),raw,sizeof(raw));
      CloseClipboard();if(!ok)return 93;
+     if(lockedCopy&&OpenClipboard(owner)){Sleep(150);CloseClipboard();}
      const auto until=GetTickCount64()+1800;
      while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(20);}
      DestroyWindow(owner);return 0;
@@ -336,8 +338,10 @@ int main(int argc,char** argv) {
      const auto& record=liveStore.records.front();
      assert(record.payload.contains(ClipboardFormatId::unicodeText)&&std::any_of(record.named.begin(),record.named.end(),[](const auto& f){return f.name=="Daste.CI.External";}));
      assert(record.sourceIcon.size()==dk::ownerIconBytes);
-     copy(L"--ci-copy-private");assert(liveStore.records.size()==1);
-     enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==1);
+     copy(L"--ci-copy-locked");assert(liveStore.records.size()==2);
+     {Win32ClipboardCapturePort directPort;auto observed=directPort.observe();assert(observed.ready());auto direct=readDirectLocalClipboard(directPort,observed.token,nullptr);assert(direct.status==ClipboardPayloadReadStatus::ok&&direct.localOnly&&direct.payload.contains(ClipboardFormatId::unicodeText));}
+     copy(L"--ci-copy-private");assert(liveStore.records.size()==2);
+     enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==2);
      assert(listener.stop());
     }
     ::OleUninitialize();

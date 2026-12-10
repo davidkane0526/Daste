@@ -32,7 +32,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
 #ifdef _WIN32
   if(image.bgra.empty())image=registeredOwnerIcon(name);
 #endif
-  std::shared_ptr<const Thumbnail> result;if(!image.bgra.empty())result=std::make_shared<const Thumbnail>(std::move(image));icons_.emplace(source,result);return result;
+  std::shared_ptr<const Thumbnail> result;if(!image.bgra.empty())result=std::make_shared<const Thumbnail>(std::move(image));if(result)icons_.emplace(source,result);return result;
  }
  using S=NativeHistoryStore;
  sqlite3* db()const{return store_.db_.get();}

@@ -231,6 +231,7 @@ public:
    std::size_t bytes=record.named.empty()?record.payload.totalBytes():0;
    for(const auto& f:record.named)bytes+=f.bytes.size();
    if(bytes>static_cast<std::size_t>(limit))return false;
+   if(record.namedSyncEligible&&!record.payload.empty()&&!sync::encodeClip(record.payload)){record.namedSyncEligible=false;record.localOnly=true;}
    if(nativeNumber(db,"DasteNativeCaptureAllFormats",1))return true;
    auto configured=nativeTextSetting(db,"DasteNativeCaptureFormats");
    if(configured.empty())configured="CF_UNICODETEXT\nCF_TEXT\nRich Text Format\nHTML Format\nPNG\nCF_DIB\nCF_DIBV5\nCF_HDROP\n";

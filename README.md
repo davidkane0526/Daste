@@ -27,6 +27,8 @@ Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 
 
 ## 当前状态
 
+Alpha 174 回归修复候选：剪贴板读取重试、Win32 回退、真实应用图标、重复复制刷新及材质托盘菜单。见 [Alpha 174](docs/RELEASE_ALPHA174_NATIVE.md)。最终 CI 未确认前不宣称发布成功。
+
 Alpha 173 功能恢复候选：原生格式管理、重复策略、容量与过期清理、数据库备份、批量纯文本粘贴、统计、位置及纯文本快捷键。保留独立 Acrylic 和更新发布门禁。部分旧高级功能仍待移植，不能视为 Ditto 完整功能对照通过。见 [Alpha 173](docs/RELEASE_ALPHA173_NATIVE.md)。
 
 Alpha 168 紧急修复 Alpha 167 默认捕获范围与设置回归：本地全应用多格式捕获（明确授权）、跨进程监听回归测试、独立启动与更新入口、真实暂停和应用过滤。保留 Acrylic 私有运行库及隐私/同步授权边界。候选 CI 和发布门禁待确认。见 [Alpha 168](docs/RELEASE_ALPHA168_NATIVE.md)。
