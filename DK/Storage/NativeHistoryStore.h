@@ -389,6 +389,55 @@ public:
    return {L::loaded,std::move(plain)};
   }catch(...){return {L::failed,{}};}
  }
+ // Recover only history from a native snapshot. Never adopt its physical
+ // identity, settings, credentials, receipt ledger, or sync authorization.
+ ImportReport mergeNativeSnapshot(const std::string& source,std::string_view identity){
+  using namespace sqlite_write;
+  if(readOnly_||identity.empty()||identity.size()>512||identity.find('\0')!=identity.npos)return {};
+  try{
+   NativeHistoryStore input(source,false,true);auto* raw=input.db_.get();auto* dst=db_.get();
+   Tx snapshot(raw,"BEGIN");Tx target(dst);
+   auto integrity=prepare(raw,"PRAGMA quick_check");require(sqlite3_step(integrity.get())==SQLITE_ROW&&columnText(integrity.get(),0)=="ok"&&sqlite3_step(integrity.get())==SQLITE_DONE);integrity.reset();
+   exec(dst,"CREATE TABLE IF NOT EXISTS native_import_sources(identity TEXT PRIMARY KEY,records INTEGER NOT NULL,formats INTEGER NOT NULL)");
+   auto prior=prepare(dst,"SELECT 1 FROM native_import_sources WHERE identity=?");text(prior.get(),1,identity);require(sqlite3_step(prior.get())==SQLITE_DONE);prior.reset();
+   ImportReport report;std::map<std::int64_t,std::int64_t> ids,parents;std::set<std::int64_t> groups;
+   auto rows=prepare(raw,"SELECT id,source,captured_ms,title,is_group,parent_id,favorite,rank,group_rank,pin,group_pin,kind,legacy_crc,payload FROM clips ORDER BY id");
+   int rc=0;
+   while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
+    auto id=sqlite3_column_int64(rows.get(),0),parent=sqlite3_column_int64(rows.get(),5);
+    require(id>0&&parent>=0&&sqlite3_column_int64(rows.get(),2)>=0&&sqlite3_column_bytes(rows.get(),1)<=4096&&sqlite3_column_bytes(rows.get(),3)<=1048576);
+    for(int i=7;i<=10;++i)require(std::isfinite(sqlite3_column_double(rows.get(),i))&&std::abs(sqlite3_column_double(rows.get(),i))<1e15);
+    if(sqlite3_column_type(rows.get(),13)!=SQLITE_NULL){
+     require(sqlite3_column_type(rows.get(),13)==SQLITE_BLOB&&sqlite3_column_bytes(rows.get(),13)>0&&sqlite3_column_bytes(rows.get(),13)<=static_cast<int>(ClipboardPayload::maxBytes+4096));
+     require(sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),13)),static_cast<std::size_t>(sqlite3_column_bytes(rows.get(),13))).has_value());
+    }
+    auto insert=prepare(dst,"INSERT INTO clips(origin,source,captured_ms,title,is_group,parent_id,favorite,rank,group_rank,pin,group_pin,kind,legacy_crc,payload) VALUES(1,?,?,?,?,0,?,?,?,?,?,?,?,?)");
+    int targetColumn=1;for(int i=1;i<=13;++i){if(i==5)continue;require(sqlite3_bind_value(insert.get(),targetColumn++,sqlite3_column_value(rows.get(),i))==SQLITE_OK);}
+    changed(dst,insert.get(),1);auto local=sqlite3_last_insert_rowid(dst);insert.reset();require(ids.emplace(id,local).second);parents[id]=parent;if(sqlite3_column_int(rows.get(),4))groups.insert(id);++report.records;
+    auto data=prepare(raw,"SELECT ordinal,format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);int drc=0;
+    while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
+     auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
+     require(!name.empty()&&name.size()<=4096&&n>=0&&n<=static_cast<std::int64_t>(localNamedByteLimit)&&sqlite3_column_type(data.get(),3)==SQLITE_BLOB);
+     auto save=prepare(dst,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(save.get(),1,local);integer(save.get(),2,sqlite3_column_int64(data.get(),0));text(save.get(),3,name);require(sqlite3_bind_value(save.get(),4,sqlite3_column_value(data.get(),3))==SQLITE_OK);changed(dst,save.get(),1);++report.formats;
+    }
+    require(drc==SQLITE_DONE);
+   }
+   require(rc==SQLITE_DONE&&report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM clips"))&&report.formats==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM imported_formats")));rows.reset();
+   for(const auto& [oldId,newId]:ids){
+    auto parent=parents.at(oldId);if(!parent)continue;require(groups.count(parent)&&ids.count(parent));
+    std::set<std::int64_t> visited{oldId};auto node=parent;while(node){require(visited.insert(node).second&&groups.count(node)&&parents.count(node));node=parents.at(node);}
+    auto update=prepare(dst,"UPDATE clips SET parent_id=? WHERE id=?");integer(update.get(),1,ids.at(parent));integer(update.get(),2,newId);changed(dst,update.get(),1);
+   }
+   auto ledger=prepare(dst,"INSERT INTO native_import_sources VALUES(?,?,?)");text(ledger.get(),1,identity);integer(ledger.get(),2,report.records);integer(ledger.get(),3,report.formats);changed(dst,ledger.get(),1);ledger.reset();
+   // Older snapshots may not contain the icon cache. Keep existing icons.
+   if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_source_icons'")==1){
+    auto icons=prepare(raw,"SELECT source,pixels FROM native_source_icons WHERE length(pixels)=16384");
+    while((rc=sqlite3_step(icons.get()))==SQLITE_ROW){auto name=columnText(icons.get(),0);auto pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(icons.get(),1));if(!sync::sourceIdValid(name)||!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;auto ins=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");text(ins.get(),1,name);require(sqlite3_bind_value(ins.get(),2,sqlite3_column_value(icons.get(),1))==SQLITE_OK);require(sqlite3_step(ins.get())==SQLITE_DONE);}
+    require(rc==SQLITE_DONE);
+   }
+   snapshot.commit();target.commit();report.committed=true;return report;
+  }catch(...){return {};}
+ }
  // One-time import into an EMPTY native store. Source is a read-only
  // snapshot, never attached as writable, and all raw format names/bytes
  // are retained even if the current writer cannot load them. IDs of

@@ -125,22 +125,22 @@ public:
    if(created==INVALID_HANDLE_VALUE){MessageBoxW(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    CloseHandle(created);
    auto name=dk::sync::host::hostUtf8(destination);const bool ok=name&&backend_->engineCompatibility().backupNativeHistory(*name);
-   MessageBoxW(hwnd,ok?(chinese?L"数据库快照已保存。恢复需要独立身份验证；请保留原数据库。":L"Snapshot saved. Restore requires explicit profile identity recovery; keep the original database."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
+   MessageBoxW(hwnd,ok?(chinese?L"数据库快照已保存。通过“合并历史/恢复备份”可恢复条目，不覆盖当前数据库。":L"Snapshot saved. Use Merge history / restore backup to recover entries without replacing current history."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
   }catch(...){return false;}
  }
  bool openLocalImport(HWND hwnd)noexcept override{
   try{
    if(!persistentSync_||!backend_||importTask_.valid()||dk_native::databaseTaskGate.occupied())return false;
-   wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Legacy clipboard database (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+   wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!GetOpenFileNameW(&ofn))return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"合并旧版历史到当前数据库？旧文件只读，现有条目不会被覆盖。复制捕获将暂时暂停；曾导入的源会被拒绝。可能保留重复条目。":L"Merge legacy history into the active native profile? Source is read-only; existing entries are not overwritten. Capture pauses during import. Previously merged sources are rejected. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto destination=dk::win32::standalonePath();const std::wstring source=path;
    resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
    if(!SetTimer(owner_,importTimer,100,nullptr)){backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
    try{importTask_=std::async(std::launch::async,[source,destination]{
     dk::sync::win::HistoryFile original(source),target(destination);if(!original||!target||original.identity()==target.identity()||!dk::win32::standaloneIdentity(target))return dk::NativeHistoryStore::ImportReport{};
-    dk::NativeHistoryStore store(target.path(),false);return store.importDitto(original.path(),original.identity());
+    dk::NativeHistoryStore store(target.path(),false);try{dk::NativeHistoryStore native(original.path(),false,true);return store.mergeNativeSnapshot(original.path(),original.identity());}catch(...){return store.importDitto(original.path(),original.identity());}
    });}catch(...){KillTimer(owner_,importTimer);backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
    return true;
   }catch(...){return false;}

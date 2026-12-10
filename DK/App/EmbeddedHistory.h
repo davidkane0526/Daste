@@ -1653,7 +1653,7 @@ const wchar_t* settingName(int i){
  if(dk::panel::nativeProfile()){
   if(settingsPage==capturePage&&i==0)return language?L"剪贴板格式":L"Clipboard formats";
   if(settingsPage==capturePage&&i==6)return language?L"高级捕获设置":L"Advanced capture settings";
-  if(settingsPage==systemPage&&i==6)return language?L"合并旧版历史":L"Merge legacy history";
+  if(settingsPage==systemPage&&i==6)return language?L"合并历史 / 恢复备份":L"Merge history / restore backup";
  }
  return tr(names[settingsPage][i]);
 }
@@ -3260,7 +3260,7 @@ std::wstring settingValue(int i){
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i<4){const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};const auto v=dk::panel::PanelProfile::GetProfileLong(keys[i],i==1?1000:i==3?30:0);return i==0||i==2?std::wstring(tr(v?L"On":L"Off")):std::to_wstring(v);}
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==5)return dk::panel::services().localCaptureSummary();
  if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==4)return language?L"收藏及置顶保留":L"Favorites and pins retained";
- if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"合并旧版历史":L"Merge legacy history";
+ if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"合并历史 / 恢复备份":L"Merge history / restore backup";
  if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage>=syncPage)return syncSettingValue(i);

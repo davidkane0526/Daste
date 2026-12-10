@@ -247,6 +247,20 @@ int main(int argc,char** argv){
   assert(store.readLocalNamed(4)&&store.readLocalNamed(4)->front().name=="CustomVendorFormat");
  }
  assert(bytes(legacy)==original);
+ {
+  const auto recovered=base+"-recovered.db";std::filesystem::remove(recovered);
+  {NativeHistoryStore source(mergedPath,false);NativeSettingsStore prefs(mergedPath);assert(prefs.setText(u"DasteStandaloneIdentityV1",u"old-identity"));}
+  auto before=bytes(mergedPath);
+  {NativeHistoryStore target(recovered);NativeSettingsStore prefs(recovered);assert(prefs.setText(u"DasteStandaloneIdentityV1",u"current-identity"));
+   auto existing=target.saveLocal({text,"win32:chrome.exe",1000});assert(existing.status==LocalSaveStatus::inserted);
+   auto restored=target.mergeNativeSnapshot(mergedPath,"backup-fixture");
+   assert(restored.committed&&restored.records==4&&target.count()==5&&target.readPayload(existing.id).payload==text);
+   assert(target.readLocalNamed(5)&&target.readLocalNamed(5)->front().name=="CustomVendorFormat");
+   assert(!target.mergeNativeSnapshot(mergedPath,"backup-fixture").committed&&target.count()==5);
+   assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity");
+   NativeHistoryRepository repo(recovered);auto group=repo.queryLayers("",0,48,0,3);assert(group.first.rows.size()==1&&group.first.rows.front().id==4&&group.second.rows.size()==1&&group.second.rows.front().id==5);
+  }assert(bytes(mergedPath)==before);std::filesystem::remove(recovered);
+ }
  // Orphan formats must roll the entire destination transaction back.
  {auto src=open(legacy);exec(src.get(),"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000');");}
  const auto malformed=bytes(legacy);
