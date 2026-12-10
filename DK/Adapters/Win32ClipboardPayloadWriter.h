@@ -80,9 +80,14 @@ private:
  ClipboardWriteResult writeValid(const ClipboardPayload& p)noexcept override{
   using S=ClipboardWriteStatus;
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
-  for(const auto& item:p.formats())if(!nativeWritable(item))return {S::unsupported};
   try{
-   auto* object=new PayloadDataObject(p);
+   // Windows synthesizes CF_TEXT from Unicode. Do not emit unknown-locale
+   // ANSI bytes as authoritative data when the Unicode representation exists.
+   ClipboardPayload output=p;
+   if(output.contains(ClipboardFormatId::ansiText)&&output.contains(ClipboardFormatId::unicodeText))
+    output.remove(ClipboardFormatId::ansiText);
+   for(const auto& item:output.formats())if(!nativeWritable(item))return {S::unsupported};
+   auto* object=new PayloadDataObject(output);
    struct Release{void operator()(IDataObject* p)const noexcept{p->Release();}};
    std::unique_ptr<IDataObject,Release> owned(object);
    const auto rc=set_(object);
