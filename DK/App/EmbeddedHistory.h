@@ -192,6 +192,13 @@ struct Request { std::string query; std::int64_t before=0; int kind=0; std::int6
 using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
 bool archivePreview=false;
+std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
+constexpr UINT_PTR nativeCaptureMonitor=527;
+void stopLiveSync();
+void restoreSyncService(HWND owner);
+void chooseDeviceTransfer(HWND hwnd);
+bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
+void requestPreview(HWND hwnd);
 ViewPage page;
 std::string query;
 std::vector<std::int64_t> cursors{0},previousPageCursors;
@@ -711,11 +718,21 @@ std::vector<std::int64_t> selectedIds(){
 }
 bool sameDatabase(){
  if(archivePreview)return false;
- try{auto current=dk::app::Profile::GetDBPath();return path==utf8(std::wstring_view(current.GetString(),current.GetLength()));}catch(...){return false;}
+ try{auto current=dk::app::Profile::GetDBPath();return path==utf8(std::wstring_view(current.GetString(),current.GetLength()))&&(!nativeTrial||nativeTrial->valid());}catch(...){return false;}
+}
+std::unique_ptr<dk::IClipboardLoadPort> panelClipboardLoader(const CString& script=CString()){
+ if(nativeTrial){if(!script.IsEmpty())throw std::invalid_argument("native scripts unavailable");return nativeTrial->loader();}
+ return dk::app::clipboardLoader(script);
+}
+CString syncHistoryPath(){return nativeTrial?CString(nativeTrial->historyPath().c_str()):dk::app::Profile::GetDBPath();}
+void resetTrialSyncView(HWND hwnd){
+ syncSettingsReady=false;syncSettingsLoading=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncLocalName.clear();syncEnabled=false;syncReceiveToClipboard=false;syncSetup.clear();
+ RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");
 }
 void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
  if(!currentSearchForAction(hwnd))return;
+ if(nativeTrial){requestPreview(hwnd);return;}
  auto id=page.rows[layout.selected].id;
  try{if(!dk::app::engineCompatibility().historyContains(id))return;}catch(...){return;}
  auto owner=host;DestroyWindow(hwnd);
@@ -772,7 +789,7 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
- if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{auto repository=dk::app::panelBackend().history(request.path);
+ if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request),trial=nativeTrial]{auto repository=trial?trial->repository():dk::app::panelBackend().history(request.path);
    const auto result=repository->mutate(dk::historyMutation(request));
    return dk::ClipMutationResult{result.committed(),result.count,result.createdId};})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
@@ -798,7 +815,7 @@ void completeClipMutation(HWND hwnd){
   return;
  }
  const auto id=request.ids.empty()?result.createdId:request.ids.front();
- if(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard)dk::app::notifyHistoryDeleted(id);
+ if(!nativeTrial&&(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard))dk::app::notifyHistoryDeleted(id);
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
@@ -827,15 +844,15 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
  if(selection.size()>1){
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
-   busy=true;auto ids=selectedIds();auto clipboard=dk::app::clipboardLoader();
-   const auto loaded=clipboard->load({std::move(ids),plain?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
-   status=loaded.loaded()?tr(L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
+   busy=true;auto ids=selectedIds();std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
+   const auto loaded=clipboard->load({std::move(ids),(plain||nativeTrial)?dk::PasteMode::PlainText:dk::PasteMode::Original});busy=false;
+   status=loaded.loaded()?tr(nativeTrial?L"Selected clips copied as plain text":L"Selected clips loaded using Ditto multi-copy"):tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;
  }
  const auto id=page.rows[layout.selected].id;
  if(!selection.contains(layout.selected))return;
  try {
    auto current=dk::app::Profile::GetDBPath();
-   if(path!=utf8(std::wstring_view(current.GetString(),current.GetLength()))) {
+   if(path!=utf8(std::wstring_view(current.GetString(),current.GetLength()))||(nativeTrial&&!nativeTrial->valid())) {
      status=tr(L"Database changed; reopen panel"); InvalidateRect(hwnd,nullptr,FALSE); return;
    }
  } catch(...) { status=tr(L"Database unavailable"); InvalidateRect(hwnd,nullptr,FALSE); return; }
@@ -846,11 +863,11 @@ void action(HWND hwnd, int command, bool plain=false,const CString& scriptGuid=C
      status=tr(L"Delete failed");
    }
  } else if(command==1) {
-   auto clipboard=dk::app::clipboardLoader();
+   std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
-   status=loaded.loaded()?tr(L"Ditto reported clipboard load"):tr(L"Copy failed");
+   status=loaded.loaded()?tr(nativeTrial?L"Copied to clipboard":L"Ditto reported clipboard load"):tr(L"Copy failed");
  } else {
-   auto clipboard=dk::app::clipboardLoader(scriptGuid);
+   std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader(scriptGuid);}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
    if(!loaded.loaded())status=tr(L"Cannot load clip");
    else if(!CGetSetOptions::GetSendPasteAfterSelection()){status=tr(L"Copied without sending paste");}
@@ -1191,7 +1208,7 @@ void completePreviewSave(HWND hwnd){
  previewSaveWasEditing=true;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveIsNew=false;
  RemovePropW(hwnd,L"Daste.PreviewSavePending");busy=false;
  if(result.saved&&isNew&&path==savedPath&&sameDatabase()){
-  dk::app::engineCompatibility().previewCreated(result.saved,result.crc);
+  if(!nativeTrial)dk::app::engineCompatibility().previewCreated(result.saved,result.crc);
  }
  if(!previewing||!previewEdit||(!wasEditing&&!aiResult)||detail.id!=source||path!=savedPath||!sameDatabase()){
   if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
@@ -1206,14 +1223,15 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
  try{
   // MFC format preparation and CRC stay on their owning UI thread. The
   // immutable request and independent SQLite transaction run in the worker.
-  auto prepared=dk::app::prepareHistoryEdit(source,value,rtf,overwrite?detail.revision:dk::PreviewSnapshot{});
+  auto revision=overwrite?detail.revision:dk::PreviewSnapshot{};
+  auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::app::prepareHistoryEdit(source,value,rtf,revision);
   if(!prepared)return false;
   auto request=std::move(*prepared);
   previewSavePath=path;previewSaveSource=source;
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
-  if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path]{
-      return dk::app::panelBackend().history(dbPath)->saveEdit(request,overwrite);
+  if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path,trial=nativeTrial]{
+      auto repository=trial?trial->repository():dk::app::panelBackend().history(dbPath);return repository->saveEdit(request,overwrite);
   })){
    KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;
    previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;
@@ -1774,21 +1792,39 @@ void switchActiveDatabase(HWND hwnd){
  CGetSetOptions::SetCheckForMaxEntries(FALSE);CGetSetOptions::SetCheckForExpiredEntries(FALSE);
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
 }
-void switchArchiveReader(HWND hwnd,bool enter){
- if(busy||(enter&&loading)||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||enter==archivePreview)return;
+void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
+ if(busy||(enter&&loading)||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||(enter==archivePreview&&!editable&&!nativeTrial))return;
  try{
   auto current=dk::app::Profile::GetDBPath();auto livePath=utf8(std::wstring_view(current.GetString(),current.GetLength()));
   if(livePath!=path)throw std::runtime_error("history scope changed");
-  auto reader=enter?dk::app::openNativeArchiveReader(std::wstring(current.GetString(),current.GetLength())):dk::app::panelBackend().reader(path);
+  std::shared_ptr<dk::app::INativeTrialSession> trial;
+  if(editable){
+   auto& legacyCapture=dk::app::backend().captureControl();
+   if(legacyCapture.requested()||legacyCapture.connected()){
+    prompt(hwnd,tr(L"Pause legacy capture in System settings and wait until it disconnects before starting the native trial."),L"Daste",MB_OK|MB_ICONWARNING);return;
+   }
+   if(prompt(hwnd,tr(L"Start native trial? Changes are stored only in the native archive. Legacy capture stays paused; legacy sync will stop until you return. Unsupported formats may be rejected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+   std::wstring allowed;if(!syncInput(hwnd,L"Native capture allowed apps",L"Exact executable names separated by semicolons. Only these apps are captured locally in this trial.",L"notepad.exe;explorer.exe",allowed,128))return;
+   const bool images=prompt(hwnd,tr(L"Allow local image capture in this trial?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+   trial=dk::app::openNativeTrialSession(std::wstring(current.GetString(),current.GetLength()),allowed,images,true);if(!trial)throw std::runtime_error("native trial unavailable");
+   if(legacyCapture.requested()||legacyCapture.connected())throw std::runtime_error("legacy capture active");
+   stopLiveSync();
+   if(!trial->startCapture(!legacyCapture.requested()&&!legacyCapture.connected())){restoreSyncService(host);throw std::runtime_error("native capture unavailable");}
+   if(!SetTimer(hwnd,nativeCaptureMonitor,250,nullptr)){trial->stopCapture();restoreSyncService(host);throw std::runtime_error("native capture monitor");}
+  }
+  auto reader=trial?trial->reader():enter?dk::app::openNativeArchiveReader(std::wstring(current.GetString(),current.GetLength())):dk::app::panelBackend().reader(path);
   if(!reader)throw std::runtime_error("archive unavailable");
   auto next=makePanelWorker(hwnd,std::move(reader));
   // Drain the old worker before exposing the new IDs. No stale results,
   // paste state, selection, or board IDs cross this boundary.
   worker.reset();worker=std::move(next);activeGeneration=0;
-  archivePreview=enter;if(enter)SetPropW(hwnd,L"Daste.NativeArchivePreview",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeArchivePreview");
+  const bool leaving=bool(nativeTrial);if(leaving){stopLiveSync();nativeTrial->stopCapture();KillTimer(hwnd,nativeCaptureMonitor);resetTrialSyncView(hwnd);}
+  nativeTrial=std::move(trial);if(nativeTrial)resetTrialSyncView(hwnd);else if(leaving)restoreSyncService(host);
+  archivePreview=enter&&!nativeTrial;if(archivePreview)SetPropW(hwnd,L"Daste.NativeArchivePreview",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeArchivePreview");
+  if(nativeTrial)SetPropW(hwnd,L"Daste.NativeTrial",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeTrial");
   settingsOpen=settingsIndexOpen=updateView=false;RemovePropW(hwnd,L"Daste.SettingsIndex");boardsOpen=false;boardSelection=0;board=0;favorites=false;filter=0;pickedOrder={};query.clear();cursors.assign(1,0);operationNotice.clear();hovered=static_cast<std::size_t>(-1);cardActionHover=0;
   KillTimer(hwnd,searchCommitTimer);if(searchBox)SetWindowTextW(searchBox,L"");setSearchVisible(hwnd,true);requestPage(hwnd);SetFocus(hwnd);
- }catch(...){busy=true;prompt(hwnd,tr(L"Cannot open history reader. The current view is unchanged."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}
+ }catch(...){if(editable&&!nativeTrial){KillTimer(hwnd,nativeCaptureMonitor);restoreSyncService(host);}busy=true;prompt(hwnd,tr(L"Cannot open history reader. The current view is unchanged."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}
 }
 void nativeArchiveAction(HWND hwnd,bool rollback){
  if(databaseTaskGate.occupied()||busy)return;
@@ -3064,7 +3100,7 @@ void changeSetting(HWND hwnd,int choice){
    if(choice==0)toggleStartup(hwnd);
    else if(choice==1){changePrimaryHotkey(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==2)toggleCapture(hwnd);
-   else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);}if(!IsWindow(hwnd))return;}
+   else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));AppendMenuW(menu,MF_STRING,5,tr(L"Start native core trial..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);else if(selected==5)switchArchiveReader(hwnd,true,true);}if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)importProtectedClips(hwnd);
    else if(choice==7)goSettingsPage(hwnd,capturePage);
@@ -3347,7 +3383,7 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  busy=true;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     const bool protectedBoard=dk::app::engineCompatibility().protectedBoard(id);
+     const bool protectedBoard=!nativeTrial&&dk::app::engineCompatibility().protectedBoard(id);
      if(protectedBoard)operationNotice=tr(L"Pinboard is in use and cannot be removed");
      else if(startClipMutation(hwnd,dk::ClipMutationKind::removeBoard,{id}))return;
      else operationNotice=tr(L"Pinboard is not empty, in use, or unavailable");
@@ -3523,7 +3559,7 @@ void cardMenu(HWND hwnd,POINT pt){
  const bool richCandidate=kind!=4;
  AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
  std::vector<CString> scriptGuids;
- if(!multiple){
+ if(!multiple&&!nativeTrial){
   for(const auto& script:CGetSetOptions::m_pasteScripts.m_list){
    if(!script.m_active||script.m_guid.IsEmpty()||scriptGuids.size()>=99)continue;
    auto label=std::wstring(tr(L"Paste with script"))+L": "+std::wstring(script.m_name.GetString());
@@ -3801,6 +3837,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);if(nativeUpdate.phase()==5&&IsWindowVisible(hwnd)&&updateView&&!nativeUpdate.error().empty()){busy=true;prompt(hwnd,nativeUpdate.error().c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==protectedImportTimer){completeProtectedImport(hwnd);return 0;}
    if(wp==nativeTrialTimer){completeNativeArchive(hwnd);return 0;}
+   if(wp==nativeCaptureMonitor){if(nativeTrial){auto& legacy=dk::app::backend().captureControl();if(legacy.requested()||legacy.connected()||!nativeTrial->capturing()){nativeTrial->stopCapture();stopLiveSync();KillTimer(hwnd,nativeCaptureMonitor);status=tr(L"Native capture stopped; return to live history before retrying");InvalidateRect(hwnd,nullptr,FALSE);}}return 0;}
    if(wp==focusDismissTimer){checkFocusDismiss(hwnd);return 0;}
    if(wp==historyRefreshTimer){KillTimer(hwnd,historyRefreshTimer);refreshCommittedHistory(hwnd);return 0;}
    if(wp==pasteFocusTimer){finishFocusPaste(hwnd);return 0;}
@@ -4241,7 +4278,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!loading&&historyReady)renderer.centered(query.empty()?tr(L"Copy something to start your history."):tr(L"Try a different search or filter."),D2D1::RectF(20,cy+34,w-20,cy+58),palette.muted);
      }
      // Single footer row: useful page/result status, target status and page controls.
-     const auto footerText=archivePreview?std::wstring(tr(L"Native archive - read only"))+L" | "+status:drag.active()?tr(L"Drop before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
+     const auto footerText=nativeTrial?std::wstring(tr(nativeTrial->capturing()?L"Native trial - capturing":L"Native trial - capture stopped"))+L" | "+status:archivePreview?std::wstring(tr(L"Native archive - read only"))+L" | "+status:drag.active()?tr(L"Drop before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
      const bool hasHidden=page.pinned>fixed;auto overflow=pinOverflowRect(g);
      renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,hasHidden?(std::max)(g.footerStatus.left,overflow.left-8):g.footerStatus.right,g.footerStatus.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+29,r.top,r.right-5,r.bottom),palette.foreground);}
@@ -4279,6 +4316,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    KillTimer(hwnd,nativeTrialTimer);KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    nativeTrialTask.drain();clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
+   KillTimer(hwnd,nativeCaptureMonitor);if(nativeTrial){stopLiveSync();worker.reset();nativeTrial->stopCapture();nativeTrial.reset();resetTrialSyncView(hwnd);}
    pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset();archivePreview=false;RemovePropW(hwnd,L"Daste.NativeArchivePreview"); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
