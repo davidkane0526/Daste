@@ -83,6 +83,16 @@ jobs:
       - name: Run registered tests
         shell: pwsh
         run: ctest --test-dir build/native-tests -C Release --output-on-failure --no-tests=error
+      - name: Verify standalone-only configure without vendor checkout
+        shell: pwsh
+        run: |
+          if (Test-Path 'vendor/Ditto/src/Clip.cpp') { throw 'Standalone CI must not initialize the Ditto submodule' }
+          cmake -S . -B build/standalone-only -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'Standalone-only configure failed' }
+          cmake --build build/standalone-only --config Release --parallel 4
+          if ($LASTEXITCODE) { throw 'Standalone-only build failed' }
+          ctest --test-dir build/standalone-only -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { throw 'Standalone-only install test failed' }
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4

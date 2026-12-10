@@ -40,7 +40,7 @@ endif()
 if(BUILD_TESTING)
   add_test(NAME standalone_native_package
     COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
-      "-DPACKAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/standalone-package-test"
+      "-DPACKAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/standalone-package-test" "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/TestNativePackage.cmake")
   set_tests_properties(standalone_native_package PROPERTIES TIMEOUT 70 RUN_SERIAL TRUE)
 endif()

@@ -206,6 +206,24 @@ int main() {
     assert(writtenObject->GetData(&bf,&restored)==S_OK&&restored.tymed==TYMED_GDI&&restored.hBitmap);ReleaseStgMedium(&restored);
     auto capturedBitmap=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(capturedBitmap.captured()&&capturedBitmap.named.front().name==gdiStoredName(CF_BITMAP));
+    // Palette, WMF and EMF use typed media rather than global-memory handles.
+    struct PaletteFixture{WORD version,count;PALETTEENTRY colors[2];} paletteFixture{0x300,2,{{10,20,30,0},{40,50,60,0}}};
+    HPALETTE palette=CreatePalette(reinterpret_cast<LOGPALETTE*>(&paletteFixture));assert(palette);
+    STGMEDIUM paletteMedium{};paletteMedium.tymed=TYMED_GDI;paletteMedium.hBitmap=reinterpret_cast<HBITMAP>(palette);
+    std::vector<std::uint8_t> paletteBytes;assert(captureGdiBytes(CF_PALETTE,paletteMedium,1024,paletteBytes));DeleteObject(palette);
+    STGMEDIUM paletteRestored{};assert(restoreGdiBytes(CF_PALETTE,paletteBytes,paletteRestored));
+    PALETTEENTRY entries[2]{};assert(GetPaletteEntries(reinterpret_cast<HPALETTE>(paletteRestored.hBitmap),0,2,entries)==2&&entries[1].peBlue==60);ReleaseStgMedium(&paletteRestored);
+    HDC emfDc=CreateEnhMetaFileW(nullptr,nullptr,nullptr,nullptr);assert(emfDc);MoveToEx(emfDc,0,0,nullptr);LineTo(emfDc,10,10);
+    HENHMETAFILE emf=CloseEnhMetaFile(emfDc);assert(emf);
+    STGMEDIUM emfMedium{};emfMedium.tymed=TYMED_ENHMF;emfMedium.hEnhMetaFile=emf;
+    std::vector<std::uint8_t> emfBytes;assert(captureGdiBytes(CF_ENHMETAFILE,emfMedium,localNamedByteLimit,emfBytes));DeleteEnhMetaFile(emf);
+    STGMEDIUM emfRestored{};assert(restoreGdiBytes(CF_ENHMETAFILE,emfBytes,emfRestored));assert(GetEnhMetaFileBits(emfRestored.hEnhMetaFile,0,nullptr)==emfBytes.size());ReleaseStgMedium(&emfRestored);
+    HDC wmfDc=CreateMetaFileW(nullptr);assert(wmfDc);MoveToEx(wmfDc,0,0,nullptr);LineTo(wmfDc,10,10);
+    HMETAFILE wmf=CloseMetaFile(wmfDc);assert(wmf);
+    HGLOBAL wmfGlobal=GlobalAlloc(GMEM_MOVEABLE,sizeof(METAFILEPICT));assert(wmfGlobal);auto* pict=static_cast<METAFILEPICT*>(GlobalLock(wmfGlobal));assert(pict);*pict={MM_TEXT,10,10,wmf};GlobalUnlock(wmfGlobal);
+    STGMEDIUM wmfMedium{};wmfMedium.tymed=TYMED_MFPICT;wmfMedium.hMetaFilePict=wmfGlobal;
+    std::vector<std::uint8_t> wmfBytes;assert(captureGdiBytes(CF_METAFILEPICT,wmfMedium,localNamedByteLimit,wmfBytes));ReleaseStgMedium(&wmfMedium);
+    STGMEDIUM wmfRestored{};assert(restoreGdiBytes(CF_METAFILEPICT,wmfBytes,wmfRestored));ReleaseStgMedium(&wmfRestored);
     FILEGROUPDESCRIPTORW group{};group.cItems=1;group.fgd[0].dwFlags=FD_FILESIZE;group.fgd[0].nFileSizeLow=3;wcscpy_s(group.fgd[0].cFileName,L"sample.txt");
     const auto* gp=reinterpret_cast<const std::uint8_t*>(&group);
     LocalNamedFormats virtualFiles{{std::string(virtualDescriptorW),{gp,gp+sizeof(group)}},{virtualContentName(0),{1,10,20,30}}};

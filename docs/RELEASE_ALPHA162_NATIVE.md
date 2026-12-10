@@ -32,3 +32,6 @@ clean shutdown and remembered profile restart. It does not read/write user
 clipboard data, test cross-device transfer or prove GPU/material parity.
 
 On a successful existing Windows CI run, the verified standalone ZIP and SHA-256 checksum are included in the `native-test-logs` artifact. This is CI evidence, not a tagged public release.
+
+
+Alpha 166 compatibility preview (pending CI): launch --fresh --local-formats --allow "notepad.exe;WINWORD.EXE;EXCEL.EXE;POWERPNT.EXE;explorer.exe" and explicitly approve the local rich-data session. The additional mode is session-only. Named HGLOBAL/IStream, typed GDI and bounded regular virtual files are implemented; special legacy remote-file fetching and unrestricted formats are not promised. Arbitrary formats do not automatically sync. Retain your existing Daste installation and original DB until physical acceptance. The packaging label remains Alpha 162 until the native release/version gate is advanced.

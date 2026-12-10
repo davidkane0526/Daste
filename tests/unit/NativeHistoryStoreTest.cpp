@@ -200,7 +200,14 @@ int main(int argc,char** argv){
    auto restored=store.readLocalNamed(first.id);assert(restored&&restored->size()==2&&restored->back().bytes[1]==255);
    assert(store.readPlainPayload(first.id).payload==text);
   }
-  {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);}
+  {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);
+   LocalClipboardRecord safe{text,"win32:notepad.exe",200,{{"CF_UNICODETEXT",{65,0,0,0}},{"CF_LOCALE",{9,4,0,0}}},true};
+   auto saved=reopened.saveLocal(safe);assert(saved.status==LocalSaveStatus::inserted&&reopened.readPayload(saved.id).payload==text&&reopened.readLocalNamed(saved.id)->size()==2);
+   assert(reopened.saveLocal(safe).status==LocalSaveStatus::duplicate);
+   Protector protection;NativeSyncHistoryStore syncStore(namedPath,protection);
+   assert(syncStore.select(saved.id,1,sync::HistorySelection::automatic,false)==std::optional<ClipboardPayload>(text));
+   assert(!syncStore.select(1,1,sync::HistorySelection::automatic,false));
+  }
   std::filesystem::remove(namedPath);
  }
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
