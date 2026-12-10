@@ -44,6 +44,26 @@ int main(int argc,char** argv){
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
+  auto fixture=base+"-prefs.db";std::filesystem::remove(fixture);
+  {NativeHistoryStore store(fixture);NativeSettingsStore prefs(fixture);
+   assert(prefs.setInteger(u"DasteNativeAllowDuplicates",1));
+   auto first=store.saveLocal({text,"win32:chrome.exe",1000});assert(first.status==LocalSaveStatus::inserted);
+   assert(store.saveLocal({text,"win32:chrome.exe",1001}).status==LocalSaveStatus::duplicate);
+   assert(prefs.setInteger(u"DasteNativeAllowConsecutiveDuplicates",1));
+   auto second=store.saveLocal({text,"win32:chrome.exe",1002});assert(second.status==LocalSaveStatus::inserted);
+   assert(prefs.integer(u"DasteNativeTotalCopies",0)==3);
+   assert(prefs.setInteger(u"DasteNativeCaptureAllFormats",0)&&prefs.setText(u"DasteNativeCaptureFormats",u"CF_UNICODETEXT\n"));
+   LocalClipboardRecord mixed{text,"win32:chrome.exe",1003,{{"CF_UNICODETEXT",{65,0,0,0}},{"Vendor.Custom",{1,2}}}};
+   assert(store.prepareLocal(mixed)&&mixed.named.size()==1&&mixed.localOnly&&!mixed.namedSyncEligible);
+   assert(prefs.setInteger(u"DasteNativeMaxClipBytes",1)&&!store.prepareLocal(mixed));
+   NativeHistoryRepository repo(fixture);assert(repo.mutate({HistoryMutationKind::favorite,{first.id},0,true}).committed());
+   assert(prefs.setInteger(u"DasteNativeLimitEnabled",1)&&prefs.setInteger(u"DasteNativeMaxEntries",1));
+   auto third=store.saveLocal({text,"win32:chrome.exe",1004});assert(third.status==LocalSaveStatus::inserted);
+   assert(store.count()==2&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded&&store.readPayload(second.id).status==ClipboardLoadStatus::unavailable);
+   store.recordPaste({third.id});assert(prefs.integer(u"DasteNativeTotalPastes",0)==1);
+  }std::filesystem::remove(fixture);
+ }
+ {
   NativeHistoryStore store(local);Port port;Reader reader;reader.data=text;Admission admission;
   sync::CaptureMailbox mailbox;sync::MailboxCaptureCommitPort commit(mailbox);
   auto lease=mailbox.begin(local,std::make_shared<std::atomic_bool>(false),{{"win32:notepad.exe"},{},false});assert(lease);

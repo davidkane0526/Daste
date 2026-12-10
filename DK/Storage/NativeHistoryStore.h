@@ -82,6 +82,50 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   if(!p||n<0||n>1024*1024)throw std::runtime_error("invalid legacy text");
   return {reinterpret_cast<const char*>(p),static_cast<std::size_t>(n)};
  }
+ // Native preferences share this DB; absent preferences preserve existing behavior.
+ static std::int64_t nativeNumber(sqlite3* db,const char* key,std::int64_t fallback){
+  try{auto q=sqlite_write::prepare(db,"SELECT number FROM native_settings WHERE key=? AND kind=0");text(q.get(),1,key);return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):fallback;}catch(...){return fallback;}
+ }
+ static std::string nativeTextSetting(sqlite3* db,const char* key){
+  try{auto q=sqlite_write::prepare(db,"SELECT value FROM native_settings WHERE key=? AND kind=1");text(q.get(),1,key);return sqlite3_step(q.get())==SQLITE_ROW?columnText(q.get(),0):std::string{};}catch(...){return {};}
+ }
+ static bool duplicateCandidate(sqlite3* db,std::int64_t id){
+  if(!nativeNumber(db,"DasteNativeAllowDuplicates",0))return true;
+  if(nativeNumber(db,"DasteNativeAllowConsecutiveDuplicates",0))return false;
+  return id==scalar(db,"SELECT coalesce(max(id),0) FROM clips WHERE is_group=0");
+ }
+ static void bumpCopyOrder(sqlite3* db,std::int64_t id){
+  if(!nativeNumber(db,"DasteNativeUpdateOrderOnCopy",0))return;
+  auto q=sqlite_write::prepare(db,"UPDATE clips SET rank=? WHERE id=? AND pin=-2147483647");
+  sqlite_write::require(sqlite3_bind_double(q.get(),1,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),2,id);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
+ }
+ static void countEvent(sqlite3* db,const char* key){
+  // Saturating counter; only the native settings table is affected.
+  auto q=sqlite_write::prepare(db,"INSERT INTO native_settings VALUES(?,0,1,NULL) ON CONFLICT(key) DO UPDATE SET number=min(2147483647,coalesce(number,0)+1),kind=0,value=NULL");
+  text(q.get(),1,key);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
+ }
+ static void prune(sqlite3* db,std::int64_t now,std::int64_t keep){
+  using namespace sqlite_write;
+  // Protect favorites, both pin scopes, boards and board members. Retention
+  // is local and opt-in, and always preserves the just-captured record.
+  constexpr const char* safe="is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 AND parent_id=0";
+  if(nativeNumber(db,"DasteNativeExpireEnabled",0)){
+   const auto days=std::clamp<std::int64_t>(nativeNumber(db,"DasteNativeRetentionDays",30),1,36500);
+   auto q=prepare(db,(std::string("DELETE FROM clips WHERE ")+safe+" AND id<>? AND captured_ms>0 AND captured_ms<?").c_str());
+   integer(q.get(),1,keep);integer(q.get(),2,now-days*86400000ll);require(sqlite3_step(q.get())==SQLITE_DONE);
+  }
+  if(nativeNumber(db,"DasteNativeLimitEnabled",0)){
+   const auto limit=std::clamp<std::int64_t>(nativeNumber(db,"DasteNativeMaxEntries",1000),1,1000000);
+   auto q=prepare(db,(std::string("DELETE FROM clips WHERE id IN (SELECT id FROM clips WHERE ")+safe+" AND id<>? ORDER BY rank DESC,id DESC LIMIT -1 OFFSET ?)").c_str());
+   integer(q.get(),1,keep);integer(q.get(),2,limit-(keep>0?1:0));require(sqlite3_step(q.get())==SQLITE_DONE);
+  }
+ }
+ static void captured(sqlite3* db,std::int64_t id,std::int64_t now){
+  countEvent(db,"DasteNativeTotalCopies");countEvent(db,"DasteNativeSessionCopies");prune(db,now,id);
+ }
+ static std::string_view formatName(ClipboardFormatId f){
+  switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";case ClipboardFormatId::html:return "HTML Format";case ClipboardFormatId::png:return "PNG";case ClipboardFormatId::dib:return "CF_DIB";case ClipboardFormatId::dibV5:return "CF_DIBV5";case ClipboardFormatId::fileDrop:return "CF_HDROP";}return {};
+ }
  // Atomic local named capture. Only a fully mapped snapshot is eligible
  // for the existing narrow sync policy. The exact raw data is always local.
  LocalSaveResult saveNamed(const LocalClipboardRecord& record){
@@ -106,7 +150,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
      if(columnText(q.get(),0)!=expected.name||!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
     }
     require(row==SQLITE_DONE);q.reset();
-    if(same&&index==record.named.size()){candidates.reset();tx.commit();return {R::duplicate,id};}
+    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id};}
    }
    require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
@@ -121,7 +165,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,displayKind);changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
-   tx.commit();return {R::inserted,id,1};
+   captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
   }catch(...){return {R::failed};}
  }
 public:
@@ -145,7 +189,7 @@ public:
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
   }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
-  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;");
+  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
@@ -170,6 +214,50 @@ public:
   auto check=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id,parent_id,kind FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(check.get())==SQLITE_DONE);
  }
  std::uint64_t count()const{return static_cast<std::uint64_t>(scalar(db_.get(),"SELECT count(*) FROM clips"));}
+ bool prepareLocal(LocalClipboardRecord& record)override{
+  if(readOnly_)return false;
+  try{
+   auto* db=db_.get();
+   const auto limit=std::clamp<std::int64_t>(nativeNumber(db,"DasteNativeMaxClipBytes",localNamedByteLimit),1,localNamedByteLimit);
+   std::size_t bytes=record.named.empty()?record.payload.totalBytes():0;
+   for(const auto& f:record.named)bytes+=f.bytes.size();
+   if(bytes>static_cast<std::size_t>(limit))return false;
+   if(nativeNumber(db,"DasteNativeCaptureAllFormats",1))return true;
+   auto configured=nativeTextSetting(db,"DasteNativeCaptureFormats");
+   if(configured.empty())configured="CF_UNICODETEXT\nCF_TEXT\nRich Text Format\nHTML Format\nPNG\nCF_DIB\nCF_DIBV5\nCF_HDROP\n";
+   auto selected=[&](std::string_view name){std::string needle="\n"+std::string(name)+"\n";return ("\n"+configured).find(needle)!=std::string::npos;};
+   bool changed=false;ClipboardPayload filtered;
+   for(const auto& item:record.payload.formats()){
+    if(!selected(formatName(item.format))){changed=true;continue;}
+    if(filtered.addCopy(item.format,item.bytes.data(),item.bytes.size(),item.encoding,item.codePage)!=ClipboardPayloadStatus::ok)return false;
+   }
+   auto& named=record.named;const auto count=named.size();
+   named.erase(std::remove_if(named.begin(),named.end(),[&](const auto& f){
+    // Keep locale only with selected ANSI text. Virtual files are atomic,
+    // and only all-formats mode retains virtual descriptor/content groups.
+    if(f.name=="CF_LOCALE")return !selected("CF_TEXT");
+    if(f.name.rfind("Daste.Media.V1/File",0)==0)return true;
+    return !selected(f.name);
+   }),named.end());
+   changed=changed||count!=named.size();record.payload=std::move(filtered);
+   if(changed){record.localOnly=true;record.namedSyncEligible=false;}
+   // Do not create a portable envelope for a filtered local-only snapshot.
+   if(record.localOnly&&named.empty())for(const auto& f:record.payload.formats())named.push_back({std::string(formatName(f.format)),f.bytes});
+   return !record.payload.empty()||!named.empty();
+  }catch(...){return false;}
+ }
+ std::size_t cleanupHistory(std::int64_t now){
+  if(readOnly_)return 0;auto* db=db_.get();Tx tx(db);auto before=count();prune(db,now,0);auto after=count();tx.commit();return static_cast<std::size_t>(before-after);
+ }
+ void recordPaste(const std::vector<std::int64_t>& ids){
+  if(readOnly_||ids.empty())return;auto* db=db_.get();Tx tx(db);
+  countEvent(db,"DasteNativeTotalPastes");countEvent(db,"DasteNativeSessionPastes");
+  if(nativeNumber(db,"DasteNativeUpdateOrderOnPaste",0))for(auto it=ids.rbegin();it!=ids.rend();++it){
+   auto q=sqlite_write::prepare(db,"UPDATE clips SET rank=? WHERE id=? AND is_group=0 AND pin=-2147483647");
+   sqlite_write::require(sqlite3_bind_double(q.get(),1,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),2,*it);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
+  }
+  tx.commit();
+ }
  LocalSaveResult saveLocal(const LocalClipboardRecord& record)override{
   using namespace sqlite_write;using S=LocalSaveStatus;
   if(readOnly_)return {S::rejected};
@@ -188,9 +276,9 @@ public:
    // imported clips never become fresh local observations.
    auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
    const int rc=sqlite3_step(q.get());
-   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();tx.commit();return {S::duplicate,id};}
-   require(rc==SQLITE_DONE);q.reset();
-   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));tx.commit();return {S::inserted,id,1};
+   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id};}}
+   else require(rc==SQLITE_DONE);q.reset();
+   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}
  }
  HistoryPayloadResult readPayload(ClipId id)override{

@@ -17,6 +17,7 @@ class ILocalClipboardStore{
 public:
  virtual ~ILocalClipboardStore()=default;
  // Atomic exact-byte deduplication and insert; no OS data or handles.
+ virtual bool prepareLocal(LocalClipboardRecord&){return true;}
  virtual LocalSaveResult saveLocal(const LocalClipboardRecord&)=0;
 };
 class ICaptureAdmission{
@@ -48,8 +49,9 @@ public:
    if(!snapshot.captured()||(!policy_.images&&(!snapshot.named.empty()||snapshot.payload.contains(ClipboardFormatId::png)||snapshot.payload.contains(ClipboardFormatId::dib)||snapshot.payload.contains(ClipboardFormatId::dibV5))))return {S::rejected};
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
-   const bool permitted=!snapshot.localOnly&&(snapshot.named.empty()||snapshot.namedSyncEligible)&&!snapshot.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,snapshot.payload);
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
+   if(!store_.prepareLocal(record))return {S::rejected};
+   const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
     last_=observed.token;

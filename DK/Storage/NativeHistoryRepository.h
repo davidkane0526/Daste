@@ -104,7 +104,7 @@ public:
    }else if(r.kind==K::renameBoard){
     auto q=prepare(db(),"UPDATE clips SET title=? WHERE id=? AND is_group=1");S::text16(q.get(),1,r.name);integer(q.get(),2,r.ids.front());changed(db(),q.get(),1);
    }else if(r.kind==K::removeBoard||r.kind==K::remove){
-    auto q=prepare(db(),r.kind==K::removeBoard?"DELETE FROM clips WHERE id=?1 AND is_group=1 AND NOT EXISTS(SELECT 1 FROM clips WHERE parent_id=?1)":"DELETE FROM clips WHERE id=?1 AND is_group=0");integer(q.get(),1,r.ids.front());changed(db(),q.get(),1);
+    for(auto id:r.ids){auto q=prepare(db(),r.kind==K::removeBoard?"DELETE FROM clips WHERE id=?1 AND is_group=1 AND NOT EXISTS(SELECT 1 FROM clips WHERE parent_id=?1)":"DELETE FROM clips WHERE id=?1 AND is_group=0");integer(q.get(),1,id);changed(db(),q.get(),1);}
    }else if(r.kind==K::favorite){
     for(auto id:r.ids){auto q=prepare(db(),"UPDATE clips SET favorite=? WHERE id=?");integer(q.get(),1,r.enabled?1:0);integer(q.get(),2,id);changed(db(),q.get(),1);}
    }else if(r.kind==K::pin){

@@ -16,8 +16,15 @@ public:
  }
  void previewCreated(std::int64_t,std::int32_t)override{}
  void setLanguage(bool chinese)override{if(!settings_.setInteger(u"DasteLanguage",chinese?1:0))throw std::runtime_error("settings write");}
- std::vector<std::u16string> captureFormats()override{return {u"CF_UNICODETEXT",u"CF_TEXT",u"Rich Text Format",u"HTML Format",u"PNG",u"CF_DIB",u"CF_DIBV5",u"CF_HDROP"};}
- void replaceCaptureFormats(const std::vector<std::u16string>& requested)override{if(requested!=captureFormats())throw std::invalid_argument("native format filtering not supported");}
+ std::vector<std::u16string> captureFormats()override{
+  auto text=settings_.text(u"DasteNativeCaptureFormats",u"CF_UNICODETEXT\nCF_TEXT\nRich Text Format\nHTML Format\nPNG\nCF_DIB\nCF_DIBV5\nCF_HDROP\n");std::vector<std::u16string> list;
+  std::u16string_view rest=text;while(!rest.empty()){auto n=rest.find(u'\n');auto value=rest.substr(0,n);if(!value.empty())list.emplace_back(value);if(n==rest.npos)break;rest.remove_prefix(n+1);}return list;
+ }
+ void replaceCaptureFormats(const std::vector<std::u16string>& requested)override{
+  if(requested.empty()||requested.size()>512)throw std::invalid_argument("native format list");
+  std::u16string value;for(const auto& name:requested){if(name.empty()||name.size()>255||name.find_first_of(u"\r\n")!=name.npos||name.find(u'\0')!=name.npos)throw std::invalid_argument("format name");value+=name;value+=u'\n';}
+  if(!settings_.setText(u"DasteNativeCaptureFormats",value)||!settings_.setInteger(u"DasteNativeCaptureAllFormats",0))throw std::runtime_error("format settings");
+ }
  void reloadCaptureFormats()override{}
  std::int64_t clipCount()override{S store(path_,false);return S::scalar(store.db_.get(),"SELECT count(*) FROM clips WHERE is_group=0");}
  std::int64_t legacyReceivedCount()override{return 0;}
