@@ -35,6 +35,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
+Source: "{#Payload}\DasteNativeUpdate.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\DasteNative-installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\DasteNativeCandidate.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\DasteNative-version.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\source-commit.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -45,6 +47,7 @@ Source: "{#Payload}\ui\Daste.ui.json"; DestDir: "{app}\ui"; Flags: onlyifdoesnte
 [Icons]
 Name: "{autoprograms}\Daste Native"; Filename: "{app}\DasteNativeCandidate.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\Daste Native"; Filename: "{app}\DasteNativeCandidate.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\Daste Native - Import legacy history"; Filename: "{app}\DasteNativeCandidate.exe"; Parameters: "--import-dialog"; WorkingDir: "{app}"
 [Run]
 Filename: "{app}\DasteNativeCandidate.exe"; Description: "Launch Daste Native"; Flags: nowait postinstall skipifsilent
 [Code]

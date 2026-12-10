@@ -16,6 +16,7 @@ $compiler=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))
 if(-not (Test-Path $compiler)){throw 'Install Inno Setup 6 before packaging'}
 $setup=Join-Path $Output 'DasteNative-alpha167-setup-x64.exe'
 if(Test-Path $setup){throw 'Refusing to overwrite installer'}
+Set-Content -LiteralPath (Join-Path $Payload "DasteNative-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
 & $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=167' (Join-Path $root 'installer/DasteNative.iss')
 if($LASTEXITCODE -or -not (Test-Path $setup)){throw 'Native setup failed'}
 if($Verify){

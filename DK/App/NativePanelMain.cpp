@@ -102,7 +102,7 @@ public:
 };
 std::wstring chooseSource(){
  std::wstring path(32768,L'\0');OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.lpstrFile=path.data();ofn.nMaxFile=static_cast<DWORD>(path.size());
- ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste database with its prepared native archive";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+ ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste or Ditto history database";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
 int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste Native",MB_OK|MB_ICONWARNING);return 1;}
@@ -298,6 +298,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   }
   if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
   bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=false;
+  if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){
+   const auto source=chooseSource();if(source.empty())return 0;
+   return migrateStandalone(source,{L"notepad.exe;explorer.exe",{},false});
+  }
   std::wstring importSource;
   dk::sync::AutoCapturePolicy standalone{L"notepad.exe;explorer.exe",{},false};
   for(int i=1;i<argc;++i){

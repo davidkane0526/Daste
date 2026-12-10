@@ -48,7 +48,12 @@ public:
   DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));UINT m=GetSystemDirectoryW(sys,static_cast<UINT>(std::size(sys)));
   if(!n||n>=std::size(exe)||!m||m>=std::size(sys))return false;
   std::wstring root(exe,n);auto slash=root.find_last_of(L"\\/");if(slash==std::wstring::npos)return false;root.resize(slash);
-  auto script=root+L"\\DasteUpdate.ps1";auto a=GetFileAttributesW(script.c_str());
+#ifdef DASTE_STANDALONE_VERSION
+  auto script=root+L"\\DasteNativeUpdate.ps1";
+#else
+  auto script=root+L"\\DasteUpdate.ps1";
+#endif
+  auto a=GetFileAttributesW(script.c_str());
   if(a==INVALID_FILE_ATTRIBUTES||(a&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
   auto ps=std::wstring(sys,m)+L"\\WindowsPowerShell\\v1.0\\powershell.exe";
   std::wstring cmd=L"\""+ps+L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script+
