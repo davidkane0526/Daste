@@ -10,7 +10,7 @@ namespace dk::win32 {
 class NativeCaptureSession{
  Win32ClipboardCapturePort port_;
  Win32ClipboardPayloadReader reader_{&OleGetClipboard,true};
- Win32ExtendedClipboardReader extended_;
+ Win32ExtendedClipboardReader extended_{&OleGetClipboard,true};
  NativeCaptureAdmission admission_;
  NativeCapturePipeline pipeline_;
  HostWindow host_;

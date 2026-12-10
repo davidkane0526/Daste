@@ -19,7 +19,7 @@ public:
   if(!QueryFullProcessImageNameW(process,0,name,&size))return {};
   const auto* tail=wcsrchr(name,L'\\');if(!tail||!tail[1])return {};
   // Never admit known password manager or Daste/Ditto process names.
-  for(auto blocked:{L"daste.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
+  for(auto blocked:{L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
    if(sync::autoNameEqual(tail+1,blocked))return {};
   DWORD current=0;GetWindowThreadProcessId(owner,&current);if(current!=pid)return {};
   return sync::windowsCaptureSource(tail+1);

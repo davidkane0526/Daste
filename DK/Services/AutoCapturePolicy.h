@@ -62,4 +62,20 @@ inline CapturePolicy windowsCapturePolicy(const AutoCapturePolicy& p){
  }
  return result;
 }
+// Wildcard is only valid for explicitly authorized standalone LOCAL history.
+inline bool standalonePolicyValid(const AutoCapturePolicy& p)noexcept{
+ return p.allowed==L"*" ? autoListValid(p.excluded,true) : autoPolicyValid(p);
+}
+inline CapturePolicy windowsStandaloneCapturePolicy(const AutoCapturePolicy& p){
+ if(p.allowed!=L"*")return windowsCapturePolicy(p);
+ CapturePolicy result;if(!standalonePolicyValid(p))return result;
+ result.images=p.images;result.allLocalApplications=true;
+ std::wstring_view list=p.excluded;
+ while(!list.empty()){
+  auto pos=list.find(L';');result.excluded.push_back(windowsCaptureSource(list.substr(0,pos)).id);
+  if(pos==list.npos)break;list.remove_prefix(pos+1);
+ }
+ return result;
+}
+inline bool localPolicyHasSources(const CapturePolicy& p)noexcept{return p.allLocalApplications||!p.allowed.empty();}
 }

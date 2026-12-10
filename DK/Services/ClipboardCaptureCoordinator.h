@@ -8,13 +8,13 @@
 namespace dk {
 enum class ClipboardPayloadReadStatus : std::uint8_t { ok,noFormats,unavailable,permissionDenied,unsupported,cancelled,stale,tooLarge,failed };
 enum class ClipboardCaptureOutcome : std::uint8_t { captured,unavailable,permissionDenied,unsupported,cancelled,stale,invalidRequest,tooLarge,failed };
-struct ClipboardPayloadReadResult { ClipboardPayloadReadStatus status=ClipboardPayloadReadStatus::failed; ClipboardPayload payload; LocalNamedFormats named; bool namedSyncEligible=false; };
+struct ClipboardPayloadReadResult { ClipboardPayloadReadStatus status=ClipboardPayloadReadStatus::failed; ClipboardPayload payload; LocalNamedFormats named; bool namedSyncEligible=false;bool localOnly=false; };
 class IClipboardPayloadReader {
 public:
  virtual ~IClipboardPayloadReader()=default;
  virtual ClipboardPayloadReadResult read(IClipboardCapturePort&,const ClipboardCaptureToken&,const std::atomic_bool*) noexcept=0;
 };
-struct ClipboardCaptureResult { ClipboardCaptureOutcome outcome=ClipboardCaptureOutcome::failed; ClipboardPayload payload; LocalNamedFormats named; bool namedSyncEligible=false; bool captured()const noexcept{return outcome==ClipboardCaptureOutcome::captured;} };
+struct ClipboardCaptureResult { ClipboardCaptureOutcome outcome=ClipboardCaptureOutcome::failed; ClipboardPayload payload; LocalNamedFormats named; bool namedSyncEligible=false;bool localOnly=false; bool captured()const noexcept{return outcome==ClipboardCaptureOutcome::captured;} };
 class ClipboardCaptureCoordinator {
 public:
  static ClipboardCaptureResult capture(IClipboardCapturePort& port,IClipboardPayloadReader& reader,const std::atomic_bool* cancellation=nullptr) noexcept {
@@ -37,7 +37,7 @@ public:
   const auto finalStatus=port.validate(token);
   if(finalStatus!=ClipboardCaptureStatus::observed)return {mapPortStatus(finalStatus,token.valid()),{}};
   if(isCancelled(cancellation))return {ClipboardCaptureOutcome::cancelled,{}};
-  return {ClipboardCaptureOutcome::captured,std::move(read.payload),std::move(read.named),read.namedSyncEligible};
+  return {ClipboardCaptureOutcome::captured,std::move(read.payload),std::move(read.named),read.namedSyncEligible,read.localOnly};
  }
 private:
  static bool isCancelled(const std::atomic_bool* c)noexcept{return c&&c->load(std::memory_order_relaxed);}

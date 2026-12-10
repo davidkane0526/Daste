@@ -5,7 +5,7 @@
 #include <vector>
 namespace dk::sync {
 struct CaptureSource {std::string id;bool privacyExcluded=false,nativeFormatsKnown=true;};
-struct CapturePolicy {std::vector<std::string> allowed,excluded;bool images=false;};
+struct CapturePolicy {std::vector<std::string> allowed,excluded;bool images=false;bool allLocalApplications=false;};
 inline bool sourceIdValid(std::string_view id)noexcept{
  const auto split=id.find(':');
  if(id.empty()||id.size()>512||split==id.npos||!split||split+1==id.size())return false;
@@ -19,6 +19,6 @@ inline bool capturePolicyValid(const CapturePolicy& p)noexcept{
 }
 inline bool sourceAllowed(const CapturePolicy& p,const CaptureSource& s)noexcept{
  return !s.privacyExcluded&&s.nativeFormatsKnown&&sourceIdValid(s.id)&&capturePolicyValid(p)&&
- std::find(p.allowed.begin(),p.allowed.end(),s.id)!=p.allowed.end()&&std::find(p.excluded.begin(),p.excluded.end(),s.id)==p.excluded.end();
+ (p.allLocalApplications||std::find(p.allowed.begin(),p.allowed.end(),s.id)!=p.allowed.end())&&std::find(p.excluded.begin(),p.excluded.end(),s.id)==p.excluded.end();
 }
 }

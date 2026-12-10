@@ -25,7 +25,7 @@ inline std::string localClipboardName(CLIPFORMAT id){
 }
 class Win32LocalNamedClipboardReader final:public IClipboardPayloadReader{
  using Open=Win32ClipboardPayloadReader::Open;
- Open open_;
+ Open open_;bool tolerant_=false;
  template<class T> struct Release{void operator()(T* p)const noexcept{if(p)p->Release();}};
  struct Medium{STGMEDIUM value{};bool owns=false;~Medium(){if(owns)ReleaseStgMedium(&value);}};
  struct Format{FORMATETC value{};~Format(){CoTaskMemFree(value.ptd);}};
@@ -33,7 +33,7 @@ class Win32LocalNamedClipboardReader final:public IClipboardPayloadReader{
   return !(cancel&&cancel->load())&&port.validate(t)==ClipboardCaptureStatus::observed;
  }
 public:
- explicit Win32LocalNamedClipboardReader(Open open=&OleGetClipboard):open_(open){}
+ explicit Win32LocalNamedClipboardReader(Open open=&OleGetClipboard,bool tolerant=false):open_(open),tolerant_(tolerant){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancel)noexcept override{
   using S=ClipboardPayloadReadStatus;
   try{
@@ -43,7 +43,7 @@ public:
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
    IEnumFORMATETC* e=nullptr;hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(FAILED(hr)||!enumeration)return {S::failed,{}};
-   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false;
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=false;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;hr=enumeration->Next(1,&entry.value,&fetched);
@@ -60,14 +60,14 @@ public:
     if(f.cfFormat==virtualW())name=virtualDescriptorW;else if(f.cfFormat==virtualA())name=virtualDescriptorA;
     // Fail closed rather than claim a partial original-format snapshot.
     f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
-    if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd)return {S::unsupported,{}};
-    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr))return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};medium.owns=true;
+    if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
+    Medium medium;hr=object->GetData(&f,&medium.value);if(FAILED(hr)){if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};}medium.owns=true;
     if(!current(port,token,cancel))return {S::stale,{}};
     const auto budget=localNamedByteLimit-total;std::vector<std::uint8_t> bytes;
     if(gdiStoredName(f.cfFormat)){
-     if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes))return {S::unsupported,{}};
+     if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes)){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
     }else if(medium.value.tymed==TYMED_HGLOBAL){
-     const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size)return {S::failed,{}};if(size>budget)return {S::tooLarge,{}};
+     const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size||size>budget){if(tolerant_){partial=true;continue;}return {size>budget?S::tooLarge:S::failed,{}};}
      const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
      struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
     }else if(medium.value.tymed==TYMED_ISTREAM){
@@ -80,7 +80,7 @@ public:
       bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
      }
     }else return {S::unsupported,{}};
-    if(bytes.empty())return {S::failed,{}};
+    if(bytes.empty()){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
     total+=bytes.size();ids.push_back(f.cfFormat);named.push_back({std::move(name),std::move(bytes)});
    }
    if(!complete||!current(port,token,cancel))return {S::unsupported,{}};
@@ -114,7 +114,7 @@ public:
     total+=bytes.size();named.push_back({virtualContentName(static_cast<LONG>(i)),std::move(bytes)});
    }
    if(!validLocalNamedFormats(named)||!validateVirtualFiles(named)||!current(port,token,cancel))return {S::unsupported,{}};
-   ClipboardPayload preview;bool eligible=sizes.empty();DWORD cp=0;
+   ClipboardPayload preview;bool eligible=sizes.empty()&&!partial;DWORD cp=0;
    for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){
     if(ids[i]==CF_LOCALE)continue;
@@ -123,7 +123,7 @@ public:
     const auto& bytes=named[i].bytes;
     if(preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage)!=ClipboardPayloadStatus::ok)eligible=false;
    }
-   return {S::ok,std::move(preview),std::move(named),eligible};
+   return {S::ok,std::move(preview),std::move(named),eligible,partial};
   }catch(...){return {S::failed,{}};}
  }
 };
@@ -132,9 +132,29 @@ public:
 class Win32ExtendedClipboardReader final:public IClipboardPayloadReader{
  Win32ClipboardPayloadReader strict_;
  Win32LocalNamedClipboardReader named_;
+ Win32ClipboardPayloadReader fallback_;bool tolerant_=false;
 public:
- explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard):strict_(open,true),named_(open){}
+ explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard,bool tolerant=false):strict_(open,true),named_(open,tolerant),fallback_(open,false),tolerant_(tolerant){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& p,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept override{
+  if(tolerant_){
+   auto r=named_.read(p,t,cancel);
+   if(r.status==ClipboardPayloadReadStatus::ok||r.status==ClipboardPayloadReadStatus::stale||r.status==ClipboardPayloadReadStatus::cancelled||r.status==ClipboardPayloadReadStatus::permissionDenied)return r;
+   auto basic=fallback_.read(p,t,cancel);
+   // A reduced representation must never enter automatic sync.
+   if(basic.status==ClipboardPayloadReadStatus::ok){
+    basic.localOnly=true;
+    for(const auto& f:basic.payload.formats()){
+     const char* name=nullptr;switch(f.format){
+     case ClipboardFormatId::unicodeText:name="CF_UNICODETEXT";break;case ClipboardFormatId::ansiText:name="CF_TEXT";break;
+     case ClipboardFormatId::richText:name="Rich Text Format";break;case ClipboardFormatId::html:name="HTML Format";break;
+     case ClipboardFormatId::png:name="PNG";break;case ClipboardFormatId::dib:name="CF_DIB";break;
+     case ClipboardFormatId::dibV5:name="CF_DIBV5";break;case ClipboardFormatId::fileDrop:name="CF_HDROP";break;
+     }
+     if(name)basic.named.push_back({name,f.bytes});
+    }
+   }
+   return basic;
+  }
   auto r=strict_.read(p,t,cancel);
   if(r.status==ClipboardPayloadReadStatus::unsupported||r.status==ClipboardPayloadReadStatus::tooLarge||r.status==ClipboardPayloadReadStatus::noFormats||(r.status==ClipboardPayloadReadStatus::ok&&r.payload.contains(ClipboardFormatId::ansiText)))
    return named_.read(p,t,cancel);

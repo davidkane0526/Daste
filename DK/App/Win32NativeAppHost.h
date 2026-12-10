@@ -65,10 +65,10 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   return {value.begin(),value.end()};
  }
  bool startStandaloneImpl(const sync::AutoCapturePolicy& approved,bool newlyConfirmed,bool remember)noexcept{
-  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||source_||!candidate_||!icon_||!sync::autoPolicyValid(approved)||policy_.allowed.empty()||(namedCapture_&&!approved.images))return false;
+  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||source_||!candidate_||!icon_||!sync::standalonePolicyValid(approved)||!sync::localPolicyHasSources(policy_)||(namedCapture_&&!approved.images))return false;
   try{
-   const auto exact=sync::windowsCapturePolicy(approved);
-   if(exact.allowed!=policy_.allowed||exact.excluded!=policy_.excluded||exact.images!=policy_.images)return false;
+   const auto exact=sync::windowsStandaloneCapturePolicy(approved);
+   if(exact.allowed!=policy_.allowed||exact.excluded!=policy_.excluded||exact.images!=policy_.images||exact.allLocalApplications!=policy_.allLocalApplications)return false;
    lease_=std::make_unique<win32::NativeHostLease>();
    if(!*lease_||win32::otherClipboardHostRunning()||!win32::standaloneIdentity(candidate_)){lease_.reset();return false;}
    const auto saved=win32::loadStandalonePolicy(candidate_);

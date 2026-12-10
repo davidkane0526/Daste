@@ -30,7 +30,7 @@ public:
  Win32NativeRuntime& operator=(const Win32NativeRuntime&)=delete;
  IApplicationBackend& backend()noexcept{return backend_.backend();}
  bool start(bool explicitlyAuthorized,bool legacyListenerStopped)noexcept{
-  if(GetCurrentThreadId()!=owner_||!explicitlyAuthorized||!legacyListenerStopped||capture_.joinable()||policy_.allowed.empty()||!sync::capturePolicyValid(policy_))return false;
+  if(GetCurrentThreadId()!=owner_||!explicitlyAuthorized||!legacyListenerStopped||capture_.joinable()||!sync::localPolicyHasSources(policy_)||!sync::capturePolicyValid(policy_))return false;
   try{
    stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();
    capture_=std::thread([this,ready=std::move(ready)]()mutable{

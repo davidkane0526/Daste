@@ -50,7 +50,7 @@ inline std::optional<sync::AutoCapturePolicy> loadStandalonePolicy(const sync::w
  if(third==value.npos||third+2!=value.size()||(value.back()!=u'0'&&value.back()!=u'1'))return {};
  auto allow=value.substr(first+1,second-first-1),exclude=value.substr(second+1,third-second-1);
  sync::AutoCapturePolicy policy{{allow.begin(),allow.end()},{exclude.begin(),exclude.end()},value.back()==u'1'};
- if(!sync::autoPolicyValid(policy)||value!=standalonePolicyBinding(file,policy)||sync::windowsCapturePolicy(policy).allowed.empty())return {};
+ if(!sync::standalonePolicyValid(policy)||value!=standalonePolicyBinding(file,policy)||!sync::localPolicyHasSources(sync::windowsStandaloneCapturePolicy(policy)))return {};
  return policy;
 }
 // Extended local capture is a separate grant bound to the exact physical
@@ -66,7 +66,7 @@ inline bool saveStandaloneNamedConsent(const sync::win::HistoryFile& file,const 
  return settings.setText(u"DasteStandaloneNamedConsentV1",enabled?standalonePolicyBinding(file,policy)+u"\nNamedLocalV1":u"");
 }
 inline bool saveStandalonePolicy(const sync::win::HistoryFile& file,const sync::AutoCapturePolicy& policy){
- if(!standaloneIdentity(file)||!sync::autoPolicyValid(policy)||sync::windowsCapturePolicy(policy).allowed.empty())return false;
+ if(!standaloneIdentity(file)||!sync::standalonePolicyValid(policy)||!sync::localPolicyHasSources(sync::windowsStandaloneCapturePolicy(policy)))return false;
  NativeSettingsStore settings(file.path());return settings.setText(u"DasteStandalonePolicyV1",standalonePolicyBinding(file,policy));
 }
 }
