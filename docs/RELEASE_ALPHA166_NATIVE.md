@@ -12,3 +12,5 @@ Independent Windows x64 candidate. It compiles without a Ditto checkout, MFC run
 
 Build: powershell -ExecutionPolicy Bypass -File scripts/build-native.ps1
 The optional -WithAcrylic packages the independent Windows App SDK bridge. CI checks installed startup and PE imports, and archives DasteNative-alpha166-win-x64.zip with source commit and SHA-256. This is a test artifact, not a formal tagged release. Actual Office/Explorer and two-PC acceptance remain required before deleting the older compatibility source and distribution path.
+
+Final cutover candidate: Windows default CMake builds the independent target, without vendor checkout. The complete regression suite remains available with explicit DASTE_NATIVE_ONLY=OFF. CI publishes a named **DasteNative-alpha166-win-x64** test artifact for 14 days after successful standalone package checks; it is not a formal Release or an old-updater payload. Mixed-format previews use a local-only projection. Actual desktop Office and Explorer interoperability and physical peer tests remain outstanding.

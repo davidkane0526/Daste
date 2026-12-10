@@ -3,6 +3,10 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
+      compare_legacy:
+        description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
+        type: boolean
+        default: false
       publish_alpha158:
         description: 'Publish v0.1.0-alpha.158 after successful build and tests (never overwrite)'
         type: boolean
@@ -13,6 +17,10 @@ on:
       - '.github/workflows/windows-build-on-demand.yml'
       - 'DK/**'
       - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'scripts/build-native.ps1'
+      - 'scripts/verify_native_pe_imports.py'
+      - 'tests/integration/**'
       - 'scripts/stage_daste.py'
       - 'scripts/build-daste.ps1'
       - 'scripts/package-daste.ps1'
@@ -76,23 +84,38 @@ jobs:
           if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'vcpkg installation root unavailable' }
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
           if ($LASTEXITCODE) { throw 'SQLite dependency installation failed' }
-          cmake -S . -B build/native-tests -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake -S . -B build/native-tests -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=OFF -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'CMake configuration failed' }
           cmake --build build/native-tests --config Release --parallel 4
           if ($LASTEXITCODE) { throw 'Native targets failed to compile' }
       - name: Run registered tests
         shell: pwsh
         run: ctest --test-dir build/native-tests -C Release --output-on-failure --no-tests=error
+      - name: Verify actual Windows OLE clipboard round trip on disposable CI desktop
+        shell: pwsh
+        run: |
+          $env:DASTE_REAL_CLIPBOARD_TEST = "1"
+          ctest --test-dir build/native-tests -C Release -R "^windows_clipboard_data_object$" --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { throw "Real OLE clipboard test failed" }
       - name: Verify standalone-only configure without vendor checkout
         shell: pwsh
         run: |
           if (Test-Path 'vendor/Ditto/src/Clip.cpp') { throw 'Standalone CI must not initialize the Ditto submodule' }
-          cmake -S . -B build/standalone-only -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake -S . -B build/standalone-only -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'Standalone-only configure failed' }
           cmake --build build/standalone-only --config Release --parallel 4
           if ($LASTEXITCODE) { throw 'Standalone-only build failed' }
           ctest --test-dir build/standalone-only -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { throw 'Standalone-only install test failed' }
+      - name: Preserve verified standalone Alpha 166 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: DasteNative-alpha166-win-x64
+          path: |
+            build/standalone-only/Testing/Temporary/DasteNative-alpha166-win-x64.zip
+            build/standalone-only/Testing/Temporary/DasteNative-alpha166-win-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -103,6 +126,9 @@ jobs:
           retention-days: 1
 
   ditto-build:
+    # Historical rollback/reference verification is explicit; native pushes
+    # never initialize the vendor submodule or require a legacy build.
+    if: (github.event_name == 'workflow_dispatch' && (inputs.compare_legacy || inputs.publish_alpha158)) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha158]'))
     strategy:
       fail-fast: false
       matrix:

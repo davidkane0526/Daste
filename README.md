@@ -4,12 +4,12 @@
 
 轻量级 Windows 原生剪贴板管理器（初期开发）。
 
-Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪贴板引擎，以 [Paste](https://pasteapp.io/) 的卡片式交互为设计参考，使用 Direct2D 重构 UI，并支持多台 Windows 设备之间的安全剪贴板同步。
+Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 默认构建入口已切换到独立原生核心（Alpha 166 兼容性预览）。界面使用 Direct2D，支持独立 SQLite 历史与授权设备间的安全同步。旧版源码与历史迁移格式保留用于回退和兼容验证，不是默认产品构建依赖。
 
 ## 项目目标
 
 - Windows 10/11 x64；优先验证 Windows 11。
-- C++20（新增模块）、Win32/MFC、Direct2D、DirectWrite、D3D11/DXGI、WIC。
+- C++20、Win32、Direct2D、DirectWrite、D3D11/DXGI、WIC；独立程序不需要 MFC。
 - 本地 SQLite 历史记录，多格式无损粘贴，快速搜索、收藏、预览。
 - LAN / Tailscale 双向增量同步；离线可用；自建中继为后续可选项。
 - 不引入 Electron、WebView2、Qt 或 .NET UI 运行时。
@@ -26,6 +26,10 @@ Daste 计划复用 [Ditto](https://github.com/sabrogden/Ditto) 的成熟 C++ 剪
 - [开发代理规范](AGENTS.md)
 
 ## 当前状态
+
+Alpha 166 独立预览：CI #400 已通过。Windows 默认 CMake 入口为原生程序，完整历史比较测试可显式指定 `-DDASTE_NATIVE_ONLY=OFF`。常规推送不再编译 Ditto/MFC，历史对照构建仅按需运行。最新候选尚需 CI 与真实 Office/Explorer 及双机验收；旧版远程文件抓取协议不属于原生同步。见 [Alpha 166 独立说明](docs/RELEASE_ALPHA166_NATIVE.md)。
+
+以下是早期开发记录（非当前功能状态）：
 
 最新已发布版本为 Alpha 122（剪贴板捕获边界）。Alpha 123 正在开发：已完成离线 outbox、DPAPI 保护、独立 sidecar、持久化设备身份和默认关闭授权；Secure Sync 设置页正在接入本地身份。设备配对、自动捕获和真实网络传输尚未启用。
 

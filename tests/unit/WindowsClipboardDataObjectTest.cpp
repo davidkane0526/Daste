@@ -268,5 +268,27 @@ int main() {
     struct Store final:ILocalClipboardStore{LocalSaveResult saveLocal(const LocalClipboardRecord&)override{return {};}} store;
     NativeCaptureSession session(store,{{"win32:notepad.exe"},{},false});
     assert(!session.start(false)&&session.stop()); // no implicit capture
+    // Deliberately opt in only on the disposable GitHub Actions desktop.
+    // This path exercises the real OLE clipboard instead of the mock setter.
+    wchar_t ci[16]{}, opt[16]{};
+    if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&
+       GetEnvironmentVariableW(L"DASTE_REAL_CLIPBOARD_TEST",opt,16)&&wcscmp(opt,L"1")==0){
+     struct Clear{~Clear(){OleSetClipboard(nullptr);}} clear;
+     Win32ClipboardPayloadWriter actual;
+     LocalNamedFormats fixture{{"CF_UNICODETEXT",{65,0,0,0}},{"Daste.CI.NativeFormat",{0,255,34,12}}};
+     assert(actual.writeLocalNamed(fixture).written());
+     IDataObject* received=nullptr;assert(SUCCEEDED(OleGetClipboard(&received))&&received);
+     FORMATETC cf{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Daste.CI.NativeFormat")),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+     STGMEDIUM data{};assert(received->GetData(&cf,&data)==S_OK&&data.tymed==TYMED_HGLOBAL);
+     auto* actualBytes=static_cast<const std::uint8_t*>(GlobalLock(data.hGlobal));
+     assert(actualBytes&&GlobalSize(data.hGlobal)>=4&&std::memcmp(actualBytes,fixture.back().bytes.data(),4)==0);
+     GlobalUnlock(data.hGlobal);ReleaseStgMedium(&data);received->Release();
+     Win32ClipboardCapturePort observed;Win32LocalNamedClipboardReader live;
+     auto captured=ClipboardCaptureCoordinator::capture(observed,live);
+     if(captured.outcome==ClipboardCaptureOutcome::stale)captured=ClipboardCaptureCoordinator::capture(observed,live);
+     assert(captured.captured());
+     auto item=std::find_if(captured.named.begin(),captured.named.end(),[](const auto& f){return f.name=="Daste.CI.NativeFormat";});
+     assert(item!=captured.named.end()&&item->bytes.size()>=4&&std::equal(fixture.back().bytes.begin(),fixture.back().bytes.end(),item->bytes.begin()));
+    }
     ::OleUninitialize();
 }

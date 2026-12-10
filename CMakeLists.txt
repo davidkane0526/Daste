@@ -4,7 +4,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CTest)
-option(DASTE_NATIVE_ONLY "Build only the independent Windows application" OFF)
+# The Windows product entry point is now the independent application.
+# Explicit OFF retains the complete historical compatibility/test matrix.
+option(DASTE_NATIVE_ONLY "Build only the independent Windows application" ${WIN32})
 if(DASTE_NATIVE_ONLY)
   if(NOT WIN32)
     message(FATAL_ERROR "The standalone desktop frontend currently supports Windows only")
