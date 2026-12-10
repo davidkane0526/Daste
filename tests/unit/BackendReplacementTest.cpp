@@ -177,6 +177,12 @@ int main(int argc,char** argv){
   assert(nativePorts.engine.setPanelBehavior(PanelBehavior::confirmDelete,false));
   app::Win32NativePlatform reopenedPlatform(nativePath,std::u16string(nativePath.begin(),nativePath.end()));
   assert(!reopenedPlatform.ports().engine.panelBehavior(PanelBehavior::confirmDelete));
+  // Exercise the actual session-local lease without installing a listener.
+  { win32::NativeHostLease firstLease;
+    assert(firstLease&&win32::nativeHostPresent());
+    win32::NativeHostLease secondLease;assert(!secondLease);
+  }
+  assert(!win32::nativeHostPresent());
   app::NativeStartupSelection persistent(nativePorts.settings);BackendTrialGates reviewGates{true,true,true,true,true,true,false};
   assert(persistent.selectReview(u"fixture-source:fixture-archive:policy",BackendTrialPhase::prepared,reviewGates,true));
   app::NativeStartupSelection restored(reopenedPlatform.ports().settings);

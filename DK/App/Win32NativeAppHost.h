@@ -27,10 +27,15 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  std::unique_ptr<Win32NativePlatform> platform_;
  std::unique_ptr<Win32NativeRuntime> runtime_;
  NativeApplicationLifecycle lifecycle_;
- bool review_=false;
+ bool review_=false,uiOle_=false;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
  static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
- bool openUi()override{return ui_.open(runtime_->backend());}
+ bool openUi()override{
+  // The shell owns its own OLE reference; keep a separate UI reference
+  // until panel destruction, even when shell startup or capture fails.
+  if(FAILED(OleInitialize(nullptr)))return false;
+  uiOle_=true;return ui_.open(runtime_->backend());
+ }
  bool openShell()override{return platform_->shell().start(true,icon_,action,this);}
  bool openCapture()override{
   platform_->captureStatus().setRequested(true);
@@ -39,7 +44,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  }
  void closeCapture()noexcept override{runtime_->stop();platform_->captureStatus().connected(false);platform_->captureStatus().setRequested(false);}
  void closeShell()noexcept override{platform_->shell().stop();}
- void closeUi()noexcept override{ui_.close();}
+ void closeUi()noexcept override{ui_.close();if(uiOle_){OleUninitialize();uiOle_=false;}}
  static std::u16string nativePath(const std::string& path){
   const int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.data(),static_cast<int>(path.size()),nullptr,0);
   if(length<=0)throw std::invalid_argument("native path");

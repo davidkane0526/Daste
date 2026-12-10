@@ -134,7 +134,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   const auto policy=dk::sync::windowsCapturePolicy(raw);
   bool remember=false;
   if(!restored){
-   const auto message=std::wstring(L"Start the independent native review using a prepared archive?\nOriginal history is preserved; unsupported formats may not paste. Legacy capture and legacy sync will not run.\n\nAllowed applications: ")+launch.allowed+(launch.images?L"\nImages enabled":L"\nText only")+L"\n\nYes: run and remember this exact native profile for future launches.\nNo: run once.\nCancel: do not start.";
+   const auto message=std::wstring(L"Start the independent native review using a prepared archive?\nOriginal history is preserved; unsupported formats may not paste. Legacy capture and legacy sync will not run.\n\nSource: ")+launch.source+L"\nNative archive: "+launch.source+L".native-trial.db\n\nAllowed applications: "+launch.allowed+(launch.images?L"\nImages enabled":L"\nText only")+L"\n\nYes: run and remember this exact native profile for future launches.\nNo: run once.\nCancel: do not start.";
    int answer=MessageBoxW(nullptr,message.c_str(),L"Daste native candidate",MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONWARNING);
    if(answer==IDCANCEL)return 0;if(answer!=IDYES&&answer!=IDNO)return 1;remember=answer==IDYES;
   }
