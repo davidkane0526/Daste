@@ -30,7 +30,7 @@ inline std::optional<std::vector<std::uint8_t>> composeFileDrops(const std::vect
  }
  out.insert(out.end(),unit,0);return out;
 }
-// Keep identical bytes for same-encoding lists. For mixed lists, normalize
+// Preserve the existing same-encoding composition. For mixed lists, normalize
 // ANSI paths through the platform's explicit decoder, never by byte widening.
 template<class DecodeAnsi>
 inline std::optional<std::vector<std::uint8_t>> composeMixedFileDrops(
@@ -53,6 +53,7 @@ inline std::optional<std::vector<std::uint8_t>> composeMixedFileDrops(
     if(end==one->size())return {};
     auto path=decode(std::string_view(reinterpret_cast<const char*>(one->data()+at),end-at));
     if(!path||path->empty()||path->find(u'\0')!=path->npos||
+       out.size()>ClipboardPayload::maxBytes-4||
        path->size()>(ClipboardPayload::maxBytes-out.size()-4)/2)return {};
     for(auto c:*path){out.push_back(static_cast<std::uint8_t>(c));out.push_back(static_cast<std::uint8_t>(c>>8));}
     out.insert(out.end(),{0,0});at=end+1;

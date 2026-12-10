@@ -196,6 +196,21 @@ int main(int argc,char** argv){
   assert(!composeMixedFileDrops({ansiDrop,drop(u'b')},reject));
   assert(!composeMixedFileDrops({ansiDrop,malformed},decode));
   assert(composeMixedFileDrops({ansiDrop},reject)==composeFileDrops({ansiDrop}));
+  struct FileSource final:IHistoryPayloadSource{
+   std::vector<std::uint8_t> ansi,wide;
+   HistoryPayloadResult readPayload(ClipId id)override{
+    ClipboardPayload p;if(id!=1&&id!=2)return {ClipboardLoadStatus::unavailable,{}};
+    if(p.addCopy(ClipboardFormatId::fileDrop,(id==1?ansi:wide).data(),(id==1?ansi:wide).size())!=ClipboardPayloadStatus::ok)return {ClipboardLoadStatus::failed,{}};
+    return {ClipboardLoadStatus::loaded,std::move(p)};
+   }
+   std::optional<std::u16string> decodeAnsiFileDropName(std::string_view value)override{
+    if(value!="C:\\a")return {};return u"C:\\a";
+   }
+  } fileSource;
+  fileSource.ansi=ansiDrop;fileSource.wide=drop(u'b');
+  PayloadClipboardLoader fileLoader(fileSource,platform.writer);
+  assert(fileLoader.load({{1,2},PasteMode::Original}).loaded());
+  assert(state.last.find(ClipboardFormatId::fileDrop)->bytes==*files);
 #ifdef _WIN32
   assert(capture.decodeAnsiFileDropName("C:\\a")==std::optional<std::u16string>(u"C:\\a"));
   assert(composeMixedFileDrops({ansiDrop,drop(u'b')},[&](std::string_view name){return capture.decodeAnsiFileDropName(name);})==files);
