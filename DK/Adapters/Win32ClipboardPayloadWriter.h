@@ -6,6 +6,8 @@
 #include <cstring>
 #include <atomic>
 #include <memory>
+#include <cwchar>
+#include <string>
 namespace dk::win32 {
 // Native OLE writer, not tied to history schema or Ditto. The owner must
 // initialize OLE, decide capture suppression and retain its message loop.
@@ -33,16 +35,41 @@ inline bool nativeWritable(const ClipboardFormatData& item)noexcept{
  if(item.format==ClipboardFormatId::fileDrop){try{auto list=dropFiles(item.bytes.data(),item.bytes.size());return !list.names.empty()&&!list.truncated;}catch(...){return false;}}
  return true;
 }
+// Ditto stores predefined symbolic names and registered format names,
+// not the session-specific registered numeric IDs. Resolve on paste.
+inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
+ if(name.empty()||name.size()>1024||name.find('\0')!=name.npos)return 0;
+ const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),nullptr,0);
+ if(n<=0||n>255)return 0;
+ std::wstring wide(static_cast<std::size_t>(n),L'\0');
+ if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),wide.data(),n)!=n)return 0;
+ for(auto c:wide)if(c<32||c==127)return 0;
+ struct Standard{const wchar_t* name;CLIPFORMAT id;};
+ static constexpr Standard standard[]={{L"CF_TEXT",CF_TEXT},{L"CF_OEMTEXT",CF_OEMTEXT},{L"CF_UNICODETEXT",CF_UNICODETEXT},
+  {L"CF_SYLK",CF_SYLK},{L"CF_DIF",CF_DIF},{L"CF_TIFF",CF_TIFF},{L"CF_DIB",CF_DIB},{L"CF_DIBV5",CF_DIBV5},
+  {L"CF_PENDATA",CF_PENDATA},{L"CF_RIFF",CF_RIFF},{L"CF_WAVE",CF_WAVE},{L"CF_HDROP",CF_HDROP},{L"CF_LOCALE",CF_LOCALE},{L"CF_DSPTEXT",CF_DSPTEXT}};
+ for(const auto& f:standard)if(wide==f.name)return f.id;
+ // Handle-based GDI/owner-display formats require their own serialization.
+ // Do not register a misleading custom name or replay a stale native handle.
+ if(wide.rfind(L"CF_",0)==0)return 0;
+ for(auto blocked:{L"ERROR",L"Ditto File Data",L"Ditto Ignore Clipboard",L"DittoIgnoreClipboard",
+  L"CanIncludeInClipboardHistory",L"CanUploadToCloudClipboard",L"ExcludeClipboardContentFromMonitorProcessing",
+  L"FileContents",L"FileGroupDescriptor",L"FileGroupDescriptorW"})
+  if(_wcsicmp(wide.c_str(),blocked)==0)return 0;
+ return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(wide.c_str()));
+}
+struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;};
 class PayloadDataObject final:public IDataObject{
  std::atomic<ULONG> refs_{1};
- ClipboardPayload payload_;
- const ClipboardFormatData* find(const FORMATETC* f)const noexcept{
+ std::vector<NativeLocalFormat> formats_;
+ const NativeLocalFormat* find(const FORMATETC* f)const noexcept{
   if(!f||f->ptd||f->dwAspect!=DVASPECT_CONTENT||f->lindex!=-1||!(f->tymed&TYMED_HGLOBAL))return nullptr;
-  for(const auto& item:payload_.formats())if(nativeWriteFormat(item.format)==f->cfFormat)return &item;
+  for(const auto& item:formats_)if(item.format==f->cfFormat)return &item;
   return nullptr;
  }
 public:
- explicit PayloadDataObject(const ClipboardPayload& p):payload_(p){}
+ explicit PayloadDataObject(const ClipboardPayload& p){for(const auto& item:p.formats())formats_.push_back({nativeWriteFormat(item.format),item.bytes});}
+ explicit PayloadDataObject(std::vector<NativeLocalFormat> formats):formats_(std::move(formats)){}
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override{
   if(!out)return E_POINTER;*out=nullptr;
   if(iid!=IID_IUnknown&&iid!=IID_IDataObject)return E_NOINTERFACE;
@@ -63,7 +90,7 @@ public:
  HRESULT STDMETHODCALLTYPE SetData(FORMATETC*,STGMEDIUM*,BOOL)override{return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** out)override{
   if(!out)return E_POINTER;*out=nullptr;if(direction!=DATADIR_GET)return E_NOTIMPL;
-  try{std::vector<FORMATETC> entries;for(const auto& item:payload_.formats())entries.push_back({nativeWriteFormat(item.format),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL});
+  try{std::vector<FORMATETC> entries;for(const auto& item:formats_)entries.push_back({item.format,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL});
    return SHCreateStdEnumFmtEtc(static_cast<UINT>(entries.size()),entries.data(),out);
   }catch(...){return E_OUTOFMEMORY;}
  }
@@ -75,8 +102,37 @@ class Win32ClipboardPayloadWriter final:public IClipboardPayloadWriter{
 public:
  using Set=HRESULT(WINAPI*)(IDataObject*);
  explicit Win32ClipboardPayloadWriter(Set set=&OleSetClipboard)noexcept:set_(set){}
+ ClipboardWriteResult writeLocalNamed(const LocalNamedFormats& formats)noexcept override{
+  using S=ClipboardWriteStatus;
+  if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
+  if(!validLocalNamedFormats(formats))return {S::invalidPayload};
+  try{
+   std::vector<NativeLocalFormat> native;
+   for(const auto& item:formats){
+    const auto id=localNamedWriteFormat(item.name);
+    if(!id)return {S::unsupported};
+    for(const auto& previous:native)if(previous.format==id)return {S::unsupported};
+    const auto n=item.bytes.size();
+    if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return {S::unsupported};
+    if(id==CF_LOCALE&&n!=sizeof(LCID))return {S::unsupported};
+    if(id==CF_HDROP){auto list=dropFiles(item.bytes.data(),n);if(list.names.empty()||list.truncated)return {S::unsupported};}
+    native.push_back({id,item.bytes});
+   }
+   return publish(new PayloadDataObject(std::move(native)));
+  }catch(...){return {S::failed};}
+ }
 private:
  DWORD owner_=GetCurrentThreadId();Set set_;
+ ClipboardWriteResult publish(IDataObject* object)noexcept{
+  using S=ClipboardWriteStatus;
+  struct Release{void operator()(IDataObject* p)const noexcept{p->Release();}};
+  std::unique_ptr<IDataObject,Release> owned(object);
+  const auto rc=set_(object);
+  if(SUCCEEDED(rc))return {S::written};
+  if(rc==E_ACCESSDENIED)return {S::permissionDenied};
+  if(rc==CLIPBRD_E_CANT_OPEN||rc==CO_E_NOTINITIALIZED)return {S::unavailable};
+  return {S::failed};
+ }
  ClipboardWriteResult writeValid(const ClipboardPayload& p)noexcept override{
   using S=ClipboardWriteStatus;
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
@@ -87,14 +143,7 @@ private:
    if(output.contains(ClipboardFormatId::ansiText)&&output.contains(ClipboardFormatId::unicodeText))
     output.remove(ClipboardFormatId::ansiText);
    for(const auto& item:output.formats())if(!nativeWritable(item))return {S::unsupported};
-   auto* object=new PayloadDataObject(output);
-   struct Release{void operator()(IDataObject* p)const noexcept{p->Release();}};
-   std::unique_ptr<IDataObject,Release> owned(object);
-   const auto rc=set_(object);
-   if(SUCCEEDED(rc))return {S::written};
-   if(rc==E_ACCESSDENIED)return {S::permissionDenied};
-   if(rc==CLIPBRD_E_CANT_OPEN||rc==CO_E_NOTINITIALIZED)return {S::unavailable};
-   return {S::failed};
+   return publish(new PayloadDataObject(output));
   }catch(...){return {S::failed};}
  }
 };
