@@ -390,6 +390,19 @@ public:
  }
  // Explicit plain text can recover Unicode from a mixed imported record
  // without dropping formats from the archive or broadening original/sync load.
+ std::optional<std::u16string> decodeAnsiFileDropName(std::string_view name)override{
+#ifdef _WIN32
+  if(name.empty()||name.size()>ClipboardPayload::maxBytes/2||name.find('\0')!=name.npos)return {};
+  const auto count=static_cast<int>(name.size());
+  const auto size=MultiByteToWideChar(CP_ACP,MB_ERR_INVALID_CHARS,name.data(),count,nullptr,0);
+  if(size<=0||size>static_cast<int>(ClipboardPayload::maxBytes/2))return {};
+  std::wstring decoded(static_cast<std::size_t>(size),L'\0');
+  if(MultiByteToWideChar(CP_ACP,MB_ERR_INVALID_CHARS,name.data(),count,decoded.data(),size)!=size)return {};
+  return std::u16string(decoded.begin(),decoded.end());
+#else
+  (void)name;return {};
+#endif
+ }
  #ifdef _WIN32
  HistoryPayloadResult ansiPlain(ClipId id,const ClipboardFormatData* item=nullptr){
   using L=ClipboardLoadStatus;using namespace sqlite_write;

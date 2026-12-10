@@ -1,6 +1,8 @@
 #pragma once
 #include "../Core/ClipboardPayload.h"
 #include <optional>
+#include <string>
+#include <string_view>
 namespace dk {
 // DROPFILES is a 20-byte Win32 wire structure, not an OS handle.
 // Compose same-encoding path lists in selection order; never open the files.
@@ -27,5 +29,39 @@ inline std::optional<std::vector<std::uint8_t>> composeFileDrops(const std::vect
   if(!ended)return {};
  }
  out.insert(out.end(),unit,0);return out;
+}
+// Keep identical bytes for same-encoding lists. For mixed lists, normalize
+// ANSI paths through the platform's explicit decoder, never by byte widening.
+template<class DecodeAnsi>
+inline std::optional<std::vector<std::uint8_t>> composeMixedFileDrops(
+ const std::vector<std::vector<std::uint8_t>>& drops,DecodeAnsi&& decode){
+ if(auto same=composeFileDrops(drops))return same;
+ bool ansi=false,wide=false;
+ for(const auto& d:drops){
+  if(d.size()<22)return {};
+  const bool w=d[16]||d[17]||d[18]||d[19];wide|=w;ansi|=!w;
+ }
+ if(!ansi||!wide)return {};
+ std::vector<std::vector<std::uint8_t>> normalized;
+ std::size_t total=0;
+ for(const auto& d:drops){
+  auto one=composeFileDrops({d});if(!one)return {};
+  if(!(*one)[16]){
+   std::vector<std::uint8_t> out(20);out[0]=20;out[16]=1;
+   for(std::size_t at=20;at<one->size()&&(*one)[at];){
+    std::size_t end=at;while(end<one->size()&&(*one)[end])++end;
+    if(end==one->size())return {};
+    auto path=decode(std::string_view(reinterpret_cast<const char*>(one->data()+at),end-at));
+    if(!path||path->empty()||path->find(u'\0')!=path->npos||
+       path->size()>(ClipboardPayload::maxBytes-out.size()-4)/2)return {};
+    for(auto c:*path){out.push_back(static_cast<std::uint8_t>(c));out.push_back(static_cast<std::uint8_t>(c>>8));}
+    out.insert(out.end(),{0,0});at=end+1;
+   }
+   out.insert(out.end(),{0,0});one=std::move(out);
+  }
+  if(one->size()>ClipboardPayload::maxBytes-total)return {};
+  total+=one->size();normalized.push_back(std::move(*one));
+ }
+ return composeFileDrops(normalized);
 }
 }

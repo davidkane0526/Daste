@@ -187,6 +187,19 @@ int main(int argc,char** argv){
   auto drop=[](char16_t suffix){std::vector<std::uint8_t> b(20);b[0]=20;b[16]=1;for(auto c:std::u16string{u'C',u':',u'\\',suffix}){b.push_back(static_cast<std::uint8_t>(c));b.push_back(static_cast<std::uint8_t>(c>>8));}b.insert(b.end(),{0,0,0,0});return b;};
   auto files=composeFileDrops({drop(u'a'),drop(u'b')});assert(files&&files->size()==42&&(*files)[26]=='a'&&(*files)[36]=='b');
   auto malformed=drop(u'a');malformed.resize(22);assert(!composeFileDrops({malformed,drop(u'b')}));
+  std::vector<std::uint8_t> ansiDrop(20);ansiDrop[0]=20;ansiDrop.insert(ansiDrop.end(),{'C',':','\\','a',0,0});
+  auto decode=[](std::string_view value)->std::optional<std::u16string>{if(value!="C:\\a")return {};return u"C:\\a";};
+  auto reject=[](std::string_view)->std::optional<std::u16string>{return {};};
+  assert(!composeFileDrops({ansiDrop,drop(u'b')}));
+  assert(composeMixedFileDrops({ansiDrop,drop(u'b')},decode)==files);
+  assert(composeMixedFileDrops({drop(u'b'),ansiDrop},decode)==composeFileDrops({drop(u'b'),drop(u'a')}));
+  assert(!composeMixedFileDrops({ansiDrop,drop(u'b')},reject));
+  assert(!composeMixedFileDrops({ansiDrop,malformed},decode));
+  assert(composeMixedFileDrops({ansiDrop},reject)==composeFileDrops({ansiDrop}));
+#ifdef _WIN32
+  assert(capture.decodeAnsiFileDropName("C:\\a")==std::optional<std::u16string>(u"C:\\a"));
+  assert(composeMixedFileDrops({ansiDrop,drop(u'b')},[&](std::string_view name){return capture.decodeAnsiFileDropName(name);})==files);
+#endif
   struct RichSource final:IHistoryPayloadSource{
    HistoryPayloadResult readPayload(ClipId id)override{ClipboardPayload p;p.add(ClipboardFormatId::unicodeText,{static_cast<std::uint8_t>(64+id),0,0,0});p.add(ClipboardFormatId::richText,{123,125,0});return {ClipboardLoadStatus::loaded,std::move(p)};}
   } richSource;

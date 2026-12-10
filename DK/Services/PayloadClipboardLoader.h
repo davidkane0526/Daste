@@ -22,6 +22,8 @@ public:
  // Explicit plain-text requests may select only the stored Unicode representation.
  virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
  virtual HistoryPayloadResult readCompositionPayload(ClipId id){return readPayload(id);}
+ // ANSI DROPFILES uses the originating system's ANSI code page; only a platform adapter may decode it.
+ virtual std::optional<std::u16string> decodeAnsiFileDropName(std::string_view){return std::nullopt;}
  virtual void saveCombined(const ClipboardPayload&){}
 };
 // Native backend loading: single original formats, multi-selection Unicode
@@ -60,7 +62,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
      if(allRich){auto data=composeSimpleRtf(rich,separator_);if(!data||combined.add(ClipboardFormatId::richText,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
      if(allHtml){auto data=composeHtml(html,separator_);if(!data||combined.add(ClipboardFormatId::html,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
      if(allFiles){
-      auto joined=composeFileDrops(files);if(!joined)return {L::unsupported};
+      auto joined=composeMixedFileDrops(files,[&](std::string_view name){return source_.decodeAnsiFileDropName(name);});if(!joined)return {L::unsupported};
       if(combined.add(ClipboardFormatId::fileDrop,std::move(*joined))!=ClipboardPayloadStatus::ok)return {L::failed};
      }
      if(!allText){if(combined.empty())return {L::unsupported};auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;}
