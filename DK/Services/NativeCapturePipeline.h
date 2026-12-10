@@ -39,13 +39,13 @@ class NativeCapturePipeline{
 public:
  NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={})
  :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)){}
- template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr,bool manual=false)noexcept{
+ template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr,bool manual=false,std::uint64_t expectedGeneration=0)noexcept{
   using S=LocalSaveStatus;
   try{
    if(cancel&&cancel->load())return {S::rejected};
    const auto ticket=syncCommit_&&!manual?syncCommit_->observation():0;
    auto observed=port_.observe();
-   if(!observed.ready()||(!manual&&last_.matches(observed.token)))return {S::rejected};
+   if(!observed.ready()||(expectedGeneration&&observed.token.generation!=expectedGeneration)||(!manual&&last_.matches(observed.token)))return {S::rejected};
    auto source=admission_.source(observed.token);
    if(!sync::sourceAllowed(policy_,source))return {S::rejected};
    auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);

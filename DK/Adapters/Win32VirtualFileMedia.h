@@ -5,6 +5,7 @@
 #include <cstring>
 #include <optional>
 #include <string_view>
+#include <type_traits>
 #include "../Core/LocalNamedClipboard.h"
 namespace dk::win32 {
 // ANSI and Unicode DROPFILES both use offset-based, terminated lists.
@@ -41,7 +42,7 @@ template<class D> bool virtualSizes(const std::vector<std::uint8_t>& bytes,std::
   // No filesystem writes here. Restrict this initial implementation to
   // regular basename-only virtual files, not directory trees or devices.
   if((d.dwFlags&FD_ATTRIBUTES)&&(d.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))return false;
-  std::size_t n=0;for(;n<MAX_PATH&&d.cFileName[n];++n){const auto c=d.cFileName[n];if(c<32||c=='\\'||c=='/'||c==':'||c=='*'||c=='?'||c=='<'||c=='>'||c=='|'||c=='"')return false;}
+  std::size_t n=0;for(;n<MAX_PATH&&d.cFileName[n];++n){const auto c=static_cast<std::make_unsigned_t<std::remove_reference_t<decltype(d.cFileName[n])>>>(d.cFileName[n]);if(c<32||c=='\\'||c=='/'||c==':'||c=='*'||c=='?'||c=='<'||c=='>'||c=='|'||c=='"')return false;}
   if(!n||n==MAX_PATH||d.cFileName[n-1]=='.'||d.cFileName[n-1]==' ')return false;
   if(d.dwFlags&FD_FILESIZE)sizes.push_back((static_cast<std::uint64_t>(d.nFileSizeHigh)<<32)|d.nFileSizeLow);
   else sizes.push_back(std::nullopt);

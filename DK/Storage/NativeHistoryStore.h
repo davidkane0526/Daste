@@ -12,6 +12,12 @@
 #include <map>
 #include <set>
 #include "../UI/Renderer/OwnerIcon.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 namespace dk {
 // Independent schema, not Ditto Main/Data and not the sync sidecar.
 // Connection is worker-owned. Existing non-Daste schemas are never initialized.
@@ -384,6 +390,26 @@ public:
  }
  // Explicit plain text can recover Unicode from a mixed imported record
  // without dropping formats from the archive or broadening original/sync load.
+ #ifdef _WIN32
+ HistoryPayloadResult ansiPlain(ClipId id,const ClipboardFormatData* item=nullptr){
+  using L=ClipboardLoadStatus;using namespace sqlite_write;
+  std::vector<std::uint8_t> owned;UINT cp=item&&item->codePage?item->codePage:CP_ACP;
+  if(item)owned=item->bytes;
+  else{
+   auto q=prepare(db_.get(),"SELECT bytes FROM imported_formats WHERE clip_id=? AND format_name='CF_TEXT'");integer(q.get(),1,id);
+   if(sqlite3_step(q.get())!=SQLITE_ROW)return {L::unsupported,{}};
+   const auto n=sqlite3_column_bytes(q.get(),0);const auto* b=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0));if(!b||n<=0||n>static_cast<int>(ClipboardPayload::maxBytes/2))return {L::unsupported,{}};
+   owned.assign(b,b+n);if(sqlite3_step(q.get())!=SQLITE_DONE)return {L::unsupported,{}};q.reset();
+   auto locale=prepare(db_.get(),"SELECT bytes FROM imported_formats WHERE clip_id=? AND format_name='CF_LOCALE'");integer(locale.get(),1,id);
+   if(sqlite3_step(locale.get())==SQLITE_ROW){if(sqlite3_column_bytes(locale.get(),0)!=sizeof(LCID))return {L::unsupported,{}};LCID value=0;std::memcpy(&value,sqlite3_column_blob(locale.get(),0),sizeof(value));if(!GetLocaleInfoW(value,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t))||!cp)return {L::unsupported,{}};}
+  }
+  auto end=std::find(owned.begin(),owned.end(),0);if(end==owned.end())return {L::unsupported,{}};
+  const int count=static_cast<int>(end-owned.begin());std::wstring wide;
+  if(count){const int size=MultiByteToWideChar(cp,MB_ERR_INVALID_CHARS,reinterpret_cast<const char*>(owned.data()),count,nullptr,0);if(size<=0||size>static_cast<int>(ClipboardPayload::maxBytes/2-1))return {L::unsupported,{}};wide.resize(size);if(MultiByteToWideChar(cp,MB_ERR_INVALID_CHARS,reinterpret_cast<const char*>(owned.data()),count,wide.data(),size)!=size)return {L::unsupported,{}};}
+  std::vector<std::uint8_t> bytes;for(auto c:wide){bytes.push_back(static_cast<std::uint8_t>(c));bytes.push_back(static_cast<std::uint8_t>(c>>8));}bytes.insert(bytes.end(),{0,0});
+  ClipboardPayload plain;if(plain.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {L::unsupported,{}};return {L::loaded,std::move(plain)};
+ }
+ #endif
  HistoryPayloadResult readPlainPayload(ClipId id)override{
   using L=ClipboardLoadStatus;using namespace sqlite_write;
   if(id<=0)return {L::invalidRequest,{}};
@@ -392,9 +418,20 @@ public:
    const auto rc=sqlite3_step(q.get());if(rc!=SQLITE_ROW)return {rc==SQLITE_DONE?L::unavailable:L::failed,{}};
    if(sqlite3_column_int(q.get(),0))return {L::unsupported,{}};
    const bool native=sqlite3_column_int(q.get(),1)!=0;q.reset();
-   if(native)return readPayload(id);
+   if(native){auto result=readPayload(id);
+#ifdef _WIN32
+    if(result.status==L::loaded&&!result.payload.contains(ClipboardFormatId::unicodeText))if(const auto* ansi=result.payload.find(ClipboardFormatId::ansiText))return ansiPlain(id,ansi);
+#endif
+    return result;
+   }
    auto raw=prepare(db,"SELECT length(bytes),bytes FROM imported_formats WHERE clip_id=? AND format_name='CF_UNICODETEXT'");integer(raw.get(),1,id);
-   if(sqlite3_step(raw.get())!=SQLITE_ROW)return {L::unsupported,{}};
+   if(sqlite3_step(raw.get())!=SQLITE_ROW){
+#ifdef _WIN32
+    raw.reset();return ansiPlain(id);
+#else
+    return {L::unsupported,{}};
+#endif
+   }
    const auto n=sqlite3_column_int64(raw.get(),0);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(raw.get(),1));
    if(!p||n<2||n%2||n>static_cast<std::int64_t>(ClipboardPayload::maxBytes)||p[n-2]||p[n-1])return {L::unsupported,{}};
    ClipboardPayload plain;if(plain.addCopy(ClipboardFormatId::unicodeText,p,static_cast<std::size_t>(n))!=ClipboardPayloadStatus::ok||sqlite3_step(raw.get())!=SQLITE_DONE)return {L::unsupported,{}};

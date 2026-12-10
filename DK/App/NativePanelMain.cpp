@@ -358,7 +358,7 @@ int selfTest(bool acrylic=false){
   if(!repository.mutate(pin).committed())return 19;
  }
  {
-  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(policy));
+  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(policy));
   if(!host.startStandalone(policy,true,true))return 20;
   ui.activate(false);
   const auto deadline=GetTickCount64()+15000;bool shown=false;
@@ -385,7 +385,7 @@ int selfTest(bool acrylic=false){
   dk::NativeHistoryStore store(file.path(),false,true);if(store.count()!=2)return 25;
  }
  // Restart the same physical profile without a new consent prompt.
- {NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(policy));if(!host.startStandalone(policy,false,false)||!host.stop())return 26;}
+ {NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(policy));if(!host.startStandalone(policy,false,false)||!host.stop())return 26;}
  // Real independent migration: legacy snapshot, original preserved,
  // no overwrite, unknown raw format retained and malformed import denied.
  const auto legacy=std::wstring(name)+L"\\legacy.db";
@@ -427,7 +427,7 @@ int selfTest(bool acrylic=false){
   if(!dk::win32::saveStandalonePolicy(file,extended)||!dk::win32::saveStandaloneNamedConsent(file,extended,true)||!dk::win32::loadStandaloneNamedConsent(file,extended))return 36;
   auto changed=extended;changed.allowed+=L";other-fixture.exe";
   if(dk::win32::loadStandaloneNamedConsent(file,changed))return 37;
-  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(extended),true);
+  NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(extended),true);
   if(!host.startStandalone(extended,false,false)||!host.stop())return 38;
   if(!dk::win32::saveStandaloneNamedConsent(file,extended,false)||dk::win32::loadStandaloneNamedConsent(file,extended))return 39;
  }

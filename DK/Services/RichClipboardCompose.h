@@ -1,6 +1,7 @@
 #pragma once
 #include "../Core/ClipboardPayload.h"
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <string>
 namespace dk {

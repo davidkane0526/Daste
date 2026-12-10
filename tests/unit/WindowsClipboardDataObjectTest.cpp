@@ -121,7 +121,11 @@ int main(int argc,char** argv) {
      const bool excludeCopy=std::strcmp(argv[1],"--ci-copy-exclude")==0;
      const bool cloudCopy=std::strcmp(argv[1],"--ci-copy-cloud")==0;
      const bool parityCopy=std::strcmp(argv[1],"--ci-copy-parity")==0;
-     WNDCLASSW cls{};cls.lpfnWndProc=DefWindowProcW;cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
+     const bool delayedCopy=std::strcmp(argv[1],"--ci-copy-delayed")==0;
+     WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
+      if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t text[]=L"Delayed Unicode fixture";auto h=GlobalAlloc(GMEM_MOVEABLE,sizeof(text));if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,sizeof(text));GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
+      return DefWindowProcW(hwnd,message,wp,lp);
+     };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
      if(!RegisterClassW(&cls))return 94;
      HWND owner=CreateWindowExW(0,cls.lpszClassName,L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,cls.hInstance,nullptr);
      if(!owner)return 91;
@@ -131,7 +135,10 @@ int main(int argc,char** argv) {
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
      const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
-     bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t))&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
+     bool ok=EmptyClipboard();
+     if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
+     else ok=ok&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t));
+     ok=ok&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
      if(privateCopy)ok=ok&&write(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),raw,sizeof(raw));
      if(includeCopy||excludeCopy){DWORD flag=includeCopy?1:0;ok=ok&&write(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"),&flag,sizeof(flag));}
      if(cloudCopy){DWORD flag=0;ok=ok&&write(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"),&flag,sizeof(flag));}
@@ -374,7 +381,9 @@ int main(int argc,char** argv) {
      copy(L"--ci-copy-exclude");assert(liveStore.records.size()==3);
      copy(L"--ci-copy-cloud");assert(liveStore.records.size()==4&&liveStore.records.back().localOnly);
      enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==4);
-     enabled.store(true);copy(L"--ci-copy-parity");assert(liveStore.records.size()==5);
+     enabled.store(true);copy(L"--ci-copy-delayed");assert(liveStore.records.size()==5);
+     {const auto* text=liveStore.records.back().payload.find(ClipboardFormatId::unicodeText);const wchar_t expected[]=L"Delayed Unicode fixture";assert(text&&text->bytes.size()>=sizeof(expected)&&std::memcmp(text->bytes.data(),expected,sizeof(expected))==0);}
+     copy(L"--ci-copy-parity");assert(liveStore.records.size()==6);
      const auto& parity=liveStore.records.back();
      const std::vector<std::string> compare{"CF_UNICODETEXT","Rich Text Format","HTML Format","CF_HDROP","CF_DIB","Daste.CI.External","CF_TEXT","CF_OEMTEXT","CF_LOCALE","CF_SYLK","PNG"};
      wchar_t output[32768]{};
