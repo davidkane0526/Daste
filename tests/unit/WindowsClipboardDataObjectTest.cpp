@@ -7,6 +7,8 @@
 #include <cassert>
 #include <cstring>
 #include <vector>
+#include <fstream>
+#include <filesystem>
 
 using namespace dk;
 using namespace dk::win32;
@@ -118,6 +120,7 @@ int main(int argc,char** argv) {
      const bool includeCopy=std::strcmp(argv[1],"--ci-copy-include")==0;
      const bool excludeCopy=std::strcmp(argv[1],"--ci-copy-exclude")==0;
      const bool cloudCopy=std::strcmp(argv[1],"--ci-copy-cloud")==0;
+     const bool parityCopy=std::strcmp(argv[1],"--ci-copy-parity")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=DefWindowProcW;cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
      if(!RegisterClassW(&cls))return 94;
      HWND owner=CreateWindowExW(0,cls.lpszClassName,L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,cls.hInstance,nullptr);
@@ -126,12 +129,21 @@ int main(int argc,char** argv) {
      if(!GetClassLongPtrW(owner,GCLP_HICON)||dk::renderOwnedIcon(CopyIcon(cls.hIcon)).size()!=dk::ownerIconBytes)return 95;
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
-     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":L"External clipboard fixture";
+     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t))&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
      if(privateCopy)ok=ok&&write(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),raw,sizeof(raw));
      if(includeCopy||excludeCopy){DWORD flag=includeCopy?1:0;ok=ok&&write(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"),&flag,sizeof(flag));}
      if(cloudCopy){DWORD flag=0;ok=ok&&write(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"),&flag,sizeof(flag));}
+     if(parityCopy){
+      const char rtf[]="{\\rtf1\\ansi Daste parity 180}";
+      const char html[]="Version:1.0\r\n<!--StartFragment--><b>Daste parity 180</b><!--EndFragment-->";
+      std::vector<std::uint8_t> drop(20);drop[0]=20;drop[16]=1;
+      for(auto c:std::u16string(u"C:\\DasteParity\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
+      BITMAPINFOHEADER header{};header.biSize=sizeof(header);header.biWidth=1;header.biHeight=1;header.biPlanes=1;header.biBitCount=32;header.biSizeImage=4;
+      std::vector<std::uint8_t> dib(sizeof(header)+4);std::memcpy(dib.data(),&header,sizeof(header));dib[sizeof(header)]=64;dib[sizeof(header)+1]=128;dib[sizeof(header)+2]=192;dib[sizeof(header)+3]=255;
+      ok=ok&&write(RegisterClipboardFormatW(L"Rich Text Format"),rtf,sizeof(rtf))&&write(RegisterClipboardFormatW(L"HTML Format"),html,sizeof(html))&&write(CF_HDROP,drop.data(),drop.size())&&write(CF_DIB,dib.data(),dib.size());
+     }
      CloseClipboard();if(!ok)return 93;
      if(lockedCopy&&OpenClipboard(owner)){Sleep(150);CloseClipboard();}
      const auto until=GetTickCount64()+1800;
@@ -357,6 +369,20 @@ int main(int argc,char** argv) {
      copy(L"--ci-copy-exclude");assert(liveStore.records.size()==3);
      copy(L"--ci-copy-cloud");assert(liveStore.records.size()==4&&liveStore.records.back().localOnly);
      enabled.store(false);copy(L"--ci-copy-paused");assert(liveStore.records.size()==4);
+     enabled.store(true);copy(L"--ci-copy-parity");assert(liveStore.records.size()==5);
+     const auto& parity=liveStore.records.back();
+     const std::vector<std::string> compare{"CF_UNICODETEXT","Rich Text Format","HTML Format","CF_HDROP","CF_DIB","Daste.CI.External"};
+     wchar_t output[32768]{};
+     const auto length=GetEnvironmentVariableW(L"DASTE_PARITY_OUTPUT",output,32768);
+     std::ofstream report;
+     if(length&&length<32768){report.open(std::filesystem::path(output),std::ios::binary|std::ios::trunc);assert(report);}
+     const char* hex="0123456789abcdef";
+     for(const auto& name:compare){
+      const auto f=std::find_if(parity.named.begin(),parity.named.end(),[&](const auto& entry){return entry.name==name;});
+      assert(f!=parity.named.end()&&!f->bytes.empty());
+      if(report.is_open()){report<<name<<'\t';for(auto b:f->bytes)report<<hex[b>>4]<<hex[b&15];report<<'\n';}
+     }
+     if(report.is_open()){report.close();assert(report);}
      assert(listener.stop());
     }
     ::OleUninitialize();

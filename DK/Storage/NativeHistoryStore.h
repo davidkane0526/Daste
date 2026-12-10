@@ -97,7 +97,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  static bool duplicateCandidate(sqlite3* db,std::int64_t id){
   if(!nativeNumber(db,"DasteNativeAllowDuplicates",0))return true;
   if(nativeNumber(db,"DasteNativeAllowConsecutiveDuplicates",0))return false;
-  return id==scalar(db,"SELECT coalesce((SELECT id FROM clips WHERE is_group=0 ORDER BY rank DESC,id DESC LIMIT 1),0)");
+  return id==nativeNumber(db,"DasteNativeLastCapturedId",scalar(db,"SELECT coalesce(max(id),0) FROM clips WHERE is_group=0"));
  }
  static bool bumpCopyOrder(sqlite3* db,std::int64_t id,const LocalClipboardRecord& record){
   if(!nativeNumber(db,"DasteNativeUpdateOrderOnCopy",0))return false;
@@ -130,6 +130,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   try{auto q=sqlite_write::prepare(db,"INSERT INTO native_source_icons(source,pixels) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET pixels=excluded.pixels");text(q.get(),1,record.source);blob(q.get(),2,record.sourceIcon);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}catch(...){}
  }
  static void captured(sqlite3* db,std::int64_t id,std::int64_t now){
+  {auto q=sqlite_write::prepare(db,"INSERT INTO native_settings VALUES('DasteNativeLastCapturedId',0,?,NULL) ON CONFLICT(key) DO UPDATE SET number=excluded.number,kind=0,value=NULL");sqlite_write::integer(q.get(),1,id);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}
   countEvent(db,"DasteNativeTotalCopies");countEvent(db,"DasteNativeSessionCopies");prune(db,now,id);
  }
  static std::string_view formatName(ClipboardFormatId f){

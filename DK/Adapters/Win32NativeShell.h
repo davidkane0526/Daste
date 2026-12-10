@@ -74,6 +74,7 @@ public:
   const wchar_t name[]=L"Daste";for(unsigned i=0;i<sizeof(name)/sizeof(*name);++i)data_.szTip[i]=name[i];
   if(!Shell_NotifyIconW(NIM_ADD,&data_))return false;host_=host;return true;
  }
+ bool recover()noexcept{if(GetCurrentThreadId()!=owner_||!host_)return false;return Shell_NotifyIconW(NIM_ADD,&data_)||Shell_NotifyIconW(NIM_MODIFY,&data_);}
  bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){Shell_NotifyIconW(NIM_DELETE,&data_);host_=nullptr;}return true;}
  bool activation(LPARAM message)const noexcept{return host_&&(message==WM_LBUTTONUP||message==WM_LBUTTONDBLCLK);}
  bool menu(LPARAM message)const noexcept{return host_&&message==WM_RBUTTONUP;}
@@ -87,6 +88,7 @@ class NativeShell{
  static void dispatch(void* context,UINT msg,WPARAM wp,LPARAM lp)noexcept{
   auto& self=*static_cast<NativeShell*>(context);
   if(!self.action_)return;
+  if(msg==RegisterWindowMessageW(L"TaskbarCreated")){self.tray_.recover();return;}
   if((msg==WM_HOTKEY&&self.keys_.activation(wp))||(msg==WM_APP+52&&self.tray_.activation(lp)))self.action_(self.context_,false);
   else if(msg==WM_HOTKEY){auto slot=self.keys_.command(wp);if(slot&&self.command_)self.command_(self.context_,*slot);}
   else if(msg==WM_APP+52&&self.tray_.menu(lp))self.action_(self.context_,true);
@@ -96,7 +98,7 @@ public:
  ~NativeShell(){stop();}
  IShortcutRegistry& shortcuts()noexcept{return keys_;}
  bool start(bool authorized,HICON icon,Action action,void* context,Command command=nullptr){
-  if(!authorized||!action||!icon||!host_.start(unused,this,false))return false;
+  if(!authorized||!action||!icon||!host_.start(unused,this,false,true))return false;
   action_=action;context_=context;command_=command;
   if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())||!tray_.start(host_.window(),icon)){stop();return false;}return true;
  }
