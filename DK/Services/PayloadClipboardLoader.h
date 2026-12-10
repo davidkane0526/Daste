@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipboardLoadPort.h"
 #include "ClipboardPayloadWriter.h"
+#include <optional>
 namespace dk {
 // A history provider returns owned payloads. Missing/unavailable and
 // unsupported are explicit; no silent conversion or legacy fallback.
@@ -12,6 +13,8 @@ class IHistoryPayloadSource{
 public:
  virtual ~IHistoryPayloadSource()=default;
  virtual HistoryPayloadResult readPayload(ClipId)=0;
+ // nullopt means this record uses the portable payload; present empty means denied.
+ virtual std::optional<LocalNamedFormats> readLocalNamed(ClipId){return std::nullopt;}
  // Explicit plain-text requests may select only the stored Unicode representation.
  virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
 };
@@ -37,6 +40,10 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
     }
     bytes.insert(bytes.end(),{0,0});if(combined.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {L::failed};
     return translate(writer_.write(combined).status);
+   }
+   if(request.mode==PasteMode::Original){
+    auto named=source_.readLocalNamed(request.ids.front());
+    if(named){if(!validLocalNamedFormats(*named))return {L::unsupported};return translate(writer_.writeLocalNamed(*named).status);}
    }
    auto read=request.mode==PasteMode::PlainText?source_.readPlainPayload(request.ids.front()):source_.readPayload(request.ids.front());
    if(read.status!=L::loaded)return {read.status};
