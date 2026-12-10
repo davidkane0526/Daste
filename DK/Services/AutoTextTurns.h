@@ -3,7 +3,7 @@
 #include "CaptureQueuePump.h"
 #include "WindowsPeerConnectionJob.h"
 #include "../Sync/ProtectedTextInbox.h"
-#include "../Adapters/DittoSyncHistoryStore.h"
+#include "SyncHistoryStore.h"
 #include "HistoryCommitted.h"
 #include <ctime>
 
