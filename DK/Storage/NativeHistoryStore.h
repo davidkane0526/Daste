@@ -97,7 +97,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  static bool duplicateCandidate(sqlite3* db,std::int64_t id){
   if(!nativeNumber(db,"DasteNativeAllowDuplicates",0))return true;
   if(nativeNumber(db,"DasteNativeAllowConsecutiveDuplicates",0))return false;
-  return id==scalar(db,"SELECT coalesce(max(id),0) FROM clips WHERE is_group=0");
+  return id==scalar(db,"SELECT coalesce((SELECT id FROM clips WHERE is_group=0 ORDER BY rank DESC,id DESC LIMIT 1),0)");
  }
  static bool bumpCopyOrder(sqlite3* db,std::int64_t id,const LocalClipboardRecord& record){
   if(!nativeNumber(db,"DasteNativeUpdateOrderOnCopy",0))return false;
@@ -145,7 +145,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    auto* db=db_.get();Tx tx(db);
    std::optional<std::vector<std::uint8_t>> envelope;
    if(!record.localOnly&&record.namedSyncEligible&&!record.payload.empty())envelope=sync::encodeClip(record.payload);
-   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.ordinal=0 AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
+   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
    integer(candidates.get(),1,envelope?0:1);text(candidates.get(),2,record.named.front().name);blob(candidates.get(),3,record.named.front().bytes);integer(candidates.get(),4,record.named.size());
    int rc=0;
    while((rc=sqlite3_step(candidates.get()))==SQLITE_ROW){
@@ -154,9 +154,9 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
     bool same=true;std::size_t index=0;int row=0;
     while((row=sqlite3_step(q.get()))==SQLITE_ROW){
      if(index>=record.named.size()){same=false;continue;}
-     const auto& expected=record.named[index++];
+     ++index;const auto name=columnText(q.get(),0);const auto found=std::find_if(record.named.begin(),record.named.end(),[&](const auto& f){return f.name==name;});if(found==record.named.end()){same=false;continue;}const auto& expected=*found;
      const auto n=sqlite3_column_bytes(q.get(),1);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
-     if(columnText(q.get(),0)!=expected.name||!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
+     if(!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
     }
     require(row==SQLITE_DONE);q.reset();
     if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}

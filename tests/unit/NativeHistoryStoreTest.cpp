@@ -21,7 +21,8 @@ struct Reader final:IClipboardPayloadReader{
  }
 };
 struct Admission final:ICaptureAdmission{
- sync::CaptureSource value{"win32:notepad.exe",false,true};
+ sync::CaptureSource value{"win32:notepad.exe",false,true};Port* duringIcon=nullptr;
+ std::vector<std::uint8_t> icon(const ClipboardCaptureToken&)override{if(duringIcon)++duringIcon->token.generation;return {};}
  sync::CaptureSource source(const ClipboardCaptureToken&)override{return value;}
 };
 struct Protector final:sync::PayloadProtector{
@@ -63,6 +64,23 @@ int main(int argc,char** argv){
    store.recordPaste({third.id});assert(prefs.integer(u"DasteNativeTotalPastes",0)==1);
    assert(prefs.setInteger(u"DasteNativeLimitEnabled",0)&&prefs.setInteger(u"DasteNativeExpireEnabled",1)&&prefs.setInteger(u"DasteNativeRetentionDays",1));
    assert(store.cleanupHistory(172800000)==1&&store.count()==1&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded);
+  }std::filesystem::remove(fixture);
+ }
+ {
+  const auto fixture=base+"-parity.db";std::filesystem::remove(fixture);
+  {NativeHistoryStore store(fixture);NativeSettingsStore prefs(fixture);Port port;Reader reader;reader.data=text;Admission admission;
+   NativeCapturePipeline pipeline(port,reader,admission,store,{{"win32:notepad.exe"},{},true});
+   admission.duringIcon=&port;assert(pipeline.capture([](auto){}).status==LocalSaveStatus::inserted&&store.count()==1);
+   admission.duringIcon=nullptr;
+   LocalClipboardRecord a{text,"win32:chrome.exe",1000,{{"CF_UNICODETEXT",{65,0,0,0}},{"Vendor.Custom",{1,2,3}}}};
+   auto first=store.saveLocal(a);assert(first.status==LocalSaveStatus::inserted);
+   std::reverse(a.named.begin(),a.named.end());assert(store.saveLocal(a).id==first.id&&store.count()==2);
+   assert(prefs.setInteger(u"DasteNativeUpdateOrderOnCopy",1));
+   assert(store.saveLocal(a).status==LocalSaveStatus::duplicate);
+   assert(store.readLocalNamed(first.id)->front().name=="CF_UNICODETEXT");
+   auto uncertain=admission.value;uncertain.uncertainOwner=true;
+   assert(!sync::sourceAllowed({{"win32:notepad.exe"},{},true},uncertain));
+   sync::CapturePolicy localAll{{},{},true,true};assert(sync::sourceAllowed(localAll,uncertain));
   }std::filesystem::remove(fixture);
  }
  {

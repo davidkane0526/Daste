@@ -45,7 +45,7 @@ public:
    if(cancel&&cancel->load())return {S::rejected};
    const auto ticket=syncCommit_&&!manual?syncCommit_->observation():0;
    auto observed=port_.observe();
-   if(!observed.ready()||last_.matches(observed.token))return {S::rejected};
+   if(!observed.ready()||(!manual&&last_.matches(observed.token)))return {S::rejected};
    auto source=admission_.source(observed.token);
    if(!sync::sourceAllowed(policy_,source))return {S::rejected};
    auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);
@@ -54,9 +54,12 @@ public:
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
    if(!admission_.syncAllowed(observed.token)){record.localOnly=true;record.namedSyncEligible=false;}
-   if(!store_.prepareLocal(record))return {S::rejected};
-   try{record.sourceIcon=admission_.icon(observed.token);}catch(...){}
+   // Privacy and data must agree at the end of the snapshot. Later clipboard
+   // changes do not invalidate bytes already copied into our own memory.
    if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
+   if(!store_.prepareLocal(record))return {S::rejected};
+   try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed)record.sourceIcon=admission_.icon(observed.token);}catch(...){}
+   if(cancel&&cancel->load())return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
