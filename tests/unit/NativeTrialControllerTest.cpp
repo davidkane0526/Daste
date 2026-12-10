@@ -1,4 +1,4 @@
-#include "NativeTrialArchiveContract.h"
+#include "NativeTrialLifecycle.h"
 #include <cassert>
 #include <memory>
 using namespace dk::app;

@@ -13,6 +13,7 @@
 #include "ApplicationBackend.h"
 #include "PanelBackendAccess.h"
 #include "BackendOwner.h"
+#include "NativeTrialLifecycle.h"
 #include "NativeTrialArchiveContract.h"
 #include "BackendTrialPolicy.h"
 #include "ApplicationHost.h"
