@@ -1,5 +1,6 @@
 #pragma once
 #include "SqliteWrite.h"
+#include "../Services/ClipMutationRequest.h"
 #include <climits>
 #include <ctime>
 #include <string>
@@ -10,17 +11,6 @@
 #include <set>
 #include <vector>
 namespace dk {
-enum class ClipMutationKind { favorite, pin, remove, createBoard, renameBoard, moveBoard, insertOrder, swapOrder, removeBoard, insertPinnedOrder };
-struct ClipMutationRequest {
- std::string path;
- ClipMutationKind kind=ClipMutationKind::favorite;
- std::vector<std::int64_t> ids;
- std::int64_t group=0;
- bool enabled=false;
- std::u16string name;
- double sourceRank=0,targetRank=0;
-};
-struct ClipMutationResult { bool committed=false; std::size_t count=0; std::int64_t createdId=0; };
 inline ClipMutationResult mutateClips(const ClipMutationRequest& r){
  using namespace sqlite_write;
  using K=ClipMutationKind;

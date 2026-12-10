@@ -64,22 +64,4 @@ public:
   return overwrite?overwritePreview(request):savePreviewAsNew(request);
  }
 };
-inline HistoryMutationRequest historyMutation(const ClipMutationRequest& request){
- HistoryMutationRequest result;
- switch(request.kind){
-  case ClipMutationKind::favorite:result.kind=HistoryMutationKind::favorite;break;
-  case ClipMutationKind::pin:result.kind=HistoryMutationKind::pin;break;
-  case ClipMutationKind::remove:result.kind=HistoryMutationKind::remove;break;
-  case ClipMutationKind::createBoard:result.kind=HistoryMutationKind::createBoard;break;
-  case ClipMutationKind::renameBoard:result.kind=HistoryMutationKind::renameBoard;break;
-  case ClipMutationKind::moveBoard:result.kind=HistoryMutationKind::moveBoard;break;
-  case ClipMutationKind::insertOrder:result.kind=HistoryMutationKind::insertOrder;break;
-  case ClipMutationKind::swapOrder:result.kind=HistoryMutationKind::swapOrder;break;
-  case ClipMutationKind::removeBoard:result.kind=HistoryMutationKind::removeBoard;break;
-  case ClipMutationKind::insertPinnedOrder:result.kind=HistoryMutationKind::insertPinnedOrder;break;
- }
- result.ids=request.ids;result.group=request.group;result.enabled=request.enabled;
- result.name=request.name;result.sourceRank=request.sourceRank;result.targetRank=request.targetRank;
- return result;
-}
 }

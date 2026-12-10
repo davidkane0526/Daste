@@ -1,4 +1,5 @@
 #include "BackendOwner.h"
+#include "../../DK/Services/ClipMutationRequest.h"
 #include "PayloadClipboardLoader.h"
 #include "../../DK/App/NativeBackend.h"
 #include "../../DK/Services/PanelBackendAccess.h"
@@ -119,6 +120,14 @@ struct Provider final:IApplicationBackend{
 struct Tray final:ITrayCommandPort{unsigned calls=0;bool dispatch(std::uint32_t)noexcept override{++calls;return true;}};
 }
 int main(int argc,char** argv){
+ using K=dk::HistoryMutationKind;
+ for(auto kind:{K::favorite,K::pin,K::remove,K::createBoard,K::renameBoard,K::moveBoard,K::insertOrder,K::swapOrder,K::removeBoard,K::insertPinnedOrder}){
+  dk::ClipMutationRequest request{"fixture",kind,{1,2},3,true,u"fixture",4.0,5.0};
+  const auto result=dk::historyMutation(request);
+  assert(result.kind==kind&&result.ids==request.ids&&result.group==3&&result.enabled&&result.name==request.name&&result.sourceRank==4.0&&result.targetRank==5.0);
+ }
+ const auto invalid=dk::historyMutation({"fixture",static_cast<K>(999),{1}});
+ assert(!dk::validHistoryMutation(invalid));
  assert(argc==2);const std::string nativePath=argv[1];std::filesystem::remove(nativePath);
  State first,second;
  BackendOwner a(std::make_unique<Provider>(first)),b(std::make_unique<Provider>(second));

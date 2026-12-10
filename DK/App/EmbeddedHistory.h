@@ -69,7 +69,7 @@
 #include "../Services/AutoCaptureMailbox.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"
-#include "../Adapters/ClipMutationJob.h"
+#include "../Services/ClipMutationRequest.h"
 #include "../Services/HistoryCommitted.h"
 #include "../Services/DasteHotkeyManager.h"
 #include <shellapi.h>
