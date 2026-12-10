@@ -201,7 +201,14 @@ int main() {
     std::uint8_t data[3]{};ULONG count=0;assert(stream.pstm->Read(data,3,&count)==S_OK&&count==3&&data[2]==30);ReleaseStgMedium(&stream);
     auto copiedFiles=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(copiedFiles.captured()&&copiedFiles.named.size()==2&&copiedFiles.named.back().bytes==virtualFiles.back().bytes);
+    // Pinned Ditto embedded file fixture: "abc" has this MD5.
+    const char legacyFile[]="C:\\old\\sample.txt\0" "900150983cd24fb0d6963f7d28e17f72\0" "abc";
+    const auto* lp=reinterpret_cast<const std::uint8_t*>(legacyFile);
+    LocalNamedFormats embedded{{"Ditto File Data",{lp,lp+sizeof(legacyFile)-1}}};
+    assert(writer.writeLocalNamed(embedded).written());
+    assert(writtenObject->GetData(&vf,&stream)==S_OK);count=0;assert(stream.pstm->Read(data,3,&count)==S_OK&&count==3&&data[0]=='a'&&data[2]=='c');ReleaseStgMedium(&stream);
     auto* prior=writtenObject;
+    embedded[0].bytes.back()='x';assert(writer.writeLocalNamed(embedded).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     auto broken=virtualFiles;broken.back().bytes.pop_back();assert(writer.writeLocalNamed(broken).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CF_BITMAP",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);
     assert(writer.writeLocalNamed({{"CanIncludeInClipboardHistory",{1,2}}}).status==ClipboardWriteStatus::unsupported&&writtenObject==prior);

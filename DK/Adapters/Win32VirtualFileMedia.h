@@ -7,6 +7,20 @@
 #include <string_view>
 #include "../Core/LocalNamedClipboard.h"
 namespace dk::win32 {
+// ANSI and Unicode DROPFILES both use offset-based, terminated lists.
+// Validate the list without following any path or converting its bytes.
+inline bool validNamedFileDrop(const std::vector<std::uint8_t>& bytes)noexcept{
+ DROPFILES d{};if(bytes.size()<sizeof(d))return false;std::memcpy(&d,bytes.data(),sizeof(d));
+ if(d.pFiles<sizeof(d)||d.pFiles>=bytes.size())return false;
+ const std::size_t unit=d.fWide?2:1;if((d.fWide&&d.pFiles%2)||((bytes.size()-d.pFiles)%unit))return false;
+ bool previousZero=false,hasName=false;std::size_t entries=0;
+ for(std::size_t i=d.pFiles;i<bytes.size();i+=unit){
+  const bool zero=bytes[i]==0&&(unit==1||bytes[i+1]==0);
+  if(zero){if(previousZero)return hasName&&entries>0;previousZero=true;if(hasName)++entries;}
+  else{if(entries>=4096)return false;previousZero=false;hasName=true;}
+ }
+ return false;
+}
 inline constexpr unsigned virtualFileLimit=64;
 inline constexpr std::string_view virtualDescriptorW="Daste.Media.V1/FileGroupW",virtualDescriptorA="Daste.Media.V1/FileGroupA",virtualContentPrefix="Daste.Media.V1/FileContents/";
 inline CLIPFORMAT virtualW()noexcept{return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW"));}

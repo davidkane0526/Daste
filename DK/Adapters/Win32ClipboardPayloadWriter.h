@@ -2,6 +2,7 @@
 #include "Win32ClipboardFormatMap.h"
 #include "Win32ClipboardGdiMedia.h"
 #include "Win32VirtualFileMedia.h"
+#include "Win32LegacyEmbeddedFile.h"
 #include "../UI/Renderer/PreviewContent.h"
 #include "../Services/ClipboardPayloadWriter.h"
 #include <shlobj.h>
@@ -117,9 +118,10 @@ public:
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
   if(!validLocalNamedFormats(formats))return {S::invalidPayload};
   try{
-   if(!validateVirtualFiles(formats))return {S::unsupported};
+   LocalNamedFormats projected;
+   if(!projectLegacyEmbeddedFiles(formats,projected)||!validateVirtualFiles(projected))return {S::unsupported};
    std::vector<NativeLocalFormat> native;
-   for(const auto& item:formats){
+   for(const auto& item:projected){
     const auto id=localNamedWriteFormat(item.name);
     if(!id)return {S::unsupported};
     const LONG index=virtualIndex(item.name).value_or(-1);
@@ -128,7 +130,7 @@ public:
     if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return {S::unsupported};ReleaseStgMedium(&check);}
     if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return {S::unsupported};
     if(id==CF_LOCALE&&n!=sizeof(LCID))return {S::unsupported};
-    if(id==CF_HDROP){auto list=dropFiles(item.bytes.data(),n);if(list.names.empty()||list.truncated)return {S::unsupported};}
+    if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return {S::unsupported};
     native.push_back({id,item.bytes,index});
    }
    return publish(new PayloadDataObject(std::move(native)));
