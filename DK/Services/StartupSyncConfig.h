@@ -16,30 +16,33 @@ inline bool startupField(std::wstring_view s,std::size_t limit,bool empty=false)
  return true;
 }
 inline bool startupValid(const SyncServiceRequest& r){
- if(r.historyBackend!=HistoryBackendKind::ditto)return false; // trial permissions are never persisted
- return r.explicitlyConfirmed&&r.queueNewNotepadText&&r.automaticTextTransfer&&r.sidecarDatabasePath.empty()&&
+ const bool native=r.historyBackend==HistoryBackendKind::native;
+ if(native?r.sidecarDatabasePath!=r.historyDatabasePath+L".sync.db":(r.historyBackend!=HistoryBackendKind::ditto||!r.sidecarDatabasePath.empty()))return false;
+ return r.explicitlyConfirmed&&r.queueNewNotepadText&&r.automaticTextTransfer&&
         startupField(r.historyDatabasePath,1024)&&startupField(r.address,15)&&r.port&&
         (r.role==PeerConnectionRole::connect||r.role==PeerConnectionRole::listen)&&
         core::validIdentity(r.local)&&core::validIdentity(r.peer)&&r.local.id!=r.peer.id&&r.local.pin!=r.peer.pin&&autoPolicyValid(r.capturePolicy);
 }
 inline std::wstring encodeStartupSync(const std::vector<SyncServiceRequest>& requests){
  if(requests.empty()||requests.size()>8)return {};
- std::wstring result=L"1";
+ const auto backend=requests.front().historyBackend;
+ std::wstring result=backend==HistoryBackendKind::native?L"2":L"1";
  for(const auto& r:requests){
-  if(!startupValid(r))return {};
+  if(!startupValid(r)||r.historyBackend!=backend)return {};
   for(const auto& field:std::vector<std::wstring>{r.historyDatabasePath,r.address,std::to_wstring(r.port),r.role==PeerConnectionRole::listen?L"L":L"C",startupWide(r.local.id),startupWide(r.local.pin),startupWide(r.peer.id),startupWide(r.peer.pin),r.capturePolicy.allowed,r.capturePolicy.excluded,r.capturePolicy.images?L"1":L"0"})result+=L"|"+field;
  }
  return result;
 }
-inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s,bool allowPortReuse=false){
+inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s,bool allowPortReuse=false,HistoryBackendKind backend=HistoryBackendKind::ditto){
  if(s.empty()||s.size()>16384)return {};
  std::vector<std::wstring_view> fields;
  for(;;){const auto p=s.find(L'|');fields.push_back(s.substr(0,p));if(p==s.npos)break;s.remove_prefix(p+1);if(fields.size()>89)return {};}
- if(fields.empty()||fields[0]!=L"1"||(fields.size()-1)%11||fields.size()<12)return {};
+ if(fields.empty()||fields[0]!=(backend==HistoryBackendKind::native?L"2":L"1")||(fields.size()-1)%11||fields.size()<12)return {};
  std::vector<SyncServiceRequest> out;
  for(std::size_t i=1;i<fields.size();i+=11){
   SyncServiceRequest r;
-  r.historyDatabasePath=fields[i];r.address=fields[i+1];
+  r.historyDatabasePath=fields[i];r.address=fields[i+1];r.historyBackend=backend;
+  if(backend==HistoryBackendKind::native)r.sidecarDatabasePath=r.historyDatabasePath+L".sync.db";
   auto port=fields[i+2];unsigned n=0;if(port.empty()||port.size()>5)return {};
   for(auto c:port){if(c<L'0'||c>L'9')return {};n=n*10+static_cast<unsigned>(c-L'0');}
   if(!n||n>65535)return {};r.port=static_cast<std::uint16_t>(n);
