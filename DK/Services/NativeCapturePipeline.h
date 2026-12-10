@@ -49,7 +49,7 @@ public:
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    const bool permitted=!snapshot.localOnly&&(snapshot.named.empty()||snapshot.namedSyncEligible)&&!snapshot.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,snapshot.payload);
-   LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible,snapshot.localOnly};
+   LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
     last_=observed.token;

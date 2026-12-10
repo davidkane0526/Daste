@@ -9,11 +9,12 @@ namespace dk::app {
 // Capture status only reflects actual native worker activation, not requested
 // settings. A host must perform a gated restart to change capture state.
 class NativeCaptureStatus final:public ICaptureControl{
- bool requested_=false,connected_=false;
+ std::atomic_bool requested_{false};bool connected_=false;
 public:
- bool requested()override{return requested_;}
+ bool requested()override{return requested_.load();}
+ const std::atomic_bool* captureEnabled()const noexcept{return &requested_;}
  bool connected()override{return connected_;}
- void setRequested(bool enabled)override{requested_=enabled;}
+ void setRequested(bool enabled)override{requested_.store(enabled);}
  void connected(bool value)noexcept{connected_=value;}
 };
 class Win32NativePlatform{

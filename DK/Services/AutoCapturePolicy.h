@@ -42,7 +42,7 @@ inline bool autoPolicyValid(const AutoCapturePolicy& p)noexcept{return autoListV
 inline bool autoOwnerAllowed(const AutoCapturePolicy& p,std::wstring_view owner)noexcept{
  if(!autoPolicyValid(p)||!autoNameValid(owner)||!autoListContains(p.allowed,owner)||autoListContains(p.excluded,owner))return false;
  // Daste/Ditto and common password manager owners are always excluded.
- for(auto blocked:{L"daste.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
+ for(auto blocked:{L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
   if(autoNameEqual(owner,blocked))return false;
  return true;
 }

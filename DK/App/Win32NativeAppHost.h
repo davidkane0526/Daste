@@ -77,7 +77,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
    NativeSettingsStore settings(candidate_.path());
    if(settings.integer(u"DastePrimaryHotkey",-1)==-1&&!settings.setInteger(u"DastePrimaryHotkey",MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL))){lease_.reset();return false;}
    platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
-   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_);
+   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_,platform_->captureStatus().captureEnabled());
    if(lifecycle_.start(true,true)){
     if(remember&&(!win32::saveStandaloneNamedConsent(candidate_,approved,namedCapture_)||!win32::saveStandalonePolicy(candidate_,approved))){stop();return false;}
     return true;

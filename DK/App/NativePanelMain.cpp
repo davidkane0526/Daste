@@ -44,6 +44,32 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
 public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
+ std::wstring localCaptureSummary()noexcept override{
+  try{if(!persistentSync_)return L"Review only";dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return L"Not configured";const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;return (saved->allowed==L"*"?(chinese?std::wstring(L"所有普通应用"):std::wstring(L"All ordinary apps")):saved->allowed)+(saved->images?(chinese?L" · 多格式":L" · rich formats"):(chinese?L" · 文本":L" · text"));}catch(...){return L"Unavailable";}
+ }
+ bool localCaptureSettings(HWND hwnd)noexcept override{
+  try{
+   if(!persistentSync_)return false;
+   dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   auto choose=MessageBoxW(hwnd,chinese?L"是否启用所有普通应用的本地多格式捕获？\n是：所有普通应用；否：设置指定应用列表；取消：保持不变。\n同步授权不变。":L"Enable all ordinary apps for local rich-format history?\nYes: all apps; No: choose an application allowlist; Cancel: no change.\nSync authorization is unchanged.",L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   if(choose==IDCANCEL)return false;
+   auto policy=*saved;
+   if(choose==IDYES)policy.allowed=L"*";
+   else if(choose==IDNO){std::wstring list;if(!dk_native::syncInput(hwnd,chinese?L"允许捕获的应用":L"Allowed local applications",L"notepad.exe;chrome.exe;winword.exe",saved->allowed==L"*"?L"notepad.exe;explorer.exe":saved->allowed,list,128))return false;policy.allowed=list;}
+   else return false;
+   std::wstring excludes;
+   if(!dk_native::syncInput(hwnd,chinese?L"排除的应用":L"Excluded local applications",chinese?L"用分号分隔 exe 名称，可留空":L"Semicolon-separated executable names; may be empty",policy.excluded,excludes,128))return false;
+   policy.excluded=excludes;policy.images=true;
+   if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return false;
+   if(!dk::win32::saveStandaloneNamedConsent(file,policy,true)||!dk::win32::saveStandalonePolicy(file,policy))return false;
+   MessageBoxW(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   return true;
+  }catch(...){return false;}
+ }
+ bool openLocalImport(HWND hwnd)noexcept override{
+  try{if(!persistentSync_)return false;MessageBoxW(hwnd,L"Existing native history is never overwritten. To import a legacy database into a new profile, use Daste Native - Import legacy history from the Start menu after exiting Daste. Merge into an existing profile is not available yet.",L"Daste",MB_OK|MB_ICONINFORMATION);return true;}catch(...){return false;}
+ }
  bool open(dk::IApplicationBackend& backend)override{
   if(backend_||instance_)return false;
   backend_=&backend;

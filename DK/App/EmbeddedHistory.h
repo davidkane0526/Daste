@@ -220,8 +220,10 @@ bool nativeSettingSupported(int i){
  switch(settingsPage){
  case appearancePage:case layoutPage:case displayPage:case syncDevicesPage:return true;
  case syncPage:return i!=6;
- case systemPage:return i==1||i==2||i==3||i==4||i==7;
- case historyPage:return i==4||i==7;
+ case systemPage:return i!=6||dk::panel::services().allowsPersistentNativeSync();
+ case historyPage:return i==4||i==5||i==6||i==7;
+ case capturePage:return i==0||i==3||i==6||i==7;
+ case filtersPage:return i==0||i==1||i==7;
  case pastePage:return i==4||i==7;
  case shortcutsPage:return i==0||i==1||i==7;
  case statsPage:return i==4||i==6||i==7;
@@ -229,7 +231,7 @@ bool nativeSettingSupported(int i){
  default:return i==7;
  }
 }
-bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==systemPage&&(i==2||i==3))||(settingsPage==historyPage&&i==4));}
+bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==systemPage&&i==3)||(settingsPage==capturePage&&i==3)||(settingsPage==historyPage&&i==4));}
 int settingBank(){return (settingsPage/4)*4;}
 int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
 dk::PanelTheme palette=dk::darkPanel;
@@ -1630,6 +1632,11 @@ const wchar_t* settingName(int i){
  {L"Secure sync service",L"Local device name",L"Device preparation",L"Automatic sending",L"Apply received clips to clipboard",L"Local device ID",L"Application capture rules",L"Back to basic settings"},
  {L"Manage sync devices",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Device transfer",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
+ if(dk::panel::nativeProfile()){
+  if(settingsPage==capturePage&&i==0)return language?L"本地剪贴板捕获规则":L"Local capture rules";
+  if(settingsPage==capturePage&&i==6)return language?L"应用捕获过滤":L"Application capture filters";
+  if(settingsPage==systemPage&&i==6)return language?L"导入旧版历史":L"Import legacy history";
+ }
  return tr(names[settingsPage][i]);
 }
 int startupState(){return static_cast<int>(dk::panel::backend().startup().state());}
@@ -2354,6 +2361,10 @@ void extraSetting(HWND hwnd,int choice){
  }
 }
 void advancedSetting(HWND hwnd,int choice){
+ if(dk::panel::nativeProfile()){
+  if((settingsPage==capturePage&&choice==0)||(settingsPage==filtersPage&&(choice==0||choice==1))){dk::panel::services().localCaptureSettings(hwnd);return;}
+  if(settingsPage==capturePage&&choice==6){goSettingsPage(hwnd,filtersPage);return;}
+ }
  if(settingsPage>=enginePage){extraSetting(hwnd,choice);return;}
  if(choice==7){goSettingsPage(hwnd,systemPage);return;}
  if(settingsPage==capturePage){
@@ -2384,12 +2395,18 @@ void advancedSetting(HWND hwnd,int choice){
  }
 }
 bool advancedToggle(int i,bool& on){
+ if(dk::panel::nativeProfile()&&(settingsPage==capturePage||settingsPage==filtersPage))return false;
  if(settingsPage>=enginePage)return extraToggle(i,on);
  if(settingsPage==capturePage){if(i==1){on=dk::panel::legacyOptions().GetAllowDuplicates();return true;}if(i==2){on=dk::panel::legacyOptions().GetAllowBackToBackDuplicates();return true;}}
  if(settingsPage==pastePage){if(i==0){on=dk::panel::legacyOptions().GetSaveMultiPaste();return true;}if(i==1){on=dk::panel::legacyOptions().GetMultiPasteReverse();return true;}if(i==4){on=dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete);return true;}if(i==5){on=dk::panel::legacyOptions().GetUpdateTimeOnPaste();return true;}}
  if(settingsPage==shortcutsPage&&i==6){on=dk::panel::legacyOptions().GetSendPasteOnFirstTenHotKeys();return true;}return false;
 }
 std::wstring advancedValue(int i){
+ if(dk::panel::nativeProfile()){
+  if((settingsPage==capturePage&&i==0)||(settingsPage==filtersPage&&(i==0||i==1)))return dk::panel::services().localCaptureSummary();
+  if(settingsPage==capturePage&&i==3)return L"256 MiB";
+  if(settingsPage==capturePage&&i==6)return language?L"配置":L"Configure";
+ }
  if(settingsPage>=enginePage)return extraValue(i);
  bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");
  if(i==7)return tr(L"Open basic settings");
@@ -3131,7 +3148,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==1)editRetentionNumber(hwnd,false);
    else if(choice==2){auto enabled=dk::panel::legacyOptions().GetCheckForExpiredEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForExpiredEntries(!enabled);}
    else if(choice==3)editRetentionNumber(hwnd,true);
-   else if(choice==5){captureRules(hwnd);if(!IsWindow(hwnd))return;}
+   else if(choice==5){if(dk::panel::nativeProfile())dk::panel::services().localCaptureSettings(hwnd);else captureRules(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==6)goSettingsPage(hwnd,capturePage);
    else if(choice==7)goSettingsPage(hwnd,statsPage);
  }else if(settingsPage==systemPage){
@@ -3140,7 +3157,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==2)toggleCapture(hwnd);
    else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));AppendMenuW(menu,MF_STRING,5,tr(L"Start native core trial..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);else if(selected==5)switchArchiveReader(hwnd,true,true);}if(!IsWindow(hwnd))return;}
    else if(choice==5)updateCenter(hwnd);
-   else if(choice==6)importProtectedClips(hwnd);
+   else if(choice==6){if(dk::panel::nativeProfile())dk::panel::services().openLocalImport(hwnd);else importProtectedClips(hwnd);}
    else if(choice==7)goSettingsPage(hwnd,dk::panel::nativeProfile()?shortcutsPage:capturePage);
    else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
@@ -3178,7 +3195,10 @@ float settingInset(float w){return settingsGeometry(w).edge;}
 dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(i);}
 dk::PanelRect settingTab(float w,int i){return settingsGeometry(w).tab(i);}
 std::wstring settingValue(int i){
- if(!nativeSettingSupported(i))return tr(L"Unavailable in native core");
+ if(!nativeSettingSupported(i))return language?L"尚未移植":L"Not yet ported";
+ if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==5)return dk::panel::services().localCaptureSummary();
+ if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==4)return language?L"收藏及置顶保留":L"Favorites and pins retained";
+ if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"导入说明":L"Import guide";
  if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage>=syncPage)return syncSettingValue(i);
