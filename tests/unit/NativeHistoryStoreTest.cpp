@@ -78,6 +78,7 @@ int main(int argc,char** argv){
   assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);++port.token.generation;
   assert(pipeline.capture(notify).status==LocalSaveStatus::duplicate&&store.count()==1&&notices==1);
   auto queued=mailbox.take(lease);assert(queued&&queued->id==1&&queued->crc==1&&queued->payload==text&&!mailbox.take(lease));
+  ++port.token.generation;assert(pipeline.capture(notify,nullptr,true).status==LocalSaveStatus::duplicate&&!mailbox.take(lease));
   assert(store.readPayload(1).payload==text&&store.readPayload(999).status==ClipboardLoadStatus::unavailable);
   ClipboardPayload first,second;assert(first.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);assert(first.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);
   assert(second.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);assert(second.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
@@ -208,11 +209,25 @@ int main(int argc,char** argv){
   assert(scalar(raw.get(),"SELECT count(*) FROM imported_formats WHERE format_name='CustomVendorFormat' AND bytes=X'00FF0102'")==1);
  }
  assert(bytes(legacy)==original);
+ const auto mergedPath=base+"-merged.db";std::filesystem::remove(mergedPath);
+ {
+  NativeHistoryStore store(mergedPath);auto saved=store.saveLocal({text,"win32:chrome.exe",1000});assert(saved.status==LocalSaveStatus::inserted);
+  auto report=store.importDitto(legacy,"source-fixture-1");
+  assert(report.committed&&report.records==3&&report.formats==3&&store.count()==4&&store.readPayload(saved.id).payload==text);
+  assert(!store.importDitto(legacy,"source-fixture-1").committed&&store.count()==4);
+  NativeHistoryRepository repo(mergedPath);auto group=repo.queryLayers("",0,48,0,2);
+  assert(group.first.rows.size()==1&&group.first.rows.front().id==3&&group.first.rows.front().favorite);
+  assert(group.second.rows.size()==1&&group.second.rows.front().id==4);
+  assert(store.readLocalNamed(4)&&store.readLocalNamed(4)->front().name=="CustomVendorFormat");
+ }
+ assert(bytes(legacy)==original);
  // Orphan formats must roll the entire destination transaction back.
  {auto src=open(legacy);exec(src.get(),"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000');");}
  const auto malformed=bytes(legacy);
  {NativeHistoryStore store(bad);assert(!store.importDitto(legacy).committed&&store.count()==0);}
  assert(bytes(legacy)==malformed);
+ {NativeHistoryStore store(mergedPath);assert(!store.importDitto(legacy,"bad-source").committed&&store.count()==4);}
+ std::filesystem::remove(mergedPath);
  {
   const auto namedPath=base+"-named.db";std::filesystem::remove(namedPath);
   {

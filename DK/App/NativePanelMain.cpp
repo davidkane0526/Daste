@@ -68,7 +68,7 @@ public:
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
  void shortcut(dk::ShortcutSlot slot)noexcept override{
   try{
-   if(!backend_||!owner_||quickId_||dk_native::busy||dk_native::previewEditing)return;
+   if(!backend_||!owner_||quickId_||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
    if(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly)return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;

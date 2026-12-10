@@ -1650,7 +1650,7 @@ const wchar_t* settingName(int i){
  if(dk::panel::nativeProfile()){
   if(settingsPage==capturePage&&i==0)return language?L"剪贴板格式":L"Clipboard formats";
   if(settingsPage==capturePage&&i==6)return language?L"高级捕获设置":L"Advanced capture settings";
-  if(settingsPage==systemPage&&i==6)return language?L"导入旧版历史":L"Import legacy history";
+  if(settingsPage==systemPage&&i==6)return language?L"合并旧版历史":L"Merge legacy history";
  }
  return tr(names[settingsPage][i]);
 }

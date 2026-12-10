@@ -205,7 +205,7 @@ int main(int argc,char** argv){
   assert(restored.decideReview(u"fixture-source:fixture-archive:other",BackendTrialPhase::prepared,reviewGates)==app::NativeStartupDecision::denied);
   assert(restored.clearReview());
   assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,0}).available);
-  assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available);
+  assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,0}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available);
   assert(nativePorts.engine.historyPosition(0)==second.id&&nativePorts.engine.historyPosition(1)==saved.id);
   auto backupPath=nativePath+".backup";std::filesystem::remove(backupPath);{std::ofstream empty(backupPath,std::ios::binary);}assert(nativePorts.engine.backupNativeHistory(backupPath));assert(!nativePorts.engine.backupNativeHistory(backupPath));{NativeHistoryStore backup(backupPath,false,true);assert(backup.count()==2&&backup.readPayload(saved.id).payload==p);}std::filesystem::remove(backupPath);
   assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);
