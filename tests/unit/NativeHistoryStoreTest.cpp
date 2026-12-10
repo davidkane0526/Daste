@@ -158,9 +158,12 @@ int main(int argc,char** argv){
   assert(!store.importDitto(legacy).committed&&store.count()==3);
   NativeHistoryRepository repository(imported);auto group=repository.queryLayers("",0,48,0,1);assert(group.first.rows.size()==1&&group.first.rows[0].id==2&&group.second.rows.size()==1&&group.second.rows[0].id==3);
   assert(!repository.detail(2).revision.complete);
+  const auto beforeReadOnly=bytes(imported);
   NativeHistoryRepository readonly(imported,true);assert(readonly.queryLayers("",0,48,0,1).first.rows.front().id==2);
   assert(!readonly.mutate({HistoryMutationKind::favorite,{2},0,false}).committed());HistoryEditRequest denied;denied.source=2;denied.text=u"No";assert(!readonly.saveEdit(denied,false).saved);
   NativeHistoryStore ro(imported,false,true);assert(ro.saveLocal({text,"win32:notepad.exe",1000}).status==LocalSaveStatus::rejected&&!ro.importDitto(legacy).committed);
+  assert(bytes(imported)==beforeReadOnly);
+  bool deniedMissing=false;try{NativeHistoryStore missing(imported+".absent",false,true);}catch(...){deniedMissing=true;}assert(deniedMissing&&!std::filesystem::exists(imported+".absent"));
   auto raw=open(imported,SQLITE_OPEN_READONLY);
   assert(scalar(raw.get(),"SELECT count(*) FROM clips WHERE legacy_id=8 AND parent_legacy=7 AND favorite=123 AND pin=4 AND group_pin=5 AND origin=1")==1);
   assert(scalar(raw.get(),"SELECT count(*) FROM imported_formats WHERE format_name='CustomVendorFormat' AND bytes=X'00FF0102'")==1);

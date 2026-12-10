@@ -1301,13 +1301,13 @@ void previewTextMenu(HWND owner,POINT point){
   add(10,L"JSON \u538b\u7f29",L"Minify selected JSON",transform);
  }
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
- add(20,L"AI \u63a5\u53e3\u914d\u7f6e",L"Configure AI (session only)",!aiJob);
- const bool aiAvailable=selected&&!previewRich&&!readingMode&&aiConfig.ready()&&!aiJob&&b-a<=8192;
+ add(20,L"AI \u63a5\u53e3\u914d\u7f6e",L"Configure AI (session only)",!archivePreview&&!aiJob);
+ const bool aiAvailable=!archivePreview&&selected&&!previewRich&&!readingMode&&aiConfig.ready()&&!aiJob&&b-a<=8192;
  add(21,L"AI \u603b\u7ed3\u9009\u4e2d\u5185\u5bb9",L"AI: summarize selection",aiAvailable);
  add(22,L"AI \u7ffb\u8bd1\u4e3a\u4e2d\u6587",L"AI: translate to Chinese",aiAvailable);
  add(23,L"AI \u7ffb\u8bd1\u4e3a\u82f1\u6587",L"AI: translate to English",aiAvailable);
  add(24,L"AI \u6da6\u8272\u9009\u4e2d\u5185\u5bb9",L"AI: polish selection",aiAvailable);
- add(25,L"\u6e05\u9664 AI \u914d\u7f6e",L"Clear AI configuration / discard result",aiConfig.ready()||bool(aiJob));
+ add(25,L"\u6e05\u9664 AI \u914d\u7f6e",L"Clear AI configuration / discard result",!archivePreview&&(aiConfig.ready()||bool(aiJob)));
  busy=true;const auto choice=styledMenu(owner,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,owner,nullptr);busy=false;DestroyMenu(menu);
  if(!previewEdit||!previewing)return;
  SetFocus(previewEdit);
@@ -1775,7 +1775,7 @@ void switchActiveDatabase(HWND hwnd){
  requestClose(hwnd);if(host&&IsWindow(host))PostMessageW(host,WM_REOPEN_DATABASE,0,0);
 }
 void switchArchiveReader(HWND hwnd,bool enter){
- if(busy||loading||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||enter==archivePreview)return;
+ if(busy||(enter&&loading)||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||enter==archivePreview)return;
  try{
   auto current=dk::app::Profile::GetDBPath();auto livePath=utf8(std::wstring_view(current.GetString(),current.GetLength()));
   if(livePath!=path)throw std::runtime_error("history scope changed");
@@ -2629,6 +2629,7 @@ void pollPeerConnection(HWND hwnd){
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
                          std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false,bool autoImages=false){
+ if(archivePreview)return;
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
@@ -3324,6 +3325,7 @@ void selectFilter(HWND hwnd){
  if(busy)return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,tr(kinds[k]));
+ if(!archivePreview){
  const auto advanced=dk::parseAdvancedSearch(utf8(searchText().c_str()));
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(advanced.favorite?MF_CHECKED:0),1011,language?L"\u4ec5\u6536\u85cf":L"Only favorites");
@@ -3334,6 +3336,7 @@ void selectFilter(HWND hwnd){
  AppendMenuW(menu,MF_STRING|(source?0:MF_GRAYED),1013,label.c_str());
  AppendMenuW(menu,MF_STRING|(!advanced.app.empty()?0:MF_GRAYED),1014,language?L"\u79fb\u9664\u6765\u6e90\u7b5b\u9009":L"Remove application filter");
  AppendMenuW(menu,MF_STRING|(advanced.active?0:MF_GRAYED),1015,language?L"\u6e05\u9664\u9ad8\u7ea7\u7b5b\u9009":L"Clear advanced filters");
+ }
  POINT pt=menuPoint(hwnd,3);
  busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
@@ -3376,7 +3379,7 @@ void openSelectedBoard(HWND hwnd){
  board=boardSelection?page.boards[boardSelection-1].id:0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);
 }
 void boardCommand(HWND hwnd,int command){
- if(!boardsOpen||busy||loading)return;
+ if(!boardsOpen||busy||loading||(archivePreview&&command!=0&&command!=2))return;
  switch(command){
  case 0:closeBoards(hwnd);return;
  case 1:createBoard(hwnd);return;
@@ -3391,7 +3394,7 @@ void drawBoards(float w,float h){
  drawNavigation(w,h);dk::BoardGrid g(w,h);
  const wchar_t* labels[]={tr(L"< Back"),tr(L"+ New"),tr(L"Open"),tr(L"Rename"),tr(L"Delete")};
  for(std::size_t i=0;i<5;++i){
-   auto r=g.toolbar(i);bool disabled=i>=3&&boardSelection==0;
+   auto r=g.toolbar(i);bool disabled=(i>=3&&boardSelection==0)||(archivePreview&&i!=0&&i!=2);
    auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    if(i==1&&!highContrast)renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),palette.toolbar);
    renderer.mediumCentered(labels[i],rect,disabled?palette.muted:palette.foreground);
@@ -3426,6 +3429,7 @@ std::size_t cardAt(HWND hwnd,float x,float y){
 }
 // Shared geometry for paint and hit testing; fixed cards use the fixed layer.
 int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
+ if(archivePreview)return 0;
  if(index>=page.rows.size()||loading||busy)return 0;
  auto w=clientWidth(hwnd);auto g=geometry(hwnd);
  syncPinStack(hwnd);
@@ -3573,7 +3577,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  const auto w=clientWidth(hwnd);const auto g=geometry(hwnd);
  if(boardsOpen){
    dk::BoardGrid grid(w,clientHeight(hwnd));const wchar_t* names[]={L"Back to history",L"New pinboard",L"Open selected pinboard",L"Rename selected pinboard",L"Delete selected empty pinboard"};
-   for(int i=0;i<5;++i)add(-201-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((i>=3&&!boardSelection)?STATE_SYSTEM_UNAVAILABLE:0),grid.toolbar(i),names[i]);
+   for(int i=0;i<5;++i)add(-201-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(((i>=3&&!boardSelection)||(archivePreview&&i!=0&&i!=2))?STATE_SYSTEM_UNAVAILABLE:0),grid.toolbar(i),names[i]);
    auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot){auto i=first+slot;add(-1000-static_cast<LONG>(i),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==boardSelection?STATE_SYSTEM_SELECTED:0),grid.tile(slot),boardTitle(i));if(i==boardSelection)result.focused=static_cast<LONG>(result.items.size());}
    add(-206,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.prev(),L"Previous board page");add(-207,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.next(),L"Next board page");
  }else if(settingsOpen){
