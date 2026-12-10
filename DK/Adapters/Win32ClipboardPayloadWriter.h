@@ -51,8 +51,9 @@ inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
  for(const auto& f:standard)if(wide==f.name)return f.id;
  // Handle-based GDI/owner-display formats require their own serialization.
  // Do not register a misleading custom name or replay a stale native handle.
- if(wide.rfind(L"CF_",0)==0)return 0;
+ if(_wcsnicmp(wide.c_str(),L"CF_",3)==0)return 0;
  for(auto blocked:{L"ERROR",L"Ditto File Data",L"Ditto Ignore Clipboard",L"DittoIgnoreClipboard",
+  L"Clipboard Viewer Ignore",L"Ditto Ping Format",L"Ditto Delay Saving Data",L"Ditto Remote CF_HDROP",
   L"CanIncludeInClipboardHistory",L"CanUploadToCloudClipboard",L"ExcludeClipboardContentFromMonitorProcessing",
   L"FileContents",L"FileGroupDescriptor",L"FileGroupDescriptorW"})
   if(_wcsicmp(wide.c_str(),blocked)==0)return 0;
