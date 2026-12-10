@@ -119,9 +119,12 @@ public:
   if(!validLocalNamedFormats(formats))return {S::invalidPayload};
   try{
    LocalNamedFormats projected;
-   if(!projectLegacyEmbeddedFiles(formats,projected)||!validateVirtualFiles(projected))return {S::unsupported};
+   const bool embedded=std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";});
+   if(embedded&&!projectLegacyEmbeddedFiles(formats,projected))return {S::unsupported};
+   const auto& selected=embedded?projected:formats;
+   if(!validateVirtualFiles(selected))return {S::unsupported};
    std::vector<NativeLocalFormat> native;
-   for(const auto& item:projected){
+   for(const auto& item:selected){
     const auto id=localNamedWriteFormat(item.name);
     if(!id)return {S::unsupported};
     const LONG index=virtualIndex(item.name).value_or(-1);

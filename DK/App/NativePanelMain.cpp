@@ -115,14 +115,14 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
   dk::sync::win::HistoryFile file(path);
   if(!dk::win32::standaloneIdentity(file))return warning(L"Existing history is not an initialized standalone profile. It was not overwritten.");
   if(!explicitPolicy)if(auto saved=dk::win32::loadStandalonePolicy(file)){
-   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(*saved));
+   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved));
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
    ui.activate(false);return host.run();
   }
  }
  if(!dk::sync::autoPolicyValid(raw)||dk::sync::windowsCapturePolicy(raw).allowed.empty())return warning(L"Invalid capture application list.");
  if(namedCapture&&!raw.images)return warning(L"Extended local formats require explicit image/rich data consent.");
- const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nCapture only these applications: "+raw.allowed+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local-only byte formats enabled for this session; not automatically synced.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember the basic capture policy for future launches?";
+ const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nCapture only these applications: "+raw.allowed+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local formats enabled. Only eligible portable formats can sync; other data stays local.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember this capture policy, including the selected local format mode, for future launches?";
  if(MessageBoxW(nullptr,prompt.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(raw),namedCapture);
@@ -294,7 +294,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
    else if(arg==L"--local-formats"){namedCapture=true;explicitPolicy=true;standalone.images=true;}
-   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images], or --import <original.db>, or --source <original.db>, or --forget.");
+   else if(arg==L"--basic-formats"){namedCapture=false;explicitPolicy=true;}
+   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
   }
   if(!importSource.empty()){
    if(freshRequested||reviewRequested||namedCapture)return warning(L"Choose import, fresh profile or review separately. Enable extended local formats on the next launch.");

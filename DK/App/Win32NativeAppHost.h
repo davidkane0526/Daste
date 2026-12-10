@@ -65,7 +65,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   return {value.begin(),value.end()};
  }
  bool startStandaloneImpl(const sync::AutoCapturePolicy& approved,bool newlyConfirmed,bool remember)noexcept{
-  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||source_||!candidate_||!icon_||!sync::autoPolicyValid(approved)||policy_.allowed.empty()||(namedCapture_&&(!newlyConfirmed||!approved.images)))return false;
+  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||source_||!candidate_||!icon_||!sync::autoPolicyValid(approved)||policy_.allowed.empty()||(namedCapture_&&!approved.images))return false;
   try{
    const auto exact=sync::windowsCapturePolicy(approved);
    if(exact.allowed!=policy_.allowed||exact.excluded!=policy_.excluded||exact.images!=policy_.images)return false;
@@ -73,12 +73,13 @@ class Win32NativeAppHost final:private INativeApplicationParts {
    if(!*lease_||win32::otherClipboardHostRunning()||!win32::standaloneIdentity(candidate_)){lease_.reset();return false;}
    const auto saved=win32::loadStandalonePolicy(candidate_);
    if(!newlyConfirmed&&(!saved||win32::standalonePolicyBinding(candidate_,*saved)!=win32::standalonePolicyBinding(candidate_,approved))){lease_.reset();return false;}
+   if(!newlyConfirmed&&namedCapture_&&!win32::loadStandaloneNamedConsent(candidate_,approved)){lease_.reset();return false;}
    NativeSettingsStore settings(candidate_.path());
    if(settings.integer(u"DastePrimaryHotkey",-1)==-1&&!settings.setInteger(u"DastePrimaryHotkey",MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL))){lease_.reset();return false;}
    platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
    runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_);
    if(lifecycle_.start(true,true)){
-    if(remember&&!win32::saveStandalonePolicy(candidate_,approved)){stop();return false;}
+    if(remember&&(!win32::saveStandaloneNamedConsent(candidate_,approved,namedCapture_)||!win32::saveStandalonePolicy(candidate_,approved))){stop();return false;}
     return true;
    }
   }catch(...){if(lifecycle_.state()==NativeApplicationState::running)stop();}

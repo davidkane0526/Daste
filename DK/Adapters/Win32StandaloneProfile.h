@@ -53,6 +53,18 @@ inline std::optional<sync::AutoCapturePolicy> loadStandalonePolicy(const sync::w
  if(!sync::autoPolicyValid(policy)||value!=standalonePolicyBinding(file,policy)||sync::windowsCapturePolicy(policy).allowed.empty())return {};
  return policy;
 }
+// Extended local capture is a separate grant bound to the exact physical
+// profile and basic allowlist. Old profiles do not gain consent on upgrade.
+inline bool loadStandaloneNamedConsent(const sync::win::HistoryFile& file,const sync::AutoCapturePolicy& policy){
+ if(!policy.images||!standaloneIdentity(file))return false;
+ NativeSettingsStore settings(file.path());
+ return settings.text(u"DasteStandaloneNamedConsentV1",u"")==standalonePolicyBinding(file,policy)+u"\nNamedLocalV1";
+}
+inline bool saveStandaloneNamedConsent(const sync::win::HistoryFile& file,const sync::AutoCapturePolicy& policy,bool enabled){
+ if(!standaloneIdentity(file)||(enabled&&!policy.images))return false;
+ NativeSettingsStore settings(file.path());
+ return settings.setText(u"DasteStandaloneNamedConsentV1",enabled?standalonePolicyBinding(file,policy)+u"\nNamedLocalV1":u"");
+}
 inline bool saveStandalonePolicy(const sync::win::HistoryFile& file,const sync::AutoCapturePolicy& policy){
  if(!standaloneIdentity(file)||!sync::autoPolicyValid(policy)||sync::windowsCapturePolicy(policy).allowed.empty())return false;
  NativeSettingsStore settings(file.path());return settings.setText(u"DasteStandalonePolicyV1",standalonePolicyBinding(file,policy));

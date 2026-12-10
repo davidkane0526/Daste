@@ -7,7 +7,8 @@ namespace dk {
 // Local original-format bytes only. Never serialize this into the sync wire.
 struct LocalNamedFormat{std::string name;std::vector<std::uint8_t> bytes;};
 using LocalNamedFormats=std::vector<LocalNamedFormat>;
-inline constexpr std::size_t localNamedFormatLimit=256,localNamedByteLimit=64u*1024u*1024u;
+inline constexpr std::size_t localNamedFormatLimit=512,localNamedByteLimit=256u*1024u*1024u;
+// Local storage ceiling only. The portable sync payload limit is unchanged.
 inline bool validLocalNamedFormats(const LocalNamedFormats& formats)noexcept{
  if(formats.empty()||formats.size()>localNamedFormatLimit)return false;
  std::size_t total=0;

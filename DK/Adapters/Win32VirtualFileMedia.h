@@ -21,7 +21,7 @@ inline bool validNamedFileDrop(const std::vector<std::uint8_t>& bytes)noexcept{
  }
  return false;
 }
-inline constexpr unsigned virtualFileLimit=64;
+inline constexpr unsigned virtualFileLimit=256;
 inline constexpr std::string_view virtualDescriptorW="Daste.Media.V1/FileGroupW",virtualDescriptorA="Daste.Media.V1/FileGroupA",virtualContentPrefix="Daste.Media.V1/FileContents/";
 inline CLIPFORMAT virtualW()noexcept{return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW"));}
 inline CLIPFORMAT virtualA()noexcept{return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptor"));}
