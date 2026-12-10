@@ -9,6 +9,7 @@
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include "../../DK/Services/NativeTrialArchiveContract.h"
+#include "../../DK/Services/ApplicationBackend.h"
 #include <cassert>
 #include <thread>
 #include <cstdio>
