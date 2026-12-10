@@ -2489,7 +2489,7 @@ void stopLiveSync(){
 void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
  CString db=syncHistoryPath();
- for(const auto& w:liveSync.workers())if((nativeTrial&&!sameDatabase())||!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),w->request().historyDatabasePath))w->cancel();
+ for(const auto& w:liveSync.workers())if((nativeTrial&&(!sameDatabase()||!nativeTrialController.active()))||!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),w->request().historyDatabasePath))w->cancel();
  if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;}
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
 }

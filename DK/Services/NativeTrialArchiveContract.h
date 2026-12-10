@@ -2,6 +2,8 @@
 #include "ApplicationBackend.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 
