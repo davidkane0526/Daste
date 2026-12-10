@@ -76,7 +76,7 @@ inline CaptureSource windowsLocalCaptureSource(std::wstring_view name){
  return {std::move(id),false,true};
 }
 inline CapturePolicy windowsStandaloneCapturePolicy(const AutoCapturePolicy& p){
- if(p.allowed!=L"*")return windowsCapturePolicy(p);
+ if(p.allowed!=L"*"){auto result=windowsCapturePolicy(p);std::wstring_view list=p.excluded;while(!list.empty()){auto pos=list.find(L';');result.excluded.push_back(windowsCaptureSource(list.substr(0,pos)).id);if(pos==list.npos)break;list.remove_prefix(pos+1);}return result;}
  CapturePolicy result;if(!standalonePolicyValid(p))return result;
  result.images=p.images;result.allLocalApplications=true;
  std::wstring_view list=p.excluded;

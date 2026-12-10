@@ -11,6 +11,7 @@
 #include <ctime>
 #include <map>
 #include <set>
+#include "../UI/Renderer/OwnerIcon.h"
 namespace dk {
 // Independent schema, not Ditto Main/Data and not the sync sidecar.
 // Connection is worker-owned. Existing non-Daste schemas are never initialized.
@@ -124,6 +125,10 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    integer(q.get(),1,keep);integer(q.get(),2,limit-(keep>0?1:0));require(sqlite3_step(q.get())==SQLITE_DONE);
   }
  }
+ static void rememberSourceIcon(sqlite3* db,const LocalClipboardRecord& record){
+  if(record.sourceIcon.size()!=ownerIconBytes||sharedOwnerIcon(record.sourceIcon.data(),record.sourceIcon.size()).bgra.empty())return;
+  try{auto q=sqlite_write::prepare(db,"INSERT INTO native_source_icons(source,pixels) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET pixels=excluded.pixels");text(q.get(),1,record.source);blob(q.get(),2,record.sourceIcon);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}catch(...){}
+ }
  static void captured(sqlite3* db,std::int64_t id,std::int64_t now){
   countEvent(db,"DasteNativeTotalCopies");countEvent(db,"DasteNativeSessionCopies");prune(db,now,id);
  }
@@ -154,7 +159,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
      if(columnText(q.get(),0)!=expected.name||!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
     }
     require(row==SQLITE_DONE);q.reset();
-    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,moved?1:0};}
+    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,moved?1:0};}
    }
    require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
@@ -169,7 +174,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,displayKind);changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
-   captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
+   rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
   }catch(...){return {R::failed};}
  }
 public:
@@ -193,7 +198,7 @@ public:
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
   }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
-  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);");
+  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
@@ -286,9 +291,9 @@ public:
    // imported clips never become fresh local observations.
    auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
    const int rc=sqlite3_step(q.get());
-   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,moved?1:0};}}
+   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,moved?1:0};}}
    else require(rc==SQLITE_DONE);q.reset();
-   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
+   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}
  }
  HistoryPayloadResult readPayload(ClipId id)override{

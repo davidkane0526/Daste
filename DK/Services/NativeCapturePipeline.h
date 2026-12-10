@@ -12,6 +12,7 @@ struct LocalClipboardRecord{
  std::uint64_t capturedAt=0;
  LocalNamedFormats named;
  bool namedSyncEligible=false;bool localOnly=false;
+ std::vector<std::uint8_t> sourceIcon;
 };
 class ILocalClipboardStore{
 public:
@@ -24,6 +25,7 @@ class ICaptureAdmission{
 public:
  virtual ~ICaptureAdmission()=default;
  virtual sync::CaptureSource source(const ClipboardCaptureToken&)=0;
+ virtual std::vector<std::uint8_t> icon(const ClipboardCaptureToken&){return {};}
 };
 // Owner-thread snapshot/read; store and notification may run on a dedicated
 // capture worker. No window, Ditto, or database API in this coordinator.
@@ -51,6 +53,7 @@ public:
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
    if(!store_.prepareLocal(record))return {S::rejected};
+   try{record.sourceIcon=admission_.icon(observed.token);}catch(...){}
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){

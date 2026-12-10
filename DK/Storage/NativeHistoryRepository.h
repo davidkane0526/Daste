@@ -8,12 +8,32 @@
 #include "../UI/Renderer/SafeTextRtf.h"
 #include <ctime>
 #include <atomic>
+#include <unordered_map>
+#include "../UI/Renderer/OwnerIcon.h"
+#ifdef _WIN32
+#include "../UI/Renderer/WindowsOwnerIcon.h"
+#endif
 namespace dk {
 // Independent repository; no vendor table names. One worker owns the
 // connection, read snapshots and mutations. Unsupported edits fail closed.
 class NativeHistoryRepository final:public IHistoryViewRepository{
  NativeHistoryStore store_;
  const std::atomic_bool* cancelled_=nullptr;
+ std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons_;
+ static std::string ownerName(std::string source){
+  if(source.rfind("win32:",0)!=0)return {};
+  source.erase(0,6);if(source.empty())return {};
+  if(source.front()=='%'){std::string decoded;auto digit=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};for(std::size_t i=0;i<source.size();i+=3){if(i+2>=source.size()||source[i]!='%'||digit(source[i+1])<0||digit(source[i+2])<0)return {};decoded.push_back(static_cast<char>(digit(source[i+1])*16+digit(source[i+2])));}source=std::move(decoded);}
+  for(unsigned char c:source)if(c<32||c==127||c=='/'||c==92||c==':')return {};return source;
+ }
+ std::shared_ptr<const Thumbnail> applicationIcon(const std::string& source,const std::string& name){
+  if(name.empty())return {};auto it=icons_.find(source);if(it!=icons_.end())return it->second;
+  Thumbnail image;try{auto q=sqlite_write::prepare(db(),"SELECT pixels FROM native_source_icons WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)image=sharedOwnerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0)),sqlite3_column_bytes(q.get(),0));}catch(...){}
+#ifdef _WIN32
+  if(image.bgra.empty())image=registeredOwnerIcon(name);
+#endif
+  std::shared_ptr<const Thumbnail> result;if(!image.bgra.empty())result=std::make_shared<const Thumbnail>(std::move(image));icons_.emplace(source,result);return result;
+ }
  using S=NativeHistoryStore;
  sqlite3* db()const{return store_.db_.get();}
  static constexpr double unpinned=-2147483647.;
@@ -59,7 +79,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:

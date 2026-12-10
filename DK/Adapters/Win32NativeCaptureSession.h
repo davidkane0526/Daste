@@ -16,11 +16,17 @@ class NativeCaptureSession{
  HostWindow host_;
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
+ ULONGLONG retryAt_=0;unsigned retries_=0;DWORD retrySequence_=0;bool active_=false;
+ void attempt()noexcept{
+  if(active_)return;
+  active_=true;const auto result=pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);});active_=false;
+  if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;return;}
+  if(retries_){--retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+60;}else retryAt_=0;
+ }
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);
   if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
-   auto result=self.pipeline_.capture([&](std::int64_t id){if(self.notify_)self.notify_(self.context_,id);});
-   (void)result;
+   self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();self.attempt();
   }
  }
 public:
@@ -28,7 +34,12 @@ public:
  :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled){}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
  void saveCurrent()noexcept{pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true);}
- bool pump()noexcept{return host_.pump();}
+ bool pump()noexcept{
+  if(!host_.pump())return false;
+  if(enabled_&&!enabled_->load()){retryAt_=0;retries_=0;return true;}
+  if(retryAt_&&GetTickCount64()>=retryAt_){retryAt_=0;if(GetClipboardSequenceNumber()==retrySequence_)attempt();else retries_=0;}
+  return true;
+ }
  bool stop()noexcept{return host_.stop();}
 };
 }

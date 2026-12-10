@@ -48,12 +48,12 @@ public:
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;hr=enumeration->Next(1,&entry.value,&fetched);
     if(hr==S_FALSE&&!fetched){complete=true;break;}
-    if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit)return {S::unsupported,{}};
+    if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit){if(tolerant_&&!named.empty()){partial=true;complete=true;break;}return {S::unsupported,{}};}
     auto& f=entry.value;
     // CF_OWNERDISPLAY is an owner-window rendering callback, not clipboard bytes.
     // Exclude the nonpersistent marker; never transfer its owner handle.
     if(f.cfFormat==CF_OWNERDISPLAY)continue;
-    if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL)))return {S::unsupported,{}};hasVirtualContents=true;continue;}
+    if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL))){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);
     if(auto typed=gdiStoredName(f.cfFormat))name=typed;
@@ -68,18 +68,18 @@ public:
      if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes)){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
     }else if(medium.value.tymed==TYMED_HGLOBAL){
      const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size||size>budget){if(tolerant_){partial=true;continue;}return {size>budget?S::tooLarge:S::failed,{}};}
-     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return {S::failed,{}};
+     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
      struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
     }else if(medium.value.tymed==TYMED_ISTREAM){
-     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return {S::failed,{}};
+     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
      std::array<std::uint8_t,65536> buffer{};
      for(;;){
       if(!current(port,token,cancel))return {S::stale,{}};
       const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
-      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted)return {S::failed,{}};if(got>remaining)return {S::tooLarge,{}};
+      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted||got>remaining){if(tolerant_){partial=true;bytes.clear();break;}return {got>remaining?S::tooLarge:S::failed,{}};}
       bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
      }
-    }else return {S::unsupported,{}};
+    }else{if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
     if(bytes.empty()){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
     total+=bytes.size();ids.push_back(f.cfFormat);named.push_back({std::move(name),std::move(bytes)});
    }
