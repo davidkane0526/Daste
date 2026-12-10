@@ -156,6 +156,19 @@ int main(int argc,char** argv){
   assert(store.readPayload(2).status==ClipboardLoadStatus::loaded);
   assert(store.readPayload(2).payload==text&&store.readPayload(3).status==ClipboardLoadStatus::unsupported);
    assert(store.readPlainPayload(3).status==ClipboardLoadStatus::loaded&&store.readPlainPayload(3).payload==text);
+   const auto named=store.readLocalNamed(3);
+   assert(named&&named->size()==2&&(*named)[0].name=="CustomVendorFormat"&&(*named)[0].bytes==(std::vector<std::uint8_t>{0,255,1,2}));
+   assert((*named)[1].name=="CF_UNICODETEXT"&&(*named)[1].bytes==text.find(ClipboardFormatId::unicodeText)->bytes);
+   assert(store.readLocalNamed(1)&&store.readLocalNamed(1)->empty()&&!store.readLocalNamed(999));
+   struct NamedWriter final:IClipboardPayloadWriter{
+    LocalNamedFormats result;
+    ClipboardWriteResult writeLocalNamed(const LocalNamedFormats& p)noexcept override{try{result=p;return {ClipboardWriteStatus::written};}catch(...){return {};}}
+    ClipboardWriteResult writeValid(const ClipboardPayload&)noexcept override{return {ClipboardWriteStatus::unsupported};}
+   } namedWriter;
+   PayloadClipboardLoader loader(store,namedWriter);
+   assert(loader.load({{3},PasteMode::Original}).loaded()&&namedWriter.result.size()==2);
+   assert(store.readPayload(3).status==ClipboardLoadStatus::unsupported); // network projection unchanged
+
    assert(store.readPlainPayload(1).status==ClipboardLoadStatus::unsupported&&store.readPlainPayload(999).status==ClipboardLoadStatus::unavailable);
   assert(!store.importDitto(legacy).committed&&store.count()==3);
   NativeHistoryRepository repository(imported);auto group=repository.queryLayers("",0,48,0,1);assert(group.first.rows.size()==1&&group.first.rows[0].id==2&&group.second.rows.size()==1&&group.second.rows[0].id==3);
