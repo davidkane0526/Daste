@@ -50,6 +50,9 @@ public:
     if(hr==S_FALSE&&!fetched){complete=true;break;}
     if(hr!=S_OK||fetched!=1||i==localNamedFormatLimit)return {S::unsupported,{}};
     auto& f=entry.value;
+    // CF_OWNERDISPLAY is an owner-window rendering callback, not clipboard bytes.
+    // Exclude the nonpersistent marker; never transfer its owner handle.
+    if(f.cfFormat==CF_OWNERDISPLAY)continue;
     if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL)))return {S::unsupported,{}};hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);

@@ -59,7 +59,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readPayload(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;r.ownerExe=S::columnText(q.get(),5);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:
@@ -82,7 +82,7 @@ public:
  ClipDetail detail(std::int64_t id)override{
   using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
   auto q=prepare(db(),"SELECT title,legacy_crc,(payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id)) FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
-  auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
+  auto data=store_.readLocalPreview(id);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
    d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
    if(store_.readOnly_)d.revision.complete=false;
    d.image=thumbnail(data.payload,640);if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());

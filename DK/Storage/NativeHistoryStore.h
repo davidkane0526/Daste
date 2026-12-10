@@ -110,9 +110,15 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    }
    require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
-   integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);text16(ins.get(),4,description(record.payload));
+   integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);
+   int displayKind=kind(record.payload);auto title=description(record.payload);
+   for(const auto& f:record.named){
+    if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
+    else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="PNG"||f.name=="CF_TIFF")){displayKind=2;title=u"[Image]";}
+   }
+   text16(ins.get(),4,title);
    if(envelope)blob(ins.get(),5,*envelope);else require(sqlite3_bind_null(ins.get(),5)==SQLITE_OK);
-   require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,kind(record.payload));changed(db,ins.get(),1);ins.reset();
+   require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,displayKind);changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
    tx.commit();return {R::inserted,id,1};
@@ -209,6 +215,28 @@ public:
    return {L::loaded,std::move(p)};
   }catch(...){return {L::failed,{}};}
  }
+ // Display-only bounded projection. Raw formats are authoritative for
+ // original paste; never use this projection for outbound sync or edits.
+ HistoryPayloadResult readLocalPreview(ClipId id){
+  using L=ClipboardLoadStatus;using namespace sqlite_write;
+  auto ordinary=readPayload(id);if(ordinary.status==L::loaded)return ordinary;
+  if(ordinary.status!=L::unsupported)return ordinary;
+  try{
+   auto* db=db_.get();
+   auto data=prepare(db,"SELECT f.format_name,length(f.bytes),f.bytes FROM imported_formats f JOIN clips c ON c.id=f.clip_id WHERE c.id=? AND c.is_group=0 AND f.format_name IN('CF_UNICODETEXT','CF_TEXT','Rich Text Format','HTML Format','PNG','CF_DIB','CF_DIBV5','CF_HDROP','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap') ORDER BY CASE f.format_name WHEN 'CF_UNICODETEXT' THEN 0 WHEN 'CF_HDROP' THEN 1 WHEN 'PNG' THEN 2 WHEN 'CF_DIB' THEN 3 WHEN 'CF_DIBV5' THEN 4 WHEN 'Daste.Media.V1/Bitmap' THEN 5 WHEN 'Daste.Media.V1/DisplayBitmap' THEN 6 ELSE 7 END,f.ordinal");
+   integer(data.get(),1,id);ClipboardPayload preview;int rc=0;
+   while((rc=sqlite3_step(data.get()))==SQLITE_ROW){
+    const auto name=columnText(data.get(),0);auto f=legacyFormat(name);
+    if(!f&&(name=="Daste.Media.V1/Bitmap"||name=="Daste.Media.V1/DisplayBitmap"))f=ClipboardFormatId::dib;
+    const auto n=sqlite3_column_int64(data.get(),1);
+    if(!f||preview.contains(*f)||n<=0||n>static_cast<std::int64_t>(ClipboardPayload::maxBytes-preview.totalBytes())||sqlite3_column_type(data.get(),2)!=SQLITE_BLOB)continue;
+    (void)preview.addCopy(*f,static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),2)),static_cast<std::size_t>(n));
+   }
+   if(rc!=SQLITE_DONE)return {L::failed,{}};
+   if(preview.empty())return {L::unsupported,{}};
+   return {L::loaded,std::move(preview)};
+  }catch(...){return {L::failed,{}};}
+ }
  // Return exact archived format names and bytes for local original paste.
  // Do not expose these through readPayload or the network selection API.
  std::optional<LocalNamedFormats> readLocalNamed(ClipId id)override{
@@ -281,7 +309,7 @@ public:
     auto data=prepare(raw,"SELECT lID,strClipBoardFormat,length(ooData),ooData FROM Data WHERE lParentID=? ORDER BY lID");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
-     require(!name.empty()&&name.size()<=4096&&n>=0&&n<=64*1024*1024&&sqlite3_column_type(data.get(),3)==SQLITE_BLOB);
+     require(!name.empty()&&name.size()<=4096&&n>=0&&n<=static_cast<std::int64_t>(localNamedByteLimit)&&sqlite3_column_type(data.get(),3)==SQLITE_BLOB);
      auto save=prepare(dst,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(save.get(),1,local);integer(save.get(),2,sqlite3_column_int64(data.get(),0));text(save.get(),3,name);
      if(n==0)require(sqlite3_bind_zeroblob(save.get(),4,0)==SQLITE_OK);
      else{const auto* bytes=sqlite3_column_blob(data.get(),3);require(bytes&&sqlite3_column_bytes(data.get(),3)==n);require(sqlite3_bind_blob(save.get(),4,bytes,static_cast<int>(n),SQLITE_TRANSIENT)==SQLITE_OK);}

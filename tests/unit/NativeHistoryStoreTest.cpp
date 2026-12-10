@@ -168,6 +168,8 @@ int main(int argc,char** argv){
    PayloadClipboardLoader loader(store,namedWriter);
    assert(loader.load({{3},PasteMode::Original}).loaded()&&namedWriter.result.size()==2);
    assert(store.readPayload(3).status==ClipboardLoadStatus::unsupported); // network projection unchanged
+   assert(store.readLocalPreview(3).status==ClipboardLoadStatus::loaded&&store.readLocalPreview(3).payload==text);
+
 
    assert(store.readPlainPayload(1).status==ClipboardLoadStatus::unsupported&&store.readPlainPayload(999).status==ClipboardLoadStatus::unavailable);
   assert(!store.importDitto(legacy).committed&&store.count()==3);
@@ -207,6 +209,12 @@ int main(int argc,char** argv){
    Protector protection;NativeSyncHistoryStore syncStore(namedPath,protection);
    assert(syncStore.select(saved.id,1,sync::HistorySelection::automatic,false)==std::optional<ClipboardPayload>(text));
    assert(!syncStore.select(1,1,sync::HistorySelection::automatic,false));
+   LocalClipboardRecord mixed{text,"win32:fixture.exe",9999,{{"CF_UNICODETEXT",{65,0,0,0}},{"HTML Format",{60,98,62,65,60,47,98,62}},{"Vendor.Custom",{1,2}}}};
+   auto mixedSaved=reopened.saveLocal(mixed);assert(mixedSaved.status==LocalSaveStatus::inserted);
+   assert(reopened.readPayload(mixedSaved.id).status==ClipboardLoadStatus::unsupported);
+   auto preview=reopened.readLocalPreview(mixedSaved.id);assert(preview.status==ClipboardLoadStatus::loaded&&preview.payload.contains(ClipboardFormatId::html)&&preview.payload.contains(ClipboardFormatId::unicodeText));
+   NativeHistoryRepository repo(namedPath);auto detail=repo.detail(mixedSaved.id);assert(detail.text==u"A"&&detail.htmlMarkup&&!detail.revision.complete);
+   assert(!syncStore.select(mixedSaved.id,1,sync::HistorySelection::automatic,false));
   }
   std::filesystem::remove(namedPath);
  }
