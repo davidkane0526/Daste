@@ -4,6 +4,7 @@
 #include "../../DK/App/NativeBackend.h"
 #include "../../DK/Services/PanelBackendAccess.h"
 #include <filesystem>
+#include <fstream>
 #ifdef _WIN32
 #include "../../DK/App/Win32NativeRuntime.h"
 #include "../../DK/App/Win32NativePlatform.h"
@@ -176,6 +177,11 @@ int main(int argc,char** argv){
   assert(loader->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
   assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{65,0,13,0,10,0,66,0,0,0}));
   assert(loader->load({{saved.id,second.id},PasteMode::Original}).status==ClipboardLoadStatus::unsupported);
+  assert(settings.setText(u"DasteNativeMultiPasteSeparator",u" | ")&&settings.setInteger(u"DasteNativeReverseMultiPaste",1));
+  auto reverse=panel.loader();assert(reverse->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
+  assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,32,0,124,0,32,0,65,0,0,0}));
+  assert(settings.setText(u"DasteNativeMultiPasteSeparator",u""));auto noSeparator=panel.loader();assert(noSeparator->load({{saved.id,second.id},PasteMode::PlainText}).loaded());
+  assert(state.last.find(ClipboardFormatId::unicodeText)->bytes==(std::vector<std::uint8_t>{66,0,65,0,0,0}));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});
@@ -199,6 +205,9 @@ int main(int argc,char** argv){
   assert(restored.decideReview(u"fixture-source:fixture-archive:other",BackendTrialPhase::prepared,reviewGates)==app::NativeStartupDecision::denied);
   assert(restored.clearReview());
   assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,0}).available);
+  assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available);
+  assert(nativePorts.engine.historyPosition(0)==second.id&&nativePorts.engine.historyPosition(1)==saved.id);
+  auto backupPath=nativePath+".backup";std::filesystem::remove(backupPath);{std::ofstream empty(backupPath,std::ios::binary);}assert(nativePorts.engine.backupNativeHistory(backupPath));assert(!nativePorts.engine.backupNativeHistory(backupPath));{NativeHistoryStore backup(backupPath,false,true);assert(backup.count()==2&&backup.readPayload(saved.id).payload==p);}std::filesystem::remove(backupPath);
   assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);
   assert(!nativePlatform.shell().start(false,nullptr,nullptr,nullptr)&&nativePlatform.shell().stop());
 #endif

@@ -27,6 +27,8 @@ Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 
 
 ## 当前状态
 
+Alpha 173 功能恢复候选：原生格式管理、重复策略、容量与过期清理、数据库备份、批量纯文本粘贴、统计、位置及纯文本快捷键。保留独立 Acrylic 和更新发布门禁。部分旧高级功能仍待移植，不能视为 Ditto 完整功能对照通过。见 [Alpha 173](docs/RELEASE_ALPHA173_NATIVE.md)。
+
 Alpha 168 紧急修复 Alpha 167 默认捕获范围与设置回归：本地全应用多格式捕获（明确授权）、跨进程监听回归测试、独立启动与更新入口、真实暂停和应用过滤。保留 Acrylic 私有运行库及隐私/同步授权边界。候选 CI 和发布门禁待确认。见 [Alpha 168](docs/RELEASE_ALPHA168_NATIVE.md)。
 
 Alpha 167 独立安装候选：默认随包提供私有 Desktop Acrylic SDK，独立更新通道和安装版更新脚本，旧历史导入入口，固定 Alpha 166→167 升级验证及失败恢复测试。候选构建与发布门禁正在验证；正式发行以 GitHub Releases 实际状态为准。详见 [Alpha 167 独立说明](docs/RELEASE_ALPHA167_NATIVE.md)。

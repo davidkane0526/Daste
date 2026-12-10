@@ -58,7 +58,7 @@ public:
     if(result.status==S::inserted){
      if(permitted)syncCommit_->committed({sync::LocalCommitKind::newLocal,ticket,profile_,result.id,result.revision,source},record.payload);
      try{notify(result.id);}catch(...){}
-    }
+    }else if(result.revision){try{notify(result.id);}catch(...){}}
    }
    return result;
   }catch(...){return {S::failed};}

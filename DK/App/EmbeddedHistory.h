@@ -2456,6 +2456,7 @@ std::wstring advancedValue(int i){
   if(settingsPage==enginePage&&i==1)return language?L"始终开启":L"Always on";
   if(settingsPage==enginePage){bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");}
   if(settingsPage==capturePage&&i==6)return language?L"配置":L"Configure";
+  if(settingsPage==systemPage&&i==3)return language?L"备份及清理":L"Backup and cleanup";
  }
  if(settingsPage>=enginePage)return extraValue(i);
  bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");
@@ -3197,7 +3198,7 @@ void changeSetting(HWND hwnd,int choice){
    if(dk::panel::nativeProfile()&&choice<4){
     const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};
     if(choice==0||choice==2){auto on=dk::panel::PanelProfile::GetProfileLong(keys[choice],0);if(on||confirmRetention(hwnd))dk::panel::PanelProfile::SetProfileLong(keys[choice],!on);}
-    else {auto v=editCoreNumber(hwnd,settingName(choice),dk::panel::PanelProfile::GetProfileLong(keys[choice],choice==1?1000:30),choice==1?1000000:36500);if(v>0)dk::panel::PanelProfile::SetProfileLong(keys[choice],v);}
+    else {auto v=editCoreNumber(hwnd,settingName(choice),dk::panel::PanelProfile::GetProfileLong(keys[choice],choice==1?1000:30),choice==1?1000000:36500);if(v>0&&(!dk::panel::PanelProfile::GetProfileLong(keys[choice-1],0)||confirmRetention(hwnd)))dk::panel::PanelProfile::SetProfileLong(keys[choice],v);}
     InvalidateRect(hwnd,nullptr,FALSE);return;
    }
    if(choice==0){auto enabled=dk::panel::legacyOptions().GetCheckForMaxEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForMaxEntries(!enabled);}

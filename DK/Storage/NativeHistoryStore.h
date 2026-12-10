@@ -96,10 +96,10 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   if(nativeNumber(db,"DasteNativeAllowConsecutiveDuplicates",0))return false;
   return id==scalar(db,"SELECT coalesce(max(id),0) FROM clips WHERE is_group=0");
  }
- static void bumpCopyOrder(sqlite3* db,std::int64_t id){
-  if(!nativeNumber(db,"DasteNativeUpdateOrderOnCopy",0))return;
+ static bool bumpCopyOrder(sqlite3* db,std::int64_t id){
+  if(!nativeNumber(db,"DasteNativeUpdateOrderOnCopy",0))return false;
   auto q=sqlite_write::prepare(db,"UPDATE clips SET rank=? WHERE id=? AND pin=-2147483647");
-  sqlite_write::require(sqlite3_bind_double(q.get(),1,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),2,id);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
+  sqlite_write::require(sqlite3_bind_double(q.get(),1,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),2,id);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);return sqlite3_changes(db)>0;
  }
  static void countEvent(sqlite3* db,const char* key){
   // Saturating counter; only the native settings table is affected.
@@ -152,7 +152,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
      if(columnText(q.get(),0)!=expected.name||!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
     }
     require(row==SQLITE_DONE);q.reset();
-    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id};}
+    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,moved?1:0};}
    }
    require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
@@ -284,7 +284,7 @@ public:
    // imported clips never become fresh local observations.
    auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
    const int rc=sqlite3_step(q.get());
-   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id};}}
+   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,moved?1:0};}}
    else require(rc==SQLITE_DONE);q.reset();
    const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}

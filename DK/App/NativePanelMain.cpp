@@ -307,6 +307,13 @@ int selfTest(bool acrylic=false){
    MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
   }
   if(!shown)return 22;
+  // Exercise every supported native settings value and toggle without
+  // calling the compatibility option facade or changing the real profile.
+  {
+   const auto previous=dk_native::settingsPage;
+   try{for(int page=0;page<static_cast<int>(std::size(dk_native::settingsTabs));++page){dk_native::settingsPage=page;for(int i=0;i<dk_native::settingCount();++i){if(!dk_native::settingName(i))return 40;(void)dk_native::settingValue(i);if(dk_native::nativeSettingSupported(i)&&!dk_native::nativeSettingReadOnly(i)&&page>=dk_native::capturePage&&page<dk_native::syncPage){bool on=false;(void)dk_native::advancedToggle(i,on);}}}}catch(...){dk_native::settingsPage=previous;return 41;}
+   dk_native::settingsPage=previous;
+  }
   if(!host.stop()||dk_native::panel||dk::win32::nativeHostPresent())return 23;
  }
  {

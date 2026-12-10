@@ -391,3 +391,7 @@ Alpha 167 publication gate requests the immutable independent prerelease only af
 ## Alpha 168 — urgent Alpha 167 functional regression fix
 
 Trial application scope had incorrectly remained the shipping default. All-ordinary-app local capture with explicit profile consent, rich capture, partial local fallback without automatic sync, actual pause and settings navigation, native startup key, and a cross-process clipboard listener regression are now implemented. Publication requested through the existing gate. No claim of success until CI and Release are verified. Unported legacy settings still require native implementation.
+
+## Alpha 169–173 functional restoration candidate
+
+169: native capture format selection/all-format switch, max bytes, duplicates and copy-order. 170: opt-in protected retention and manual cleanup/SQLite snapshot. 171: multi-selection text paste and separator/reverse/save, multi-delete, paste-order. 172: native counters/session reset, ten positional and latest text-only hotkeys. 173: supported settings traversal and portable/native regression, immutable Acrylic release gate. Remaining legacy-only controls are not falsely enabled: scripts, buffers, manual save shortcuts, complete rich multi-paste, DB merge/restore, delays and advanced filters. Actual CI and physical desktop parity pending.
