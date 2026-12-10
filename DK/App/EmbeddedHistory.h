@@ -730,7 +730,7 @@ std::wstring nativePathWide(std::string_view value){
  if(value.empty())return {};
  const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
  if(n<=0)throw std::runtime_error("invalid native UTF-8 path");
- std::wstring out(static_cast<std::size_t>(n),L'\\0');
+ std::wstring out(static_cast<std::size_t>(n),L'\0');
  if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n)!=n)throw std::runtime_error("native path conversion failed");
  return out;
 }
@@ -2789,7 +2789,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.address=address;request.port=static_cast<std::uint16_t>(port);
  request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
- if(nativeTrial){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativeTrial->sidecarPath();}
+ if(nativeTrial){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());}
  if(persistent){
   if(!host||!IsWindow(host))return;
   SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer,capturePolicy};live.historyBackend=request.historyBackend;
