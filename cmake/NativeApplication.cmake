@@ -25,7 +25,7 @@ target_sources(DasteNativeCandidate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/DasteNa
 install(TARGETS DasteNativeCandidate RUNTIME DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/Daste.ui.json" DESTINATION ui COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA162_NATIVE.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA166_NATIVE.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
 # Optional SDK bridge, built independently by the packaging script. When
 # absent, the native panel retains its Direct2D/Win32 material fallback.
 set(DASTE_NATIVE_ACRYLIC_RUNTIME "" CACHE PATH "Optional private Windows App SDK runtime directory")

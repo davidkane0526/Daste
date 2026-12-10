@@ -29,7 +29,7 @@ try {
   $sha = (& git rev-parse HEAD).Trim()
   if ($LASTEXITCODE -ne 0) { throw 'Source commit unavailable' }
   Set-Content -LiteralPath (Join-Path $package 'source-commit.txt') -Value $sha -Encoding ascii
-  $zip = Join-Path $out 'DasteNative-alpha162-win-x64.zip'
+  $zip = Join-Path $out 'DasteNative-alpha166-win-x64.zip'
   if (Test-Path $zip) { throw "Refusing to overwrite $zip" }
   Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
   Get-FileHash -Algorithm SHA256 -LiteralPath $zip | Format-List

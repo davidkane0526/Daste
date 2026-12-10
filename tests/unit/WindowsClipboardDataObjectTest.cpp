@@ -197,6 +197,7 @@ int main() {
     auto localeRead=ClipboardCaptureCoordinator::capture(port,localReader);
     assert(localeRead.captured()&&localeRead.namedSyncEligible&&localeRead.named.size()==3&&localeRead.payload.find(ClipboardFormatId::ansiText)->codePage==1252);
     assert(virtualIndex(virtualContentName(255))==255&&!virtualIndex(virtualContentName(256)));
+    assert(localNamedWriteFormat("CF_Daste.Test.Registered")==RegisterClipboardFormatW(L"CF_Daste.Test.Registered"));
     LocalNamedFormats customStream{{"Daste.Test.Stream",{1,2,3,4}}};
     assert(writer.writeLocalNamed(customStream).written());
     FORMATETC cs{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Daste.Test.Stream")),nullptr,DVASPECT_CONTENT,-1,TYMED_ISTREAM};STGMEDIUM sm{};
