@@ -5,7 +5,7 @@
 #include "Win32ClipboardPayloadWriter.h"
 #include "../Services/AutoCaptureMailbox.h"
 #include "../Services/HistoryCommitted.h"
-#include "../Services/Win32NativeTrialCaptureGate.h"
+#include "Win32NativeTrialCaptureGate.h"
 #include "../Sync/WindowsPayloadStore.h"
 #include "../Sync/WindowsPayloadProtector.h"
 #include <future>
@@ -13,17 +13,11 @@
 namespace dk::app {
 class NativeTrialSession final:public INativeTrialSession{
  std::shared_ptr<NativeArchiveReadSession> reader_;
- std::wstring widePath_;
  sync::CapturePolicy policy_;
  win32::Win32ClipboardPayloadWriter writer_;
  std::thread capture_;
  std::atomic_bool stop_{false},running_{false};
  bool owns_=false;
- static std::wstring widePath(const std::string& s){
-  int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),static_cast<int>(s.size()),nullptr,0);
-  if(n<=0)throw std::runtime_error("native path");
-  std::wstring out(n,L'\0');if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),static_cast<int>(s.size()),out.data(),n)!=n)throw std::runtime_error("native path");return out;
- }
  class Loader final:public IClipboardLoadPort{
   NativeHistoryStore store_;PayloadClipboardLoader loader_;
   ClipboardLoadResult loadValidated(const ClipboardLoadRequest& r)noexcept override{return loader_.load(r);}
@@ -32,13 +26,13 @@ class NativeTrialSession final:public INativeTrialSession{
  };
 public:
  NativeTrialSession(const std::wstring& source,const sync::AutoCapturePolicy& policy)
- :reader_(std::make_shared<NativeArchiveReadSession>(source,true)),widePath_(widePath(reader_->archivePath())),policy_(sync::windowsCapturePolicy(policy)){
+ :reader_(std::make_shared<NativeArchiveReadSession>(source,true)),policy_(sync::windowsCapturePolicy(policy)){
   if(policy_.allowed.empty()||!sync::capturePolicyValid(policy_))throw std::invalid_argument("capture allowlist");
  }
  ~NativeTrialSession()override{stopCapture();}
  bool valid()noexcept override{try{reader_->verify();return true;}catch(...){return false;}}
- std::wstring historyPath()const override{return widePath_;}
- std::wstring sidecarPath()const override{return widePath_+L".sync.db";}
+ std::string historyPathUtf8()const override{return reader_->archivePath();}
+ std::string sidecarPathUtf8()const override{return reader_->archivePath()+".sync.db";}
  std::shared_ptr<IHistoryReadSession> reader()override{return reader_;}
  std::unique_ptr<IHistoryViewRepository> repository()override{reader_->verify();return std::make_unique<NativeHistoryRepository>(reader_->archivePath(),false,nullptr,false);}
  std::unique_ptr<IClipboardLoadPort> loader()override{reader_->verify();return std::make_unique<Loader>(reader_->archivePath(),writer_);}
@@ -46,8 +40,8 @@ public:
   if(!valid()||id<=0||text.empty()||text.size()>32768||rtf.size()>65536||(!rtf.empty()&&!safeTextRtf(rtf)))return {};
   HistoryEditRequest edit;edit.source=id;edit.text=text;edit.rtf=rtf;edit.description=text.substr(0,1024);edit.revision=revision;return edit;
  }
- bool startCapture(bool legacyDisconnected)noexcept override{
-  if(!legacyDisconnected||capture_.joinable()||!valid())return false;
+ bool startCapture()noexcept override{
+  if(capture_.joinable()||!valid())return false;
   bool expected=false;if(!nativeTrialOwnsCapture.compare_exchange_strong(expected,true))return false;owns_=true;
   try{
    stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();

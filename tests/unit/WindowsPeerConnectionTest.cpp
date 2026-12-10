@@ -9,6 +9,7 @@
 #include "WindowsSyncSettingsJob.h"
 #include "BackgroundTask.h"
 #include "../../DK/Services/NativeTrialArchiveContract.h"
+#include "../../DK/Adapters/WindowsNativeTrialArchiveContract.h"
 #include "../../DK/Services/ApplicationBackend.h"
 #include <cassert>
 #include <thread>
@@ -500,15 +501,15 @@ int main(){
    assert(!dk::app::openNativeTrialSession(source,L"notepad.exe",false,false));
    assert(!dk::app::openNativeTrialSession(source,L"not-an-executable",false,true));
    auto trial=dk::app::openNativeTrialSession(source,L"notepad.exe",false,true);assert(trial&&trial->valid());
-   assert(!trial->startCapture(false)&&!trial->capturing());
+   dk::app::NativeTrialController trialLifecycle;assert(!trialLifecycle.start(trial,true,false)&&!trialLifecycle.active());assert(!trialLifecycle.start(trial,false,true)&&!trialLifecycle.active());
    {auto repo=trial->repository();auto board=repo->mutate({dk::HistoryMutationKind::createBoard,{},0,false,u"Native trial board"});assert(board.committed());assert(repo->mutate({dk::HistoryMutationKind::removeBoard,{board.createdId}}).committed());auto edit=trial->prepareEdit(id,u"Trial edit","",{});assert(edit&&repo->saveEdit(*edit,false).saved>0);}
-   const auto ledger=trial->sidecarPath();assert(!dk::app::prepareNativeTrialSync(trial->historyPath(),source));
-   assert(dk::app::prepareNativeTrialSync(trial->historyPath(),ledger)&&dk::app::prepareNativeTrialSync(trial->historyPath(),ledger));
+   const auto trialHistory=source+L".native-trial.db",ledger=trialHistory+L".sync.db";assert(!dk::app::prepareNativeTrialSync(trialHistory,source));
+   assert(dk::app::prepareNativeTrialSync(trialHistory,ledger)&&dk::app::prepareNativeTrialSync(trialHistory,ledger));
    // Real native listener construction and deterministic shutdown; no
    // synthetic clipboard change or unrelated clipboard data needed.
-   assert(trial->startCapture(true)&&trial->capturing());
-   auto other=dk::app::openNativeTrialSession(source,L"notepad.exe",false,true);assert(other&&!other->startCapture(true));other.reset();
-   trial->stopCapture();assert(!trial->capturing());trial.reset();assert(DeleteFileW(ledger.c_str()));
+   assert(trialLifecycle.start(trial,false,false)&&trialLifecycle.active()&&trial->capturing());
+   auto other=dk::app::openNativeTrialSession(source,L"notepad.exe",false,true);assert(other&&!trialLifecycle.start(other,false,false));other.reset();
+   assert(trialLifecycle.stop()&&!trialLifecycle.active()&&!trial->capturing());trial.reset();assert(DeleteFileW(ledger.c_str()));
    assert(dk::app::rollbackNativeTrialArchive(source).status==dk::app::NativeArchiveStatus::rolledBack);
    assert(!dk::app::openNativeArchiveReader(source));
    assert(DeleteFileW(archive.destination.c_str()));

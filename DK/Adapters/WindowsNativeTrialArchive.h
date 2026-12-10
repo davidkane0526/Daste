@@ -3,7 +3,7 @@
 #include "../Storage/NativeTrialJournal.h"
 #include "../Storage/NativeHistoryRepository.h"
 #include "../Services/ApplicationBackend.h"
-#include "../Services/NativeTrialArchiveContract.h"
+#include "WindowsNativeTrialArchiveContract.h"
 namespace dk::app {
 // Pin both identities for the complete panel worker lifetime. All archive
 // connections are read-only, never initialize/upgrade schema or trial state.

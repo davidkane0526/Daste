@@ -38,6 +38,7 @@
 #include "../UI/Layout/PageSelection.h"
 #include "../UI/Layout/CardDrag.h"
 #include "../Services/NativeTrialArchiveContract.h"
+#include "../Adapters/WindowsNativeTrialArchiveContract.h"
 #include "../UI/Layout/BoardGrid.h"
 #include "../UI/Localization.h"
 #include "../Core/SyncSetup.h"
@@ -193,6 +194,7 @@ using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
 bool archivePreview=false;
 std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
+dk::app::NativeTrialController nativeTrialController;
 constexpr UINT_PTR nativeCaptureMonitor=527;
 void stopLiveSync();
 void restoreSyncService(HWND owner);
@@ -724,7 +726,15 @@ std::unique_ptr<dk::IClipboardLoadPort> panelClipboardLoader(const CString& scri
  if(nativeTrial){if(!script.IsEmpty())throw std::invalid_argument("native scripts unavailable");return nativeTrial->loader();}
  return dk::app::clipboardLoader(script);
 }
-CString syncHistoryPath(){return nativeTrial?CString(nativeTrial->historyPath().c_str()):dk::app::Profile::GetDBPath();}
+std::wstring nativePathWide(std::string_view value){
+ if(value.empty())return {};
+ const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
+ if(n<=0)throw std::runtime_error("invalid native UTF-8 path");
+ std::wstring out(static_cast<std::size_t>(n),L'\0');
+ if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n)!=n)throw std::runtime_error("native path conversion failed");
+ return out;
+}
+CString syncHistoryPath(){return nativeTrial?CString(nativePathWide(nativeTrial->historyPathUtf8()).c_str()):dk::app::Profile::GetDBPath();}
 void resetTrialSyncView(HWND hwnd){
  syncSettingsReady=false;syncSettingsLoading=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncLocalName.clear();syncEnabled=false;syncReceiveToClipboard=false;syncSetup.clear();
  RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");
@@ -1809,8 +1819,8 @@ void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
    trial=dk::app::openNativeTrialSession(std::wstring(current.GetString(),current.GetLength()),allowed,images,true);if(!trial)throw std::runtime_error("native trial unavailable");
    if(legacyCapture.requested()||legacyCapture.connected())throw std::runtime_error("legacy capture active");
    stopLiveSync();
-   if(!trial->startCapture(!legacyCapture.requested()&&!legacyCapture.connected()))throw std::runtime_error("native capture unavailable");
-   if(!SetTimer(hwnd,nativeCaptureMonitor,250,nullptr)){trial->stopCapture();throw std::runtime_error("native capture monitor");}
+   if(!nativeTrialController.start(trial,legacyCapture.requested(),legacyCapture.connected()))throw std::runtime_error("native capture unavailable");
+   if(!SetTimer(hwnd,nativeCaptureMonitor,250,nullptr)){nativeTrialController.stop();throw std::runtime_error("native capture monitor");}
   }
   auto reader=trial?trial->reader():enter?dk::app::openNativeArchiveReader(std::wstring(current.GetString(),current.GetLength())):dk::app::panelBackend().reader(path);
   if(!reader)throw std::runtime_error("archive unavailable");
@@ -1818,13 +1828,13 @@ void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
   // Drain the old worker before exposing the new IDs. No stale results,
   // paste state, selection, or board IDs cross this boundary.
   worker.reset();worker=std::move(next);activeGeneration=0;
-  const bool leaving=bool(nativeTrial);if(leaving){stopLiveSync();nativeTrial->stopCapture();KillTimer(hwnd,nativeCaptureMonitor);resetTrialSyncView(hwnd);}
+  const bool leaving=bool(nativeTrial);if(leaving){stopLiveSync();nativeTrialController.stop();KillTimer(hwnd,nativeCaptureMonitor);resetTrialSyncView(hwnd);}
   nativeTrial=std::move(trial);if(nativeTrial)resetTrialSyncView(hwnd);else if(leaving)restoreSyncService(host);
   archivePreview=enter&&!nativeTrial;if(archivePreview)SetPropW(hwnd,L"Daste.NativeArchivePreview",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeArchivePreview");
   if(nativeTrial)SetPropW(hwnd,L"Daste.NativeTrial",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeTrial");
   settingsOpen=settingsIndexOpen=updateView=false;RemovePropW(hwnd,L"Daste.SettingsIndex");boardsOpen=false;boardSelection=0;board=0;favorites=false;filter=0;pickedOrder={};query.clear();cursors.assign(1,0);operationNotice.clear();hovered=static_cast<std::size_t>(-1);cardActionHover=0;
   KillTimer(hwnd,searchCommitTimer);if(searchBox)SetWindowTextW(searchBox,L"");setSearchVisible(hwnd,true);requestPage(hwnd);SetFocus(hwnd);
- }catch(...){if(editable&&!nativeTrial){KillTimer(hwnd,nativeCaptureMonitor);restoreSyncService(host);}busy=true;prompt(hwnd,tr(L"Cannot open history reader. The current view is unchanged."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}
+ }catch(...){if(editable&&!nativeTrial){nativeTrialController.stop();KillTimer(hwnd,nativeCaptureMonitor);restoreSyncService(host);}busy=true;prompt(hwnd,tr(L"Cannot open history reader. The current view is unchanged."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}
 }
 void nativeArchiveAction(HWND hwnd,bool rollback){
  if(databaseTaskGate.occupied()||busy)return;
@@ -2479,12 +2489,12 @@ void stopLiveSync(){
 void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
  CString db=syncHistoryPath();
- for(const auto& w:liveSync.workers())if((nativeTrial&&!sameDatabase())||!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),w->request().historyDatabasePath))w->cancel();
+ for(const auto& w:liveSync.workers())if((nativeTrial&&(!sameDatabase()||!nativeTrialController.active()))||!dk::sameDatabasePath(std::wstring(db.GetString(),db.GetLength()),w->request().historyDatabasePath))w->cancel();
  if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;}
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
 }
 bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request){
- if(!owner||!IsWindow(owner)||(nativeTrial&&(request.historyBackend!=dk::sync::HistoryBackendKind::native||!nativeTrial->capturing())))return false;
+ if(!owner||!IsWindow(owner)||(nativeTrial&&(request.historyBackend!=dk::sync::HistoryBackendKind::native||!nativeTrialController.active())))return false;
  const bool fresh=!liveSync.active();
  if(!fresh&&owner!=liveSyncHost)return false;
  constexpr UINT_PTR timerId=0xDA57;
@@ -2632,7 +2642,7 @@ void loadSyncSettings(HWND hwnd,const std::string& renameTo,dk::sync::win::Windo
  }
  CString current=syncHistoryPath();
  request.historyDatabasePath.assign(current.GetString(),current.GetLength());
- if(nativeTrial){if(!sameDatabase())return;request.sidecarDatabasePath=nativeTrial->sidecarPath();}
+ if(nativeTrial){if(!sameDatabase())return;request.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());}
  request.defaultDisplayName=syncLocalName.empty()?"Windows PC":utf8(syncLocalName);
  request.renameDisplayName=renameTo;
  syncSettingsLoading=true;syncSettingsReady=false;
@@ -2671,7 +2681,7 @@ void pollPeerConnection(HWND hwnd){
 }
 void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::PeerConnectionMode::probe,
                          std::int64_t clipId=0,std::int64_t crc=0,const std::wstring& summary={},bool persistent=false,bool autoQueue=false,bool autoTransfer=false,bool autoImages=false){
- if(archivePreview||(nativeTrial&&(!sameDatabase()||!nativeTrial->capturing())))return;
+ if(archivePreview||(nativeTrial&&(!sameDatabase()||!nativeTrialController.active())))return;
  using namespace dk::sync;
  const bool sending=mode==PeerConnectionMode::sendText||mode==PeerConnectionMode::sendPayload;
  const bool receiving=mode==PeerConnectionMode::receiveText||mode==PeerConnectionMode::receivePayload;
@@ -2779,7 +2789,7 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  request.address=address;request.port=static_cast<std::uint16_t>(port);
  request.role=listen?PeerConnectionRole::listen:PeerConnectionRole::connect;
  request.local=local;request.peer=peer;request.explicitlyConfirmed=true;
- if(nativeTrial){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativeTrial->sidecarPath();}
+ if(nativeTrial){request.historyBackend=HistoryBackendKind::native;request.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());}
  if(persistent){
   if(!host||!IsWindow(host))return;
   SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.address,request.port,request.role,request.local,request.peer,true,autoQueue,autoTransfer,capturePolicy};live.historyBackend=request.historyBackend;
@@ -2890,7 +2900,7 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel)){status=inviteStatus;InvalidateRect(panel,nullptr,FALSE);}
 }
 void startInvitation(HWND hwnd,bool listen){
- if(nativeTrial&&(!sameDatabase()||!nativeTrial->capturing()))return;
+ if(nativeTrial&&(!sameDatabase()||!nativeTrialController.active()))return;
  using namespace dk::sync;
  if(inviteTask.valid()){prompt(hwnd,tr(L"An invitation is already active. Cancel it first."),L"Daste",MB_OK);return;}
  if(!host||!IsWindow(host)||!syncSettingsReady||syncSettingsLoading||!dk::core::validIdentity({syncDeviceId,syncCertificatePin})){
@@ -2898,7 +2908,7 @@ void startInvitation(HWND hwnd,bool listen){
   prompt(hwnd,tr(L"Device identity is not ready. Retry after loading."),L"Daste",MB_OK);return;
  }
  const auto db=syncHistoryPath();
- InviteRequest r;r.historyDatabasePath.assign(db.GetString(),db.GetLength());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;if(nativeTrial)r.sidecarDatabasePath=nativeTrial->sidecarPath();
+ InviteRequest r;r.historyDatabasePath.assign(db.GetString(),db.GetLength());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;if(nativeTrial)r.sidecarDatabasePath=nativePathWide(nativeTrial->sidecarPathUtf8());
  std::wstring code;
  if(listen){
   std::wstring address,portText;
@@ -3853,7 +3863,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);if(nativeUpdate.phase()==5&&IsWindowVisible(hwnd)&&updateView&&!nativeUpdate.error().empty()){busy=true;prompt(hwnd,nativeUpdate.error().c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==protectedImportTimer){completeProtectedImport(hwnd);return 0;}
    if(wp==nativeTrialTimer){completeNativeArchive(hwnd);return 0;}
-   if(wp==nativeCaptureMonitor){if(nativeTrial){auto& legacy=dk::app::backend().captureControl();if(legacy.requested()||legacy.connected()||!nativeTrial->capturing()){nativeTrial->stopCapture();stopLiveSync();KillTimer(hwnd,nativeCaptureMonitor);status=tr(L"Native capture stopped; return to live history before retrying");InvalidateRect(hwnd,nullptr,FALSE);}}return 0;}
+   if(wp==nativeCaptureMonitor){if(nativeTrial){auto& legacy=dk::app::backend().captureControl();if(legacy.requested()||legacy.connected()||!nativeTrial->capturing()){nativeTrialController.stop();stopLiveSync();KillTimer(hwnd,nativeCaptureMonitor);status=tr(L"Native capture stopped; return to live history before retrying");InvalidateRect(hwnd,nullptr,FALSE);}}return 0;}
    if(wp==focusDismissTimer){checkFocusDismiss(hwnd);return 0;}
    if(wp==historyRefreshTimer){KillTimer(hwnd,historyRefreshTimer);refreshCommittedHistory(hwnd);return 0;}
    if(wp==pasteFocusTimer){finishFocusPaste(hwnd);return 0;}
@@ -4332,7 +4342,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    KillTimer(hwnd,nativeTrialTimer);KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    nativeTrialTask.drain();clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
-   KillTimer(hwnd,nativeCaptureMonitor);if(nativeTrial){stopLiveSync();worker.reset();nativeTrial->stopCapture();nativeTrial.reset();resetTrialSyncView(hwnd);RemovePropW(hwnd,L"Daste.NativeTrial");}
+   KillTimer(hwnd,nativeCaptureMonitor);if(nativeTrial){stopLiveSync();worker.reset();nativeTrialController.stop();nativeTrial.reset();resetTrialSyncView(hwnd);RemovePropW(hwnd,L"Daste.NativeTrial");}
    pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset();archivePreview=false;RemovePropW(hwnd,L"Daste.NativeArchivePreview"); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
  default: break;
  }
