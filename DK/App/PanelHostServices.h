@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <cwchar>
+#include <stdexcept>
 #include "../Services/PanelBackendAccess.h"
 #include "../Services/LegacyPanelOptions.h"
 namespace dk::panel {

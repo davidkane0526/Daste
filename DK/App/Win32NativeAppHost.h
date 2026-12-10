@@ -4,8 +4,10 @@
 #include "../Services/NativeStartupSelection.h"
 #include "../Storage/NativeTrialJournal.h"
 #include "../Adapters/WindowsTextHistory.h"
+#include "../Adapters/Win32NativeHostGuard.h"
+#include "../Services/HistoryCommitted.h"
+#include "../Services/AutoCaptureMailbox.h"
 namespace dk::app {
-// Frontend owns all windows and drains its readers before close returns.
 class INativeApplicationUi {
 public:
  virtual ~INativeApplicationUi()=default;
@@ -13,19 +15,21 @@ public:
  virtual void activate(bool menu)noexcept=0;
  virtual void close()noexcept=0;
 };
-// Independent owner-thread application host. No vendor window or message
-// loop. The executable must supply a frontend and fresh readiness checks.
-// The two pinned ordinary files cannot be deleted/replaced during its life.
+// Native app owns its message loop, shell, capture worker and provider.
+// Both files remain physically pinned throughout its lifetime.
 class Win32NativeAppHost final:private INativeApplicationParts {
  INativeApplicationUi& ui_;
  DWORD owner_=GetCurrentThreadId();
  HICON icon_;
  sync::win::HistoryFile source_,candidate_;
  sync::CapturePolicy policy_;
+ std::unique_ptr<win32::NativeHostLease> lease_;
  std::unique_ptr<Win32NativePlatform> platform_;
  std::unique_ptr<Win32NativeRuntime> runtime_;
  NativeApplicationLifecycle lifecycle_;
+ bool review_=false;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
+ static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
  bool openUi()override{return ui_.open(runtime_->backend());}
  bool openShell()override{return platform_->shell().start(true,icon_,action,this);}
  bool openCapture()override{
@@ -43,36 +47,69 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.data(),static_cast<int>(path.size()),wide.data(),length)!=length)throw std::invalid_argument("native path");
   return {wide.begin(),wide.end()};
  }
+ std::u16string binding(bool review)const{
+  auto value=source_.identity()+":"+candidate_.identity();
+  if(review){
+   value+=policy_.images?":images:":":text:";
+   for(const auto* list:{&policy_.allowed,&policy_.excluded}){
+    value+=std::to_string(list->size())+":";
+    for(const auto& name:*list)value+=std::to_string(name.size())+":"+name;
+   }
+  }
+  return {value.begin(),value.end()};
+ }
+ bool startImpl(const BackendTrialGates& gates,bool legacyStopped,bool review,bool newlyConfirmed)noexcept{
+  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||!legacyStopped||!(review?NativeStartupSelection::reviewReady(gates):backendTrialReady(gates))||!icon_||!source_||!candidate_||source_.identity()==candidate_.identity()||policy_.allowed.empty()||!sync::capturePolicyValid(policy_))return false;
+  try{
+   lease_=std::make_unique<win32::NativeHostLease>();
+   if(!*lease_||win32::otherClipboardHostRunning()){lease_.reset();return false;}
+   NativeHistoryStore verify(candidate_.path(),false,true);
+   NativeTrialJournal journal(candidate_.path(),source_.identity());
+   if(!journal.recoverInterrupted()){lease_.reset();return false;}
+   const auto phase=journal.phase();
+   if(phase!=(review?BackendTrialPhase::prepared:BackendTrialPhase::accepted)){lease_.reset();return false;}
+   NativeSettingsStore settings(candidate_.path());NativeStartupSelection choice(settings);
+   if(review){
+    if(!newlyConfirmed&&choice.decideReview(binding(true),phase,gates)!=NativeStartupDecision::review){lease_.reset();return false;}
+   }else if(choice.decide(binding(false),phase,gates)!=NativeStartupDecision::native){lease_.reset();return false;}
+   // Initialize an unset primary shortcut, never overwrite a prior choice.
+   if(settings.integer(u"DastePrimaryHotkey",-1)==-1)settings.setInteger(u"DastePrimaryHotkey",MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL));
+   platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
+   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort());
+   if(lifecycle_.start(true,true)){review_=review;return true;}
+  }catch(...){}
+  runtime_.reset();platform_.reset();lease_.reset();return false;
+ }
 public:
  Win32NativeAppHost(const std::wstring& source,const std::wstring& candidate,INativeApplicationUi& ui,HICON icon,sync::CapturePolicy policy)
  :ui_(ui),icon_(icon),source_(source),candidate_(candidate),policy_(std::move(policy)),lifecycle_(*this){}
  ~Win32NativeAppHost(){stop();}
  Win32NativeAppHost(const Win32NativeAppHost&)=delete;
  Win32NativeAppHost& operator=(const Win32NativeAppHost&)=delete;
- bool start(const BackendTrialGates& gates,bool legacyStopped)noexcept{
-  if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::cold||!legacyStopped||!backendTrialReady(gates)||!icon_||!source_||!candidate_||source_.identity()==candidate_.identity()||policy_.allowed.empty()||!sync::capturePolicyValid(policy_))return false;
-  try{
-   NativeHistoryStore verify(candidate_.path(),false,true);
-   NativeTrialJournal journal(candidate_.path(),source_.identity());
-   if(!journal.recoverInterrupted()||journal.phase()!=BackendTrialPhase::accepted)return false;
-   const auto binding=source_.identity()+":"+candidate_.identity();
-   NativeSettingsStore settings(candidate_.path());NativeStartupSelection choice(settings);
-   if(choice.decide(std::u16string(binding.begin(),binding.end()),journal.phase(),gates)!=NativeStartupDecision::native)return false;
-   platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
-   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_);
-   if(lifecycle_.start(true,true))return true;
-  }catch(...){}
-  runtime_.reset();platform_.reset();return false;
+ bool start(const BackendTrialGates& gates,bool legacyStopped)noexcept{return startImpl(gates,legacyStopped,false,false);}
+ bool startReview(const BackendTrialGates& gates,bool legacyStopped,bool newlyConfirmed)noexcept{return startImpl(gates,legacyStopped,true,newlyConfirmed);}
+ bool rememberReview(const BackendTrialGates& gates,bool explicitlyConfirmed)noexcept{
+  if(GetCurrentThreadId()!=owner_||!review_||!runtime_||!runtime_->running()||lifecycle_.state()!=NativeApplicationState::running||win32::otherClipboardHostRunning())return false;
+  try{NativeTrialJournal journal(candidate_.path(),source_.identity());NativeStartupSelection choice(runtime_->backend().settings());return choice.selectReview(binding(true),journal.phase(),gates,explicitlyConfirmed);}catch(...){return false;}
  }
+ bool forgetReview()noexcept{try{return runtime_&&NativeStartupSelection(runtime_->backend().settings()).clearReview();}catch(...){return false;}}
  int run()noexcept{
   if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::running)return 1;
-  MSG msg{};int result;
-  while((result=GetMessageW(&msg,nullptr,0,0))>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-  stop();return result<0?1:static_cast<int>(msg.wParam);
+  const UINT_PTR monitor=SetTimer(nullptr,0,500,nullptr);
+  if(!monitor){stop();return 1;}
+  MSG msg{};int result=0;bool lost=false;
+  while((result=GetMessageW(&msg,nullptr,0,0))>0){
+   if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
+    if(!runtime_->running()||win32::otherClipboardHostRunning()){lost=true;break;}
+    continue;
+   }
+   TranslateMessage(&msg);DispatchMessageW(&msg);
+  }
+  KillTimer(nullptr,monitor);stop();return result<0||lost?1:static_cast<int>(msg.wParam);
  }
  bool stop()noexcept{
   if(GetCurrentThreadId()!=owner_||!lifecycle_.stop())return false;
-  runtime_.reset();platform_.reset();return true;
+  runtime_.reset();platform_.reset();lease_.reset();return true;
  }
 };
 }

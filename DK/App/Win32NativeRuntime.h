@@ -2,28 +2,61 @@
 #include "NativeBackend.h"
 #include "../Adapters/Win32NativeCaptureSession.h"
 #include "../Adapters/Win32ClipboardPayloadWriter.h"
+#include <atomic>
+#include <future>
+#include <thread>
 namespace dk::app {
-// Native composition candidate, not a second executable. Owner thread owns
-// OLE and the writer; the supplied UI consumes the same IApplicationBackend.
-// No implicit listener, no legacy profile reuse. UI and services must drain
-// before stop/destruction; true authorization is necessary but not a claim
-// that legacy capture has been stopped.
+// UI owns the provider and clipboard writer. A dedicated OLE worker owns
+// its SQLite connection and clipboard listener for its entire lifetime.
 class Win32NativeRuntime{
  std::string path_;
  win32::Win32ClipboardPayloadWriter writer_;
  BackendOwner backend_;
- NativeHistoryStore captureStore_;
- win32::NativeCaptureSession capture_;
+ sync::CapturePolicy policy_;
+ using Notify=void(*)(void*,std::int64_t)noexcept;
+ Notify notify_;void* context_;sync::ICaptureCommitPort* sync_;
+ DWORD owner_=GetCurrentThreadId();
+ std::thread capture_;
+ std::atomic_bool stop_{false},running_{false};
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
-                    void(*notify)(void*,std::int64_t)noexcept=nullptr,void* context=nullptr,
-                    sync::ICaptureCommitPort* sync=nullptr)
+                    Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* sync=nullptr)
  :path_(std::move(path)),
   backend_(std::make_unique<NativeBackend>(path_,NativeBackendPorts{ports.settings,ports.location,ports.shortcuts,ports.startup,ports.capture,ports.engine,writer_})),
-  captureStore_(path_),capture_(captureStore_,std::move(policy),notify,context,sync,path_){}
+  policy_(std::move(policy)),notify_(notify),context_(context),sync_(sync){}
+ ~Win32NativeRuntime(){stop();}
+ Win32NativeRuntime(const Win32NativeRuntime&)=delete;
+ Win32NativeRuntime& operator=(const Win32NativeRuntime&)=delete;
  IApplicationBackend& backend()noexcept{return backend_.backend();}
- bool start(bool explicitlyAuthorized,bool legacyListenerStopped)noexcept{return explicitlyAuthorized&&legacyListenerStopped&&capture_.start(true);}
- bool pump()noexcept{return capture_.pump();}
- bool stop()noexcept{return capture_.stop();}
+ bool start(bool explicitlyAuthorized,bool legacyListenerStopped)noexcept{
+  if(GetCurrentThreadId()!=owner_||!explicitlyAuthorized||!legacyListenerStopped||capture_.joinable()||policy_.allowed.empty()||!sync::capturePolicyValid(policy_))return false;
+  try{
+   stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();
+   capture_=std::thread([this,ready=std::move(ready)]()mutable{
+    bool signalled=false;
+    try{
+     NativeHistoryStore store(path_,false);
+     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_);
+     const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
+     if(started){
+      while(!stop_.load()){
+       if(!session.pump())break;
+       if(MsgWaitForMultipleObjects(0,nullptr,FALSE,100,QS_ALLINPUT)==WAIT_FAILED)break;
+      }
+      session.stop();
+     }
+    }catch(...){if(!signalled)try{ready.set_value(false);}catch(...){}}
+    running_.store(false);
+   });
+   if(result.get()&&running_.load())return true;
+  }catch(...){}
+  stop();return false;
+ }
+ bool running()const noexcept{return running_.load();}
+ bool pump()noexcept{return GetCurrentThreadId()==owner_&&running();}
+ bool stop()noexcept{
+  if(GetCurrentThreadId()!=owner_)return false;
+  stop_.store(true);if(capture_.joinable())capture_.join();running_.store(false);return true;
+ }
 };
 }

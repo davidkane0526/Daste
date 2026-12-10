@@ -35,7 +35,7 @@ def stage(checkout):
     edit('src/MainFrm.cpp','        //If they still have the shift/ctrl keys down','        if(dk_native::show(m_hWnd)) { m_quickPaste.HideQPasteWnd(); return 0; }\n        //If they still have the shift/ctrl keys down')
     # Native activation is independent of Ditto's legacy CHotKey object.
     # Migrate the primary key once and register it on CMainFrame's WM_HOTKEY route.
-    edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"')
+    edit('src/CP_Main.cpp','#include "CP_Main.h"','#include "CP_Main.h"\n#include "../DK/Services/DasteHotkeyManager.h"\n#include "../DK/Adapters/Win32NativeHostGuard.h"')
     # MFC's legacy IDR_MAINFRAME accelerator consumes F6 (ID_NEXT_PANE)
     # before dispatching to the Daste panel. Native HWND keyboard input is
     # handled by its own window procedure, not the old frame accelerators.
@@ -319,7 +319,7 @@ LRESULT CMainFrame::OnOptionsClosed(WPARAM wParam, LPARAM lParam)
     edit('src/MainFrm.cpp','m_trayIcon.Create(this, IDR_MENU, _T("Ditto"),','m_trayIcon.Create(this, IDR_MENU, _T("Daste"),')
     edit('src/CP_Main.cpp','m_trayIcon.SetTooltipText(_T("Ditto"));','m_trayIcon.SetTooltipText(_T("Daste"));')
     edit('src/CP_Main.cpp','cs = _T("Ditto ");','cs = _T("Daste ");')
-    edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\n{','BOOL CCP_MainApp::InitInstance()\n{\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
+    edit('src/CP_Main.cpp','BOOL CCP_MainApp::InitInstance()\n{','BOOL CCP_MainApp::InitInstance()\n{\n    if(dk::win32::nativeHostPresent()) { ::MessageBoxW(nullptr,L"Exit the native Daste host before starting the compatibility host.",L"Daste",MB_OK|MB_ICONWARNING); return FALSE; }\n    using SetAppId=HRESULT (WINAPI*)(PCWSTR);\n    if(auto shell=::GetModuleHandleW(L"shell32.dll")){if(auto setId=reinterpret_cast<SetAppId>(::GetProcAddress(shell,"SetCurrentProcessExplicitAppUserModelID")))setId(L"Daste.ClipboardHistory");}')
     # Existing compatible Ditto databases: validate read-only, copy, and open the Daste copy.
     # Do not let upstream ValidDB drop/recreate triggers or rename a user DB.
     edit('src/DatabaseUtilities.cpp','#include "DatabaseUtilities.h"','#include "DatabaseUtilities.h"\n#include "../DK/Adapters/ExistingDittoDb.h"')

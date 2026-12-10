@@ -1,7 +1,7 @@
 #pragma once
 // Only the staged legacy composition unit includes this adapter.
-#include "DittoBackend.h"
 #include "../Adapters/DittoPanelOptions.h"
+#include "DittoBackend.h"
 #include "../Services/DasteHotkeyManager.h"
 #include "PanelHostServices.h"
 namespace dk::app {

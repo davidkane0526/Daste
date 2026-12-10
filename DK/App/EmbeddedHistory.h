@@ -217,7 +217,8 @@ int settingCount(){return settingsPage==layoutPage?6:8;}
 bool nativeSettingSupported(int i){
  if(!dk::panel::nativeProfile())return true;
  switch(settingsPage){
- case appearancePage:case layoutPage:case displayPage:case syncPage:case syncDevicesPage:return true;
+ case appearancePage:case layoutPage:case displayPage:case syncDevicesPage:return true;
+ case syncPage:return i!=6;
  case systemPage:return i==1||i==2||i==3||i==4||i==7;
  case historyPage:return i==4||i==7;
  case pastePage:return i==4||i==7;
