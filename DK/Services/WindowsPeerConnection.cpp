@@ -25,4 +25,5 @@ SyncServiceResult runSyncService(const SyncServiceRequest& request,const std::sh
 namespace dk::app {
 NativeArchiveResult prepareNativeTrialArchive(const std::wstring& source)noexcept{return nativeTrialArchive(source,false);}
 NativeArchiveResult rollbackNativeTrialArchive(const std::wstring& source)noexcept{return nativeTrialArchive(source,true);}
+std::shared_ptr<IHistoryReadSession> openNativeArchiveReader(const std::wstring& source)noexcept{try{return std::make_shared<NativeArchiveReadSession>(source);}catch(...){return {};}}
 }

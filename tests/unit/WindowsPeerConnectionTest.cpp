@@ -495,7 +495,9 @@ int main(){
    auto archive=dk::app::prepareNativeTrialArchive(source);
    assert(archive.status==dk::app::NativeArchiveStatus::prepared&&archive.records>0&&archive.formats>0);
    assert(dk::app::prepareNativeTrialArchive(source).status==dk::app::NativeArchiveStatus::exists);
+   auto reader=dk::app::openNativeArchiveReader(source);assert(reader);std::atomic_bool cancel=false;auto rows=reader->queryLayers("",0,48,0,0,false,cancel);assert(!rows.first.rows.empty()||!rows.second.rows.empty());auto id=!rows.first.rows.empty()?rows.first.rows.front().id:rows.second.rows.front().id;assert(reader->detail(id,cancel).id==id);reader.reset();
    assert(dk::app::rollbackNativeTrialArchive(source).status==dk::app::NativeArchiveStatus::rolledBack);
+   assert(!dk::app::openNativeArchiveReader(source));
    assert(DeleteFileW(archive.destination.c_str()));
   }
   DeleteFileW(source.c_str());DeleteFileW(destination.c_str());

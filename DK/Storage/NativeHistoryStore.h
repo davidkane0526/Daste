@@ -21,6 +21,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  friend class NativeTrialJournal;
  using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
  Db db_{nullptr,sqlite3_close};
+ bool readOnly_=false;
  static constexpr int appId=0x44415354;
  static void exec(sqlite3* db,const char* sql){sqlite_write::require(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK);}
  static std::int64_t scalar(sqlite3* db,const char* sql){auto q=sqlite_write::prepare(db,sql);sqlite_write::require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int64(q.get(),0);}
@@ -83,11 +84,16 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  }
 public:
  struct ImportReport{bool committed=false;std::uint64_t records=0,formats=0,unsupported=0;};
- explicit NativeHistoryStore(const std::string& path,bool allowCreate=true){
+ explicit NativeHistoryStore(const std::string& path,bool allowCreate=true,bool readOnly=false):readOnly_(readOnly){
   if(path.empty()||path.find('\0')!=path.npos)throw std::invalid_argument("history path");
-  sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,SQLITE_OPEN_READWRITE|(allowCreate?SQLITE_OPEN_CREATE:0)|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
+  sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,(readOnly?SQLITE_OPEN_READONLY:(SQLITE_OPEN_READWRITE|(allowCreate?SQLITE_OPEN_CREATE:0)))|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
   sqlite3_busy_timeout(raw,1500);
   const auto id=scalar(raw,"PRAGMA application_id");
+  if(readOnly){
+   sqlite_write::require(id==appId&&scalar(raw,"PRAGMA user_version")==2&&sqlite3_db_readonly(raw,"main")==1);
+   exec(raw,"PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;");
+   auto shape=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id,parent_id,kind FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(shape.get())==SQLITE_DONE);return;
+  }
   if(id==0){
    sqlite_write::require(allowCreate);
    Tx tx(raw);
@@ -124,6 +130,7 @@ public:
  std::uint64_t count()const{return static_cast<std::uint64_t>(scalar(db_.get(),"SELECT count(*) FROM clips"));}
  LocalSaveResult saveLocal(const LocalClipboardRecord& record)override{
   using namespace sqlite_write;using S=LocalSaveStatus;
+  if(readOnly_)return {S::rejected};
   if(!sync::sourceIdValid(record.source)||record.capturedAt>static_cast<std::uint64_t>(INT64_MAX))return {S::rejected};
   const auto& payload=record.payload;if(!payload.valid()||payload.empty())return {S::rejected};
   if(auto* file=payload.find(ClipboardFormatId::fileDrop)){auto list=dropFiles(file->bytes.data(),file->bytes.size());if(list.names.empty()||list.truncated)return {S::rejected};}
@@ -173,7 +180,7 @@ public:
  // app icons, settings or trust/outbox/receipt migration. Keep source backup.
  ImportReport importDitto(const std::string& source){
   using namespace sqlite_write;
-  if(source.empty()||source.find('\0')!=source.npos)return {};
+  if(readOnly_||source.empty()||source.find('\0')!=source.npos)return {};
   try{
    auto* dst=db_.get();Tx target(dst);if(count()!=0)return {};
    sqlite3* raw=nullptr;int rc=sqlite3_open_v2(source.c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);Db src(raw,sqlite3_close);require(rc==SQLITE_OK);

@@ -317,3 +317,8 @@ See [native platform and trial policy](ALPHA147_149_NATIVE_TRIAL.md). Independen
 ## Alpha 150–153 — pinned order, format subset and native trial archive
 
 See [release scope](ALPHA150_153_PINNED_NATIVE.md). Production pinned reorder and explicit archive preparation UI are wired. Native file-drop local-only, image previews, safe rich editing and new native TLS fixture are implemented. Full native capture/host cutover and removal of Ditto/MFC build dependency remain open; do not mark standalone complete. CI pending.
+
+
+## Alpha 154 — native archive in the existing panel
+
+Production panel can explicitly browse the prepared native archive through a physically bound read-only NativeHistoryRepository session, retaining the legacy live capture profile. No native IDs are passed to legacy mutation or paste. Exit via toolbar or next activation. Native capture, mutable backend selection and MFC removal remain open. CI pending.

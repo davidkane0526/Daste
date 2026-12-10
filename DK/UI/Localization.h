@@ -3,6 +3,11 @@
 namespace dk {
 inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
  static constexpr const wchar_t* pairs[][2]={
+ {L"Browse native archive (read only)...",L"\u6d4f\u89c8\u81ea\u7814\u5f52\u6863\uff08\u53ea\u8bfb\uff09..."},
+ {L"Return to live history",L"\u8fd4\u56de\u5b9e\u65f6\u5386\u53f2"},
+ {L"Native archive - read only",L"\u81ea\u7814\u5f52\u6863 \u00b7 \u53ea\u8bfb"},
+ {L"Read only",L"\u53ea\u8bfb"},
+ {L"Cannot open history reader. The current view is unchanged.",L"\u65e0\u6cd5\u6253\u5f00\u5386\u53f2\u6570\u636e\u5e93\uff0c\u5f53\u524d\u89c6\u56fe\u672a\u6539\u53d8\u3002"},
  {L"Prepare native history archive...",L"\u51c6\u5907\u81ea\u7814\u5386\u53f2\u5f52\u6863..."},
  {L"Roll back native trial state...",L"\u56de\u6eda\u81ea\u7814\u8bd5\u8fd0\u884c\u72b6\u6001..."},
  {L"Roll back the native trial state? Both databases are retained.",L"\u56de\u6eda\u81ea\u7814\u8bd5\u8fd0\u884c\u72b6\u6001\uff1f\u4e24\u4efd\u6570\u636e\u5e93\u5747\u4fdd\u7559\u3002"},

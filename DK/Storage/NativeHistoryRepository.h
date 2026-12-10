@@ -7,22 +7,24 @@
 #include "../UI/Renderer/PngThumbnail.h"
 #include "../UI/Renderer/SafeTextRtf.h"
 #include <ctime>
+#include <atomic>
 namespace dk {
 // Independent repository; no vendor table names. One worker owns the
 // connection, read snapshots and mutations. Unsupported edits fail closed.
 class NativeHistoryRepository final:public IHistoryViewRepository{
  NativeHistoryStore store_;
+ const std::atomic_bool* cancelled_=nullptr;
  using S=NativeHistoryStore;
  sqlite3* db()const{return store_.db_.get();}
  static constexpr double unpinned=-2147483647.;
  static std::string_view revisionName(ClipboardFormatId f){
   switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";default:return {};}
  }
- static Thumbnail thumbnail(const ClipboardPayload& p,unsigned edge){
+ Thumbnail thumbnail(const ClipboardPayload& p,unsigned edge)const{
 #ifdef _WIN32
-  if(auto* item=p.find(ClipboardFormatId::png)){auto image=pngThumbnail(item->bytes.data(),item->bytes.size(),edge);if(image.width)return image;}
+  if(auto* item=p.find(ClipboardFormatId::png)){auto image=pngThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_);if(image.width)return image;}
 #endif
-  for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge);if(image.width)return image;}
+  for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_);if(image.width)return image;}
   return {};
  }
  static bool editable(const ClipboardPayload& p){
@@ -61,7 +63,10 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:
- explicit NativeHistoryRepository(std::string path):store_(path){}
+ explicit NativeHistoryRepository(std::string path,bool readOnly=false,const std::atomic_bool* cancel=nullptr):store_(path,!readOnly,readOnly),cancelled_(cancel){
+  if(cancelled_)sqlite3_progress_handler(db(),1000,[](void* p)->int{return static_cast<const std::atomic_bool*>(p)->load(std::memory_order_relaxed)?1:0;},const_cast<std::atomic_bool*>(cancelled_));
+ }
+ ~NativeHistoryRepository()override{sqlite3_progress_handler(db(),0,nullptr,nullptr);}
  RepositoryPage query(const HistoryQueryRequest& request)override{
   using namespace sqlite_write;if(!validHistoryQuery(request))throw std::invalid_argument("query");
   auto q=prepare(db(),"SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND (?2='' OR instr(lower(title),lower(?2))>0) ORDER BY id DESC LIMIT ?3");
@@ -79,6 +84,7 @@ public:
   auto q=prepare(db(),"SELECT title,legacy_crc,payload IS NOT NULL FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
   auto data=store_.readPayload(id);if(data.status==ClipboardLoadStatus::loaded){
    d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
+   if(store_.readOnly_)d.revision.complete=false;
    d.image=thumbnail(data.payload,640);if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
    if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
@@ -87,7 +93,7 @@ public:
  }
  HistoryMutationResult mutate(const HistoryMutationRequest& r)override{
   using namespace sqlite_write;using K=HistoryMutationKind;using R=RepositoryStatus;
-  if(!validHistoryMutation(r))return {R::invalidRequest};
+  if(store_.readOnly_||!validHistoryMutation(r))return {R::invalidRequest};
   try{
    S::Tx tx(db());const bool group=r.kind==K::renameBoard||r.kind==K::removeBoard;
    for(auto id:r.ids)require(exists(id,group));
@@ -128,7 +134,7 @@ public:
   using namespace sqlite_write;
   // Safe text-only editing initially. Rich edits require complete format
   // parity; never silently discard RTF/ANSI or archive-only raw bytes.
-  if(edit.source<=0||edit.text.empty()||edit.text.size()>32768||edit.rtf.size()>65536||(!edit.rtf.empty()&&!safeTextRtf(edit.rtf)))return {};
+  if(store_.readOnly_||edit.source<=0||edit.text.empty()||edit.text.size()>32768||edit.rtf.size()>65536||(!edit.rtf.empty()&&!safeTextRtf(edit.rtf)))return {};
   ClipboardPayload p;std::vector<std::uint8_t> bytes;for(auto c:edit.text){bytes.push_back(static_cast<std::uint8_t>(c));bytes.push_back(static_cast<std::uint8_t>(c>>8));}bytes.insert(bytes.end(),{0,0});
   if(!core::validText(bytes)||p.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return {};
   if(!edit.rtf.empty()){std::vector<std::uint8_t> rich(edit.rtf.begin(),edit.rtf.end());rich.push_back(0);if(p.add(ClipboardFormatId::richText,std::move(rich))!=ClipboardPayloadStatus::ok)return {};}
