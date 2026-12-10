@@ -172,6 +172,32 @@ public:
    return {L::loaded,std::move(p)};
   }catch(...){return {L::failed,{}};}
  }
+ // Return exact archived format names and bytes for local original paste.
+ // Do not expose these through readPayload or the network selection API.
+ std::optional<LocalNamedFormats> readLocalNamed(ClipId id)override{
+  using namespace sqlite_write;
+  if(id<=0)return LocalNamedFormats{};
+  try{
+   auto* db=db_.get();Tx tx(db,"BEGIN");
+   auto q=prepare(db,"SELECT is_group,payload IS NOT NULL FROM clips WHERE id=?");integer(q.get(),1,id);
+   const auto rc=sqlite3_step(q.get());
+   if(rc==SQLITE_DONE)return std::nullopt;
+   require(rc==SQLITE_ROW);
+   if(sqlite3_column_int(q.get(),0))return LocalNamedFormats{};
+   if(sqlite3_column_int(q.get(),1))return std::nullopt;
+   q.reset();
+   auto data=prepare(db,"SELECT format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
+   LocalNamedFormats formats;std::size_t total=0;int step=0;
+   while((step=sqlite3_step(data.get()))==SQLITE_ROW){
+    auto name=columnText(data.get(),0);auto n=sqlite3_column_int64(data.get(),1);
+    if(formats.size()>=localNamedFormatLimit||name.empty()||name.size()>1024||n<=0||n>static_cast<std::int64_t>(localNamedByteLimit-total)||sqlite3_column_type(data.get(),2)!=SQLITE_BLOB)return LocalNamedFormats{};
+    const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),2));if(!p||sqlite3_column_bytes(data.get(),2)!=n)return LocalNamedFormats{};
+    formats.push_back({std::move(name),{p,p+static_cast<std::size_t>(n)}});total+=static_cast<std::size_t>(n);
+   }
+   require(step==SQLITE_DONE);data.reset();tx.commit();
+   return validLocalNamedFormats(formats)?std::move(formats):LocalNamedFormats{};
+  }catch(...){return LocalNamedFormats{};}
+ }
  // Explicit plain text can recover Unicode from a mixed imported record
  // without dropping formats from the archive or broadening original/sync load.
  HistoryPayloadResult readPlainPayload(ClipId id)override{
