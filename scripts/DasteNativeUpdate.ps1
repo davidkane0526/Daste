@@ -10,12 +10,6 @@ function Assert-Ordinary([string]$Path){
  $item=Get-Item -LiteralPath $Path -Force
  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Reparse point refused: $Path"}
 }
-if($SelfTest){
- $h='a'*64;$name='DasteNative-alpha168-setup-x64.exe'
- if((Parse-Checksum "$h  $name" $name) -ne $h){throw 'Checksum parser failed'}
- $bad=$false;try{Parse-Checksum "$h  Daste.exe" $name}catch{$bad=$true};if(-not $bad){throw 'Foreign checksum accepted'}
- exit 0
-}
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
 $exe=Join-Path $root 'DasteNativeCandidate.exe'
 $work=$null;$shutdown=$false;$backup=$null;$installStarted=$false;$restored=$false
@@ -26,6 +20,28 @@ function Restore-Managed {
    if(Test-Path -LiteralPath $to){Assert-Ordinary $to;Remove-Item -LiteralPath $to -Recurse -Force}
    if(Test-Path -LiteralPath $from){Copy-Item -LiteralPath $from -Destination $to -Recurse -Force}
  }
+}
+if($SelfTest){
+ $h='a'*64;$name='DasteNative-alpha168-setup-x64.exe'
+ if((Parse-Checksum "$h  $name" $name) -ne $h){throw 'Checksum parser failed'}
+ $bad=$false;try{Parse-Checksum "$h  Daste.exe" $name}catch{$bad=$true};if(-not $bad){throw 'Foreign checksum accepted'}
+ $fixture=Join-Path ([IO.Path]::GetTempPath()) ('native-rollback-test-'+[Guid]::NewGuid().ToString('N'))
+ try{
+  $root=Join-Path $fixture 'app';$backup=Join-Path $fixture 'backup'
+  New-Item -ItemType Directory -Path $root,$backup -Force | Out-Null
+  Set-Content (Join-Path $backup 'DasteNativeCandidate.exe') 'old-executable'
+  Set-Content (Join-Path $backup 'DasteNative-version.txt') 'DASTE-STANDALONE 167'
+  New-Item -ItemType Directory -Path (Join-Path $backup 'AcrylicRuntime') | Out-Null
+  Set-Content (Join-Path $backup 'AcrylicRuntime/fixture.dll') 'old-runtime'
+  Set-Content (Join-Path $root 'DasteNativeCandidate.exe') 'failed-update'
+  Set-Content (Join-Path $root 'History.db') 'user-data'
+  $before=(Get-FileHash (Join-Path $root 'History.db')).Hash
+  Restore-Managed
+  if((Get-Content (Join-Path $root 'DasteNativeCandidate.exe') -Raw).Trim() -ne 'old-executable' -or
+     (Get-Content (Join-Path $root 'AcrylicRuntime/fixture.dll') -Raw).Trim() -ne 'old-runtime' -or
+     (Get-FileHash (Join-Path $root 'History.db')).Hash -ne $before){throw 'Rollback preservation failed'}
+ }finally{Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue}
+ exit 0
 }
 try{
  if(-not $Embedded -or $Current -lt 167 -or $Target -le $Current -or $Target -gt 9999 -or $ParentId -le 0 -or -not $HostHandle){throw 'Invalid standalone update request'}

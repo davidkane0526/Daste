@@ -82,6 +82,8 @@ jobs:
         run: |
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -SelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Native updater self-test failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteNativeUpdate.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'Independent update/rollback self-test failed' }
           python scripts/refresh_release_index.py --self-test
           if ($LASTEXITCODE -ne 0) { throw 'Release index self-test failed' }
           if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'vcpkg installation root unavailable' }
@@ -120,7 +122,24 @@ jobs:
             choco install innosetup --version=6.4.3 -y --no-progress
             if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
           }
-          .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify
+          # Pin the last verified native source, not a mutable legacy release.
+          $previousRoot = Join-Path $env:RUNNER_TEMP 'daste-alpha166-source'
+          git fetch --no-tags origin 9ebce9ab104cd7afdacba4a88b50a641f6a4cac9
+          if ($LASTEXITCODE) { throw 'Alpha 166 source fetch failed' }
+          git worktree add --detach $previousRoot 9ebce9ab104cd7afdacba4a88b50a641f6a4cac9
+          if ($LASTEXITCODE) { throw 'Alpha 166 source checkout failed' }
+          try {
+            $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha166-build'
+            cmake -S $previousRoot -B $previousBuild -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+            if ($LASTEXITCODE) { throw 'Alpha 166 configure failed' }
+            cmake --build $previousBuild --config Release --parallel 4
+            if ($LASTEXITCODE) { throw 'Alpha 166 build failed' }
+            $previousPayload = Join-Path $previousBuild 'package'
+            cmake --install $previousBuild --config Release --prefix $previousPayload --component Native
+            if ($LASTEXITCODE) { throw 'Alpha 166 install tree failed' }
+            Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 166' -Encoding ascii
+            .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
+          } finally { git worktree remove --force $previousRoot }
       - name: Preserve verified standalone Alpha 167 package
         uses: actions/upload-artifact@v4
         with:

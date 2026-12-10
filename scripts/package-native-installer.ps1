@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Payload,[Parameter(Mandatory=$true)][string]$Output,[switch]$Verify)
+param([Parameter(Mandatory=$true)][string]$Payload,[Parameter(Mandatory=$true)][string]$Output,[switch]$Verify,[string]$PreviousPayload='')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $Payload=(Resolve-Path -LiteralPath $Payload).Path
@@ -29,7 +29,22 @@ if($Verify){
     finally{if(Test-Path $log){Get-Content -LiteralPath $log | Write-Host}}
   }
   $setupArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$dir+'"'),'/TASKS=')
+  # Run a true upgrade from the previously compiled Alpha 166 package.
+  if($PreviousPayload){
+    $previous=(Resolve-Path -LiteralPath $PreviousPayload).Path
+    if((Get-Content (Join-Path $previous 'DasteNative-version.txt') -Raw).Trim() -ne 'DASTE-STANDALONE 166'){throw 'Wrong previous package'}
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    Copy-Item (Join-Path $previous '*') -Destination $dir -Recurse -Force
+    $old=Join-Path $dir 'DasteNativeCandidate.exe'
+    $oldSmoke=Start-Process -FilePath $old -ArgumentList '--self-test' -PassThru
+    if(-not $oldSmoke.WaitForExit(90000)){Stop-Process -Id $oldSmoke.Id -Force;throw 'Previous version smoke timeout'}
+    if($oldSmoke.ExitCode){throw 'Previous version smoke failed'}
+    $oldUi=Join-Path $dir 'ui/Daste.ui.json'
+    Add-Content -LiteralPath $oldUi -Value ' '
+    $oldUiHash=(Get-FileHash $oldUi).Hash
+  }
   Run-Setup $setup $setupArgs
+  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '166 to 167 upgrade overwrote UI preferences'}
   $installed=Join-Path $dir 'DasteNativeCandidate.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
   $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-acrylic' -PassThru
@@ -44,5 +59,9 @@ if($Verify){
   Run-Setup $uninstall @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
   if((Test-Path $installed) -or -not (Test-Path $ui) -or (Get-FileHash $ui).Hash -ne $uiHash){throw 'Uninstall preservation test failed'}
 }
+$size=(Get-Item -LiteralPath $setup).Length
+if($size -gt 536870912){throw 'Installer exceeds independent updater download limit'}
+$expanded=(Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object Length -Sum).Sum
+Write-Host "Native payload: $expanded expanded bytes; installer: $size bytes"
 $hash=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  DasteNative-alpha167-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii

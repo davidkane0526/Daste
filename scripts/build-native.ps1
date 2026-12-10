@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$WithoutAcrylic)
+param([switch]$WithoutAcrylic,[switch]$WithAcrylic)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Invoke-Checked([string]$Exe,[string[]]$Arguments) {
