@@ -125,6 +125,58 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
  ui.activate(false);return host.run();
 }
+// Import into a fresh independent profile, never into the active legacy file
+// or an existing native profile. Only a fully committed and checked import
+// receives the physical standalone identity used by normal startup.
+dk::NativeHistoryStore::ImportReport importStandalone(const std::wstring& source,const std::wstring& destination)noexcept{
+ try{
+  dk::win32::NativeHostLease lease;
+  if(!lease||dk::win32::otherClipboardHostRunning()||destination.empty())return {};
+  dk::sync::win::HistoryFile original(source);
+  if(!original)return {};
+  auto slash=destination.find_last_of(L"\\/");
+  if(slash==destination.npos)return {};
+  const auto dir=destination.substr(0,slash);
+  if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return {};
+  const auto attr=GetFileAttributesW(dir.c_str());
+  if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
+  HANDLE created=CreateFileW(destination.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(created==INVALID_HANDLE_VALUE)return {};
+  CloseHandle(created);
+  dk::sync::win::HistoryFile target(destination);
+  if(!target||target.identity()==original.identity())return {};
+  dk::NativeHistoryStore store(target.path());
+  const auto report=store.importDitto(original.path());
+  if(!report.committed||store.count()!=report.records)return {};
+  sqlite3* raw=nullptr;
+  const auto rc=sqlite3_open_v2(target.path().c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);
+  dk::sync::win::HistoryDb verify(raw,sqlite3_close);
+  if(rc!=SQLITE_OK)return {};
+  auto check=dk::sqlite_write::prepare(raw,"PRAGMA quick_check");
+  if(sqlite3_step(check.get())!=SQLITE_ROW)return {};
+  const auto* value=sqlite3_column_text(check.get(),0);
+  if(!value||std::string_view(reinterpret_cast<const char*>(value))!="ok"||sqlite3_step(check.get())!=SQLITE_DONE)return {};
+  check.reset();verify.reset();
+  dk::NativeSettingsStore settings(target.path());
+  const auto& id=target.identity();
+  if(!settings.setText(u"DasteStandaloneIdentityV1",std::u16string(id.begin(),id.end()))||!dk::win32::standaloneIdentity(target))return {};
+  return report;
+ }catch(...){return {};} // retain incomplete destination; it cannot auto-start
+}
+int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy policy){
+ const auto destination=dk::win32::standalonePath();
+ if(destination.empty()||source.empty())return warning(L"Source or native profile location unavailable.");
+ if(!dk::sync::autoPolicyValid(policy)||dk::sync::windowsCapturePolicy(policy).allowed.empty())return warning(L"Invalid capture application list.");
+ const auto question=std::wstring(L"Import a read-only snapshot into a new independent Daste profile?\n\nSource: ")+source+L"\nDestination: "+destination+
+  L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. If import fails, an incomplete destination may remain for inspection.";
+ if(MessageBoxW(nullptr,question.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
+ const auto report=importStandalone(source,destination);
+ if(!report.committed)return warning(L"Import failed or destination already exists. The original is unchanged; do not delete any existing native history without a backup.");
+ auto summary=std::wstring(L"Imported records: ")+std::to_wstring(report.records)+L"\nRaw formats: "+std::to_wstring(report.formats)+L"\nUnknown format names: "+std::to_wstring(report.unsupported)+
+  L"\n\nThe original history remains available. To return to it, close the native host and start the previous Daste. Native changes are not merged back. Use --fresh to reopen this profile if a previously remembered review takes precedence.";
+ MessageBoxW(nullptr,summary.c_str(),L"Daste Native",MB_OK|MB_ICONINFORMATION);
+ return launchStandalone(destination,std::move(policy),true);
+}
 int selfTest(){
  // No registry writes, no user history, no clipboard writes. The randomly
  // named allowed executable does not exist; actual capture admission denies
@@ -170,6 +222,41 @@ int selfTest(){
  }
  // Restart the same physical profile without a new consent prompt.
  {NativePanelFrontend ui;dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsCapturePolicy(policy));if(!host.startStandalone(policy,false,false)||!host.stop())return 26;}
+ // Real independent migration: legacy snapshot, original preserved,
+ // no overwrite, unknown raw format retained and malformed import denied.
+ const auto legacy=std::wstring(name)+L"\\legacy.db";
+ const auto migrated=std::wstring(name)+L"\\migrated.db";
+ {
+  const auto utf8=fs::path(legacy).u8string();
+  sqlite3* raw=nullptr;
+  const auto rc=sqlite3_open_v2(reinterpret_cast<const char*>(utf8.c_str()),&raw,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,nullptr);
+  dk::sync::win::HistoryDb db(raw,sqlite3_close);
+  if(rc!=SQLITE_OK||sqlite3_exec(raw,
+   "CREATE TABLE Main(lID INTEGER PRIMARY KEY,mText TEXT,lDate INTEGER,bIsGroup INTEGER,lParentID INTEGER,lDontAutoDelete INTEGER,clipOrder REAL,clipGroupOrder REAL,stickyClipOrder REAL,stickyClipGroupOrder REAL,CRC INTEGER);"
+   "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
+   "INSERT INTO Main VALUES(7,'A',1,0,0,123,1,0,4,-2147483647,0);"
+   "INSERT INTO Data VALUES(1,7,'CF_UNICODETEXT',X'41000000'),(2,7,'CustomVendorFormat',X'00FF0102');",
+   nullptr,nullptr,nullptr)!=SQLITE_OK)return 27;
+ }
+ const auto imported=importStandalone(legacy,migrated);
+ if(!imported.committed||imported.records!=1||imported.formats!=2||imported.unsupported!=1||importStandalone(legacy,migrated).committed)return 28;
+ {
+  dk::sync::win::HistoryFile file(migrated);
+  if(!dk::win32::standaloneIdentity(file))return 29;
+  dk::NativeHistoryStore store(file.path(),false,true);
+  if(store.count()!=1)return 30;
+  dk::sync::win::HistoryFile original(legacy);
+  sqlite3* raw=nullptr;
+  const auto rc=sqlite3_open_v2(original.path().c_str(),&raw,SQLITE_OPEN_READWRITE,nullptr);
+  dk::sync::win::HistoryDb db(raw,sqlite3_close);
+  if(rc!=SQLITE_OK)return 31;
+  auto q=dk::sqlite_write::prepare(raw,"SELECT count(*) FROM Data WHERE lParentID=7");
+  if(sqlite3_step(q.get())!=SQLITE_ROW||sqlite3_column_int(q.get(),0)!=2)return 32;
+  q.reset();
+  if(sqlite3_exec(raw,"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000')",nullptr,nullptr,nullptr)!=SQLITE_OK)return 33;
+ }
+ const auto failed=std::wstring(name)+L"\\failed.db";
+ if(importStandalone(legacy,failed).committed||dk::win32::standaloneIdentity(dk::sync::win::HistoryFile(failed)))return 34;
  return 0;
 }
 }
@@ -193,14 +280,20 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   }
   if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
   bool reviewRequested=false,freshRequested=false,explicitPolicy=false;
+  std::wstring importSource;
   dk::sync::AutoCapturePolicy standalone{L"notepad.exe;explorer.exe",{},false};
   for(int i=1;i<argc;++i){
    std::wstring_view arg(argv[i]);
    if(arg==L"--source"&&i+1<argc){reviewRequested=true;++i;}
+   else if(arg==L"--import"&&i+1<argc){if(!importSource.empty())return warning(L"Choose one import source.");importSource=argv[++i];if(importSource.empty())return warning(L"Import source is empty.");}
    else if(arg==L"--fresh"){freshRequested=true;}
    else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
-   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images], or --source <original.db>, or --forget.");
+   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images], or --import <original.db>, or --source <original.db>, or --forget.");
+  }
+  if(!importSource.empty()){
+   if(freshRequested||reviewRequested)return warning(L"Choose import, fresh profile or review separately.");
+   return migrateStandalone(importSource,standalone);
   }
   if(freshRequested&&reviewRequested)return warning(L"Choose fresh native history or an imported review, not both.");
   dk::win32::NativeReviewLaunch launch;bool restored=false;
