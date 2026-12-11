@@ -237,6 +237,12 @@ int main(int argc,char** argv){
   assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg936{\\fonttbl{\\f0\\fnil Arial;}}\\f0 A}")},u""));
   assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fnil Arial;}}{\\object X}}")},u""));
   assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fnil Arial;}}\\cf9 A}")},u""));
+  auto pictureRtf=rtf("{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}\\f0 {\\pict\\pngblip\\picw1\\pich1 89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415408d763f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082}}");
+  auto pictures=composeTextRtf({aRtf,pictureRtf},u"\r\n");assert(pictures);
+  std::string picOut(pictures->begin(),pictures->end()-1);
+  assert(picOut.find("{\\pict\\pngblip\\picw1\\pich1 89504e470d0a1a0a")!=picOut.npos);
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\pict\\pngblip 0000000000000000}}")},u""));
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\pict\\pngblip\\bin8 abcdefgh}}")},u""));
   // Build valid CF_HTML with byte offsets (not character indices).
   std::string h="Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
   auto start=h.size(),end=start+8;auto digits=[](std::size_t n){auto x=std::to_string(n);return std::string(10-x.size(),'0')+x;};

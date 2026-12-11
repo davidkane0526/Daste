@@ -18,3 +18,5 @@ No removal of fallback or old release tags. No production data touched. Runtime 
 - Global copy-to-group runtime and direct packaged shortcut replay added after bdbed05 (pending CI). Verified baseline package: [48783178238](https://github.com/davidkane0526/Daste/actions/runs/48783178238/artifacts/16523635931). Local panel bindings remain open; integrated legacy build remains skipped.
 
 - Panel shortcut scope/dispatch implemented pending CI. RTF list tables, fields and object embedding remain open; actual local shortcut and modal tray command verification remains open. Verified adc951e [package](https://github.com/davidkane0526/Daste/actions/runs/48807838596/artifacts/16537351913).
+
+- RTF hexadecimal PNG/JPEG resource merge implemented; no claim of arbitrary object/list/field equivalence. Pending CI.

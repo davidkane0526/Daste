@@ -218,6 +218,27 @@ inline std::string separatorRtf(std::u16string_view value){
   else result+="\\u"+std::to_string(static_cast<std::int16_t>(c))+"?";
  }return result;
 }
+// Resource-independent hexadecimal picture. Preserve the encoded bytes
+// without decoding or expanding the image during composition.
+inline bool picture(std::string_view group){
+ if(group.rfind("{\\pict",0)!=0||group.size()<9||group.back()!='}'||group.size()>2u*1024u*1024u)return false;
+ std::size_t p=6;unsigned kind=0;std::vector<unsigned char> signature;int half=-1;std::size_t bytes=0;
+ auto hex=[](char c)->int{if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;return -1;};
+ while(p+1<group.size()){
+  whitespace(group,p);if(p+1==group.size())break;
+  if(group[p]=='\\'&&!bytes&&half<0){
+   auto c=control(group,p);if(!c)return false;
+   if(c->word=="pngblip"||c->word=="jpegblip"){if(kind||c->has)return false;kind=c->word=="pngblip"?1:2;}
+   else if(!oneOf(c->word,"picw pich picwgoal pichgoal picscalex picscaley piccropt piccropb piccropl piccropr bliptag")||!c->has)return false;
+   p=c->end;continue;
+  }
+  int n=hex(group[p++]);if(n<0||!kind)return false;
+  if(half<0)half=n;else{if(signature.size()<8)signature.push_back(static_cast<unsigned char>((half<<4)|n));++bytes;half=-1;}
+ }
+ if(half>=0||bytes<8)return false;
+ static const std::vector<unsigned char> png{137,80,78,71,13,10,26,10};
+ return kind==1?signature==png:signature.size()>=3&&signature[0]==255&&signature[1]==216&&signature[2]==255;
+}
 inline std::optional<std::string> rewrite(const Document& doc,const std::map<int,int>& fonts,const std::vector<int>& colors){
  std::string out;int depth=0;
  const auto defaultFont=fonts.find(doc.defaultFont);
@@ -228,6 +249,10 @@ inline std::optional<std::string> rewrite(const Document& doc,const std::map<int
  auto s=doc.body;
  for(std::size_t p=0;p<s.size();){
   char c=s[p];
+  if(c=='{'&&s.substr(p,6)=="{\\pict"){
+   auto end=groupEnd(s,p);if(!end)return {};auto image=s.substr(p,*end-p);if(!picture(image))return {};
+   out.append(image);p=*end;continue;
+  }
   if(c=='{'){if(++depth>32)return {};out+=c;++p;continue;}
   if(c=='}'){if(--depth<0)return {};out+=c;++p;continue;}
   if(c!='\\'){unsigned char v=c;if(v<32&&c!='\r'&&c!='\n'&&c!='\t')return {};out+=c;++p;continue;}
