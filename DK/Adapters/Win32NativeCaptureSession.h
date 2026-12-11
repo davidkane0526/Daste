@@ -17,6 +17,11 @@ class NativeCaptureSession{
  HostWindow host_;
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
+ const std::atomic<DWORD>* selectionPid_=nullptr;const std::atomic<DWORD>* selectionFocusPid_=nullptr;
+ bool selectionDeferred()noexcept{
+  if(!selectionPid_||!selectionFocusPid_)return false;const auto pid=selectionPid_->load();if(!pid)return false;
+  DWORD owner=0;GetWindowThreadProcessId(GetClipboardOwner(),&owner);return owner&&(owner==pid||owner==selectionFocusPid_->load());
+ }
  ULONGLONG retryAt_=0;unsigned retries_=0;DWORD retrySequence_=0;bool active_=false,pending_=false;
  void attempt()noexcept{
   if(active_)return;
@@ -28,6 +33,10 @@ class NativeCaptureSession{
   // Bound the loop so a busy clipboard cannot starve the owner message pump.
   for(unsigned pass=0;pass<3;++pass){
    const DWORD before=GetClipboardSequenceNumber();
+   // The UI arms the exact source process before sending Ctrl+C for a
+   // group action. Defer only that owner's auto capture until the UI
+   // submits the actual new token; unrelated owners continue normally.
+   if(selectionDeferred()){retrySequence_=before;retryAt_=GetTickCount64()+60;break;}
    const auto result=pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);});
    const DWORD after=GetClipboardSequenceNumber();
    const bool changed=before!=after||pending_;
@@ -55,13 +64,17 @@ class NativeCaptureSession{
   }
  }
 public:
- NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr)
- :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled){}
+ NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr,const std::atomic<DWORD>* selectionPid=nullptr,const std::atomic<DWORD>* selectionFocusPid=nullptr)
+ :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled),selectionPid_(selectionPid),selectionFocusPid_(selectionFocusPid){}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
  LocalSaveResult saveSelection(const ClipboardCaptureToken& token)noexcept{
   auto saved=pipeline_.committedSelection(token);
   if(saved.status==LocalSaveStatus::inserted||saved.status==LocalSaveStatus::duplicate)return saved;
   return saveCurrent(token.generation);
+ }
+ LocalSaveResult saveGroupSelection(const ClipboardCaptureToken& token,std::int64_t group)noexcept{
+  if(group<=0||!token.valid())return {LocalSaveStatus::rejected};
+  return pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true,token.generation,group,&token);
  }
  LocalSaveResult saveCurrent(std::uint64_t generation=0)noexcept{return pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true,generation);}
  bool pump()noexcept{

@@ -143,6 +143,18 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  static std::string_view formatName(ClipboardFormatId f){
   switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";case ClipboardFormatId::html:return "HTML Format";case ClipboardFormatId::png:return "PNG";case ClipboardFormatId::dib:return "CF_DIB";case ClipboardFormatId::dibV5:return "CF_DIBV5";case ClipboardFormatId::fileDrop:return "CF_HDROP";}return {};
  }
+ // Ditto creates a distinct record for a copy explicitly addressed to a
+ // group (Clip.cpp AddToDB skips duplicate detection for parent >= 0).
+ // Assign the destination in the same transaction as the bytes.
+ static bool validGroup(sqlite3* db,std::int64_t group){
+  if(!group)return true;if(group<0)return false;
+  auto q=sqlite_write::prepare(db,"SELECT 1 FROM clips WHERE id=? AND is_group=1");sqlite_write::integer(q.get(),1,group);return sqlite3_step(q.get())==SQLITE_ROW;
+ }
+ static void placeGroup(sqlite3* db,std::int64_t id,std::int64_t group){
+  if(!group)return;
+  auto q=sqlite_write::prepare(db,"UPDATE clips SET parent_id=?,group_rank=? WHERE id=? AND is_group=0");
+  sqlite_write::integer(q.get(),1,group);sqlite_write::require(sqlite3_bind_double(q.get(),2,nextRank(db,"SELECT coalesce(max(group_rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),3,id);sqlite_write::changed(db,q.get(),1);
+ }
  // Atomic local named capture. Only a fully mapped snapshot is eligible
  // for the existing narrow sync policy. The exact raw data is always local.
  LocalSaveResult saveNamed(const LocalClipboardRecord& record){
@@ -151,6 +163,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   for(std::size_t i=0;i<record.named.size();++i)for(std::size_t j=0;j<i;++j)if(record.named[i].name==record.named[j].name)return {R::rejected};
   try{
    auto* db=db_.get();Tx tx(db);
+   if(!validGroup(db,record.destinationGroup))return {R::rejected};
    std::optional<std::vector<std::uint8_t>> envelope;
    if(!record.localOnly&&record.namedSyncEligible&&!record.payload.empty())envelope=sync::encodeClip(record.payload);
    auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? ORDER BY c.id DESC");
@@ -167,7 +180,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
      if(!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
     }
     require(row==SQLITE_DONE);q.reset();
-    if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}
+    if(!record.destinationGroup&&same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}
    }
    require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
@@ -182,7 +195,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,displayKind);changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
-   rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
+   placeGroup(db,id,record.destinationGroup);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
   }catch(...){return {R::failed};}
  }
 public:
@@ -335,13 +348,14 @@ public:
   auto encoded=sync::encodeClip(canonical);if(!encoded)return {S::rejected};
   try{
    auto* db=db_.get();Tx tx(db);
+   if(!validGroup(db,record.destinationGroup))return {S::rejected};
    // Exact envelope equality, not hash/CRC. Scope only to local records;
    // imported clips never become fresh local observations.
    auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
    const int rc=sqlite3_step(q.get());
-   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}}
+   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(!record.destinationGroup&&duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}}
    else require(rc==SQLITE_DONE);q.reset();
-   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
+   const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));placeGroup(db,id,record.destinationGroup);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}
  }
  HistoryPayloadResult readPayload(ClipId id)override{

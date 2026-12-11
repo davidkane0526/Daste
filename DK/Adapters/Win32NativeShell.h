@@ -25,7 +25,7 @@ class NativeShortcutRegistry final:public IShortcutRegistry{
  static bool sameTarget(const HistoryShortcut& a,const HistoryShortcut& b){return a.id==b.id&&a.action==b.action;}
  bool bindHistory(int id,HistoryKey& h){
   h.binding={h.target.code,0,false};
-  if(!host_||!h.target.global||h.target.action!=HistoryShortcutAction::pasteOrOpen)return false;
+  if(!host_||!h.target.global||(h.target.action==HistoryShortcutAction::copyToGroup&&!h.target.group))return false;
   if(std::any_of(keys_.begin(),keys_.end(),[&](const auto& k){return k.code==h.target.code;})){h.binding.error=ERROR_HOTKEY_ALREADY_REGISTERED;return false;}
   h.binding.bound=RegisterHotKey(host_,id,modifiers(h.target.code),LOBYTE(LOWORD(h.target.code)))!=FALSE;
   if(!h.binding.bound)h.binding.error=GetLastError();return h.binding.bound;
@@ -62,10 +62,10 @@ public:
    // Keep unchanged registrations. Never recycle IDs while this object lives.
    for(auto it=history_.begin();it!=history_.end();){
     auto& h=it->second;
-    auto match=std::find_if(wanted.begin(),wanted.end(),[&](const auto& v){return sameTarget(v,h.target)&&v.code==h.target.code&&v.global&&v.action==HistoryShortcutAction::pasteOrOpen;});
+    auto match=std::find_if(wanted.begin(),wanted.end(),[&](const auto& v){return sameTarget(v,h.target)&&v.code==h.target.code&&v.global;});
     if(match==wanted.end()){if(h.binding.bound)UnregisterHotKey(host_,it->first);it=history_.erase(it);}else{wanted.erase(match);++it;}
    }
-   for(const auto& v:wanted)if(v.global&&v.action==HistoryShortcutAction::pasteOrOpen&&nextHistoryId_<=endHistoryId){
+   for(const auto& v:wanted)if(v.global&&nextHistoryId_<=endHistoryId){
     int id=nextHistoryId_++;auto [it,ok]=history_.emplace(id,HistoryKey{v,{}});if(ok)bindHistory(id,it->second);
    }
   }catch(...){}
@@ -79,9 +79,9 @@ public:
   refreshHistory();return {};
  }
  ShortcutBinding historyBinding(std::int64_t id,HistoryShortcutAction action)override{
-  if(historyPath_.empty()||action!=HistoryShortcutAction::pasteOrOpen)return {};
+  if(historyPath_.empty())return {};
   try{
-   NativeHistoryStore store(historyPath_,false);if(!store.historyShortcutTarget(id))return {};
+   NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target||(action==HistoryShortcutAction::copyToGroup&&!*target))return {};
    for(const auto& [key,h]:history_)if(h.target.id==id&&h.target.action==action){auto& k=h.binding;return {true,k.code,describe(k.code),shortcutReport(k.code!=0,k.bound,false,failure(k.error),k.error)};}
    for(const auto& v:store.historyShortcuts())if(v.id==id&&v.action==action)return {true,v.code,describe(v.code),shortcutReport(true,false,false,ShortcutFailure::other,0)};
    return {true,0,{},shortcutReport(false,false,false,ShortcutFailure::other,0)};
@@ -89,9 +89,9 @@ public:
  }
  ShortcutEditResult changeHistory(std::int64_t id,HistoryShortcutAction action,std::uint32_t code)override{
   using R=ShortcutEditStatus;
-  if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_||!valid(code)||action!=HistoryShortcutAction::pasteOrOpen)return {R::unavailable};
+  if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_||!valid(code))return {R::unavailable};
   try{
-   NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target)return {R::unavailable};
+   NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target||(action==HistoryShortcutAction::copyToGroup&&!*target))return {R::unavailable};
    refreshHistory();
    auto old=std::find_if(history_.begin(),history_.end(),[&](const auto& pair){return pair.second.target.id==id&&pair.second.target.action==action;});
    if(old!=history_.end()&&old->second.target.code==code&&old->second.binding.bound)return {R::unchanged};

@@ -32,7 +32,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  dk::app::Win32NativeRuntime* bufferCapture_=nullptr;
  enum class BufferCopyPhase{idle,releaseKeys,awaitClipboard,awaitCommit};
  BufferCopyPhase bufferCopy_=BufferCopyPhase::idle;
- unsigned copySlot_=0;bool cut_=false,copyRestore_=false;ULONGLONG copyDeadline_=0;
+ unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false;ULONGLONG copyDeadline_=0;
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
@@ -68,7 +68,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
-  if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
+  if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;if(copyGroup_&&bufferCapture_)bufferCapture_->disarmGroupCapture();copyGroup_=0;groupSequence_=0;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
  }
  void completeBufferRestore()noexcept{
   if(!bufferClipboard_.ready()||!restoreAt_)return;
@@ -95,19 +95,19 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   // exist only on the current clipboard. Keep it accessible to the user.
   if(GetTickCount64()>=copyDeadline_){finishBufferRestore(true);return;}
   if(bufferCopy_==BufferCopyPhase::releaseKeys){
-   if(!bufferClipboard_.originalIntact()||!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
+   if((copyGroup_?GetClipboardSequenceNumber()!=groupSequence_:!bufferClipboard_.originalIntact())||!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
    if(dk::win32::modifiersDown())return;
-   if(!quickTarget_.sendBoundCopy(bufferClipboard_.originalSequence(),cut_)){finishBufferRestore(true);return;}
+   if(!quickTarget_.sendBoundCopy(copyGroup_?groupSequence_:bufferClipboard_.originalSequence(),cut_)){finishBufferRestore(true);return;}
    bufferCopy_=BufferCopyPhase::awaitClipboard;copyDeadline_=GetTickCount64()+1500;return;
   }
   if(bufferCopy_==BufferCopyPhase::awaitClipboard){
    if(!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
    dk::win32::Win32ClipboardCapturePort port;auto observed=port.observe();
-   if(!observed.ready()||observed.token.generation==bufferClipboard_.originalSequence())return;
+   if(!observed.ready()||observed.token.generation==(copyGroup_?groupSequence_:bufferClipboard_.originalSequence()))return;
    DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(observed.token.owner)),&pid);
    if(!pid||(pid!=quickTarget_.pid&&pid!=quickTarget_.focusProcess)){finishBufferRestore(true);return;}
-   if(!bufferClipboard_.markExternalReplacement(observed.token))return;
-   if(!bufferCapture_||!bufferCapture_->requestBufferCapture(observed.token,copySlot_)){finishBufferRestore(true);return;}
+   if(!copyGroup_&&!bufferClipboard_.markExternalReplacement(observed.token))return;
+   if(!bufferCapture_||!(copyGroup_?bufferCapture_->requestGroupCapture(observed.token,copyGroup_):bufferCapture_->requestBufferCapture(observed.token,copySlot_))){finishBufferRestore(true);return;}
    dk::win32::traceClipboardRestore("buffer-copy-request",static_cast<DWORD>(observed.token.generation),static_cast<long>(copySlot_));
    bufferCopy_=BufferCopyPhase::awaitCommit;copyDeadline_=GetTickCount64()+5000;return;
   }
@@ -115,6 +115,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   if(!result)return;
   dk::win32::traceClipboardRestore("buffer-copy-commit",0,result);
   if(result<0){finishBufferRestore(true);return;}
+  if(copyGroup_){finishBufferRestore();dk::historyCommitted();return;} // Group copy leaves the selected data on the clipboard.
   KillTimer(owner_,copyTimer);bufferCopy_=BufferCopyPhase::idle;copyRestore_=true;scheduleBufferRestore(false);
  }
  void completeQuickPaste()noexcept{
@@ -134,23 +135,29 @@ public:
  void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void bindBufferCapture(dk::app::Win32NativeRuntime* runtime)noexcept override{bufferCapture_=runtime;}
  void historyShortcut(dk::HistoryShortcut action)noexcept override{
+  if(action.action==dk::HistoryShortcutAction::copyToGroup){if(action.group)runShortcut({},0,action.id);return;}
   if(action.action!=dk::HistoryShortcutAction::pasteOrOpen)return;
   if(action.group){
    try{
-    if(!backend_||!owner_||dk_native::busy||dk_native::previewEditing||bufferClipboard_.ready()||quickId_)return;
+    if(!backend_||!owner_||dk_native::busy||dk_native::previewEditing||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle||quickId_)return;
     if(!dk_native::show(owner_,false)||!dk_native::panel)return;
     dk_native::closeSettings(dk_native::panel);dk_native::board=action.id;dk_native::favorites=false;dk_native::filter=0;dk_native::query.clear();dk_native::cursors.assign(1,0);dk_native::requestPage(dk_native::panel);
    }catch(...){}
   }else runShortcut({},action.id);
  }
  void shortcut(dk::ShortcutSlot slot)noexcept override{runShortcut(slot,0);}
- void runShortcut(dk::ShortcutSlot slot,std::int64_t directId)noexcept{
+ void runShortcut(dk::ShortcutSlot slot,std::int64_t directId,std::int64_t group=0)noexcept{
   try{
-   if(!backend_||!owner_||quickId_||bufferClipboard_.ready()||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
-   if(!directId&&(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
+   if(!backend_||!owner_||quickId_||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
+   if(!directId&&!group&&(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;
    quickTarget_.bind(root,lastFocus_);if(!quickTarget_.focusedTarget())return;
+   if(group){
+    groupSequence_=GetClipboardSequenceNumber();if(!groupSequence_||!bufferCapture_||!bufferCapture_->armGroupCapture(quickTarget_.pid,quickTarget_.focusProcess))return;
+    copyGroup_=group;cut_=false;bufferCopy_=BufferCopyPhase::releaseKeys;copyDeadline_=GetTickCount64()+1500;
+    if(!SetTimer(owner_,copyTimer,25,nullptr)){finishBufferRestore(true);return;}completeBufferCopy();return;
+   }
    if(slot.group==dk::ShortcutGroup::buffer&&slot.index%3!=1){
     if(!bufferCapture_||!bufferClipboard_.capture()||!quickTarget_.focusedTarget()||!bufferClipboard_.originalIntact()){finishBufferRestore(true);return;}
     copySlot_=slot.index/3;cut_=slot.index%3==2;bufferCopy_=BufferCopyPhase::releaseKeys;copyDeadline_=GetTickCount64()+1500;
@@ -200,7 +207,7 @@ public:
  bool manageLocalHistory(HWND hwnd)noexcept override{return manageLocalHistoryAction(hwnd,0);}
  bool manageLocalHistoryAction(HWND hwnd,int action)noexcept{
   try{
-   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready())return false;
+   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    auto path=dk::win32::standalonePath();
    auto question=path+(chinese?L"\n\n是：备份数据库快照；否：按当前已启用的清理规则清理；取消：返回。":L"\n\nYes: create a database snapshot backup; No: run enabled retention rules; Cancel: return.");
@@ -221,7 +228,7 @@ public:
  }
  bool importLocalPreferences(HWND hwnd)noexcept{
   try{
-   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready())return false;
+   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    // Explicitly choose the installed configuration or a portable file.
    const auto sourceChoice=MessageBoxW(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
@@ -268,7 +275,7 @@ public:
  }
  bool openLocalImport(HWND hwnd)noexcept override{
   try{
-   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||importTask_.valid()||dk_native::databaseTaskGate.occupied())return false;
+   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle||importTask_.valid()||dk_native::databaseTaskGate.occupied())return false;
    wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!GetOpenFileNameW(&ofn))return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;

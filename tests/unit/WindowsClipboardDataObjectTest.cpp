@@ -207,7 +207,8 @@ int main(int argc,char** argv) {
      wchar_t bufferAction[16]{},slotText[8]{};
      GetEnvironmentVariableW(L"DASTE_CI_BUFFER_ACTION",bufferAction,16);
      GetEnvironmentVariableW(L"DASTE_CI_BUFFER_SLOT",slotText,8);
-     const bool copyTest=!wcscmp(bufferAction,L"copy"),cutTest=!wcscmp(bufferAction,L"cut");
+     const bool groupTest=!wcscmp(bufferAction,L"group"),directTest=!wcscmp(bufferAction,L"direct");
+     const bool copyTest=!wcscmp(bufferAction,L"copy")||groupTest,cutTest=!wcscmp(bufferAction,L"cut");
      const unsigned slot=slotText[0]?static_cast<unsigned>(slotText[0]-L'0'):0;
      if(slot>=5)return 108;
      const wchar_t sentinel[]=L"Daste CI sentinel - must not be pasted";
@@ -279,7 +280,7 @@ int main(int argc,char** argv) {
       if(!stableFocus()){logState("pre-hotkey-focus-failed");return 94;}
       if(copyTest||cutTest)SendMessageW(edit,EM_SETSEL,0,-1);
       logState("hotkey-dispatch");
-      INPUT keys[6]{};const WORD key=copyTest?static_cast<WORD>(VK_F1+slot):cutTest?static_cast<WORD>(VK_F15+slot):bufferTest?static_cast<WORD>(slot?VK_F19+slot:VK_F9):VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
+      INPUT keys[6]{};const WORD key=groupTest?VK_F11:directTest?VK_F10:copyTest?static_cast<WORD>(VK_F1+slot):cutTest?static_cast<WORD>(VK_F15+slot):bufferTest?static_cast<WORD>(slot?VK_F19+slot:VK_F9):VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
       for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
       const auto sent=SendInput(6,keys,sizeof(INPUT));focusTrace<<"input_count="<<sent<<"\n";logState("hotkey-sent");if(sent!=6)return 98;
      }
@@ -297,6 +298,20 @@ int main(int argc,char** argv) {
      {std::ofstream file(std::filesystem::path(resultPath),std::ios::binary);if(n>0)file.write(utf,n-1);if(!file)return 99;}
      const bool match=cutTest?!actual[0]:wcscmp(actual,expected)==0;
      focusTrace<<"actual_utf8="<<utf<<" match="<<match<<"\n";focusTrace.flush();
+     if(match&&groupTest){
+      bool copied=false;const auto end=GetTickCount64()+5000;
+      while(GetTickCount64()<end){
+       pump();if(OpenClipboard(root)){
+        if(GetClipboardSequenceNumber()!=beforeBuffer&&!IsClipboardFormatAvailable(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"))){
+         auto h=GetClipboardData(CF_UNICODETEXT);auto p=h?static_cast<const wchar_t*>(GlobalLock(h)):nullptr;
+         const auto bytes=(wcslen(expected)+1)*sizeof(wchar_t);copied=p&&GlobalSize(h)>=bytes&&std::memcmp(p,expected,bytes)==0;if(p)GlobalUnlock(h);
+        }CloseClipboard();
+       }if(copied)break;Sleep(50);
+      }
+      if(!copied)return 109;
+      // Keep the real producer alive long enough for the worker to commit.
+      const auto settle=GetTickCount64()+1000;while(GetTickCount64()<settle){pump();Sleep(20);}
+     }
      if(match&&bufferTest){
       auto matches=[&](UINT format,const void* value,std::size_t bytes){auto h=GetClipboardData(format);if(!h||GlobalSize(h)<bytes)return false;auto p=GlobalLock(h);if(!p)return false;const bool same=std::memcmp(p,value,bytes)==0;GlobalUnlock(h);return same;};
       bool restored=false,textRestored=false,markerRestored=false,customRestored=false;const auto end=GetTickCount64()+5000;

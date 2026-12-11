@@ -115,6 +115,22 @@ int main(int argc,char** argv){
   assert(store.saveLocal({first,"win32:notepad.exe",200}).status==LocalSaveStatus::inserted);
   assert(store.saveLocal({second,"win32:notepad.exe",300}).status==LocalSaveStatus::duplicate&&store.count()==2);
  }
+ {
+  const auto fixture=local+".group-capture";std::filesystem::remove(fixture);
+  {NativeHistoryStore store(fixture);NativeHistoryRepository repo(fixture);
+   HistoryMutationRequest board;board.kind=HistoryMutationKind::createBoard;board.name=u"Group capture";auto group=repo.mutate(board);assert(group.committed());
+   auto original=store.saveLocal({text,"win32:notepad.exe",100});assert(original.status==LocalSaveStatus::inserted);
+   LocalClipboardRecord record{text,"win32:notepad.exe",200};record.destinationGroup=group.createdId;
+   auto first=store.saveLocal(record),second=store.saveLocal(record);assert(first.status==LocalSaveStatus::inserted&&second.status==LocalSaveStatus::inserted&&first.id!=second.id&&first.id!=original.id);
+   auto rows=repo.queryLayers("",0,48,0,group.createdId).second.rows;assert(rows.size()==2&&rows[0].id==second.id&&rows[1].id==first.id);
+   assert(store.readPayload(original.id).payload==text&&store.readPayload(first.id).payload==text);
+   record.named={{"CF_UNICODETEXT",{65,0,0,0}},{"Daste.Test.Group",{0,255,1}}};record.localOnly=true;
+   auto named=store.saveLocal(record);assert(named.status==LocalSaveStatus::inserted&&store.count()==5);
+   assert(repo.queryLayers("",0,48,0,group.createdId).second.rows.size()==3);
+   record.destinationGroup=original.id;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==5);
+   record.destinationGroup=999;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==5);
+  }std::filesystem::remove(fixture);
+ }
  {NativeHistoryStore reopened(local);assert(reopened.count()==2&&reopened.readPayload(1).payload==text);assert(reopened.saveLocal({text,"win32:notepad.exe",500}).status==LocalSaveStatus::duplicate);}
  {
   auto src=open(legacy);

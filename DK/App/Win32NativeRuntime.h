@@ -21,7 +21,8 @@ class Win32NativeRuntime{
  // UI submits one exact external clipboard observation; capture worker
  // owns its database connection and reports only committed slot assignment.
  std::atomic<int> bufferStatus_{0}; // idle, queued, running, saved, failed
- ClipboardCaptureToken bufferToken_{};unsigned bufferSlot_=0;
+ ClipboardCaptureToken bufferToken_{};unsigned bufferSlot_=0;std::int64_t selectionGroup_=0;
+ std::atomic<DWORD> selectionPid_{0},selectionFocusPid_{0};
  bool namedCapture_=false;const std::atomic_bool* enabled_=nullptr;
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
@@ -42,7 +43,7 @@ public:
     bool signalled=false;
     try{
      NativeHistoryStore store(path_,false);
-     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_);
+     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_);
      const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
      if(started){
       while(!stop_.load()){
@@ -52,8 +53,8 @@ public:
         bool saved=false;
         win32::Win32ClipboardCapturePort port;
         if(port.validate(bufferToken_)==ClipboardCaptureStatus::observed){
-         auto result=session.saveSelection(bufferToken_);
-         if((result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(bufferSlot_,result.id)){
+         auto result=selectionGroup_?session.saveGroupSelection(bufferToken_,selectionGroup_):session.saveSelection(bufferToken_);
+         if((result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&(selectionGroup_||store.assignCopyBuffer(bufferSlot_,result.id))){
           saved=true;if(notify_)notify_(context_,result.id);
          }
         }
@@ -76,7 +77,22 @@ public:
  bool requestBufferCapture(const ClipboardCaptureToken& token,unsigned slot)noexcept{
   if(GetCurrentThreadId()!=owner_||!running()||slot>=5||!token.valid())return false;
   const auto state=bufferStatus_.load();if(state==1||state==2)return false;
-  bufferToken_=token;bufferSlot_=slot;bufferStatus_.store(1);return true;
+  bufferToken_=token;bufferSlot_=slot;selectionGroup_=0;bufferStatus_.store(1);return true;
+ }
+ // One explicit selection-to-group operation at a time, armed before
+ // input dispatch. The worker does not touch unrelated clipboard owners.
+ bool armGroupCapture(DWORD pid,DWORD focusPid)noexcept{
+  if(GetCurrentThreadId()!=owner_||!running()||!pid||!focusPid||selectionPid_.load())return false;
+  const auto state=bufferStatus_.load();if(state==1||state==2)return false;
+  selectionFocusPid_.store(focusPid);selectionPid_.store(pid);return true;
+ }
+ void disarmGroupCapture()noexcept{if(GetCurrentThreadId()==owner_){selectionPid_.store(0);selectionFocusPid_.store(0);}}
+ bool requestGroupCapture(const ClipboardCaptureToken& token,std::int64_t group)noexcept{
+  if(GetCurrentThreadId()!=owner_||!running()||group<=0||!token.valid())return false;
+  DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(token.owner)),&pid);
+  if(!pid||!selectionPid_.load()||(pid!=selectionPid_.load()&&pid!=selectionFocusPid_.load()))return false;
+  const auto state=bufferStatus_.load();if(state==1||state==2)return false;
+  bufferToken_=token;selectionGroup_=group;bufferStatus_.store(1);return true;
  }
  // 0=pending, 1=saved, -1=failed. Only the UI owner consumes results.
  int takeBufferCaptureResult()noexcept{

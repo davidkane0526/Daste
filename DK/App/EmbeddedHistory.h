@@ -2129,12 +2129,12 @@ void editSecondaryKey(HWND hwnd,dk::ShortcutSlot slot){
  if(result.status==dk::ShortcutEditStatus::conflict)prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);
  else if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged)prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
 }
-void editHistoryKey(HWND hwnd,std::int64_t id){
+void editHistoryKey(HWND hwnd,std::int64_t id,dk::HistoryShortcutAction kind=dk::HistoryShortcutAction::pasteOrOpen){
  if(!nativeScope()||archivePreview||id<=0||busy||!sameDatabase())return;
- auto& registry=dk::panel::backend().shortcuts();auto current=registry.historyBinding(id,dk::HistoryShortcutAction::pasteOrOpen);if(!current.available)return;
+ auto& registry=dk::panel::backend().shortcuts();auto current=registry.historyBinding(id,kind);if(!current.available)return;
  dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=current.code;
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;
- const auto result=registry.changeHistory(id,dk::HistoryShortcutAction::pasteOrOpen,editor.key);
+ const auto result=registry.changeHistory(id,kind,editor.key);
  if(result.status==dk::ShortcutEditStatus::conflict)prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);
  else if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged)prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
 }
@@ -4034,7 +4034,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000)){PostMessageW(hwnd,uiReload,0,0);return 0;}
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
    if(transition.closing())return 0;
-   if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));switch(wp){case VK_ESCAPE:closeBoards(hwnd);return 0;case VK_LEFT:moveBoardSelection(hwnd,-1);break;case VK_RIGHT:moveBoardSelection(hwnd,1);break;case VK_UP:moveBoardSelection(hwnd,-static_cast<int>(grid.columns));break;case VK_DOWN:moveBoardSelection(hwnd,static_cast<int>(grid.columns));break;case VK_PRIOR:moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));break;case VK_NEXT:moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));break;case VK_HOME:moveBoardSelection(hwnd,-101);break;case VK_END:moveBoardSelection(hwnd,101);break;case VK_RETURN:case VK_SPACE:openSelectedBoard(hwnd);break;case VK_F2:boardCommand(hwnd,3);break;case VK_F3:if(boardSelection&&boardSelection<=page.boards.size())editHistoryKey(hwnd,page.boards[boardSelection-1].id);break;case VK_DELETE:boardCommand(hwnd,4);break;default:break;}return 0;}
+   if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));switch(wp){case VK_ESCAPE:closeBoards(hwnd);return 0;case VK_LEFT:moveBoardSelection(hwnd,-1);break;case VK_RIGHT:moveBoardSelection(hwnd,1);break;case VK_UP:moveBoardSelection(hwnd,-static_cast<int>(grid.columns));break;case VK_DOWN:moveBoardSelection(hwnd,static_cast<int>(grid.columns));break;case VK_PRIOR:moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));break;case VK_NEXT:moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));break;case VK_HOME:moveBoardSelection(hwnd,-101);break;case VK_END:moveBoardSelection(hwnd,101);break;case VK_RETURN:case VK_SPACE:openSelectedBoard(hwnd);break;case VK_F2:boardCommand(hwnd,3);break;case VK_F3:if(boardSelection&&boardSelection<=page.boards.size())editHistoryKey(hwnd,page.boards[boardSelection-1].id,(GetKeyState(VK_SHIFT)&0x8000)?dk::HistoryShortcutAction::copyToGroup:dk::HistoryShortcutAction::pasteOrOpen);break;case VK_DELETE:boardCommand(hwnd,4);break;default:break;}return 0;}
    if(settingsOpen&&updateView){switch(wp){case VK_ESCAPE:updateAction(hwnd,0);break;case VK_TAB:case VK_RIGHT:case VK_DOWN:updateSelection=(updateSelection+1)%6;break;case VK_LEFT:case VK_UP:updateSelection=(updateSelection+5)%6;break;case VK_RETURN:case VK_SPACE:updateAction(hwnd,updateSelection);break;}InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(settingsOpen&&settingsIndexOpen){
      int count=static_cast<int>(std::size(settingsTabs));

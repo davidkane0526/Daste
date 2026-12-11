@@ -190,6 +190,31 @@ function Replay([string]$exe,[string]$kind){
    Read-Snapshot $db (Join-Path $outputPath 'candidate-all-buffers.json')
    $all=Get-Content -LiteralPath (Join-Path $outputPath 'candidate-all-buffers.json') -Raw | ConvertFrom-Json
    if(@($all.rows).Count -ne 18){throw "Unexpected history count after five copy/cut/paste slots: $(@($all.rows).Count)"}
+   # Reopen the same isolated profile with persisted record bindings. No
+   # test-only hotkey route: these are normal global RegisterHotKey chords.
+   Stop-Process -Id $p.Id -Force;$p.WaitForExit()
+   & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); i=c.execute('SELECT id FROM clips WHERE title=?',('Daste burst 03',)).fetchone()[0]; g=c.execute('INSERT INTO clips(origin,title,is_group,favorite) VALUES(1,?,1,1)',('CI shortcut group',)).lastrowid; c.execute('INSERT INTO native_history_shortcuts VALUES(?,?,?,1)',(i,0,0x0679)); c.execute('INSERT INTO native_history_shortcuts VALUES(?,?,?,1)',(g,1,0x067a)); c.commit()" $db
+   if($LASTEXITCODE){throw 'Record shortcut fixture setup failed'}
+   $p=Start-Process -FilePath $exe -ArgumentList '--fresh' -WorkingDirectory (Split-Path $exe) -PassThru
+   $deadline=[DateTime]::UtcNow.AddSeconds(45);$panel=[IntPtr]::Zero
+   while([DateTime]::UtcNow -lt $deadline){
+    if($p.HasExited){throw 'Candidate exited after shortcut fixture restart'}
+    $panel=[BinaryReplayWindow]::Find([uint32]$p.Id,'DasteEmbeddedHistory',$true);if($panel -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 150
+   }
+   if($panel -eq [IntPtr]::Zero){throw 'Candidate record shortcut panel unavailable'}
+   foreach($action in @('direct','group')){
+    $env:DASTE_CI_BUFFER_ACTION=$action
+    $env:DASTE_CI_PASTE_EXPECTED='Daste burst 03'
+    $env:DASTE_CI_PASTE_READY=Join-Path $outputPath "record-$action-ready.txt"
+    $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath "record-$action.txt"
+    try{Invoke-Producer '--ci-paste-target'}finally{
+     Remove-Item Env:DASTE_CI_BUFFER_ACTION -ErrorAction SilentlyContinue
+     $focus="$env:DASTE_CI_PASTE_RESULT.focus";if(Test-Path -LiteralPath $focus){Get-Content -LiteralPath $focus | ForEach-Object {Write-Host "record-$action $_"}}
+    }
+   }
+   & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); g=c.execute('SELECT id FROM clips WHERE title=? AND is_group=1',('CI shortcut group',)).fetchone()[0]; root=c.execute('SELECT count(*) FROM clips WHERE title=? AND parent_id=0',('Daste burst 03',)).fetchone()[0]; child=c.execute('SELECT count(*) FROM clips WHERE title=? AND parent_id=?',('Daste burst 03',g)).fetchone()[0]; total=c.execute('SELECT count(*) FROM clips').fetchone()[0]; print('root',root,'group',child,'total',total); assert (root,child,total)==(1,1,20)" $db
+   if($LASTEXITCODE){throw 'Group capture moved existing history or inserted an extra record'}
+   Read-Snapshot $db (Join-Path $outputPath 'candidate-record-shortcuts.json')
   }
  }finally{
   if($p -and -not $p.HasExited){

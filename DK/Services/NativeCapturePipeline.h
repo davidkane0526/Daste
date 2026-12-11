@@ -13,6 +13,7 @@ struct LocalClipboardRecord{
  LocalNamedFormats named;
  bool namedSyncEligible=false;bool localOnly=false;
  std::vector<std::uint8_t> sourceIcon;
+ std::int64_t destinationGroup=0; // Explicit copy-to-group; never deduplicate against existing clips.
 };
 class ILocalClipboardStore{
 public:
@@ -42,13 +43,13 @@ public:
  // Selection shortcuts reuse a committed exact observation; explicit
  // manual saves retain their separate behavior.
  LocalSaveResult committedSelection(const ClipboardCaptureToken& token)const noexcept{return last_.matches(token)?lastResult_:LocalSaveResult{LocalSaveStatus::rejected};}
- template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr,bool manual=false,std::uint64_t expectedGeneration=0)noexcept{
+ template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr,bool manual=false,std::uint64_t expectedGeneration=0,std::int64_t group=0,const ClipboardCaptureToken* exact=nullptr)noexcept{
   using S=LocalSaveStatus;
   try{
    if(cancel&&cancel->load())return {S::rejected};
    const auto ticket=syncCommit_&&!manual?syncCommit_->observation():0;
    auto observed=port_.observe();
-   if(!observed.ready()||(expectedGeneration&&observed.token.generation!=expectedGeneration)||(!manual&&last_.matches(observed.token)))return {S::rejected};
+   if(!observed.ready()||(expectedGeneration&&observed.token.generation!=expectedGeneration)||(exact&&!exact->matches(observed.token))||(!manual&&last_.matches(observed.token))||group<0||(group&&!manual))return {S::rejected};
    auto source=admission_.source(observed.token);
    if(!sync::sourceAllowed(policy_,source))return {S::rejected};
    auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);
@@ -56,6 +57,7 @@ public:
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
+   record.destinationGroup=group;
    if(source.uncertainOwner||!admission_.syncAllowed(observed.token)){record.localOnly=true;record.namedSyncEligible=false;}
    // Privacy and data must agree at the end of the snapshot. Later clipboard
    // changes do not invalidate bytes already copied into our own memory.

@@ -14,3 +14,5 @@ Evidence: [verified standalone package, 8328677](https://github.com/davidkane052
 | Legacy fallback | scripts/stage_daste.py, DK/Adapters/Ditto*, vendor/Ditto | Intentionally retained separate build | Integrated job skipped, not a verified pass. |
 
 No removal of fallback or old release tags. No production data touched. Runtime independence does not establish complete feature parity. Keep evidence tied to exact candidate SHA and artifact; never mark a skipped job as passed.
+
+- Global copy-to-group runtime and direct packaged shortcut replay added after bdbed05 (pending CI). Verified baseline package: [48783178238](https://github.com/davidkane0526/Daste/actions/runs/48783178238/artifacts/16523635931). Local panel bindings remain open; integrated legacy build remains skipped.
