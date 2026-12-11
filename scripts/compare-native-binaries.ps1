@@ -57,7 +57,7 @@ public static class BinaryReplayWindow {
   [MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)] public string szInfoTitle;
   public uint dwInfoFlags;public Guid guidItem;public IntPtr hBalloonIcon;
  }
- [DllImport("shell32.dll",CharSet=CharSet.Unicode)] private static extern bool Shell_NotifyIconW(uint message,ref NID data);
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] private static extern bool Shell_NotifyIconW(uint message,ref NID data);
  public static bool HasTrayIcon(IntPtr window){
   var data=new NID{hWnd=window,uID=1,uFlags=4,szTip="Daste",szInfo="",szInfoTitle=""};
   data.cbSize=(uint)Marshal.SizeOf(typeof(NID));return Shell_NotifyIconW(1,ref data);
@@ -157,10 +157,23 @@ function Replay([string]$exe,[string]$kind){
 try{
  $old=Expand-Verified (Join-Path $release $zipName) $oldSha 'old'
  $new=Expand-Verified $candidate $env:GITHUB_SHA 'candidate'
- Replay $old 'old'
- Replay $new 'candidate'
- & python (Join-Path $PSScriptRoot 'compare-native-binaries.py') compare $outputPath
- if($LASTEXITCODE){throw 'Binary comparison failed'}
+ $failures=@()
+ foreach($baseline in @(@{exe=$old;kind='old'},@{exe=$new;kind='candidate'})){
+  try{Replay $baseline.exe $baseline.kind}
+  catch{
+   $failure="$($baseline.kind): $($_.Exception.Message)"
+   $failures+=$failure
+   $failure | Set-Content -LiteralPath (Join-Path $outputPath "$($baseline.kind)-failure.txt") -Encoding utf8
+   Write-Warning $failure
+  }
+ }
+ $complete=$true
+ foreach($kind in @('old','candidate')){foreach($stage in @('public','alternate','fallback')){if(-not(Test-Path -LiteralPath (Join-Path $outputPath "$kind-$stage.json"))){$complete=$false}}}
+ if($complete){
+  & python (Join-Path $PSScriptRoot 'compare-native-binaries.py') compare $outputPath
+  if($LASTEXITCODE){$failures+='Binary comparison failed'}
+ }else{$failures+='Incomplete binary snapshots'}
+ if($failures.Count){throw ($failures -join [Environment]::NewLine)}
 }catch{
  $_.Exception.Message | Set-Content -LiteralPath (Join-Path $outputPath 'failure.txt') -Encoding utf8
  throw

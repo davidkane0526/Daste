@@ -1,6 +1,6 @@
 #include <cstdio>
-#include <commctrl.h>
 #include "Win32ClipboardPayloadReader.h"
+#include <commctrl.h>
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
 #include "Win32ClipboardChangeSource.h"
