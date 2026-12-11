@@ -72,8 +72,8 @@ public static class BinaryReplayWindow {
 }
 '@
 function Invoke-Producer([string]$argument){
- $p=Start-Process -FilePath $producerPath -ArgumentList $argument -PassThru
- if(-not $p.WaitForExit(15000)){Stop-Process -Id $p.Id -Force;throw "Producer timeout $argument"}
+ $p=Start-Process -FilePath $producerPath -ArgumentList $argument -PassThru -NoNewWindow
+ if(-not $p.WaitForExit(25000)){Stop-Process -Id $p.Id -Force;throw "Producer timeout $argument"}
  if($p.ExitCode){throw "Producer $argument failed: $($p.ExitCode)"}
 }
 function Read-Snapshot([string]$db,[string]$file){
@@ -138,7 +138,11 @@ function Replay([string]$exe,[string]$kind){
   $env:DASTE_CI_PASTE_READY=Join-Path $outputPath "$kind-paste-ready.txt"
   $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath "$kind-paste.txt"
   $env:DASTE_CI_PASTE_HOTKEY='1'
-  Invoke-Producer '--ci-paste-target'
+  try{Invoke-Producer '--ci-paste-target'}finally{
+   $focus="$env:DASTE_CI_PASTE_RESULT.focus"
+   if(Test-Path -LiteralPath $focus){Get-Content -LiteralPath $focus | ForEach-Object {Write-Host "$kind $_"}}
+   if(Test-Path -LiteralPath $env:DASTE_CI_PASTE_RESULT){Write-Host "$kind actual pasted text: '$(Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw)'"}
+  }
   if((Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw) -ne $env:DASTE_CI_PASTE_EXPECTED){throw "$kind actual target paste mismatch"}
   Test-ExplorerRestart $p $kind
   Invoke-Producer '--ci-copy-post-explorer'

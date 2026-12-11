@@ -166,16 +166,37 @@ int main(int argc,char** argv) {
      HWND root=CreateWindowExW(0,cls.lpszClassName,L"Daste CI actual paste target",WS_OVERLAPPEDWINDOW|WS_VISIBLE,100,100,500,180,nullptr,nullptr,cls.hInstance,nullptr);
      HWND edit=root?CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,12,12,440,40,root,nullptr,cls.hInstance,nullptr):nullptr;
      if(!root||!edit)return 92;
+     std::ofstream focusTrace(std::filesystem::path(std::wstring(resultPath)+L".focus"),std::ios::binary);
+     auto logState=[&](const char* phase){
+      DWORD fgPid=0,clipPid=0;const auto fg=GetForegroundWindow();GetWindowThreadProcessId(fg,&fgPid);GetWindowThreadProcessId(GetClipboardOwner(),&clipPid);
+      wchar_t clsName[128]{};GetClassNameW(fg,clsName,128);char clsUtf[512]{};WideCharToMultiByte(CP_UTF8,0,clsName,-1,clsUtf,512,nullptr,nullptr);
+      focusTrace<<phase<<" t="<<GetTickCount64()<<" foreground_pid="<<fgPid<<" foreground_class="<<clsUtf<<" target_pid="<<GetCurrentProcessId()<<" root_focused="<<(fg==root)<<" edit_focused="<<(GetFocus()==edit)<<" clipboard_pid="<<clipPid<<" sequence="<<GetClipboardSequenceNumber()<<" edit_length="<<GetWindowTextLengthW(edit)<<"\n";focusTrace.flush();
+     };
      auto pump=[](){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}};
+     auto stableFocus=[&](){
+      SetWindowPos(root,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
+      ULONGLONG stable=0;const auto deadline=GetTickCount64()+4000;bool clicked=false;
+      while(GetTickCount64()<deadline){
+       pump();const auto now=GetTickCount64();
+       if(GetForegroundWindow()==root&&GetFocus()==edit){if(!stable)stable=now;if(now-stable>=200)return true;}
+       else{
+        stable=0;SetForegroundWindow(root);SetFocus(edit);
+        if(GetForegroundWindow()!=root&&!clicked){
+         POINT point{30,20};ClientToScreen(edit,&point);
+         if(WindowFromPoint(point)==edit){
+          SetCursorPos(point.x,point.y);INPUT click[2]{};for(auto& item:click)item.type=INPUT_MOUSE;
+          click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+          clicked=SendInput(2,click,sizeof(INPUT))==2;
+         }
+        }
+       }
+       Sleep(20);
+      }
+      return false;
+     };
      ShowWindow(root,SW_SHOW);SetForegroundWindow(root);SetFocus(edit);
-     if(GetForegroundWindow()!=root){
-      POINT point{30,20};ClientToScreen(edit,&point);SetCursorPos(point.x,point.y);
-      INPUT click[2]{};for(auto& item:click)item.type=INPUT_MOUSE;
-      click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
-      if(SendInput(2,click,sizeof(INPUT))!=2)return 93;
-     }
-     for(unsigned i=0;i<100&&GetForegroundWindow()!=root;++i){pump();Sleep(20);}
-     SetFocus(edit);if(GetForegroundWindow()!=root||GetFocus()!=edit)return 94;
+     if(!stableFocus()){logState("initial-focus-failed");return 94;}
+     logState("initial-focus-stable");
      // A distinct ignored sentinel proves the paste came from the history,
      // not from the fixture that happened to be on the clipboard last.
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(root)){opened=true;break;}Sleep(20);}
@@ -253,16 +274,29 @@ int main(int argc,char** argv) {
      }
      {std::ofstream file(std::filesystem::path(ready),std::ios::binary);file<<"ready";if(!file)return 97;}
      if(GetEnvironmentVariableW(L"DASTE_CI_PASTE_HOTKEY",hotkey,16)&&wcscmp(hotkey,L"1")==0){
+      // Clipboard publication and console activity may have displaced the
+      // target. Validate focus immediately before the only hotkey injection.
+      if(!stableFocus()){logState("pre-hotkey-focus-failed");return 94;}
+      if(copyTest||cutTest)SendMessageW(edit,EM_SETSEL,0,-1);
+      logState("hotkey-dispatch");
       INPUT keys[6]{};const WORD key=copyTest?static_cast<WORD>(VK_F1+slot):cutTest?static_cast<WORD>(VK_F15+slot):bufferTest?static_cast<WORD>(slot?VK_F19+slot:VK_F9):VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
       for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
-      if(SendInput(6,keys,sizeof(INPUT))!=6)return 98;
+      const auto sent=SendInput(6,keys,sizeof(INPUT));focusTrace<<"input_count="<<sent<<"\n";logState("hotkey-sent");if(sent!=6)return 98;
      }
      wchar_t actual[512]{};
      const auto deadline=GetTickCount64()+10000;
-     while(GetTickCount64()<deadline){pump();GetWindowTextW(edit,actual,512);if(cutTest?!actual[0]:actual[0]!=0)break;Sleep(20);}
+     HWND previousFocus=nullptr;DWORD previousSequence=0;int previousLength=-1;
+     while(GetTickCount64()<deadline){
+      pump();GetWindowTextW(edit,actual,512);
+      auto focus=GetForegroundWindow();auto sequence=GetClipboardSequenceNumber();int length=GetWindowTextLengthW(edit);
+      if(focus!=previousFocus||sequence!=previousSequence||length!=previousLength){logState("await-target");previousFocus=focus;previousSequence=sequence;previousLength=length;}
+      if(cutTest?!actual[0]:actual[0]!=0)break;Sleep(20);
+     }
+     logState("target-final");
      char utf[2048]{};const auto n=WideCharToMultiByte(CP_UTF8,0,actual,-1,utf,sizeof(utf),nullptr,nullptr);
      {std::ofstream file(std::filesystem::path(resultPath),std::ios::binary);if(n>0)file.write(utf,n-1);if(!file)return 99;}
      const bool match=cutTest?!actual[0]:wcscmp(actual,expected)==0;
+     focusTrace<<"actual_utf8="<<utf<<" match="<<match<<"\n";focusTrace.flush();
      if(match&&bufferTest){
       auto matches=[&](UINT format,const void* value,std::size_t bytes){auto h=GetClipboardData(format);if(!h||GlobalSize(h)<bytes)return false;auto p=GlobalLock(h);if(!p)return false;const bool same=std::memcmp(p,value,bytes)==0;GlobalUnlock(h);return same;};
       bool restored=false,textRestored=false,markerRestored=false,customRestored=false;const auto end=GetTickCount64()+5000;
