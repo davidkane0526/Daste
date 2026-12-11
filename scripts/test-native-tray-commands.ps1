@@ -1,16 +1,24 @@
+[CmdletBinding(DefaultParameterSetName='Replay')]
 param(
- [Parameter(Mandatory=$true)][System.Diagnostics.Process]$App,
- [Parameter(Mandatory=$true)][string]$Producer,
- [Parameter(Mandatory=$true)][string]$Database,
- [Parameter(Mandatory=$true)][string]$Output
+ [Parameter(Mandatory=$true,ParameterSetName='Replay')][System.Diagnostics.Process]$App,
+ [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Producer,
+ [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Database,
+ [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Output,
+ [Parameter(Mandatory=$true,ParameterSetName='Preflight')][switch]$Preflight
 )
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:DASTE_CI_BINARY_PARITY -ne '1'){throw 'Hosted disposable binary replay only'}
-if([IO.Path]::GetFullPath($Database) -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DasteNative\History.db')) -or $App.HasExited -or $App.ProcessName -ne 'DasteNativeCandidate'){throw 'Not an isolated native replay process'}
-$log=Join-Path $Output 'candidate-tray-commands.txt'
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Hosted disposable binary replay only'}
+if($Preflight){
+ $log=Join-Path $env:RUNNER_TEMP 'daste-tray-picker-preflight.txt'
+}else{
+ if($env:DASTE_CI_BINARY_PARITY -ne '1'){throw 'Binary replay must be enabled'}
+ if([IO.Path]::GetFullPath($Database) -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DasteNative\History.db')) -or $App.HasExited -or $App.ProcessName -ne 'DasteNativeCandidate'){throw 'Not an isolated native replay process'}
+ $log=Join-Path $Output 'candidate-tray-commands.txt'
+}
 Add-Type @'
 using System;
 using System.Text;
+using System.Threading;
 using System.Runtime.InteropServices;
 public static class DasteTrayFixture {
  delegate bool Callback(IntPtr h,IntPtr l);
@@ -21,6 +29,7 @@ public static class DasteTrayFixture {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
@@ -62,11 +71,85 @@ public static class DasteTrayFixture {
   EnumChildWindows(dialog,(c,l)=>{s.Append(" | ").Append(Class(c)).Append("#").Append(GetDlgCtrlID(c)).Append(IsWindowVisible(c)?":visible":":hidden");return true;},IntPtr.Zero);
   return s.ToString();
  }
- public static bool Click(IntPtr dlg,int button){var b=GetDlgItem(dlg,button);return b!=IntPtr.Zero&&PostMessage(b,0xf5,IntPtr.Zero,IntPtr.Zero);}
+ static IntPtr Button(IntPtr dlg,int id){
+  var direct=GetDlgItem(dlg,id);
+  if(direct!=IntPtr.Zero&&IsWindowVisible(direct)&&IsWindowEnabled(direct)&&Class(direct)=="Button")return direct;
+  IntPtr found=IntPtr.Zero;
+  EnumChildWindows(dlg,(h,l)=>{
+   if(GetDlgCtrlID(h)==id&&Class(h)=="Button"&&IsWindowVisible(h)&&IsWindowEnabled(h)){found=h;return false;}
+   return true;
+  },IntPtr.Zero);
+  return found;
+ }
+ public static IntPtr FindDialog(uint pid,string title,int button,string contains){
+  IntPtr found=IntPtr.Zero;
+  EnumWindows((h,l)=>{
+   if(Pid(h)!=pid||!IsWindowVisible(h)||Class(h)!="#32770")return true;
+   if(title!=""&&!String.Equals(Caption(h),title,StringComparison.Ordinal))return true;
+   if(button!=0&&Button(h,button)==IntPtr.Zero)return true;
+   if(contains!=""&&!DialogText(h).Contains(contains))return true;
+   found=h;return false;
+  },IntPtr.Zero);
+  return found;
+ }
+ public static string Windows(uint pid){
+  var s=new StringBuilder();
+  EnumWindows((h,l)=>{
+   if(Pid(h)==pid){
+    s.AppendLine("HWND="+h+" class="+Class(h)+" visible="+IsWindowVisible(h)+" title="+Caption(h));
+    if(IsWindowVisible(h)&&Class(h)=="#32770")s.AppendLine(DialogText(h)).AppendLine(Controls(h));
+   }
+   return true;
+  },IntPtr.Zero);
+  return s.ToString();
+ }
+ public static bool Click(IntPtr dlg,int button){var b=Button(dlg,button);return b!=IntPtr.Zero&&PostMessage(b,0xf5,IntPtr.Zero,IntPtr.Zero);}
  public static bool Key(IntPtr h,int vk){return PostMessage(h,0x100,(IntPtr)vk,(IntPtr)1)&&PostMessage(h,0x101,(IntPtr)vk,(IntPtr)unchecked((int)0xc0000001));}
+ [StructLayout(LayoutKind.Sequential)]
+ struct OpenFileName {
+  public uint Size;public IntPtr Owner,Instance,Filter,CustomFilter;public uint MaxCustomFilter,FilterIndex;
+  public IntPtr File;public uint MaxFile;public IntPtr FileTitle;public uint MaxFileTitle;
+  public IntPtr InitialDir,Title;public uint Flags;public ushort FileOffset,FileExtension;
+  public IntPtr DefExt,CustomData,Hook,Template,Reserved;public uint ReservedNumber,FlagsEx;
+ }
+ [DllImport("comdlg32.dll",CharSet=CharSet.Unicode,EntryPoint="GetSaveFileNameW")] static extern bool SavePicker(ref OpenFileName dialog);
+ [DllImport("comdlg32.dll",CharSet=CharSet.Unicode,EntryPoint="GetOpenFileNameW")] static extern bool OpenPicker(ref OpenFileName dialog);
+ [DllImport("comdlg32.dll")] static extern uint CommDlgExtendedError();
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex,string cls,string name,int style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr instance,IntPtr param);
+ [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+ public sealed class PickerProbe {
+  readonly Thread worker;
+  public bool Accepted;public uint Error;public string Chosen="",Failure="";
+  public PickerProbe(string title,string folder,bool save){
+   worker=new Thread(()=>Run(title,folder,save));
+   worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
+  }
+  public bool Join(int ms){return worker.Join(ms);}
+  void Run(string title,string folder,bool save){
+   var d=new OpenFileName();d.Size=(uint)Marshal.SizeOf(typeof(OpenFileName));
+   try{
+    // Same native common-dialog API, hidden owner, flags, buffer and filter as Daste.
+    d.Owner=CreateWindowEx(0,"STATIC","Daste picker preflight",0,0,0,1,1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+    if(d.Owner==IntPtr.Zero)throw new InvalidOperationException("Probe owner creation failed");
+    d.Filter=Marshal.StringToHGlobalUni("SQLite backup (*.db)\0*.db\0\0");
+    d.File=Marshal.StringToHGlobalUni(new string('\0',32767));d.MaxFile=32768;
+    if(save){var name="Daste-history-backup.db\0".ToCharArray();Marshal.Copy(name,0,d.File,name.Length);}
+    d.InitialDir=Marshal.StringToHGlobalUni(folder);d.Title=Marshal.StringToHGlobalUni(title);
+    if(save)d.DefExt=Marshal.StringToHGlobalUni("db");
+    d.Flags=0x80000|0x800|8;if(!save)d.Flags|=0x1000;
+    Accepted=save?SavePicker(ref d):OpenPicker(ref d);
+    Error=Accepted?0:CommDlgExtendedError();if(Accepted)Chosen=Marshal.PtrToStringUni(d.File);
+   }catch(Exception ex){Failure=ex.ToString();}
+   finally{
+    foreach(var p in new[]{d.Filter,d.File,d.InitialDir,d.Title,d.DefExt})if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);
+    if(d.Owner!=IntPtr.Zero)DestroyWindow(d.Owner);
+   }
+  }
+ }
 }
 '@
-$pidUnderTest=[uint32]$App.Id
+$pidUnderTest=if($Preflight){[uint32]$PID}else{[uint32]$App.Id}
+$trayOwner=[IntPtr]::Zero
 function Note([string]$s){Add-Content -LiteralPath $log -Value $s -Encoding utf8;Write-Host "Tray: $s"}
 function Wait-For([scriptblock]$Condition,[string]$Description,[int]$Seconds=12){
  $until=[DateTime]::UtcNow.AddSeconds($Seconds)
@@ -81,7 +164,19 @@ function Window([string]$class,[string]$prop='', [int]$button=0){
  [DasteTrayFixture]::Window($pidUnderTest,$class,$prop,$button,$true)
 }
 function Panel {Window 'DasteEmbeddedHistory'}
+function Trace-Windows {
+ if($trayOwner -ne [IntPtr]::Zero){
+  foreach($key in @('Daste.TrayDispatchSerial','Daste.TrayLastCommand','Daste.TrayActionResult','Daste.FileDialogStage','Daste.FileDialogError')){
+   Note ($key+'='+[DasteTrayFixture]::GetProp($trayOwner,$key).ToInt64())
+  }
+ }
+ Note ([DasteTrayFixture]::Windows($pidUnderTest))
+}
 function Select-Tray([int]$command){
+ $owner=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativePanel.Owner.1','',0,$false)
+ if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
+ $script:trayOwner=$owner
+ $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
  $order=@(1,2,4,5,11,6,7,13,12,8,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
@@ -93,16 +188,19 @@ function Select-Tray([int]$command){
  for($i=0;$i -lt $index;$i++){if(-not [DasteTrayFixture]::Key($menu,0x28)){throw 'Menu Down failed'}}
  if(-not [DasteTrayFixture]::Key($menu,0x0d)){throw 'Menu Enter failed'}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($menu) } "menu closed for $command")
- Note "actual tray popup command $command selected"
+ [void](Wait-For { [DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial') -ne $serial } "actual tray dispatch $command")
+ $actual=[DasteTrayFixture]::GetProp($owner,'Daste.TrayLastCommand').ToInt64()
+ if($actual -ne $command){throw "Tray selected command $actual instead of $command"}
+ Note "actual tray popup dispatched command $command"
 }
 function Dialog([int]$button,[string]$contains=''){
  Wait-For {
-  $h=Window '#32770' '' $button
-  if($h -ne [IntPtr]::Zero -and ($contains -eq '' -or [DasteTrayFixture]::DialogText($h).Contains($contains))){$h}
- } "dialog button $button text $contains"
+  $h=[DasteTrayFixture]::FindDialog($pidUnderTest,'',$button,$contains)
+  if($h -ne [IntPtr]::Zero){$h}
+ } "message dialog button $button text [$contains]"
 }
 function Click-Dialog([IntPtr]$h,[int]$button){
- if(-not [DasteTrayFixture]::Click($h,$button)){throw "Button $button unavailable"}
+ if(-not [DasteTrayFixture]::Click($h,$button)){throw "Visible enabled button $button unavailable"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "dialog $button closed")
 }
 function Set-FileNameAutomation([IntPtr]$h,[string]$path){
@@ -127,23 +225,62 @@ function Set-FileNameAutomation([IntPtr]$h,[string]$path){
  }
  return $false
 }
-function Pick-File([string]$path){
- $h=Dialog 1
+function Pick-File([string]$path,[string]$title,[string]$buttonName){
+ $h=Wait-For {
+  $candidate=[DasteTrayFixture]::FindDialog($pidUnderTest,$title,0,'')
+  if($candidate -ne [IntPtr]::Zero){$candidate}
+ } "file picker [$title]"
+ Note ("located file picker [$title], HWND="+$h)
+ $script:lastPickerAutomationError=''
  try{
   [void](Wait-For {
    if([DasteTrayFixture]::SetFile($h,$path)){return $true}
    try{if(Set-FileNameAutomation $h $path){return $true}}
-   catch{Write-Verbose $_.Exception.Message}
+   catch{$script:lastPickerAutomationError=$_.Exception.Message}
    return $false
-  } 'actual common dialog filename control')
+  } "filename control in [$title]")
  }catch{
   Note ("File dialog controls: "+[DasteTrayFixture]::Controls($h))
+  if($script:lastPickerAutomationError){Note ("UI Automation: "+$script:lastPickerAutomationError)}
   throw
  }
- Click-Dialog $h 1
+ Note "verified file picker filename [$title]"
+ if(-not [DasteTrayFixture]::Click($h,1)){
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+  $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  $clicked=$false
+  foreach($node in $nodes){
+   if($node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or $node.Current.IsOffscreen -or -not $node.Current.IsEnabled){continue}
+   if($node.Current.AutomationId -ne '1' -and $node.Current.Name -ne $buttonName){continue}
+   $pattern=$null
+   if($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();$clicked=$true;break}
+  }
+  if(-not $clicked){throw "No actual confirm button in [$title]"}
+ }
+ [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "file picker [$title] closed")
+ Note "file picker [$title] closed"
 }
-function Sql([string]$code,[string[]]$args=@()){
- $value=& python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1],timeout=5); $code" $Database @args
+if($Preflight){
+ # Fail fast before compiling Daste if real Win32 file-dialog automation is broken.
+ $folder=Join-Path $env:RUNNER_TEMP ('daste-picker-'+[Guid]::NewGuid().ToString('N'))
+ [void](New-Item -ItemType Directory -Path $folder)
+ $target=Join-Path $folder 'probe.db'
+ try{
+  $probe=[DasteTrayFixture+PickerProbe]::new('Daste backup database',$folder,$true)
+  Pick-File $target 'Daste backup database' 'Save'
+  if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $target){throw "Save probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
+  [IO.File]::WriteAllText($target,'fixture')
+  $probe=[DasteTrayFixture+PickerProbe]::new('Daste restore history',$folder,$false)
+  Pick-File $target 'Daste restore history' 'Open'
+  if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $target){throw "Open probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
+  Note 'PASS real Win32 save and open dialog preflight'
+ }catch{Trace-Windows;throw}
+ finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+ return
+}
+function Sql([string]$code,[string[]]$parameters=@()){
+ $value=& python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1],timeout=5); $code" $Database @parameters
  if($LASTEXITCODE){throw "SQL fixture assertion failed: $code"}
  return ($value -join [Environment]::NewLine).Trim()
 }
@@ -176,8 +313,8 @@ try{
  if(Test-Path -LiteralPath $backup){throw 'Backup path already exists'}
  $before=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  Select-Tray 6
- Pick-File $backup
- Click-Dialog (Dialog 1) 1
+ Pick-File $backup 'Daste backup database' 'Save'
+ Click-Dialog (Dialog 1 'Snapshot saved.') 1
  if(-not(Test-Path -LiteralPath $backup -PathType Leaf)){throw 'Backup missing'}
  $null=Sql "b=sqlite3.connect(sys.argv[2]); assert b.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert b.execute('SELECT count(*) FROM clips').fetchone()[0]==int(sys.argv[3]); assert b.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0]==1" @($backup,$before)
  $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
@@ -186,15 +323,15 @@ try{
  # recovery; existing protected group and buffer entries must survive.
  $null=Sql "c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeLimitEnabled',)); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeMaxEntries',)); c.commit()"
  Select-Tray 13
- Click-Dialog (Dialog 6) 6
- Click-Dialog (Dialog 1) 1
+ Click-Dialog (Dialog 6 'Retention permanently deletes') 6
+ Click-Dialog (Dialog 1 'Entries removed:') 1
  $after=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0]); assert c.execute('SELECT count(*) FROM native_copy_buffers').fetchone()[0]==5; assert c.execute('SELECT count(*) FROM clips WHERE is_group=1 AND title=?',('CI shortcut group',)).fetchone()[0]==1"
  if([int]$after -ge [int]$before){throw 'Retention did not remove eligible history'}
  $null=Sql "c.execute('UPDATE native_settings SET number=0 WHERE key=?',('DasteNativeLimitEnabled',)); c.commit()"
  Note "retention $before -> $after with protected records"
  Select-Tray 7
- Pick-File $backup
- Click-Dialog (Dialog 6) 6
+ Pick-File $backup 'Daste restore history' 'Open'
+ Click-Dialog (Dialog 6 'Merge legacy history or native backup') 6
  Click-Dialog (Dialog 1 'Imported') 1
  $recovered=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  if([int]$recovered -ne ([int]$before+[int]$after) -or (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ne $hash){throw 'Backup recovery count or source integrity mismatch'}
@@ -202,14 +339,14 @@ try{
  # Explicit portable preference import, using normal source and scope
  # choice dialogs. Do not read real registry keys in this test.
  $ini=Join-Path $Output 'tray-fixture.ini'
- "[Ditto]"+[Environment]::NewLine+"MultiPasteReverse=1"+[Environment]::NewLine | Set-Content -LiteralPath $ini -Encoding ascii
+ ("[Ditto]"+[Environment]::NewLine+"MultiPasteReverse=1"+[Environment]::NewLine) | Set-Content -LiteralPath $ini -Encoding ascii
  $iniHash=(Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
  $null=Sql "c.execute('DELETE FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)); c.commit()"
  Select-Tray 12
- Click-Dialog (Dialog 7) 7
- Pick-File $ini
- Click-Dialog (Dialog 7) 7
- Click-Dialog (Dialog 1) 1
+ Click-Dialog (Dialog 7 'Choose legacy preferences source.') 7
+ Pick-File $ini 'Daste import preferences' 'Open'
+ Click-Dialog (Dialog 7 'Import missing appearance') 7
+ Click-Dialog (Dialog 1 'Imported:') 1
  if((Sql "print(c.execute('SELECT number FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)).fetchone()[0])") -ne '1' -or (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash -ne $iniHash){throw 'Settings import failed or source changed'}
  Note 'actual preference import saved mapped key'
  Select-Tray 8
@@ -222,4 +359,4 @@ try{
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
  Note 'PASS all 13 tray commands via actual menu and dialogs'
-}catch{Note "FAIL $($_.Exception.Message)";throw}
+}catch{Note "FAIL $($_.Exception.Message)";Trace-Windows;throw}

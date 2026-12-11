@@ -36,6 +36,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
+ UINT_PTR trayDispatchSerial_=0;
  static bool external(HWND hwnd)noexcept{
   DWORD pid=0;if(!hwnd||!IsWindow(hwnd)||!GetWindowThreadProcessId(hwnd,&pid)||pid==GetCurrentProcessId())return false;
   wchar_t name[128]{};GetClassNameW(hwnd,name,128);
@@ -216,6 +217,16 @@ public:
   }catch(...){return false;}
  }
  bool manageLocalHistory(HWND hwnd)noexcept override{return manageLocalHistoryAction(hwnd,0);}
+ static bool runLocalFilePicker(OPENFILENAMEW& dialog,bool save)noexcept{
+  // Trace the real common-dialog result; never substitute a test-selected path.
+  SetPropW(dialog.hwndOwner,L"Daste.FileDialogStage",reinterpret_cast<HANDLE>(INT_PTR(1)));
+  RemovePropW(dialog.hwndOwner,L"Daste.FileDialogError");
+  const BOOL accepted=save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog);
+  const DWORD error=accepted?0:CommDlgExtendedError();
+  if(error)SetPropW(dialog.hwndOwner,L"Daste.FileDialogError",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(error)));
+  SetPropW(dialog.hwndOwner,L"Daste.FileDialogStage",reinterpret_cast<HANDLE>(INT_PTR(accepted?2:error?4:3)));
+  return accepted!=FALSE;
+ }
  bool manageLocalHistoryAction(HWND hwnd,int action)noexcept{
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
@@ -228,8 +239,8 @@ public:
     const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK);return true;
    }
    if(answer!=IDYES)return false;
-   wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
-   if(!GetSaveFileNameW(&ofn))return false;
+   wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.lpstrTitle=chinese?L"备份 Daste 数据库":L"Daste backup database";ofn.Flags=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+   if(!runLocalFilePicker(ofn,true))return false;
    auto created=CreateFileW(destination,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
    if(created==INVALID_HANDLE_VALUE){MessageBoxW(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    CloseHandle(created);
@@ -255,8 +266,9 @@ public:
    }else{
    OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
    dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.lpstrFilter=L"Daste / Ditto settings (*.Settings;*.ini)\0*.Settings;*.ini\0\0";
-   dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY;
-   if(!GetOpenFileNameW(&dialog))return false;
+   dialog.lpstrTitle=chinese?L"导入 Daste 设置":L"Daste import preferences";
+   dialog.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY;
+   if(!runLocalFilePicker(dialog,false))return false;
    const auto attr=GetFileAttributesW(path);
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
@@ -287,9 +299,9 @@ public:
  bool openLocalImport(HWND hwnd)noexcept override{
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle||importTask_.valid()||dk_native::databaseTaskGate.occupied())return false;
-   wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
-   if(!GetOpenFileNameW(&ofn))return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=chinese?L"恢复 Daste 历史":L"Daste restore history";ofn.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+   if(!runLocalFilePicker(ofn,false))return false;
    if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto destination=dk::win32::standalonePath();const std::wstring source=path;
    resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
@@ -357,16 +369,22 @@ public:
  }
  void dispatchTrayCommand(UINT cmd){
   if(!owner_||!backend_)return;
+  // Observability only: record the command selected by the real popup.
+  if(++trayDispatchSerial_==0)++trayDispatchSerial_;
+  SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
+  if(cmd)SetPropW(owner_,L"Daste.TrayLastCommand",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(cmd)));else RemovePropW(owner_,L"Daste.TrayLastCommand");
+  RemovePropW(owner_,L"Daste.FileDialogStage");RemovePropW(owner_,L"Daste.FileDialogError");RemovePropW(owner_,L"Daste.TrayActionResult");
+  auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
   if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||cmd==12||cmd==13))return;
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
    else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
-   else if(cmd==6)manageLocalHistoryAction(owner_,1);
-   else if(cmd==7)openLocalImport(owner_);
-   else if(cmd==13)manageLocalHistoryAction(owner_,2);
-   else if(cmd==12)importLocalPreferences(owner_);
+   else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
+   else if(cmd==7)actionResult(openLocalImport(owner_));
+   else if(cmd==13)actionResult(manageLocalHistoryAction(owner_,2));
+   else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
    else if(cmd==10){auto about=L"Daste Native Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}

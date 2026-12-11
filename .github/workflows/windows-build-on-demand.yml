@@ -98,6 +98,9 @@ jobs:
           }
           python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py
           if ($LASTEXITCODE) { throw "Invalid Python fixture" }
+      - name: Verify real Win32 file-picker automation before build
+        shell: pwsh
+        run: ./scripts/test-native-tray-commands.ps1 -Preflight
       - name: Configure tests
         shell: pwsh
         run: |
