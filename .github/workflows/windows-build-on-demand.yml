@@ -80,6 +80,8 @@ jobs:
           retention-days: 7
 
   native-tests:
+    outputs:
+      reference_ready: ${{ steps.native_reference.outcome == 'success' }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
@@ -99,8 +101,17 @@ jobs:
           python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py
           if ($LASTEXITCODE) { throw "Invalid Python fixture" }
       - name: Verify real Win32 file-picker automation before build
+        id: picker_preflight
         shell: pwsh
         run: ./scripts/test-native-tray-commands.ps1 -Preflight
+      - name: Preserve picker preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-picker-preflight
+          path: ${{ runner.temp }}/daste-tray-picker-preflight.txt
+          if-no-files-found: warn
+          retention-days: 7
       - name: Configure tests
         shell: pwsh
         run: |
@@ -126,7 +137,8 @@ jobs:
           ctest --test-dir build/native-tests -C Release -R "^windows_clipboard_data_object$" --repeat until-fail:3 --verbose --no-tests=error 2>&1 | Tee-Object -FilePath build/native-clipboard-repeat.log
           if ($LASTEXITCODE) { throw "Real OLE clipboard test failed" }
       - name: Preserve native real-clipboard reference fixture
-        if: always()
+        id: native_reference
+        if: always() && hashFiles('build/native-parity.tsv') != ''
         uses: actions/upload-artifact@v4
         with:
           name: native-clipboard-reference
@@ -459,7 +471,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
 
   clipboard-parity:
-    if: always() && needs.native-tests.result != 'cancelled' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha185]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
+    if: always() && needs.native-tests.outputs.reference_ready == 'true' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha185]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
     needs: [native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45

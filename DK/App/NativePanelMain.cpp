@@ -371,9 +371,9 @@ public:
   if(!owner_||!backend_)return;
   // Observability only: record the command selected by the real popup.
   if(++trayDispatchSerial_==0)++trayDispatchSerial_;
-  SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
   if(cmd)SetPropW(owner_,L"Daste.TrayLastCommand",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(cmd)));else RemovePropW(owner_,L"Daste.TrayLastCommand");
   RemovePropW(owner_,L"Daste.FileDialogStage");RemovePropW(owner_,L"Daste.FileDialogError");RemovePropW(owner_,L"Daste.TrayActionResult");
+  SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
   if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||cmd==12||cmd==13))return;

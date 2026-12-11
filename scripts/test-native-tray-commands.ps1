@@ -50,21 +50,58 @@ public static class DasteTrayFixture {
   var s=new StringBuilder(Caption(h));EnumChildWindows(h,(c,l)=>{if(Class(c)=="Static"){s.Append(" ");s.Append(Text(c));}return true;},IntPtr.Zero);return s.ToString();
  }
  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
- static bool FileNameEdit(IntPtr dialog,IntPtr edit){
-  if(Class(edit)!="Edit"||!IsWindowVisible(edit))return false;
-  for(var h=edit;h!=IntPtr.Zero&&h!=dialog;h=GetParent(h)){
-   int id=GetDlgCtrlID(h);
-   if(id==1148||id==1152)return true;
-  }
-  var parent=GetParent(edit);
-  return GetDlgCtrlID(edit)==1001&&(Class(parent)=="ComboBox"||Class(parent)=="ComboBoxEx32");
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [StructLayout(LayoutKind.Sequential)]
+ struct Rect {public int Left,Top,Right,Bottom;}
+ [StructLayout(LayoutKind.Sequential)]
+ struct GuiThreadInfo {
+  public uint Size,Flags;public IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;public Rect CaretRect;
  }
- public static bool SetFile(IntPtr dialog,string path){
-  IntPtr edit=IntPtr.Zero;
-  EnumChildWindows(dialog,(c,l)=>{if(FileNameEdit(dialog,c)){edit=c;return false;}return true;},IntPtr.Zero);
-  if(edit==IntPtr.Zero)return false;
-  SendMessage(edit,12,IntPtr.Zero,path);
-  return Text(edit)==path;
+ [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+ [StructLayout(LayoutKind.Sequential)]
+ struct MouseInput {public int X,Y;public uint MouseData,Flags,Time;public UIntPtr Extra;}
+ [StructLayout(LayoutKind.Sequential)]
+ struct KeyInput {public ushort Vk,Scan;public uint Flags,Time;public UIntPtr Extra;}
+ [StructLayout(LayoutKind.Explicit)]
+ struct InputUnion {[FieldOffset(0)]public MouseInput Mouse;[FieldOffset(0)]public KeyInput Key;}
+ [StructLayout(LayoutKind.Sequential)]
+ struct Input {public uint Type;public InputUnion Data;}
+ [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);
+ static Input Keyboard(ushort vk,ushort scan,uint flags){
+  return new Input{Type=1,Data=new InputUnion{Key=new KeyInput{Vk=vk,Scan=scan,Flags=flags}}};
+ }
+ static void SendKeysToDialog(IntPtr dialog,Input[] inputs){
+  if(GetForegroundWindow()!=dialog)throw new InvalidOperationException("File picker lost foreground; input not sent");
+  if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))!=(uint)inputs.Length)
+   throw new InvalidOperationException("SendInput failed: "+Marshal.GetLastWin32Error());
+ }
+ public static void FileNameMnemonic(IntPtr dialog){
+  SendKeysToDialog(dialog,new[]{Keyboard(0x12,0,0),Keyboard(0x4e,0,0),Keyboard(0x4e,0,2),Keyboard(0x12,0,2)});
+ }
+ public static IntPtr FocusedFileEdit(IntPtr dialog){
+  if(GetForegroundWindow()!=dialog)return IntPtr.Zero;
+  uint pid;uint tid=GetWindowThreadProcessId(dialog,out pid);
+  var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
+  if(tid==0||!GetGUIThreadInfo(tid,ref info))return IntPtr.Zero;
+  var edit=info.Focus;
+  // Alt+N is the Windows English file-name mnemonic. Restrict typing to its
+  // focused native edit inside the exact dialog, not an arbitrary child.
+  if(edit==IntPtr.Zero||Class(edit)!="Edit"||!IsWindowVisible(edit)||!IsWindowEnabled(edit)||GetAncestor(edit,2)!=dialog)return IntPtr.Zero;
+  return edit;
+ }
+ public static void TypeFileName(IntPtr dialog,IntPtr edit,string path){
+  if(FocusedFileEdit(dialog)!=edit)throw new InvalidOperationException("Filename focus changed before typing");
+  var keys=new System.Collections.Generic.List<Input>();
+  keys.Add(Keyboard(0x11,0,0));keys.Add(Keyboard(0x41,0,0));keys.Add(Keyboard(0x41,0,2));keys.Add(Keyboard(0x11,0,2));
+  foreach(char ch in path){keys.Add(Keyboard(0,ch,4));keys.Add(Keyboard(0,ch,6));}
+  SendKeysToDialog(dialog,keys.ToArray());
+ }
+ public static void AcceptFileName(IntPtr dialog,IntPtr edit,string path){
+  if(FocusedFileEdit(dialog)!=edit||!String.Equals(Text(edit),path,StringComparison.OrdinalIgnoreCase))
+   throw new InvalidOperationException("Filename focus or text changed before acceptance");
+  SendKeysToDialog(dialog,new[]{Keyboard(0x0d,0,0),Keyboard(0x0d,0,2)});
  }
  public static string Controls(IntPtr dialog){
   var s=new StringBuilder(Caption(dialog));
@@ -120,23 +157,23 @@ public static class DasteTrayFixture {
  public sealed class PickerProbe {
   readonly Thread worker;
   public bool Accepted;public uint Error;public string Chosen="",Failure="";
-  public PickerProbe(string title,string folder,bool save){
-   worker=new Thread(()=>Run(title,folder,save));
+  public PickerProbe(string title,string folder,bool save,string filter){
+   worker=new Thread(()=>Run(title,folder,save,filter));
    worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
   }
   public bool Join(int ms){return worker.Join(ms);}
-  void Run(string title,string folder,bool save){
+  void Run(string title,string folder,bool save,string filter){
    var d=new OpenFileName();d.Size=(uint)Marshal.SizeOf(typeof(OpenFileName));
    try{
     // Same native common-dialog API, hidden owner, flags, buffer and filter as Daste.
     d.Owner=CreateWindowEx(0,"STATIC","Daste picker preflight",0,0,0,1,1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
     if(d.Owner==IntPtr.Zero)throw new InvalidOperationException("Probe owner creation failed");
-    d.Filter=Marshal.StringToHGlobalUni("SQLite backup (*.db)\0*.db\0\0");
+    d.Filter=Marshal.StringToHGlobalUni(filter);
     d.File=Marshal.StringToHGlobalUni(new string('\0',32767));d.MaxFile=32768;
     if(save){var name="Daste-history-backup.db\0".ToCharArray();Marshal.Copy(name,0,d.File,name.Length);}
     d.InitialDir=Marshal.StringToHGlobalUni(folder);d.Title=Marshal.StringToHGlobalUni(title);
     if(save)d.DefExt=Marshal.StringToHGlobalUni("db");
-    d.Flags=0x80000|0x800|8;if(!save)d.Flags|=0x1000;
+    d.Flags=0x80000|0x800|8;if(!save)d.Flags|=0x1000;if(title=="Daste import preferences")d.Flags|=4;
     Accepted=save?SavePicker(ref d):OpenPicker(ref d);
     Error=Accepted?0:CommDlgExtendedError();if(Accepted)Chosen=Marshal.PtrToStringUni(d.File);
    }catch(Exception ex){Failure=ex.ToString();}
@@ -188,6 +225,11 @@ function Select-Tray([int]$command){
  for($i=0;$i -lt $index;$i++){if(-not [DasteTrayFixture]::Key($menu,0x28)){throw 'Menu Down failed'}}
  if(-not [DasteTrayFixture]::Key($menu,0x0d)){throw 'Menu Enter failed'}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($menu) } "menu closed for $command")
+ if($command -eq 3){
+  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
+  Note 'actual tray popup caused normal exit'
+  return
+ }
  [void](Wait-For { [DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial') -ne $serial } "actual tray dispatch $command")
  $actual=[DasteTrayFixture]::GetProp($owner,'Daste.TrayLastCommand').ToInt64()
  if($actual -ne $command){throw "Tray selected command $actual instead of $command"}
@@ -203,63 +245,36 @@ function Click-Dialog([IntPtr]$h,[int]$button){
  if(-not [DasteTrayFixture]::Click($h,$button)){throw "Visible enabled button $button unavailable"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "dialog $button closed")
 }
-function Set-FileNameAutomation([IntPtr]$h,[string]$path){
- Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
- $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
- if($null -eq $root){return $false}
- $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
- foreach($node in $nodes){
-  if($node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or $node.Current.IsOffscreen){continue}
-  $isFileName=$node.Current.Name.Trim().TrimEnd(':').Trim() -eq 'File name'
-  $ancestor=$node
-  while($null -ne $ancestor -and -not $ancestor.Equals($root)){
-   if($ancestor.Current.AutomationId -in @('FileNameControlHost','1148','1152')){$isFileName=$true;break}
-   $ancestor=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
-  }
-  if(-not $isFileName){continue}
-  $pattern=$null
-  if($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly){
-   $pattern.SetValue($path)
-   if($pattern.Current.Value -eq $path){return $true}
-  }
- }
- return $false
-}
 function Pick-File([string]$path,[string]$title,[string]$buttonName){
  $h=Wait-For {
   $candidate=[DasteTrayFixture]::FindDialog($pidUnderTest,$title,0,'')
   if($candidate -ne [IntPtr]::Zero){$candidate}
  } "file picker [$title]"
  Note ("located file picker [$title], HWND="+$h)
- $script:lastPickerAutomationError=''
  try{
   [void](Wait-For {
-   if([DasteTrayFixture]::SetFile($h,$path)){return $true}
-   try{if(Set-FileNameAutomation $h $path){return $true}}
-   catch{$script:lastPickerAutomationError=$_.Exception.Message}
+   if([DasteTrayFixture]::GetForegroundWindow() -eq $h){return $true}
+   [void][DasteTrayFixture]::SetForegroundWindow($h)
    return $false
-  } "filename control in [$title]")
+  } "foreground file picker [$title]")
+  # Do not use WM_SETTEXT or BM_CLICK: the common dialog may return the
+  # previous name even when the native edit's displayed text was changed.
+  [DasteTrayFixture]::FileNameMnemonic($h)
+  $edit=Wait-For {
+   $focused=[DasteTrayFixture]::FocusedFileEdit($h)
+   if($focused -ne [IntPtr]::Zero){$focused}
+  } "filename focus via Alt+N in [$title]"
+  Note ("filename focus HWND="+$edit+" id="+[DasteTrayFixture]::GetDlgCtrlID($edit)+" old=["+[DasteTrayFixture]::Text($edit)+"]")
+  [DasteTrayFixture]::TypeFileName($h,$edit,$path)
+  [void](Wait-For { [DasteTrayFixture]::FocusedFileEdit($h) -eq $edit -and [DasteTrayFixture]::Text($edit) -eq $path } "typed filename in [$title]")
+  Note "verified typed filename [$title] [$path]"
+  [DasteTrayFixture]::AcceptFileName($h,$edit,$path)
+  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "file picker [$title] closed")
+  Note "file picker [$title] closed"
  }catch{
-  Note ("File dialog controls: "+[DasteTrayFixture]::Controls($h))
-  if($script:lastPickerAutomationError){Note ("UI Automation: "+$script:lastPickerAutomationError)}
+  if([DasteTrayFixture]::IsWindow($h)){Note ("File dialog controls: "+[DasteTrayFixture]::Controls($h))}
   throw
  }
- Note "verified file picker filename [$title]"
- if(-not [DasteTrayFixture]::Click($h,1)){
-  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-  $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
-  $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-  $clicked=$false
-  foreach($node in $nodes){
-   if($node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or $node.Current.IsOffscreen -or -not $node.Current.IsEnabled){continue}
-   if($node.Current.AutomationId -ne '1' -and $node.Current.Name -ne $buttonName){continue}
-   $pattern=$null
-   if($node.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();$clicked=$true;break}
-  }
-  if(-not $clicked){throw "No actual confirm button in [$title]"}
- }
- [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "file picker [$title] closed")
- Note "file picker [$title] closed"
 }
 if($Preflight){
  # Fail fast before compiling Daste if real Win32 file-dialog automation is broken.
@@ -267,14 +282,22 @@ if($Preflight){
  [void](New-Item -ItemType Directory -Path $folder)
  $target=Join-Path $folder 'probe.db'
  try{
-  $probe=[DasteTrayFixture+PickerProbe]::new('Daste backup database',$folder,$true)
+  $dbFilter="SQLite backup (*.db)`0*.db`0`0"
+  $probe=[DasteTrayFixture+PickerProbe]::new('Daste backup database',$folder,$true,$dbFilter)
   Pick-File $target 'Daste backup database' 'Save'
   if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $target){throw "Save probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
   [IO.File]::WriteAllText($target,'fixture')
-  $probe=[DasteTrayFixture+PickerProbe]::new('Daste restore history',$folder,$false)
+  $restoreFilter="Clipboard history or native backup (*.db)`0*.db`0All files`0*.*`0`0"
+  $probe=[DasteTrayFixture+PickerProbe]::new('Daste restore history',$folder,$false,$restoreFilter)
   Pick-File $target 'Daste restore history' 'Open'
   if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $target){throw "Open probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
-  Note 'PASS real Win32 save and open dialog preflight'
+  $iniTarget=Join-Path $folder 'probe.ini'
+  [IO.File]::WriteAllText($iniTarget,'[Ditto]')
+  $iniFilter="Daste / Ditto settings (*.Settings;*.ini)`0*.Settings;*.ini`0`0"
+  $probe=[DasteTrayFixture+PickerProbe]::new('Daste import preferences',$folder,$false,$iniFilter)
+  Pick-File $iniTarget 'Daste import preferences' 'Open'
+  if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $iniTarget){throw "Preferences probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
+  Note 'PASS real Win32 save, restore and preferences dialog preflight'
  }catch{Trace-Windows;throw}
  finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
  return
