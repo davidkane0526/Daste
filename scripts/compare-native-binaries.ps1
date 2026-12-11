@@ -114,6 +114,7 @@ function Replay([string]$exe,[string]$kind){
  if(-not(Test-Path -LiteralPath $db -PathType Leaf)){throw 'Prepared DB missing'}
  $p=$null
  try{
+  if($kind -eq 'candidate'){$env:DASTE_CI_RESTORE_TRACE=Join-Path $outputPath 'candidate-restore-trace.log'}
   $p=Start-Process -FilePath $exe -ArgumentList '--fresh' -WorkingDirectory (Split-Path $exe) -PassThru
   $deadline=[DateTime]::UtcNow.AddSeconds(45)
   $panel=[IntPtr]::Zero
@@ -164,6 +165,9 @@ function Replay([string]$exe,[string]$kind){
    Stop-Process -Id $p.Id -Force -ErrorAction Stop
    $p.WaitForExit()
   }
+  Remove-Item Env:DASTE_CI_RESTORE_TRACE -ErrorAction SilentlyContinue
+  $trace=Join-Path $outputPath "$kind-restore-trace.log"
+  if(Test-Path -LiteralPath $trace){Get-Content -LiteralPath $trace | ForEach-Object {Write-Host $_}}
   # The helper created this directory exclusively in a fresh hosted account.
   # Move rather than delete; retain failed fixtures for the lifetime of CI.
   Move-Item -LiteralPath $profile -Destination (Join-Path $root "$kind-profile")

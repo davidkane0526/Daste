@@ -1,7 +1,18 @@
 #pragma once
 #include "Win32LocalNamedClipboardReader.h"
 #include "Win32ClipboardCapturePort.h"
+#include <cstdio>
 namespace dk::win32 {
+inline void traceClipboardRestore(const char* stage,DWORD expected=0,long result=0)noexcept{
+ wchar_t ci[16]{},hosted[32]{},path[32768]{};
+ if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)||wcscmp(ci,L"true")||
+    !GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",hosted,32)||wcscmp(hosted,L"github-hosted"))return;
+ auto n=GetEnvironmentVariableW(L"DASTE_CI_RESTORE_TRACE",path,32768);if(!n||n>=32768)return;
+ FILE* file=nullptr;if(_wfopen_s(&file,path,L"ab")||!file)return;
+ DWORD pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&pid);
+ std::fprintf(file,"%s expected=%lu actual=%lu owner=%lu result=%ld\n",stage,static_cast<unsigned long>(expected),static_cast<unsigned long>(GetClipboardSequenceNumber()),static_cast<unsigned long>(pid),result);
+ std::fclose(file);
+}
 // UI-thread-only, bounded, memory-only full-format clipboard snapshot.
 // Do not hold a live foreign OLE object as the saved clipboard: after a
 // replacement it may be disconnected or unable to render delayed data.
@@ -44,29 +55,33 @@ public:
  }
  bool originalIntact()noexcept{return ready_&&port_.validate(originalToken_)==ClipboardCaptureStatus::observed;}
  DWORD originalSequence()const noexcept{return static_cast<DWORD>(originalToken_.generation);}
- bool markReplacement(bool own)noexcept{
-  if(!ready_)return false;
+ // Takes the exact AddRef'd IDataObject handed to OleSetClipboard by the
+ // writer, not a clipboard proxy whose COM identity may be different.
+ bool markReplacement(IDataObject* published)noexcept{
+  std::unique_ptr<IDataObject,Release> object(published);
+  if(!ready_||!object)return false;
+  const auto current=OleIsCurrentClipboard(object.get());
+  traceClipboardRestore("mark-replacement",originalSequence(),current);
+  if(current!=S_OK)return false;
   auto observed=port_.observe();if(!observed.ready()||observed.token.matches(originalToken_))return false;
-  if(own){
-   DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(observed.token.owner)),&pid);
-   if(pid!=GetCurrentProcessId())return false;
-   IDataObject* raw=nullptr;
-   if(SUCCEEDED(OleGetClipboard(&raw))&&raw){
-    std::unique_ptr<IDataObject,Release> current(raw);
-    if(OleIsCurrentClipboard(raw)==S_OK)replacement_=std::move(current);
-   }
-   if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed&&(!replacement_||OleIsCurrentClipboard(replacement_.get())!=S_OK))return false;
-  }
-  replacementToken_=observed.token;return true;
+  DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(observed.token.owner)),&pid);
+  if(pid!=GetCurrentProcessId())return false;
+  replacement_=std::move(object);replacementToken_=observed.token;return true;
  }
  bool replacementIntact()noexcept{
-  return ready_&&replacementToken_.valid()&&
-   (port_.validate(replacementToken_)==ClipboardCaptureStatus::observed||(replacement_&&OleIsCurrentClipboard(replacement_.get())==S_OK));
+  if(!ready_||!replacement_)return false;
+  const auto current=OleIsCurrentClipboard(replacement_.get());
+  // Rendering requested by the paste target may advance the native sequence.
+  // Only the very same published OLE object can authorize restoration.
+  if(current!=S_OK){traceClipboardRestore("replacement-changed",static_cast<DWORD>(replacementToken_.generation),current);return false;}
+  return true;
  }
  Restore restore()noexcept{
   if(!replacementIntact()){clear();return Restore::changed;}
   // Prebuilt, owned data; no foreign delayed rendering during restoration.
-  if(FAILED(OleSetClipboard(empty_?nullptr:original_.get())))return Restore::failed;
+  const auto result=OleSetClipboard(empty_?nullptr:original_.get());
+  traceClipboardRestore("restore-publish",static_cast<DWORD>(replacementToken_.generation),result);
+  if(FAILED(result))return Restore::failed;
   clear();return Restore::restored;
  }
 };

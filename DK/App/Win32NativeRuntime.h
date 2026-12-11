@@ -29,6 +29,7 @@ public:
  Win32NativeRuntime(const Win32NativeRuntime&)=delete;
  Win32NativeRuntime& operator=(const Win32NativeRuntime&)=delete;
  IApplicationBackend& backend()noexcept{return backend_.backend();}
+ win32::Win32ClipboardPayloadWriter& clipboardWriter()noexcept{return writer_;}
  bool start(bool explicitlyAuthorized,bool legacyListenerStopped)noexcept{
   if(GetCurrentThreadId()!=owner_||!explicitlyAuthorized||!legacyListenerStopped||capture_.joinable()||!sync::localPolicyHasSources(policy_)||!sync::capturePolicyValid(policy_))return false;
   try{

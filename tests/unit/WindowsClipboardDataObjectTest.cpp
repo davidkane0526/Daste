@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
+#include "../../DK/Adapters/Win32ClipboardSnapshot.h"
 #include "Win32ClipboardChangeSource.h"
 #include "Win32NativeCaptureSession.h"
 #include "../../DK/Storage/NativeHistoryRepository.h"
@@ -249,15 +250,19 @@ int main(int argc,char** argv) {
      const bool match=wcscmp(actual,expected)==0;
      if(match&&bufferTest){
       auto matches=[&](UINT format,const void* value,std::size_t bytes){auto h=GetClipboardData(format);if(!h||GlobalSize(h)<bytes)return false;auto p=GlobalLock(h);if(!p)return false;const bool same=std::memcmp(p,value,bytes)==0;GlobalUnlock(h);return same;};
-      bool restored=false;const auto end=GetTickCount64()+5000;
+      bool restored=false,textRestored=false,markerRestored=false,customRestored=false;const auto end=GetTickCount64()+5000;
       while(GetTickCount64()<end){
        pump();
        if(OpenClipboard(root)){
-        restored=matches(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&matches(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker))&&matches(customFormat,customBytes,sizeof(customBytes));
+        textRestored=matches(CF_UNICODETEXT,sentinel,sizeof(sentinel));
+        markerRestored=matches(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
+        customRestored=matches(customFormat,customBytes,sizeof(customBytes));
+        restored=textRestored&&markerRestored&&customRestored;
         CloseClipboard();
        }
        if(restored)break;Sleep(50);
       }
+      std::fprintf(stderr,"Buffer restore: text=%d marker=%d custom=%d sequence=%lu\n",textRestored,markerRestored,customRestored,static_cast<unsigned long>(GetClipboardSequenceNumber()));
       std::ofstream evidence(std::filesystem::path(std::wstring(resultPath)+L".restore"),std::ios::binary);
       evidence<<(restored?"original text + ignore marker + custom bytes restored":"restore failed");
       if(!restored){DestroyWindow(root);return 107;}
@@ -518,6 +523,27 @@ int main(int argc,char** argv) {
      assert(captured.captured());
      auto item=std::find_if(captured.named.begin(),captured.named.end(),[](const auto& f){return f.name=="Daste.CI.NativeFormat";});
      assert(item!=captured.named.end()&&item->bytes.size()>=4&&std::equal(fixture.back().bytes.begin(),fixture.back().bytes.end(),item->bytes.begin()));
+     // Actual OLE object identity remains valid when native delayed rendering
+     // advances the sequence. A subsequent distinct publication must revoke it.
+     {
+      LocalNamedFormats original{{"CF_UNICODETEXT",{65,0,0,0}},{"Clipboard Viewer Ignore",{73,0}},{"Daste.CI.SnapshotBytes",{0,255,13,0}}};
+      auto* saved=prepareNamedClipboard(original,true);assert(saved&&SUCCEEDED(OleSetClipboard(saved)));saved->Release();
+      ClipboardSnapshot snapshot;assert(snapshot.capture()&&snapshot.originalIntact());
+      actual.watchPublication();assert(actual.writeLocalNamed(fixture).written()&&snapshot.markReplacement(actual.takePublication()));
+      assert(OpenClipboard(nullptr));assert(GetClipboardData(CF_UNICODETEXT));CloseClipboard();
+      assert(snapshot.replacementIntact()&&snapshot.restore()==ClipboardSnapshot::Restore::restored);
+      IDataObject* restored=nullptr;assert(SUCCEEDED(OleGetClipboard(&restored))&&restored);
+      for(const auto& f:original){
+       FORMATETC req{snapshotWriteFormat(f.name),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};STGMEDIUM m{};
+       assert(SUCCEEDED(restored->GetData(&req,&m))&&m.tymed==TYMED_HGLOBAL);
+       auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(m.hGlobal));assert(bytes&&GlobalSize(m.hGlobal)>=f.bytes.size()&&std::equal(f.bytes.begin(),f.bytes.end(),bytes));GlobalUnlock(m.hGlobal);ReleaseStgMedium(&m);
+      }
+      restored->Release();
+      assert(snapshot.capture());actual.watchPublication();assert(actual.writeLocalNamed(fixture).written()&&snapshot.markReplacement(actual.takePublication()));
+      LocalNamedFormats newer{{"CF_UNICODETEXT",{90,0,0,0}}};assert(actual.writeLocalNamed(newer).written());
+      assert(!snapshot.replacementIntact()&&snapshot.restore()==ClipboardSnapshot::Restore::changed);
+      assert(OpenClipboard(nullptr));auto h=GetClipboardData(CF_UNICODETEXT);auto p=static_cast<const wchar_t*>(GlobalLock(h));assert(p&&p[0]==L'Z');GlobalUnlock(h);CloseClipboard();
+     }
      OleSetClipboard(nullptr);
      wchar_t temp[MAX_PATH]{},fixtureDb[MAX_PATH]{};
      assert(GetTempPathW(MAX_PATH,temp)&&GetTempFileNameW(temp,L"dcp",0,fixtureDb));

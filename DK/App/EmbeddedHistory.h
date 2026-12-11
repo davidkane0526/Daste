@@ -225,7 +225,7 @@ bool nativeSettingSupported(int i){
  case capturePage:return i==0||i==1||i==2||i==3||i==6||i==7;
  case enginePage:return i==0||i==1||i==4||i==7;
  case filtersPage:return i==0||i==1||i==7;
- case pastePage:return i==0||i==1||i==2||i==4||i==5||i==7;
+ case pastePage:return i==0||i==1||i==2||i==3||i==4||i==5||i==7;
  case shortcutsPage:return true;
  case hotkeyDetailsPage:return i==2||i==6||i==7;
  case statsPage:return true;

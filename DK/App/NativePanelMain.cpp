@@ -27,6 +27,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  bool(*manualSave_)(void*)noexcept=nullptr;void* manualSaveContext_=nullptr;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
  dk::win32::ClipboardSnapshot bufferClipboard_;
+ dk::win32::Win32ClipboardPayloadWriter* bufferWriter_=nullptr;
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
@@ -61,14 +62,14 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
-  if(owner_)KillTimer(owner_,restoreTimer);bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
+  if(owner_)KillTimer(owner_,restoreTimer);if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
  }
  void completeBufferRestore()noexcept{
   if(!bufferClipboard_.ready()||!restoreAt_)return;
   if(!bufferClipboard_.replacementIntact()){finishBufferRestore();return;}
   if(GetTickCount64()<restoreAt_)return;
   // Ditto allows Shift to suppress the scheduled restoration.
-  if(GetAsyncKeyState(VK_SHIFT)&0x8000){finishBufferRestore();return;}
+  if(GetAsyncKeyState(VK_SHIFT)&0x8000){dk::win32::traceClipboardRestore("shift-opt-out");finishBufferRestore();return;}
   const auto result=bufferClipboard_.restore();
   if(result!=dk::win32::ClipboardSnapshot::Restore::failed){finishBufferRestore();return;}
   if(GetTickCount64()>=restoreDeadline_)finishBufferRestore(true);
@@ -76,7 +77,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  void scheduleBufferRestore(bool sent)noexcept{
   if(!bufferClipboard_.ready())return;
   const auto delay=sent?std::clamp(backend_->settings().integer(u"DasteNativeRestoreClipboardDelay",750),0,600000):0;
-  restoreAt_=GetTickCount64()+static_cast<ULONGLONG>(delay);restoreDeadline_=restoreAt_+2000;
+  restoreAt_=GetTickCount64()+static_cast<ULONGLONG>(delay);restoreDeadline_=restoreAt_+2000;dk::win32::traceClipboardRestore("scheduled",quickSequence_,delay);
   if(!SetTimer(owner_,restoreTimer,25,nullptr)){
    auto result=bufferClipboard_.restore();finishBufferRestore(result==dk::win32::ClipboardSnapshot::Restore::failed);return;
   }
@@ -96,6 +97,7 @@ public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
  void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
+ void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void shortcut(dk::ShortcutSlot slot)noexcept override{
   try{
    if(!backend_||!owner_||quickId_||bufferClipboard_.ready()||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
@@ -109,15 +111,16 @@ public:
    const bool buffer=slot.group==dk::ShortcutGroup::buffer;
    // Buffer paste always sends paste, independent of the history-panel
    // "copy only" setting. Never replace an original we cannot preserve.
-   if(buffer&&(!bufferClipboard_.capture()||!quickTarget_.focusedTarget()||!bufferClipboard_.originalIntact())){finishBufferRestore(true);return;}
+   if(buffer&&(!bufferWriter_||!bufferClipboard_.capture()||!quickTarget_.focusedTarget()||!bufferClipboard_.originalIntact())){finishBufferRestore(true);return;}
    auto loader=backend_->clipboardLoader(u"");
+   if(buffer){bufferWriter_->watchPublication();dk::win32::traceClipboardRestore("snapshot-ready",bufferClipboard_.originalSequence());}
    if(!loader->load({{id},slot.group==dk::ShortcutGroup::textOnly?dk::PasteMode::PlainText:dk::PasteMode::Original}).loaded()){finishBufferRestore(buffer);return;}
-   if(buffer&&!bufferClipboard_.markReplacement(true)){finishBufferRestore(true);return;}
+   if(buffer&&!bufferClipboard_.markReplacement(bufferWriter_->takePublication())){finishBufferRestore(true);return;}
    if(slot.group==dk::ShortcutGroup::position&&!backend_->settings().integer(u"DasteNativePasteOnPosition",1))return;
    if(!buffer&&!backend_->engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection))return;
    quickId_=id;quickSequence_=GetClipboardSequenceNumber();quickDeadline_=GetTickCount64()+1800;
    if(!SetTimer(owner_,quickTimer,25,nullptr)){quickId_=0;scheduleBufferRestore(false);}else completeQuickPaste();
-  }catch(...){if(owner_)KillTimer(owner_,quickTimer);quickId_=0;scheduleBufferRestore(false);}
+  }catch(...){if(owner_)KillTimer(owner_,quickTimer);if(bufferWriter_)bufferWriter_->cancelPublication();quickId_=0;scheduleBufferRestore(false);}
  }
  std::wstring localCaptureSummary()noexcept override{
   try{if(!persistentSync_)return L"Review only";dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return L"Not configured";const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;return (saved->allowed==L"*"?(chinese?std::wstring(L"所有普通应用"):std::wstring(L"All ordinary apps")):saved->allowed)+(saved->images?(chinese?L" · 多格式":L" · rich formats"):(chinese?L" · 文本":L" · text"));}catch(...){return L"Unavailable";}

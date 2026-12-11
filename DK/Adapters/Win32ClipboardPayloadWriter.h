@@ -157,6 +157,12 @@ class Win32ClipboardPayloadWriter final:public IClipboardPayloadWriter{
 public:
  using Set=HRESULT(WINAPI*)(IDataObject*);
  explicit Win32ClipboardPayloadWriter(Set set=&OleSetClipboard)noexcept:set_(set){}
+ // Only a buffer transaction requests the exact object published by its load.
+ // Retaining this pointer, rather than OleGetClipboard's returned proxy,
+ // lets OleIsCurrentClipboard identify delayed rendering of the same object.
+ void watchPublication()noexcept{publication_.reset();watch_=true;}
+ void cancelPublication()noexcept{watch_=false;publication_.reset();}
+ IDataObject* takePublication()noexcept{watch_=false;return publication_.release();}
  ClipboardWriteResult writeLocalNamed(const LocalNamedFormats& formats)noexcept override{
   using S=ClipboardWriteStatus;
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
@@ -167,13 +173,15 @@ public:
   }catch(...){return {S::failed};}
  }
 private:
+ struct ObjectRelease{void operator()(IDataObject* p)const noexcept{if(p)p->Release();}};
  DWORD owner_=GetCurrentThreadId();Set set_;
+ std::unique_ptr<IDataObject,ObjectRelease> publication_;bool watch_=false;
  ClipboardWriteResult publish(IDataObject* object)noexcept{
   using S=ClipboardWriteStatus;
   struct Release{void operator()(IDataObject* p)const noexcept{p->Release();}};
   std::unique_ptr<IDataObject,Release> owned(object);
   const auto rc=set_(object);
-  if(SUCCEEDED(rc))return {S::written};
+  if(SUCCEEDED(rc)){if(watch_){object->AddRef();publication_.reset(object);watch_=false;}return {S::written};}
   if(rc==E_ACCESSDENIED)return {S::permissionDenied};
   if(rc==CLIPBRD_E_CANT_OPEN||rc==CO_E_NOTINITIALIZED)return {S::unavailable};
   return {S::failed};
