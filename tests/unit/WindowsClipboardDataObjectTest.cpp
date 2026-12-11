@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <commctrl.h>
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
@@ -136,8 +137,56 @@ int main(int argc,char** argv) {
      dk::NativeSettingsStore settings(file.path());
      if(!dk::win32::saveStandalonePolicy(file,policy)||!dk::win32::saveStandaloneNamedConsent(file,policy,true)||
         !settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DastePrimaryHotkey",0)||
-        !settings.setInteger(u"DasteNativeCaptureAllFormats",1))return 98;
+        !settings.setInteger(u"DasteNativeCaptureAllFormats",1)||
+        !settings.setInteger(u"DasteNativePosition1",MAKEWORD(VK_F8,HOTKEYF_CONTROL|HOTKEYF_ALT))||
+        !settings.setInteger(u"DasteNativeFirstPosition",4)||!settings.setInteger(u"DasteNativePasteOnPosition",1)||
+        !settings.setInteger(u"DasteNativePasteAfterSelection",1))return 98;
      return 0;
+    }
+    if(argc==2&&std::strcmp(argv[1],"--ci-paste-target")==0){
+     wchar_t ci[16]{},hosted[32]{},expected[128]{},ready[32768]{},resultPath[32768]{},hotkey[16]{};
+     if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)||wcscmp(ci,L"true")||
+        !GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",hosted,32)||wcscmp(hosted,L"github-hosted")||
+        !GetEnvironmentVariableW(L"DASTE_CI_PASTE_EXPECTED",expected,128)||
+        !GetEnvironmentVariableW(L"DASTE_CI_PASTE_READY",ready,32768)||
+        !GetEnvironmentVariableW(L"DASTE_CI_PASTE_RESULT",resultPath,32768))return 90;
+     WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=DefWindowProcW;cls.lpszClassName=L"Daste.CI.PasteTarget";
+     if(!RegisterClassW(&cls))return 91;
+     HWND root=CreateWindowExW(0,cls.lpszClassName,L"Daste CI actual paste target",WS_OVERLAPPEDWINDOW|WS_VISIBLE,100,100,500,180,nullptr,nullptr,cls.hInstance,nullptr);
+     HWND edit=root?CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,12,12,440,40,root,nullptr,cls.hInstance,nullptr):nullptr;
+     if(!root||!edit)return 92;
+     auto pump=[](){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}};
+     ShowWindow(root,SW_SHOW);SetForegroundWindow(root);SetFocus(edit);
+     if(GetForegroundWindow()!=root){
+      POINT point{30,20};ClientToScreen(edit,&point);SetCursorPos(point.x,point.y);
+      INPUT click[2]{};for(auto& item:click)item.type=INPUT_MOUSE;
+      click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+      if(SendInput(2,click,sizeof(INPUT))!=2)return 93;
+     }
+     for(unsigned i=0;i<100&&GetForegroundWindow()!=root;++i){pump();Sleep(20);}
+     SetFocus(edit);if(GetForegroundWindow()!=root||GetFocus()!=edit)return 94;
+     // A distinct ignored sentinel proves the paste came from the history,
+     // not from the fixture that happened to be on the clipboard last.
+     bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(root)){opened=true;break;}Sleep(20);}
+     if(!opened)return 95;
+     auto write=[](UINT format,const void* bytes,std::size_t n){HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* p=GlobalLock(h);if(!p){GlobalFree(h);return false;}std::memcpy(p,bytes,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
+     const wchar_t sentinel[]=L"Daste CI sentinel - must not be pasted";
+     const char marker[]="Ignore";
+     const bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&write(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
+     CloseClipboard();if(!ok)return 96;
+     {std::ofstream file(std::filesystem::path(ready),std::ios::binary);file<<"ready";if(!file)return 97;}
+     if(GetEnvironmentVariableW(L"DASTE_CI_PASTE_HOTKEY",hotkey,16)&&wcscmp(hotkey,L"1")==0){
+      INPUT keys[6]{};const WORD vks[]={VK_CONTROL,VK_MENU,VK_F8,VK_F8,VK_MENU,VK_CONTROL};
+      for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
+      if(SendInput(6,keys,sizeof(INPUT))!=6)return 98;
+     }
+     wchar_t actual[512]{};
+     const auto deadline=GetTickCount64()+10000;
+     while(GetTickCount64()<deadline){pump();GetWindowTextW(edit,actual,512);if(actual[0])break;Sleep(20);}
+     char utf[2048]{};const auto n=WideCharToMultiByte(CP_UTF8,0,actual,-1,utf,sizeof(utf),nullptr,nullptr);
+     {std::ofstream file(std::filesystem::path(resultPath),std::ios::binary);if(n>0)file.write(utf,n-1);if(!file)return 99;}
+     const bool match=wcscmp(actual,expected)==0;
+     DestroyWindow(root);return match?0:100;
     }
     // External source process, owned HWND and normal Win32 clipboard data.
     // Only the disposable CI parent invokes this mode.
@@ -154,6 +203,7 @@ int main(int argc,char** argv) {
      const bool burstCopy=std::strcmp(argv[1],"--ci-copy-burst")==0;
      const bool alternateIcon=std::strcmp(argv[1],"--ci-copy-alternate-icon")==0;
      const bool fallbackIcon=std::strcmp(argv[1],"--ci-copy-fallback-icon")==0;
+     const bool postExplorer=std::strcmp(argv[1],"--ci-copy-post-explorer")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
       if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
       return DefWindowProcW(hwnd,message,wp,lp);
@@ -182,7 +232,7 @@ int main(int argc,char** argv) {
       }
       RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
      }
-     const wchar_t* value=fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
+     const wchar_t* value=postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard();
      if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}

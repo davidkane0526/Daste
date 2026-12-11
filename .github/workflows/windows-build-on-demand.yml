@@ -472,7 +472,9 @@ jobs:
         if: always()
         with:
           name: clipboard-parity-evidence
-          path: build/clipboard-parity.json
+          path: |
+            build/clipboard-parity.json
+            build/ditto-paste.txt
           if-no-files-found: warn
           retention-days: 14
 

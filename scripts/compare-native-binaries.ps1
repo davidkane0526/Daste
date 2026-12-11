@@ -45,6 +45,23 @@ public static class BinaryReplayWindow {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,StringBuilder s,int n);
  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+ public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
+ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+ private struct NID {
+  public uint cbSize;public IntPtr hWnd;public uint uID,uFlags,uCallbackMessage;public IntPtr hIcon;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string szTip;
+  public uint dwState,dwStateMask;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=256)] public string szInfo;
+  public uint uTimeout;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)] public string szInfoTitle;
+  public uint dwInfoFlags;public Guid guidItem;public IntPtr hBalloonIcon;
+ }
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)] private static extern bool Shell_NotifyIconW(uint message,ref NID data);
+ public static bool HasTrayIcon(IntPtr window){
+  var data=new NID{hWnd=window,uID=1,uFlags=4,szTip="Daste",szInfo="",szInfoTitle=""};
+  data.cbSize=(uint)Marshal.SizeOf(typeof(NID));return Shell_NotifyIconW(1,ref data);
+ }
  public static IntPtr Find(uint pid,string cls,bool visible){
   IntPtr result=IntPtr.Zero;
   EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p!=pid || (visible&&!IsWindowVisible(h)))return true;
@@ -62,6 +79,32 @@ function Invoke-Producer([string]$argument){
 function Read-Snapshot([string]$db,[string]$file){
  & python (Join-Path $PSScriptRoot 'compare-native-binaries.py') snapshot $db $file
  if($LASTEXITCODE){throw "Snapshot failed: $file"}
+}
+function Test-ExplorerRestart($p,[string]$kind){
+ $hostWindow=[BinaryReplayWindow]::Find([uint32]$p.Id,'Daste.NativeHost.Message.1',$false)
+ if($hostWindow -eq [IntPtr]::Zero -or -not [BinaryReplayWindow]::HasTrayIcon($hostWindow)){throw "$kind tray icon missing before restart"}
+ $tray=[BinaryReplayWindow]::FindWindow('Shell_TrayWnd',$null)
+ if($tray -eq [IntPtr]::Zero){throw 'Explorer taskbar absent before restart'}
+ $oldPid=[BinaryReplayWindow]::Pid($tray)
+ $explorer=Get-Process -Id $oldPid
+ if($explorer.ProcessName -ne 'explorer' -or $explorer.SessionId -ne $p.SessionId){throw 'Refusing restart outside test app session'}
+ Stop-Process -Id $oldPid -Force
+ if(-not $explorer.WaitForExit(15000)){throw 'Explorer failed to stop'}
+ $deadline=[DateTime]::UtcNow.AddSeconds(30)
+ $started=$false;$newPid=0;$recovered=$false
+ while([DateTime]::UtcNow -lt $deadline){
+  if($p.HasExited){throw "$kind stopped when Explorer exited"}
+  $tray=[BinaryReplayWindow]::FindWindow('Shell_TrayWnd',$null)
+  if($tray -ne [IntPtr]::Zero){
+   $newPid=[BinaryReplayWindow]::Pid($tray)
+   if($newPid -ne $oldPid -and [BinaryReplayWindow]::HasTrayIcon($hostWindow)){$recovered=$true;break}
+  }elseif(-not $started){
+   Start-Process -FilePath "$env:WINDIR\explorer.exe";$started=$true
+  }
+  Start-Sleep -Milliseconds 250
+ }
+ [ordered]@{old_explorer_pid=$oldPid;new_explorer_pid=$newPid;actual_restart=($newPid -ne 0 -and $newPid -ne $oldPid);tray_recovered=$recovered} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath "$kind-explorer.json") -Encoding utf8
+ if(-not $recovered){throw "$kind actual Explorer tray recovery failed"}
 }
 function Replay([string]$exe,[string]$kind){
  if(Test-Path -LiteralPath $profile){throw 'Profile already exists; refusing replay'}
@@ -90,6 +133,17 @@ function Replay([string]$exe,[string]$kind){
   Invoke-Producer '--ci-copy-fallback-icon'
   Read-Snapshot $db (Join-Path $outputPath "$kind-fallback.json")
   if($p.HasExited){throw "$kind terminated during replay"}
+  $env:DASTE_CI_PASTE_EXPECTED='Daste burst 03'
+  $env:DASTE_CI_PASTE_READY=Join-Path $outputPath "$kind-paste-ready.txt"
+  $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath "$kind-paste.txt"
+  $env:DASTE_CI_PASTE_HOTKEY='1'
+  Invoke-Producer '--ci-paste-target'
+  if((Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw) -ne $env:DASTE_CI_PASTE_EXPECTED){throw "$kind actual target paste mismatch"}
+  Test-ExplorerRestart $p $kind
+  Invoke-Producer '--ci-copy-post-explorer'
+  Read-Snapshot $db (Join-Path $outputPath "$kind-post-explorer.json")
+  $after=Get-Content -LiteralPath (Join-Path $outputPath "$kind-post-explorer.json") -Raw | ConvertFrom-Json
+  if(@($after.rows).Count -ne 8 -or $after.rows[-1].title -ne 'Explorer restart copy fixture'){throw "$kind lost history or did not capture after Explorer restart"}
  }finally{
   if($p -and -not $p.HasExited){
    Stop-Process -Id $p.Id -Force -ErrorAction Stop
