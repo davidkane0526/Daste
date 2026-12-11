@@ -5,6 +5,8 @@
 #include "Win32ClipboardChangeSource.h"
 #include "Win32NativeCaptureSession.h"
 #include "../../DK/Storage/NativeHistoryRepository.h"
+#include "../../DK/Adapters/Win32StandaloneProfile.h"
+#include "../../DK/Adapters/Win32NativeHostGuard.h"
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
@@ -112,6 +114,31 @@ HRESULT WINAPI openMock(IDataObject** out) {
 }
 
 int main(int argc,char** argv) {
+    // Only the hosted runner may prepare a fresh default-profile fixture for
+    // replaying the unmodified published executable. Never adopt or overwrite
+    // a directory, even an empty one. The script archives this directory.
+    if(argc==2&&std::strcmp(argv[1],"--ci-prepare-binary-profile")==0){
+     wchar_t ci[16]{},hosted[32]{},opt[16]{};
+     if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)||wcscmp(ci,L"true")||
+        !GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",hosted,32)||wcscmp(hosted,L"github-hosted")||
+        !GetEnvironmentVariableW(L"DASTE_CI_BINARY_PARITY",opt,16)||wcscmp(opt,L"1"))return 90;
+     if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return 91;
+     if(FAILED(OleInitialize(nullptr)))return 92;
+     struct OleGuard{~OleGuard(){OleUninitialize();}} ole;
+     const auto path=dk::win32::standalonePath();if(path.empty())return 93;
+     const auto dir=std::filesystem::path(path).parent_path();
+     if(!CreateDirectoryW(dir.c_str(),nullptr))return 94;
+     if(!dk::win32::createStandaloneProfile(path))return 95;
+     dk::sync::win::HistoryFile file(path);if(!dk::win32::standaloneIdentity(file))return 96;
+     wchar_t exe[32768]{};if(!GetModuleFileNameW(nullptr,exe,32768))return 97;
+     auto basename=std::filesystem::path(exe).filename().wstring();
+     dk::sync::AutoCapturePolicy policy{basename,{},true};
+     dk::NativeSettingsStore settings(file.path());
+     if(!dk::win32::saveStandalonePolicy(file,policy)||!dk::win32::saveStandaloneNamedConsent(file,policy,true)||
+        !settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DastePrimaryHotkey",0)||
+        !settings.setInteger(u"DasteNativeCaptureAllFormats",1))return 98;
+     return 0;
+    }
     // External source process, owned HWND and normal Win32 clipboard data.
     // Only the disposable CI parent invokes this mode.
     if(argc==2&&std::strncmp(argv[1],"--ci-copy-",10)==0){
