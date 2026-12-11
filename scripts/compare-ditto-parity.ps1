@@ -11,6 +11,36 @@ $dir=Join-Path $env:RUNNER_TEMP ('ditto-parity-'+[Guid]::NewGuid().ToString('N')
 New-Item -ItemType Directory -Path $dir | Out-Null
 $proc=$null
 $phase="prepare-reference"
+# Pinned src/Misc.h defines WM_PASTE_CLIP = WM_USER + 233.
+# CP_Main.cpp /paste forwards exactly this message to MainhWnd.
+# Dispatch directly to the already-running fixture to avoid a second GUI
+# process competing for foreground focus with the actual edit target.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class DittoParityWindow {
+ [StructLayout(LayoutKind.Sequential)] private struct Rect {public int l,t,r,b;}
+ [StructLayout(LayoutKind.Sequential)] private struct GuiInfo {
+  public uint size,flags; public IntPtr active,focus,capture,menu,move,caret; public Rect caretRect;
+ }
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint tid,ref GuiInfo info);
+ [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeoutW(IntPtr h,uint m,UIntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string path);
+ public static uint Pid(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
+ public static bool Focused(uint pid) {
+  IntPtr root=GetForegroundWindow();uint actual;uint tid=GetWindowThreadProcessId(root,out actual);
+  var info=new GuiInfo{size=(uint)Marshal.SizeOf(typeof(GuiInfo))};
+  return tid!=0 && actual==pid && GetGUIThreadInfo(tid,ref info) && info.focus!=IntPtr.Zero && Pid(info.focus)==pid;
+ }
+ public static bool Dispatch(IntPtr main,uint owner,uint clip,uint target){
+  if(!IsWindow(main)||Pid(main)!=owner||!Focused(target))return false;
+  UIntPtr result;return SendMessageTimeoutW(main,0x400+233,(UIntPtr)clip,IntPtr.Zero,2,5000,out result)!=IntPtr.Zero && result.ToUInt64()!=0;
+ }
+}
+'@
 try{
  Copy-Item (Join-Path $upstream[0].DirectoryName '*') -Destination $dir -Recurse
  if(Get-ChildItem -LiteralPath $dir -Filter '*.db'){throw 'Unexpected existing DB in reference distribution'}
@@ -20,7 +50,7 @@ try{
  # on explicit non-C: drive paths (including the GitHub Actions D: drive).
  # A portable relative DBPath3 resolves under the isolated working directory,
  # matching upstream GetDefaultDBName and the existing legacy smoke fixture.
- @('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=1','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','CheckForMaxEntries=0','CheckForExpiredEntries=0','CopyAppInclude=*','CopyAppExclude=','SupportAllTypes=1','SaveClipDelay=0','ProcessDrawClipboardDelay=50') | Set-Content -LiteralPath (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
+ @('[Ditto]','DBPath3=Ditto.db','ConnectedToClipboard=1','EnsureConnected2=0','DisableRecieve=1','AllowFriends=0','CheckForUpdates=0','ShowStartupMessage=0','CheckForMaxEntries=0','CheckForExpiredEntries=0','CopyAppInclude=*','CopyAppExclude=','SupportAllTypes=1','SaveClipDelay=0','ProcessDrawClipboardDelay=50','PasteAsAdmin=0','RealSendKeysDelay=20') | Set-Content -LiteralPath (Join-Path $dir 'Ditto.Settings') -Encoding Unicode
  $phase='initialize-reference-database'
  $proc=Start-Process -FilePath (Join-Path $dir 'Ditto.exe') -WorkingDirectory $dir -PassThru
  $deadline=[DateTime]::UtcNow.AddSeconds(30)
@@ -53,10 +83,15 @@ try{
    Start-Sleep -Milliseconds 100
   }
   if(-not(Test-Path -LiteralPath $env:DASTE_CI_PASTE_READY)){throw 'Paste target not ready'}
-  $paste=Start-Process -FilePath (Join-Path $dir 'Ditto.exe') -ArgumentList "/paste:$id" -WorkingDirectory $dir -PassThru
-  if(-not $paste.WaitForExit(8000)){Stop-Process -Id $paste.Id -Force;throw 'Ditto paste command timed out'}
+  $hwnd=[IntPtr]([long][DittoParityWindow]::GetPrivateProfileInt('Ditto','MainhWnd',0,(Join-Path $dir 'Ditto.Settings')))
+  if($hwnd -eq [IntPtr]::Zero -or [DittoParityWindow]::Pid($hwnd) -ne [uint32]$proc.Id){throw 'Pinned Ditto main window unavailable'}
+  if(-not [DittoParityWindow]::Focused([uint32]$target.Id)){throw "Paste target lost focus before dispatch; foreground PID $([DittoParityWindow]::Pid([DittoParityWindow]::GetForegroundWindow()))"}
+  Write-Host "Dispatching WM_PASTE_CLIP to PID $($proc.Id), clip $id, focused target PID $($target.Id)"
+  if(-not [DittoParityWindow]::Dispatch($hwnd,[uint32]$proc.Id,[uint32]$id,[uint32]$target.Id)){throw 'Ditto WM_PASTE_CLIP dispatch failed'}
   if(-not $target.WaitForExit(15000)){throw 'Actual target paste timed out'}
-  if($target.ExitCode -ne 0 -or (Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw) -ne $env:DASTE_CI_PASTE_EXPECTED){throw 'Ditto actual target paste mismatch'}
+  $actual=if(Test-Path -LiteralPath $env:DASTE_CI_PASTE_RESULT){Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw}else{''}
+  Write-Host "Ditto target exit=$($target.ExitCode), actual='$actual', expected='$env:DASTE_CI_PASTE_EXPECTED'"
+  if($target.ExitCode -ne 0 -or $actual -ne $env:DASTE_CI_PASTE_EXPECTED){throw 'Ditto actual target paste mismatch'}
  }finally{if(-not $target.HasExited){Stop-Process -Id $target.Id -Force;$target.WaitForExit()}}
  $evidence=Get-Content -LiteralPath $Output -Raw | ConvertFrom-Json -AsHashtable
  $evidence['actual_target_paste']=[ordered]@{expected=$env:DASTE_CI_PASTE_EXPECTED;actual=(Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw);passed=$true}
@@ -64,12 +99,17 @@ try{
  }catch{
  $failure=$_
  Write-Warning "Reference parity failed during $phase : $failure"
- if(-not(Test-Path -LiteralPath $Output)){
-  $target=[IO.Path]::GetFullPath($Output)
-  New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-  $evidence=[ordered]@{passed=$false;phase=$phase;error=$failure.Exception.Message;database_exists=(Test-Path -LiteralPath (Join-Path $dir 'Ditto.db'));files=@(Get-ChildItem -LiteralPath $dir -File -Filter '*.db' | Select-Object -ExpandProperty Name)}
-  $evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $target -Encoding utf8
+ $reportPath=[IO.Path]::GetFullPath($Output)
+ New-Item -ItemType Directory -Force (Split-Path $reportPath) | Out-Null
+ $evidence=if(Test-Path -LiteralPath $reportPath){Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json -AsHashtable}else{[ordered]@{}}
+ $evidence['passed']=$false
+ $evidence['failure_phase']=$phase
+ $evidence['error']=$failure.Exception.Message
+ if($phase -eq 'paste-to-actual-target'){
+  $actual=if($env:DASTE_CI_PASTE_RESULT -and (Test-Path -LiteralPath $env:DASTE_CI_PASTE_RESULT)){Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw}else{$null}
+  $evidence['actual_target_paste']=[ordered]@{expected=$env:DASTE_CI_PASTE_EXPECTED;actual=$actual;passed=$false;foreground_pid=[DittoParityWindow]::Pid([DittoParityWindow]::GetForegroundWindow())}
  }
+ $evidence | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding utf8
  throw
 }finally{
  if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue;$proc.WaitForExit()}
