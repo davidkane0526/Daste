@@ -39,22 +39,7 @@ try{
  if($LASTEXITCODE){throw 'Actual Ditto/native format byte comparison failed'}
  $phase='paste-to-actual-target'
  $id=(& python -c "import sqlite3,sys; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).resolve().as_uri()+'?mode=ro',uri=True); print(c.execute('SELECT lID FROM Main WHERE mText=?',('Daste burst 03',)).fetchone()[0])" $db).Trim()
- if($LASTEXITCODE -or $id -notmatch '^[0-9]+
- }catch{
- $failure=$_
- Write-Warning "Reference parity failed during $phase : $failure"
- if(-not(Test-Path -LiteralPath $Output)){
-  $target=[IO.Path]::GetFullPath($Output)
-  New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-  $evidence=[ordered]@{passed=$false;phase=$phase;error=$failure.Exception.Message;database_exists=(Test-Path -LiteralPath (Join-Path $dir 'Ditto.db'));files=@(Get-ChildItem -LiteralPath $dir -File -Filter '*.db' | Select-Object -ExpandProperty Name)}
-  $evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $target -Encoding utf8
- }
- throw
-}finally{
- if($proc -and -not $proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue;$proc.WaitForExit()}
- Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-}
-){throw 'Upstream target clip ID unavailable'}
+ if($LASTEXITCODE -or $id -notmatch '^[0-9]+$'){throw 'Upstream target clip ID unavailable'}
  $evidenceDir=Split-Path ([IO.Path]::GetFullPath($Output))
  $env:DASTE_CI_PASTE_EXPECTED='Daste burst 03'
  $env:DASTE_CI_PASTE_READY=Join-Path $evidenceDir 'ditto-paste-ready.txt'

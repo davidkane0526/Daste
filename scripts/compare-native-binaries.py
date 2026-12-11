@@ -34,7 +34,7 @@ def compare(directory):
     def read(kind, stage):
         return json.loads((directory / f"{kind}-{stage}.json").read_text(encoding="utf-8-sig"))
     stages = ["public", "alternate", "fallback"]
-    titles = ["Daste parity 180", "Daste burst 01", "Daste burst 02", "Daste burst 03",
+    titles = [r"C:\DasteParity\sample.txt", "Daste burst 01", "Daste burst 02", "Daste burst 03",
               "External clipboard fixture", "Alternate owner icon fixture", "Executable fallback icon fixture"]
     required = {"CF_UNICODETEXT", "CF_TEXT", "CF_OEMTEXT", "CF_LOCALE", "CF_HDROP",
                 "CF_DIB", "PNG", "Rich Text Format", "HTML Format", "CF_SYLK", "Daste.CI.External"}
@@ -46,7 +46,12 @@ def compare(directory):
         new_titles = [r["title"] for r in new["rows"]]
         old_titles = [r["title"] for r in old["rows"]]
         row_equal = old["rows"] == new["rows"]
+        expected_text = ["Daste parity 180", *expected[1:]]
+        def unicode_value(row):
+            raw = row["formats"].get("CF_UNICODETEXT", "")
+            return bytes.fromhex(raw).decode("utf-16-le").split("\0", 1)[0] if raw else None
         complete = (new_titles == expected and required.issubset(new["rows"][0]["formats"])
+                    and [unicode_value(row) for row in new["rows"]] == expected_text
                     and all(r["source"] == "win32:windows_clipboard_data_object_test.exe" for r in new["rows"]))
         evidence["stages"].append({"stage": stage, "expected_titles": expected, "old_titles": old_titles,
                                    "candidate_titles": new_titles, "all_record_bytes_and_source_equal": row_equal,

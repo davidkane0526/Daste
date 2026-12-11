@@ -3,6 +3,7 @@
 #include "Win32NativeCaptureAdmission.h"
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32LocalNamedClipboardReader.h"
+#include <cstdio>
 namespace dk::win32 {
 // Native worker entry component, not a second app. Construct, start, pump,
 // stop and destroy on one dedicated thread. Caller owns store lifetime;
@@ -19,10 +20,32 @@ class NativeCaptureSession{
  ULONGLONG retryAt_=0;unsigned retries_=0;DWORD retrySequence_=0;bool active_=false,pending_=false;
  void attempt()noexcept{
   if(active_)return;
-  active_=true;const auto result=pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);});active_=false;
-  if(pending_){pending_=false;retries_=5;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+20;return;}
-  if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;return;}
-  if(retries_){--retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+60;}else retryAt_=0;
+  active_=true;
+  // A delayed renderer can advance the sequence while data is being read.
+  // Try the new observable generation immediately, rather than sleeping
+  // for a retry of an already obsolete observation. Never relabel a stale
+  // snapshot; pipeline.capture starts a fresh admission and validation.
+  // Bound the loop so a busy clipboard cannot starve the owner message pump.
+  for(unsigned pass=0;pass<3;++pass){
+   const DWORD before=GetClipboardSequenceNumber();
+   const auto result=pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);});
+   const DWORD after=GetClipboardSequenceNumber();
+   const bool changed=before!=after||pending_;
+   pending_=false;
+   wchar_t trace[8]{};
+   if(GetEnvironmentVariableW(L"DASTE_CI_CAPTURE_TRACE",trace,8)&&wcscmp(trace,L"1")==0)
+    std::fprintf(stderr,"Capture attempt: seq=%lu->%lu status=%d id=%lld pass=%u\n",static_cast<unsigned long>(before),static_cast<unsigned long>(after),static_cast<int>(result.status),static_cast<long long>(result.id),pass);
+   if(enabled_&&!enabled_->load()){retries_=0;retryAt_=0;break;}
+   if(changed){
+    retries_=5;retrySequence_=after;retryAt_=GetTickCount64();
+    if(pass+1<3)continue;
+    break;
+   }
+   if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;break;}
+   if(retries_){--retries_;retrySequence_=after;retryAt_=GetTickCount64()+60;}else retryAt_=0;
+   break;
+  }
+  active_=false;
  }
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);

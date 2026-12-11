@@ -87,6 +87,16 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Check parity fixture scripts parse before build
+        shell: pwsh
+        run: |
+          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1")) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }
+          }
+          python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py
+          if ($LASTEXITCODE) { throw "Invalid Python fixture" }
       - name: Configure tests
         shell: pwsh
         run: |
@@ -107,6 +117,7 @@ jobs:
         shell: pwsh
         run: |
           $env:DASTE_REAL_CLIPBOARD_TEST = "1"
+          $env:DASTE_CI_CAPTURE_TRACE = "1"
           $env:DASTE_PARITY_OUTPUT = Join-Path $env:GITHUB_WORKSPACE "build/native-parity.tsv"
           ctest --test-dir build/native-tests -C Release -R "^windows_clipboard_data_object$" --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { throw "Real OLE clipboard test failed" }

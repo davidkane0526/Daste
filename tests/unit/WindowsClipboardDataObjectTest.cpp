@@ -511,6 +511,10 @@ int main(int argc,char** argv) {
      copy(L"--ci-copy-burst");
      const auto burstCount=liveStore.records.size()-beforeBurst;
      std::fprintf(stderr,"Burst: expected 3, captured %zu\n",burstCount);
+     for(std::size_t i=beforeBurst;i<liveStore.records.size();++i){
+      const auto* value=liveStore.records[i].payload.find(ClipboardFormatId::unicodeText);
+      if(value){std::fprintf(stderr,"Burst record %zu UTF16LE:",i-beforeBurst+1);for(auto b:value->bytes)std::fprintf(stderr,"%02x",static_cast<unsigned>(b));std::fprintf(stderr,"\n");}
+     }
      std::ofstream burstReport;
      if(length&&length<32768){burstReport.open(std::filesystem::path(output).parent_path()/L"native-burst.tsv",std::ios::binary|std::ios::trunc);assert(burstReport);}
      for(std::size_t i=beforeBurst;i<liveStore.records.size();++i){
