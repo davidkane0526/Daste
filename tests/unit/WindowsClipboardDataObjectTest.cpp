@@ -381,6 +381,7 @@ int main(int argc,char** argv) {
      const bool alternateIcon=std::strcmp(argv[1],"--ci-copy-alternate-icon")==0;
      const bool fallbackIcon=std::strcmp(argv[1],"--ci-copy-fallback-icon")==0;
      const bool postExplorer=std::strcmp(argv[1],"--ci-copy-post-explorer")==0;
+     const bool traySave=std::strcmp(argv[1],"--ci-copy-tray-save")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
       if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
       return DefWindowProcW(hwnd,message,wp,lp);
@@ -409,7 +410,7 @@ int main(int argc,char** argv) {
       }
       RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
      }
-     const wchar_t* value=postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
+     const wchar_t* value=traySave?L"CI tray manual save":postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard();
      if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
@@ -434,7 +435,7 @@ int main(int argc,char** argv) {
      }
      CloseClipboard();if(!ok)return 93;
      if(lockedCopy&&OpenClipboard(owner)){Sleep(150);CloseClipboard();}
-     const auto until=GetTickCount64()+1800;
+     const auto until=GetTickCount64()+(traySave?20000:1800);
      while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(20);}
      DestroyWindow(owner);return 0;
     }

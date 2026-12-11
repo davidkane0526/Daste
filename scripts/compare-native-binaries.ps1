@@ -218,7 +218,7 @@ function Replay([string]$exe,[string]$kind){
    # Repeat with identical bindings made panel-local. Real key injection
    # proves the chord is inert outside and works inside the bound panel.
    Stop-Process -Id $p.Id -Force;$p.WaitForExit()
-   & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE native_history_shortcuts SET global_scope=0'); c.execute('UPDATE native_settings SET number=? WHERE key=?',(0x067d,'DastePrimaryHotkey')); c.commit()" $db
+   & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE native_history_shortcuts SET global_scope=0'); c.execute('UPDATE native_settings SET number=? WHERE key=?',(0x067d,'DastePrimaryHotkey')); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,0,NULL)',('DasteLanguage',)); c.commit()" $db
    if($LASTEXITCODE){throw 'Local record shortcut setup failed'}
    $p=Start-Process -FilePath $exe -ArgumentList '--fresh' -WorkingDirectory (Split-Path $exe) -PassThru
    $deadline=[DateTime]::UtcNow.AddSeconds(45);$panel=[IntPtr]::Zero
@@ -243,6 +243,11 @@ function Replay([string]$exe,[string]$kind){
    & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); g=c.execute('SELECT id FROM clips WHERE title=? AND is_group=1',('CI shortcut group',)).fetchone()[0]; root=c.execute('SELECT count(*) FROM clips WHERE title=? AND parent_id=0',('Daste burst 03',)).fetchone()[0]; child=c.execute('SELECT count(*) FROM clips WHERE title=? AND parent_id=?',('Daste burst 03',g)).fetchone()[0]; total=c.execute('SELECT count(*) FROM clips').fetchone()[0]; print('local root',root,'group',child,'total',total); assert (root,child,total)==(1,2,21)" $db
    if($LASTEXITCODE){throw 'Local group shortcut did not commit exactly one additional child'}
    Read-Snapshot $db (Join-Path $outputPath 'candidate-local-shortcuts.json')
+   # Same packaged process and exclusively-created runner profile. Use
+   # the normal tray callback and actual menu/dialog controls, not a
+   # test-only command endpoint.
+   & (Join-Path $PSScriptRoot 'test-native-tray-commands.ps1') -App $p -Producer $producerPath -Database $db -Output $outputPath
+   if(-not $p.HasExited){throw 'Tray Exit did not terminate candidate'}
   }
  }finally{
   if($p -and -not $p.HasExited){

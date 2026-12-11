@@ -1531,7 +1531,7 @@ void reloadUiStyle(HWND hwnd,bool initial=false){
 }
 void requestRemoteUi(HWND hwnd,bool manual=false){
  if(!manual&&!remoteAuto)return;
- if(manual)remoteManual=true;
+ if(manual){remoteManual=true;SetPropW(hwnd,L"Daste.RemoteManualRequested",reinterpret_cast<HANDLE>(INT_PTR(1)));}
  if(remoteUi.request(remoteHighwater,manual)||remoteUi.pending()){
    remoteStatus=dk::UiRemoteStatus::checking;SetTimer(hwnd,remoteResultTimer,250,nullptr);InvalidateRect(hwnd,nullptr,FALSE);
  }else if(manual){remoteManual=false;remoteStatus=dk::UiRemoteStatus::error;InvalidateRect(hwnd,nullptr,FALSE);}
