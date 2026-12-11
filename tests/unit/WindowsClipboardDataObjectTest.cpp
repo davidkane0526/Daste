@@ -207,7 +207,9 @@ int main(int argc,char** argv) {
      wchar_t bufferAction[16]{},slotText[8]{};
      GetEnvironmentVariableW(L"DASTE_CI_BUFFER_ACTION",bufferAction,16);
      GetEnvironmentVariableW(L"DASTE_CI_BUFFER_SLOT",slotText,8);
-     const bool groupTest=!wcscmp(bufferAction,L"group"),directTest=!wcscmp(bufferAction,L"direct");
+     const bool localGroup=!wcscmp(bufferAction,L"local-group"),localDirect=!wcscmp(bufferAction,L"local-direct");
+     const bool localTest=localGroup||localDirect;
+     const bool groupTest=!wcscmp(bufferAction,L"group")||localGroup,directTest=!wcscmp(bufferAction,L"direct")||localDirect;
      const bool copyTest=!wcscmp(bufferAction,L"copy")||groupTest,cutTest=!wcscmp(bufferAction,L"cut");
      const unsigned slot=slotText[0]?static_cast<unsigned>(slotText[0]-L'0'):0;
      if(slot>=5)return 108;
@@ -279,6 +281,33 @@ int main(int argc,char** argv) {
       // target. Validate focus immediately before the only hotkey injection.
       if(!stableFocus()){logState("pre-hotkey-focus-failed");return 94;}
       if(copyTest||cutTest)SendMessageW(edit,EM_SETSEL,0,-1);
+      if(localTest){
+       wchar_t pidText[32]{};if(!GetEnvironmentVariableW(L"DASTE_CI_NATIVE_PID",pidText,32))return 110;
+       const auto pid=static_cast<DWORD>(std::wcstoul(pidText,nullptr,10));if(!pid||pid==GetCurrentProcessId())return 110;
+       auto chord=[](WORD key){INPUT keys[6]{};const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}return SendInput(6,keys,sizeof(INPUT))==6;};
+       // The same chord must not operate on the external edit until the
+       // history panel is activated. Check the unchanged sentinel.
+       if(!chord(groupTest?VK_F11:VK_F10))return 111;
+       const auto quiet=GetTickCount64()+500;while(GetTickCount64()<quiet){pump();Sleep(20);}
+       if(GetClipboardSequenceNumber()!=beforeBuffer||GetForegroundWindow()!=root||GetFocus()!=edit||GetWindowTextLengthW(edit)!=(groupTest?static_cast<int>(wcslen(expected)):0))return 112;
+       // Wait for the old panel to park on foreground loss before opening
+       // it with the real global activation chord (no direct command).
+       auto panelFor=[&](){struct Search{DWORD pid;HWND hwnd;};Search search{pid,nullptr};EnumWindows(+[](HWND h,LPARAM l)->BOOL{auto& s=*reinterpret_cast<Search*>(l);DWORD p=0;GetWindowThreadProcessId(h,&p);wchar_t cls[128]{};GetClassNameW(h,cls,128);if(p==s.pid&&!wcscmp(cls,L"DasteEmbeddedHistory")){s.hwnd=h;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&search));return search.hwnd;};
+       auto panel=panelFor();const auto hidden=GetTickCount64()+4000;
+       while(panel&&IsWindowVisible(panel)&&GetTickCount64()<hidden){pump();Sleep(20);panel=panelFor();}
+       if(panel&&IsWindowVisible(panel))return 113;
+       if(!stableFocus())return 94;
+       if(groupTest)SendMessageW(edit,EM_SETSEL,0,-1);
+       SetWindowPos(root,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+       if(!chord(VK_F14))return 114;
+       const auto openDeadline=GetTickCount64()+10000;bool bound=false;
+       while(GetTickCount64()<openDeadline){
+        pump();panel=panelFor();DWORD fg=0;GetWindowThreadProcessId(GetForegroundWindow(),&fg);
+        if(panel&&IsWindowVisible(panel)&&fg==pid&&GetPropW(panel,L"Daste.RenderRows")&&GetPropW(panel,L"Daste.BoundRoot")==root&&GetPropW(panel,L"Daste.BoundFocus")==edit){bound=true;break;}Sleep(20);
+       }
+       if(!bound){logState("local-panel-bind-failed");return 115;}
+       logState("local-panel-bound");
+      }
       logState("hotkey-dispatch");
       INPUT keys[6]{};const WORD key=groupTest?VK_F11:directTest?VK_F10:copyTest?static_cast<WORD>(VK_F1+slot):cutTest?static_cast<WORD>(VK_F15+slot):bufferTest?static_cast<WORD>(slot?VK_F19+slot:VK_F9):VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
       for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
