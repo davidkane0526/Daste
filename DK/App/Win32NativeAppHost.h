@@ -122,6 +122,7 @@ public:
   if(GetCurrentThreadId()!=owner_||!review_||!runtime_||!runtime_->running()||lifecycle_.state()!=NativeApplicationState::running||win32::otherClipboardHostRunning())return false;
   try{NativeTrialJournal journal(candidate_.path(),source_.identity());NativeStartupSelection choice(runtime_->backend().settings());return choice.selectReview(binding(true),journal.phase(),gates,explicitlyConfirmed);}catch(...){return false;}
  }
+ bool trayRecoverySelfTest()noexcept{return GetCurrentThreadId()==owner_&&platform_&&platform_->shell().trayRecoverySelfTest();}
  bool forgetReview()noexcept{try{return runtime_&&NativeStartupSelection(runtime_->backend().settings()).clearReview();}catch(...){return false;}}
  int run()noexcept{
   if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::running)return 1;

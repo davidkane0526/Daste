@@ -4,6 +4,7 @@
 #include "Win32ClipboardPayloadWriter.h"
 #include "Win32ClipboardChangeSource.h"
 #include "Win32NativeCaptureSession.h"
+#include "../../DK/Storage/NativeHistoryRepository.h"
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
@@ -125,15 +126,16 @@ int main(int argc,char** argv) {
      const bool delayedCopy=std::strcmp(argv[1],"--ci-copy-delayed")==0;
      const bool burstCopy=std::strcmp(argv[1],"--ci-copy-burst")==0;
      const bool alternateIcon=std::strcmp(argv[1],"--ci-copy-alternate-icon")==0;
+     const bool fallbackIcon=std::strcmp(argv[1],"--ci-copy-fallback-icon")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
       if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
       return DefWindowProcW(hwnd,message,wp,lp);
-     };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,alternateIcon?IDI_WARNING:IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
+     };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=fallbackIcon?nullptr:LoadIconW(nullptr,alternateIcon?IDI_WARNING:IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
      if(!RegisterClassW(&cls))return 94;
      HWND owner=CreateWindowExW(0,cls.lpszClassName,L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,cls.hInstance,nullptr);
      if(!owner)return 91;
-     SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(cls.hIcon));
-     if(!GetClassLongPtrW(owner,GCLP_HICON)||dk::renderOwnedIcon(CopyIcon(cls.hIcon)).size()!=dk::ownerIconBytes)return 95;
+     if(!fallbackIcon){SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(cls.hIcon));
+     if(!GetClassLongPtrW(owner,GCLP_HICON)||dk::renderOwnedIcon(CopyIcon(cls.hIcon)).size()!=dk::ownerIconBytes)return 95;}
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
      if(burstCopy){
@@ -153,7 +155,7 @@ int main(int argc,char** argv) {
       }
       RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
      }
-     const wchar_t* value=alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
+     const wchar_t* value=fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard();
      if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
@@ -364,10 +366,17 @@ int main(int argc,char** argv) {
      auto item=std::find_if(captured.named.begin(),captured.named.end(),[](const auto& f){return f.name=="Daste.CI.NativeFormat";});
      assert(item!=captured.named.end()&&item->bytes.size()>=4&&std::equal(fixture.back().bytes.begin(),fixture.back().bytes.end(),item->bytes.begin()));
      OleSetClipboard(nullptr);
+     wchar_t temp[MAX_PATH]{},fixtureDb[MAX_PATH]{};
+     assert(GetTempPathW(MAX_PATH,temp)&&GetTempFileNameW(temp,L"dcp",0,fixtureDb));
+     struct FixtureCleanup{std::filesystem::path path;~FixtureCleanup(){std::error_code ec;std::filesystem::remove(path,ec);auto wal=path;wal+=L"-wal";std::filesystem::remove(wal,ec);auto shm=path;shm+=L"-shm";std::filesystem::remove(shm,ec);}} cleanup{fixtureDb};
+     const auto utf8=cleanup.path.u8string();const std::string dbPath(utf8.begin(),utf8.end());
      struct LiveStore final:ILocalClipboardStore{
-      std::vector<LocalClipboardRecord> records;
-      LocalSaveResult saveLocal(const LocalClipboardRecord& r)override{records.push_back(r);return {LocalSaveStatus::inserted,static_cast<std::int64_t>(records.size()),1};}
-     } liveStore;
+      NativeHistoryStore store;
+      std::vector<LocalClipboardRecord> records;std::vector<ClipId> ids;
+      explicit LiveStore(const std::string& path):store(path){}
+      bool prepareLocal(LocalClipboardRecord& r)override{return store.prepareLocal(r);}
+      LocalSaveResult saveLocal(const LocalClipboardRecord& r)override{auto result=store.saveLocal(r);if(result.status==LocalSaveStatus::inserted){records.push_back(r);ids.push_back(result.id);}return result;}
+     } liveStore(dbPath);
      sync::AutoCapturePolicy all{L"*",{},true};
      assert(sync::standalonePolicyValid(all)&&!sync::autoPolicyValid(all));
      auto localPolicy=sync::windowsStandaloneCapturePolicy(all);
@@ -429,12 +438,15 @@ int main(int argc,char** argv) {
      if(length&&length<32768){burstReport.open(std::filesystem::path(output).parent_path()/L"native-burst.tsv",std::ios::binary|std::ios::trunc);assert(burstReport);}
      for(std::size_t i=beforeBurst;i<liveStore.records.size();++i){
       const auto& capturedRecord=liveStore.records[i];
-      for(const auto& format:capturedRecord.named)if(burstReport.is_open()){
+      auto stored=liveStore.store.readLocalNamed(liveStore.ids[i]);assert(stored&&stored->size()==capturedRecord.named.size());
+      for(const auto& format:*stored)if(burstReport.is_open()){
        burstReport<<(i-beforeBurst+1)<<'\t'<<format.name<<'\t';for(auto b:format.bytes)burstReport<<hex[b>>4]<<hex[b&15];burstReport<<'\n';
       }
      }
      if(burstReport.is_open()){burstReport.close();assert(burstReport);}
-     assert(burstCount==3);
+     assert(burstCount==3&&liveStore.store.count()==liveStore.records.size());
+     {NativeHistoryRepository reopened(dbPath,true);auto page=reopened.queryLayers("Daste burst ",0,10,0).second;
+      assert(page.rows.size()==3);for(unsigned i=0;i<3;++i)assert(page.rows[i].id==liveStore.ids[beforeBurst+2-i]);}
      for(unsigned i=0;i<3;++i){
       auto expected=std::wstring(L"Daste burst 0")+wchar_t(L'1'+i);
       const auto* text=liveStore.records[beforeBurst+i].payload.find(ClipboardFormatId::unicodeText);
@@ -446,7 +458,24 @@ int main(int argc,char** argv) {
      // Different live windows of the same executable must not inherit the
      // first window's cached icon. This fails on the published basename cache.
      assert(liveStore.records.back().sourceIcon!=firstIcon);
+     copy(L"--ci-copy-fallback-icon");assert(liveStore.records.size()==beforeBurst+5);
+     wchar_t self[32768]{};assert(GetModuleFileNameW(nullptr,self,32768));
+     auto executablePixels=dk::renderOwnedIcon(dk::iconFromExecutable(self));
+     assert(executablePixels.size()==dk::ownerIconBytes&&liveStore.records.back().sourceIcon==executablePixels);
      assert(listener.stop());
+     // Actual native history loader -> OLE -> readback, from the saved IDs.
+     PayloadClipboardLoader historyLoader(liveStore.store,actual);
+     for(unsigned i=0;i<3;++i){
+      assert(historyLoader.load({{liveStore.ids[beforeBurst+i]},PasteMode::Original}).loaded());
+      auto stored=liveStore.store.readLocalNamed(liveStore.ids[beforeBurst+i]);assert(stored);
+      IDataObject* object=nullptr;assert(SUCCEEDED(OleGetClipboard(&object))&&object);
+      for(const auto& format:*stored){
+       FORMATETC request{localNamedWriteFormat(format.name),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+       STGMEDIUM medium{};assert(SUCCEEDED(object->GetData(&request,&medium))&&medium.tymed==TYMED_HGLOBAL);
+       auto bytes=static_cast<const std::uint8_t*>(GlobalLock(medium.hGlobal));assert(bytes&&GlobalSize(medium.hGlobal)>=format.bytes.size()&&std::equal(format.bytes.begin(),format.bytes.end(),bytes));GlobalUnlock(medium.hGlobal);ReleaseStgMedium(&medium);
+      }
+      object->Release();
+     }
      // Actual round trip of the compared formats, independent of the
      // application's history display or any synthetic clipboard owner.
      LocalNamedFormats selected;

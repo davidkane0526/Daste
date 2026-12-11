@@ -41,7 +41,9 @@ public:
   HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};
   wchar_t name[32768]{};DWORD size=32768;const auto ok=QueryFullProcessImageNameW(process,0,name,&size);CloseHandle(process);if(!ok)return {};
   const auto* tail=wcsrchr(name,L'\\');if(!tail||!tail[1])return {};
-  return dk::cachedOwnerIcon(owner,pid,tail+1);
+  // A basename is not a window identity. Resolve the live icon for this
+  // observed owner; captureOwnerIcon retains the executable fallback.
+  return dk::captureOwnerIcon(owner,pid);
  }
 };
 }

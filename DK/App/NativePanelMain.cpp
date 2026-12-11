@@ -382,6 +382,8 @@ int selfTest(bool acrylic=false){
   }
   if(!shown)return 22;
   if(!ui.trayMenuSelfTest())return 42;
+  // Real Explorer restart remains a separate desktop acceptance gate.
+  wchar_t ci[16]{};if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&!host.trayRecoverySelfTest())return 43;
   // Exercise every supported native settings value and toggle without
   // calling the compatibility option facade or changing the real profile.
   {

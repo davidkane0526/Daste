@@ -8,7 +8,6 @@
 #pragma comment(lib,"user32.lib")
 #include <cstring>
 #include <string>
-#include <unordered_map>
 namespace dk {
 inline HICON iconFromExecutable(const wchar_t* image){
  if(!image||!image[0])return nullptr;
@@ -86,20 +85,6 @@ inline std::vector<std::uint8_t> captureOwnerIcon(HWND owner,DWORD pid){
   // An icon handle returned by another process may be unusable. Try the
   // process image independently rather than treating the first failure as final.
   return renderOwnedIcon(executableIcon(pid));
- }catch(...){return {};}
-}
-// Capture thread only, bounded to 128 successful application names. A restart
-// can recapture newly installed/upgraded applications; failed captures are not cached.
-inline std::vector<std::uint8_t> cachedOwnerIcon(HWND owner,DWORD pid,const wchar_t* exe){
- try {
-   if(!exe||!*exe||!owner||!pid)return {};
-   std::wstring key(exe);if(key.size()>128)return {};
-   for(auto& c:key)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+(L'a'-L'A'));
-   static thread_local std::unordered_map<std::wstring,std::vector<std::uint8_t>> cache;
-   auto found=cache.find(key);if(found!=cache.end())return found->second;
-   auto pixels=captureOwnerIcon(owner,pid);
-   if(!pixels.empty()){if(cache.size()>=128)cache.clear();cache.emplace(std::move(key),pixels);}
-   return pixels;
  }catch(...){return {};}
 }
 }
