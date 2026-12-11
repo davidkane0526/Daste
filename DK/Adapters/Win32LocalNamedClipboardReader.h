@@ -65,6 +65,7 @@ public:
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
    IEnumFORMATETC* e=nullptr;if(!nativeList)hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(!nativeList&&(FAILED(hr)||!enumeration))return {S::failed,{}};
+   if(snapshot_&&truncated)return {S::unsupported,{}}; // Never replace a clipboard whose snapshot is incomplete.
    LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=truncated;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};

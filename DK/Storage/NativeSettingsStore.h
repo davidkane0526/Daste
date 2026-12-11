@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeHistoryStore.h"
 #include "../Services/SettingsStore.h"
+#include <optional>
 namespace dk {
 // Typed, independent durable settings. A fresh native profile has no
 // inherited consent or credentials. A connection per operation permits UI
@@ -12,6 +13,78 @@ class NativeSettingsStore final:public ISettingsStore{
 public:
  explicit NativeSettingsStore(std::string path):path_(std::move(path)){
   S store(path_,false);S::exec(store.db_.get(),"CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT)");
+ }
+ // Explicit import of user-selected legacy preferences. The source is a
+ // list of raw INI entries, never an executable or registry hive.
+ struct PreferencesReport{bool committed=false;unsigned imported=0,existing=0,rejected=0;};
+ PreferencesReport importLegacyPreferences(const std::vector<std::pair<std::u16string,std::u16string>>& values){
+  struct NumberRule{const char16_t* old;const char16_t* key;int min,max;};
+  // The legacy aliases below are verified against pinned Ditto Options.cpp.
+  // Do not import consent, DB paths, credentials, autostart, scripts,
+  // deletion policies, updater state or live global shortcut registrations.
+  static constexpr NumberRule rules[]={
+   {u"DasteLanguage",u"DasteLanguage",0,1},{u"DasteAppearance",u"DasteAppearance",0,2},
+   {u"DasteAnimations",u"DasteAnimations",0,1},{u"DasteAcrylic",u"DasteAcrylic",0,1},
+   {u"DasteMaterialMode",u"DasteMaterialMode",1,8},{u"DasteAcrylicTint",u"DasteAcrylicTint",0,100},
+   {u"DasteSystemAcrylicTint",u"DasteSystemAcrylicTint",0,100},{u"DasteSystemAcrylicLuminosity",u"DasteSystemAcrylicLuminosity",0,100},
+   {u"DasteAccentColor",u"DasteAccentColor",0,5},{u"DastePanelWidth",u"DastePanelWidth",72,100},
+   {u"DastePanelHeight",u"DastePanelHeight",0,1200},{u"DasteCardWidth",u"DasteCardWidth",184,268},
+   {u"DasteUiScale",u"DasteUiScale",80,125},{u"DastePinnedStack",u"DastePinnedStack",0,1},
+   {u"DasteNativeRestoreClipboardDelay",u"DasteNativeRestoreClipboardDelay",0,600000},
+   {u"RestoreClipboardDelay",u"DasteNativeRestoreClipboardDelay",0,600000},
+   {u"DasteNativeFirstPosition",u"DasteNativeFirstPosition",1,1000000},
+   {u"FirstTenHotKeysStart",u"DasteNativeFirstPosition",1,1000000},
+   {u"DasteNativeReverseMultiPaste",u"DasteNativeReverseMultiPaste",0,1},
+   {u"MultiPasteReverse",u"DasteNativeReverseMultiPaste",0,1},
+   {u"DasteNativeSaveMultiPaste",u"DasteNativeSaveMultiPaste",0,1},
+   {u"SaveMultiPaste",u"DasteNativeSaveMultiPaste",0,1},
+   {u"DasteNativePasteAfterSelection",u"DasteNativePasteAfterSelection",0,1},
+   {u"SendPasteMessageAfterSelection",u"DasteNativePasteAfterSelection",0,1},
+   {u"DasteNativeUpdateOrderOnPaste",u"DasteNativeUpdateOrderOnPaste",0,1},
+   {u"UpdateTimeOnPaste",u"DasteNativeUpdateOrderOnPaste",0,1},
+   {u"DasteNativeHideOnActivation",u"DasteNativeHideOnActivation",0,1},
+   {u"HideDittoOnHotKeyIfAlreadyShown",u"DasteNativeHideOnActivation",0,1},
+   {u"DasteNativeUpdateOrderOnCopy",u"DasteNativeUpdateOrderOnCopy",0,1},
+   {u"UpdateClipOrderOnCtrlC",u"DasteNativeUpdateOrderOnCopy",0,1},
+   {u"DasteNativeAllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
+   {u"AllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
+   {u"DasteNativePasteOnPosition",u"DasteNativePasteOnPosition",0,1}
+  };
+  auto equal=[](std::u16string_view a,std::u16string_view b){
+   if(a.size()!=b.size())return false;auto lower=[](char16_t c){return c>=u'A'&&c<=u'Z'?static_cast<char16_t>(c+32):c;};
+   for(std::size_t i=0;i<a.size();++i)if(lower(a[i])!=lower(b[i]))return false;return true;
+  };
+  auto numeric=[](std::u16string_view value)->std::optional<int>{
+   if(value.empty()||value.size()>10)return {};std::int64_t n=0;
+   for(auto c:value){if(c<u'0'||c>u'9')return {};n=n*10+(c-u'0');if(n>INT32_MAX)return {};}return static_cast<int>(n);
+  };
+  if(values.empty()||values.size()>4096)return {};
+  try{
+   S store(path_,false);auto* db=store.db_.get();S::Tx tx(db);PreferencesReport report;
+   auto lookup=[&](std::u16string_view key)->const std::u16string*{
+    for(const auto& [name,value]:values)if(equal(name,key))return &value;return nullptr;
+   };
+   auto putNumber=[&](std::u16string_view key,int n){
+    auto q=sqlite_write::prepare(db,"INSERT OR IGNORE INTO native_settings(key,kind,number,value) VALUES(?,0,?,NULL)");
+    S::text16(q.get(),1,key);sqlite_write::integer(q.get(),2,n);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
+    if(sqlite3_changes(db))++report.imported;else ++report.existing;
+   };
+   for(const auto& rule:rules){
+    const auto* value=lookup(rule.old);if(!value)continue;
+    // Prefer a native Daste name to a legacy alias even when both exist.
+    if(std::u16string_view(rule.old)!=rule.key&&lookup(rule.key))continue;
+    auto n=numeric(*value);
+    if(!n||*n<rule.min||*n>rule.max||(std::u16string_view(rule.key)==u"DastePanelHeight"&&*n!=0&&*n<240)){++report.rejected;continue;}
+    putNumber(rule.key,*n);
+   }
+   const auto* separator=lookup(u"DasteNativeMultiPasteSeparator");if(!separator)separator=lookup(u"MultiPasteSeparator");
+   if(separator){
+    if(separator->size()>2048||separator->find(u'\0')!=separator->npos)++report.rejected;
+    else{auto q=sqlite_write::prepare(db,"INSERT OR IGNORE INTO native_settings(key,kind,number,value) VALUES('DasteNativeMultiPasteSeparator',1,NULL,?)");
+     S::text16(q.get(),1,*separator);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);if(sqlite3_changes(db))++report.imported;else ++report.existing;}
+   }
+   tx.commit();report.committed=true;return report;
+  }catch(...){return {};}
  }
  std::int32_t integer(std::u16string_view key,std::int32_t fallback)override{
   if(!valid(key))return fallback;

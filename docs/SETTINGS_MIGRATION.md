@@ -1,5 +1,23 @@
-# Native settings migration — phase 1
+# Native settings migration
 
-Normal tray and command-line Options now route to the existing Daste settings center. The History page supports exact retention values, application include/exclude filters, and reset of application filters. Database management can select an existing compatible database, with explicit confirmation and automatic retention disabled, without opening the legacy property sheet. Existing merge and protected import paths are retained.
+Standalone settings are typed rows in the independent SQLite profile. The old portable profile copy in DK/Services/DasteProfileMigration.h is a compatibility-host feature, not a transfer into native SQLite.
 
-Compatibility entry: History > Application capture rules > Legacy advanced settings. Unmigrated options (supported formats, secondary shortcuts, copy buffers, quick paste, friends/network, statistics/about, other advanced settings) still use the old sheet through this explicit entry. The legacy diagnostic launch flag also remains. Next phases migrate these before removing the entry. No database schema change. Native UI regression test now checks a Chinese retention dialog without opening the legacy sheet.
+## Explicit portable preferences import
+
+Use the native tray **Import legacy preferences** action and select an existing Daste.Settings or Ditto.Settings file (or INI). The Daste section is preferred; Ditto is used when Daste is absent. The source is read only. The confirmation explicitly limits the scope. The import is one transaction with INSERT OR IGNORE: existing native settings win, including values of a different type. Restart the application to apply appearance values. Invalid values are counted, not clamped silently. No identity, trust, capture authorization, passwords, DB location, autostart, updater state, global hotkeys, scripts or automatic retention settings migrate.
+
+| Pinned Ditto Options.cpp key | Native key |
+|---|---|
+| RestoreClipboardDelay | DasteNativeRestoreClipboardDelay |
+| FirstTenHotKeysStart | DasteNativeFirstPosition |
+| MultiPasteReverse | DasteNativeReverseMultiPaste |
+| SaveMultiPaste | DasteNativeSaveMultiPaste |
+| MultiPasteSeparator | DasteNativeMultiPasteSeparator |
+| SendPasteMessageAfterSelection | DasteNativePasteAfterSelection |
+| UpdateTimeOnPaste | DasteNativeUpdateOrderOnPaste |
+| UpdateClipOrderOnCtrlC | DasteNativeUpdateOrderOnCopy |
+| HideDittoOnHotKeyIfAlreadyShown | DasteNativeHideOnActivation |
+| AllowDuplicates | DasteNativeAllowDuplicates |
+
+Selected existing Daste appearance, layout and native paste keys also migrate verbatim within current bounds. Full table is in NativeSettingsStore::importLegacyPreferences. NativeHistoryStoreTest exercises existing-value protection, range rejection, alias precedence, repeated import, identity/consent/hotkey/retention exclusion and history preservation. File chooser and actual INI parsing still require desktop acceptance. Installed legacy registry preferences and copy-buffer shortcut bindings are not silently imported: rebind shortcuts in the native settings page; explicit registry import and collision handling remain open. Native history backup recovery retains history/buffer references and never restores settings or trust automatically.
+

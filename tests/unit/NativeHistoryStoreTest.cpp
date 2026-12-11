@@ -276,6 +276,25 @@ int main(int argc,char** argv){
    assert(target.readLocalNamed(5)&&target.readLocalNamed(5)->front().name=="CustomVendorFormat");
    assert(!target.mergeNativeSnapshot(mergedPath,"backup-fixture").committed&&target.count()==5);
    assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity");
+   assert(prefs.setInteger(u"DasteAppearance",2));
+   const std::vector<std::pair<std::u16string,std::u16string>> legacyPrefs{
+    {u"DasteAppearance",u"1"},{u"DasteMaterialMode",u"3"},{u"RestoreClipboardDelay",u"900"},
+    {u"MultiPasteReverse",u"1"},{u"DasteNativeReverseMultiPaste",u"0"},
+    {u"MultiPasteSeparator",u" [LF] "},{u"DastePanelHeight",u"25"},
+    {u"FirstTenHotKeysStart",u"0"},{u"DasteUiScale",u"125"},
+    {u"DasteStandaloneIdentityV1",u"foreign"},{u"DasteStandaloneNamedConsentV1",u"foreign"},
+    {u"DastePrimaryHotkey",u"123"},{u"NetworkPassword",u"secret"},{u"DasteNativeExpireEnabled",u"1"}
+   };
+   const auto importedPrefs=prefs.importLegacyPreferences(legacyPrefs);
+   assert(importedPrefs.committed&&importedPrefs.imported==5&&importedPrefs.existing==1&&importedPrefs.rejected==2);
+   assert(prefs.integer(u"DasteAppearance",0)==2&&prefs.integer(u"DasteMaterialMode",0)==3);
+   assert(prefs.integer(u"DasteNativeRestoreClipboardDelay",0)==900&&prefs.integer(u"DasteNativeReverseMultiPaste",1)==0);
+   assert(prefs.integer(u"DasteUiScale",0)==125&&prefs.text(u"DasteNativeMultiPasteSeparator",u"")==u" [LF] ");
+   assert(prefs.integer(u"DastePanelHeight",-1)==-1&&prefs.integer(u"DasteNativeFirstPosition",-1)==-1);
+   assert(prefs.integer(u"DastePrimaryHotkey",0)==0&&prefs.integer(u"DasteNativeExpireEnabled",0)==0);
+   assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity"&&prefs.text(u"DasteStandaloneNamedConsentV1",u"")==u"");
+   const auto repeated=prefs.importLegacyPreferences(legacyPrefs);assert(repeated.committed&&repeated.imported==0&&repeated.existing==6&&repeated.rejected==2);
+   assert(target.count()==5);
    NativeHistoryRepository repo(recovered);auto group=repo.queryLayers("",0,48,0,3);assert(group.first.rows.size()==1&&group.first.rows.front().id==4&&group.second.rows.size()==1&&group.second.rows.front().id==5);
   }assert(bytes(mergedPath)==before);std::filesystem::remove(recovered);
   // Fresh destination: all five slots map to imported history IDs.

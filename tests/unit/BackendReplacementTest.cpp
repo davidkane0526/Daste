@@ -244,6 +244,13 @@ int main(int argc,char** argv){
   auto joined=composeHtml({rtf(h),rtf(h)},u"\r\n");
   assert(joined&&htmlFragment(*joined)==std::optional<std::string_view>("<b>A</b><br><b>A</b>"));
   assert(!composeHtml({rtf("Version:1.0\r\nStartFragment:9999999999\r\nEndFragment:9999999999\r\n")},u""));
+  std::string urlHtml="Version:0.9\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\nSourceURL:https://example.invalid/a\r\n";
+  auto hs=urlHtml.size();urlHtml.replace(urlHtml.find("StartFragment:")+14,10,digits(hs));urlHtml.replace(urlHtml.find("EndFragment:")+12,10,digits(hs+8));urlHtml+="<i>B</i>";
+  auto withUrl=composeHtml({rtf(urlHtml),rtf(h)},u"\r\n");assert(withUrl);
+  std::string metadata(withUrl->begin(),withUrl->end()-1);
+  assert(metadata.rfind("Version:0.9\r\n",0)==0&&metadata.find("SourceURL:https://example.invalid/a\r\n")!=metadata.npos);
+  assert(htmlFragment(*withUrl)==std::optional<std::string_view>("<i>B</i><br><b>A</b>"));
+  assert(!composeHtml({rtf("Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000001\r\n")},u""));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});

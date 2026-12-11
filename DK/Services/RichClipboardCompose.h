@@ -36,14 +36,39 @@ inline std::optional<std::string_view> htmlFragment(const std::vector<std::uint8
  auto header=data->substr(0,std::min<std::size_t>(data->size(),65536));
  auto start=htmlOffset(header,"StartFragment:"),end=htmlOffset(header,"EndFragment:");
  if(!start||!end||*start>=*end||*end>data->size())return {};
+ const auto htmlStart=htmlOffset(header,"StartHTML:"),htmlEnd=htmlOffset(header,"EndHTML:");
+ if(bool(htmlStart)!=bool(htmlEnd))return {};
+ if(htmlStart&&(*htmlStart>*start||*htmlEnd<*end||*htmlEnd>data->size()))return {};
+ for(auto key:{"StartFragment:","EndFragment:"}){
+  const auto pos=header.find(key);const auto lineEnd=header.find('\n',pos);
+  if(lineEnd==header.npos||lineEnd>=*start)return {};
+ }
  return data->substr(*start,*end-*start);
 }
 inline std::optional<std::vector<std::uint8_t>> composeHtml(const std::vector<std::vector<std::uint8_t>>& inputs,std::u16string_view separator){
  auto utf=richSeparator(separator);if(!utf||inputs.empty())return {};
  std::string sep;for(std::size_t i=0;i<utf->size();++i){char c=(*utf)[i];if(c=='\r'&&i+1<utf->size()&&(*utf)[i+1]=='\n'){sep+="<br>";++i;}else if(c=='\n')sep+="<br>";else if(c=='&')sep+="&amp;";else if(c=='<')sep+="&lt;";else if(c=='>')sep+="&gt;";else sep+=c;}
- std::string body;
- for(const auto& item:inputs){auto frag=htmlFragment(item);if(!frag)return {};if(body.size()+sep.size()+frag->size()>ClipboardPayload::maxBytes-1024)return {};if(!body.empty())body+=sep;body+=*frag;}
- std::string header="Version:1.0\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
+ std::string body,sourceUrl,version;
+ for(const auto& item:inputs){
+  auto frag=htmlFragment(item);auto full=terminatedRich(item);if(!frag||!full)return {};
+  // Keep the first valid version and SourceURL, matching the pinned
+  // Ditto aggregator. Never fetch the URL. Read header fields only.
+  auto header=full->substr(0,static_cast<std::size_t>(frag->data()-full->data()));
+  auto field=[&](std::string_view key)->std::string_view{
+   const auto at=header.find(key);if(at==header.npos||(at&&header[at-1]!='\n'))return {};
+   const auto end=header.find_first_of("\r\n",at+key.size());if(end==header.npos)return {};
+   return header.substr(at+key.size(),end-at-key.size());
+  };
+  if(version.empty()){auto v=field("Version:");if(v=="0.9"||v=="1.0")version=v;}
+  if(sourceUrl.empty()){
+   auto url=field("SourceURL:");
+   if(url.size()<=2048&&std::all_of(url.begin(),url.end(),[](unsigned char c){return c>=32&&c!=127;}))sourceUrl=url;
+  }
+  if(body.size()+sep.size()+frag->size()>ClipboardPayload::maxBytes-4096)return {};
+  if(!body.empty())body+=sep;body+=*frag;
+ }
+ std::string header="Version:"+(version.empty()?std::string("1.0"):version)+"\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
+ if(!sourceUrl.empty())header+="SourceURL:"+sourceUrl+"\r\n";
  std::string prefix="<html><body>\r\n<!--StartFragment-->",suffix="<!--EndFragment-->\r\n</body></html>";
  auto put=[&](std::string_view key,std::size_t n){auto digits=std::to_string(n);header.replace(header.find(key)+key.size(),10,std::string(10-digits.size(),'0')+digits);};
  auto start=header.size()+prefix.size(),end=start+body.size();
