@@ -91,7 +91,7 @@ jobs:
       - name: Check parity fixture scripts parse before build
         shell: pwsh
         run: |
-          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1")) {
+          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1")) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }

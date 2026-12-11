@@ -47,8 +47,6 @@ public static class DasteTrayFixture {
    int id=GetDlgCtrlID(h);
    if(id==1148||id==1152)return true;
   }
-  // Explorer-style common dialogs also expose the filename edit as 1001,
-  // underneath a ComboBox or ComboBoxEx32 rather than a direct dialog child.
   var parent=GetParent(edit);
   return GetDlgCtrlID(edit)==1001&&(Class(parent)=="ComboBox"||Class(parent)=="ComboBoxEx32");
  }
@@ -56,7 +54,8 @@ public static class DasteTrayFixture {
   IntPtr edit=IntPtr.Zero;
   EnumChildWindows(dialog,(c,l)=>{if(FileNameEdit(dialog,c)){edit=c;return false;}return true;},IntPtr.Zero);
   if(edit==IntPtr.Zero)return false;
-  SendMessage(edit,12,IntPtr.Zero,path);return Text(edit)==path;
+  SendMessage(edit,12,IntPtr.Zero,path);
+  return Text(edit)==path;
  }
  public static string Controls(IntPtr dialog){
   var s=new StringBuilder(Caption(dialog));
@@ -107,101 +106,13 @@ function Click-Dialog([IntPtr]$h,[int]$button){
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "dialog $button closed")
 }
 function Set-FileNameAutomation([IntPtr]$h,[string]$path){
- # Some Explorer dialogs use DirectUI, with no HWND for the filename edit.
- # Scope the UI Automation fallback to the actual filename host or known
- # filename control IDs, never an arbitrary search/address edit.
  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
  $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
  if($null -eq $root){return $false}
- $scope=[System.Windows.Automation.TreeScope]::Descendants
- $all=[System.Windows.Automation.Condition]::TrueCondition
- $nodes=$root.FindAll($scope,$all)
+ $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
  foreach($node in $nodes){
   if($node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or $node.Current.IsOffscreen){continue}
-  $name=$node.Current.Name
-  $isFileName=$name -match '^File name\s*:?
-function Sql([string]$code,[string[]]$args=@()){
- $value=& python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1],timeout=5); $code" $Database @args
- if($LASTEXITCODE){throw "SQL fixture assertion failed: $code"}
- return ($value -join [Environment]::NewLine).Trim()
-}
-# All effects stay in this disposable profile. Use an absolute new
-# filename in the evidence directory, not the user's history location.
-try{
- Select-Tray 1
- [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RenderRows') -ne [IntPtr]::Zero){$true}} 'history panel render')
- Select-Tray 2
- [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]1){$true}} 'settings page')
- Select-Tray 4
- $h=Wait-For {$x=Window '#32770' 'Daste.GlobalHotkeyDialog' 2;if($x -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($x,'Daste.HotkeyRows').ToInt64() -ge 30){$x}} 'global hotkey rows'
- Click-Dialog $h 2
- Select-Tray 5
- $h=Dialog 6
- Click-Dialog $h 6
- $copy=Start-Process -FilePath $Producer -ArgumentList '--ci-copy-tray-save' -PassThru -NoNewWindow
- try{
-  [void](Wait-For {[DasteTrayFixture]::Pid([DasteTrayFixture]::GetClipboardOwner()) -eq $copy.Id} 'actual fixture clipboard owner')
-  Start-Sleep -Milliseconds 500
-  if((Sql "print(c.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0])") -ne '0'){throw 'Pause capture failed'}
-  Select-Tray 11
-  [void](Wait-For {(Sql "print(c.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0])") -eq '1'} 'manual save while capture paused')
- }finally{if(-not $copy.HasExited){Stop-Process -Id $copy.Id -Force;$copy.WaitForExit()}}
- Select-Tray 5
- Click-Dialog (Dialog 6) 6
- Note 'capture paused; actual manual save committed; capture resumed'
- # Retain the manual clip and all protected data in a real SQLite backup.
- $backup=Join-Path $Output 'tray-history-backup.db'
- if(Test-Path -LiteralPath $backup){throw 'Backup path already exists'}
- $before=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
- Select-Tray 6
- Pick-File $backup
- Click-Dialog (Dialog 1) 1
- if(-not(Test-Path -LiteralPath $backup -PathType Leaf)){throw 'Backup missing'}
- $null=Sql "b=sqlite3.connect(sys.argv[2]); assert b.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert b.execute('SELECT count(*) FROM clips').fetchone()[0]==int(sys.argv[3]); assert b.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0]==1" @($backup,$before)
- $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
- Note "backup integrity and record count $before"
- # Real retention cleanup on the synthetic fixture. Reset rules before
- # recovery; existing protected group and buffer entries must survive.
- $null=Sql "c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeLimitEnabled',)); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeMaxEntries',)); c.commit()"
- Select-Tray 13
- Click-Dialog (Dialog 6) 6
- Click-Dialog (Dialog 1) 1
- $after=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0]); assert c.execute('SELECT count(*) FROM native_copy_buffers').fetchone()[0]==5; assert c.execute('SELECT count(*) FROM clips WHERE is_group=1 AND title=?',('CI shortcut group',)).fetchone()[0]==1"
- if([int]$after -ge [int]$before){throw 'Retention did not remove eligible history'}
- $null=Sql "c.execute('UPDATE native_settings SET number=0 WHERE key=?',('DasteNativeLimitEnabled',)); c.commit()"
- Note "retention $before -> $after with protected records"
- Select-Tray 7
- Pick-File $backup
- Click-Dialog (Dialog 6) 6
- Click-Dialog (Dialog 1 'Imported') 1
- $recovered=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
- if([int]$recovered -ne ([int]$before+[int]$after) -or (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ne $hash){throw 'Backup recovery count or source integrity mismatch'}
- Note "recovery $recovered records; source SHA256 unchanged"
- # Explicit portable preference import, using normal source and scope
- # choice dialogs. Do not read real registry keys in this test.
- $ini=Join-Path $Output 'tray-fixture.ini'
- "[Ditto]"+[Environment]::NewLine+"MultiPasteReverse=1"+[Environment]::NewLine | Set-Content -LiteralPath $ini -Encoding ascii
- $iniHash=(Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
- $null=Sql "c.execute('DELETE FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)); c.commit()"
- Select-Tray 12
- Click-Dialog (Dialog 7) 7
- Pick-File $ini
- Click-Dialog (Dialog 7) 7
- Click-Dialog (Dialog 1) 1
- if((Sql "print(c.execute('SELECT number FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)).fetchone()[0])") -ne '1' -or (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash -ne $iniHash){throw 'Settings import failed or source changed'}
- Note 'actual preference import saved mapped key'
- Select-Tray 8
- [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]17){$true}} 'sync settings')
- Select-Tray 9
- [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
- Note 'sync settings and manual update request reached; no server response asserted'
- Select-Tray 10
- Click-Dialog (Dialog 1 'Daste Native Alpha') 1
- Select-Tray 3
- if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
- Note 'PASS all 13 tray commands via actual menu and dialogs'
-}catch{Note "FAIL $($_.Exception.Message)";throw}
-
+  $isFileName=$node.Current.Name.Trim().TrimEnd(':').Trim() -eq 'File name'
   $ancestor=$node
   while($null -ne $ancestor -and -not $ancestor.Equals($root)){
    if($ancestor.Current.AutomationId -in @('FileNameControlHost','1148','1152')){$isFileName=$true;break}
