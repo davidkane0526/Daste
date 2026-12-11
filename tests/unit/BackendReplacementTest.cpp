@@ -243,6 +243,20 @@ int main(int argc,char** argv){
   assert(picOut.find("{\\pict\\pngblip\\picw1\\pich1 89504e470d0a1a0a")!=picOut.npos);
   assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\pict\\pngblip 0000000000000000}}")},u""));
   assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\pict\\pngblip\\bin8 abcdefgh}}")},u""));
+  // Same source list ID/override ID in independent documents must not
+  // alias after composition. Result field formatting uses remapped fonts.
+  auto numbered=rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\*\\listtable{\\list\\listtemplateid123{\\listlevel\\levelnfc0\\levelstartat1{\\leveltext\\'02\\'00.;}{\\levelnumbers\\'01;}\\f0\\fi-360\\li720}\\listid900001}}{\\*\\listoverridetable{\\listoverride\\listid900001\\listoverridecount0\\ls1}}\\pard\\ls1\\ilvl0 Number\\par}");
+  auto numberedAgain=composeTextRtf({numbered,numbered},u"\r\n");assert(numberedAgain);
+  std::string listOut(numberedAgain->begin(),numberedAgain->end()-1);
+  assert(listOut.find("\\listid1 ")!=listOut.npos&&listOut.find("\\listid2 ")!=listOut.npos&&listOut.find("\\ls2 \\ilvl0")!=listOut.npos);
+  auto field=rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\froman Times New Roman;}}{\\field{\\*\\fldinst HYPERLINK \"https://example.invalid\"}{\\fldrslt\\f0 Link}}}");
+  auto fields=composeTextRtf({aRtf,field},u" ");assert(fields);std::string fieldOut(fields->begin(),fields->end()-1);
+  assert(fieldOut.find("HYPERLINK \"https://example.invalid\"")!=fieldOut.npos&&fieldOut.find("\\f1 Link")!=fieldOut.npos);
+  auto embedded=rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\object\\objemb{\\*\\objclass Package}{\\*\\objdata 0105000002000000}{\\result\\f0 Object}}}");
+  auto objects=composeTextRtf({aRtf,embedded},u" ");assert(objects);std::string objectOut(objects->begin(),objects->end()-1);
+  assert(objectOut.find("{\\*\\objdata 0105000002000000}")!=objectOut.npos);
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}\\ls9 Missing list}")},u""));
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\object\\objlink{\\*\\objclass Package}{\\*\\objdata 0105}{\\result X}}}")},u""));
   // Build valid CF_HTML with byte offsets (not character indices).
   std::string h="Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
   auto start=h.size(),end=start+8;auto digits=[](std::size_t n){auto x=std::to_string(n);return std::string(10-x.size(),'0')+x;};
