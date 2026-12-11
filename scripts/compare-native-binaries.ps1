@@ -144,6 +144,21 @@ function Replay([string]$exe,[string]$kind){
   Read-Snapshot $db (Join-Path $outputPath "$kind-post-explorer.json")
   $after=Get-Content -LiteralPath (Join-Path $outputPath "$kind-post-explorer.json") -Raw | ConvertFrom-Json
   if(@($after.rows).Count -ne 8 -or $after.rows[-1].title -ne 'Explorer restart copy fixture'){throw "$kind lost history or did not capture after Explorer restart"}
+  if($kind -eq 'candidate'){
+   # Only the fresh runner fixture is modified. Bind the captured clip to
+   # buffer 1, then exercise the real registered buffer hotkey and require
+   # both actual edit content and restored original clipboard bytes.
+   & python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); i=c.execute('SELECT id FROM clips WHERE title=?',('Daste burst 03',)).fetchone()[0]; c.execute('INSERT INTO native_copy_buffers(slot,clip_id) VALUES(0,?)',(i,)); c.commit()" $db
+   if($LASTEXITCODE){throw 'Buffer parity fixture setup failed'}
+   $env:DASTE_CI_PASTE_READY=Join-Path $outputPath 'candidate-buffer-paste-ready.txt'
+   $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath 'candidate-buffer-paste.txt'
+   $env:DASTE_CI_BUFFER_RESTORE='1'
+   try{Invoke-Producer '--ci-paste-target'}finally{Remove-Item Env:DASTE_CI_BUFFER_RESTORE -ErrorAction SilentlyContinue}
+   if((Get-Content -LiteralPath "$env:DASTE_CI_PASTE_RESULT.restore" -Raw) -ne 'original text + ignore marker + custom bytes restored'){throw 'Buffer clipboard restoration failed'}
+   Read-Snapshot $db (Join-Path $outputPath 'candidate-post-buffer.json')
+   $afterBuffer=Get-Content -LiteralPath (Join-Path $outputPath 'candidate-post-buffer.json') -Raw | ConvertFrom-Json
+   if(@($afterBuffer.rows).Count -ne 8){throw 'Buffer restore created an unexpected history entry'}
+  }
  }finally{
   if($p -and -not $p.HasExited){
    Stop-Process -Id $p.Id -Force -ErrorAction Stop

@@ -70,6 +70,18 @@ inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
   if(_wcsicmp(wide.c_str(),blocked)==0)return 0;
  return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(wide.c_str()));
 }
+// Clipboard restoration is transient and explicitly requested by a buffer
+// shortcut. Preserve ignore/privacy formats in this memory-only path; they
+// remain forbidden in the history writer and are never persisted or synced.
+inline constexpr const wchar_t* restoreMetadataNames[]={L"Clipboard Viewer Ignore",L"Ditto Ignore Clipboard",L"DittoIgnoreClipboard",L"Ditto Delay Saving Data",L"CanIncludeInClipboardHistory",L"CanUploadToCloudClipboard",L"ExcludeClipboardContentFromMonitorProcessing"};
+inline CLIPFORMAT restoreMetadataFormat(std::string_view name){
+ for(auto wide:restoreMetadataNames){std::string ascii;for(auto p=wide;*p;++p)ascii.push_back(static_cast<char>(*p));if(ascii==name)return static_cast<CLIPFORMAT>(RegisterClipboardFormatW(wide));}
+ return 0;
+}
+inline CLIPFORMAT snapshotWriteFormat(std::string_view name){auto f=restoreMetadataFormat(name);return f?f:localNamedWriteFormat(name);}
+inline bool clipboardInfrastructureFormat(UINT id)noexcept{
+ return id==RegisterClipboardFormatW(L"DataObject")||id==RegisterClipboardFormatW(L"Ole Private Data");
+}
 struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;LONG index=-1;
  DWORD medium()const noexcept{
   if(index>=0)return TYMED_ISTREAM;
@@ -119,6 +131,28 @@ public:
  HRESULT STDMETHODCALLTYPE DUnadvise(DWORD)override{return OLE_E_ADVISENOTSUPPORTED;}
  HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**)override{return OLE_E_ADVISENOTSUPPORTED;}
 };
+inline IDataObject* prepareNamedClipboard(const LocalNamedFormats& formats,bool snapshot=false){
+ if(!validLocalNamedFormats(formats))return nullptr;
+   LocalNamedFormats projected;
+   const bool embedded=std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";});
+   if(embedded&&(snapshot||!projectLegacyEmbeddedFiles(formats,projected)))return nullptr;
+   const auto& selected=embedded?projected:formats;
+   if(!validateVirtualFiles(selected))return nullptr;
+   std::vector<NativeLocalFormat> native;
+   for(const auto& item:selected){
+    const auto id=snapshot?snapshotWriteFormat(item.name):localNamedWriteFormat(item.name);
+    if(!id)return nullptr;
+    const LONG index=virtualIndex(item.name).value_or(-1);
+    for(const auto& previous:native)if(previous.format==id&&previous.index==index)return nullptr;
+    const auto n=item.bytes.size();
+    if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return nullptr;ReleaseStgMedium(&check);}
+    if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return nullptr;
+    if(id==CF_LOCALE&&n!=sizeof(LCID))return nullptr;
+    if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return nullptr;
+    native.push_back({id,item.bytes,index});
+   }
+ return new PayloadDataObject(std::move(native));
+}
 class Win32ClipboardPayloadWriter final:public IClipboardPayloadWriter{
 public:
  using Set=HRESULT(WINAPI*)(IDataObject*);
@@ -128,25 +162,8 @@ public:
   if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
   if(!validLocalNamedFormats(formats))return {S::invalidPayload};
   try{
-   LocalNamedFormats projected;
-   const bool embedded=std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";});
-   if(embedded&&!projectLegacyEmbeddedFiles(formats,projected))return {S::unsupported};
-   const auto& selected=embedded?projected:formats;
-   if(!validateVirtualFiles(selected))return {S::unsupported};
-   std::vector<NativeLocalFormat> native;
-   for(const auto& item:selected){
-    const auto id=localNamedWriteFormat(item.name);
-    if(!id)return {S::unsupported};
-    const LONG index=virtualIndex(item.name).value_or(-1);
-    for(const auto& previous:native)if(previous.format==id&&previous.index==index)return {S::unsupported};
-    const auto n=item.bytes.size();
-    if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return {S::unsupported};ReleaseStgMedium(&check);}
-    if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return {S::unsupported};
-    if(id==CF_LOCALE&&n!=sizeof(LCID))return {S::unsupported};
-    if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return {S::unsupported};
-    native.push_back({id,item.bytes,index});
-   }
-   return publish(new PayloadDataObject(std::move(native)));
+   auto* prepared=prepareNamedClipboard(formats,false);if(!prepared)return {S::unsupported};
+   return publish(prepared);
   }catch(...){return {S::failed};}
  }
 private:

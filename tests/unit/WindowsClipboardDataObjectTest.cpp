@@ -141,6 +141,7 @@ int main(int argc,char** argv) {
         !settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DastePrimaryHotkey",0)||
         !settings.setInteger(u"DasteNativeCaptureAllFormats",1)||
         !settings.setInteger(u"DasteNativePosition1",MAKEWORD(VK_F8,HOTKEYF_CONTROL|HOTKEYF_ALT))||
+        !settings.setInteger(u"DasteNativeBuffer1Paste",MAKEWORD(VK_F9,HOTKEYF_CONTROL|HOTKEYF_ALT))||
         !settings.setInteger(u"DasteNativeFirstPosition",4)||!settings.setInteger(u"DasteNativePasteOnPosition",1)||
         !settings.setInteger(u"DasteNativePasteAfterSelection",1))return 98;
      return 0;
@@ -172,9 +173,13 @@ int main(int argc,char** argv) {
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(root)){opened=true;break;}Sleep(20);}
      if(!opened)return 95;
      auto write=[](UINT format,const void* bytes,std::size_t n){HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* p=GlobalLock(h);if(!p){GlobalFree(h);return false;}std::memcpy(p,bytes,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
+     wchar_t bufferMode[16]{};
+     const auto bufferTest=GetEnvironmentVariableW(L"DASTE_CI_BUFFER_RESTORE",bufferMode,16)>0;
      const wchar_t sentinel[]=L"Daste CI sentinel - must not be pasted";
      const char marker[]="Ignore";
-     const bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&write(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
+     const unsigned char customBytes[]={0,0xFE,0x53,0};
+     const auto customFormat=RegisterClipboardFormatW(L"Daste.CI.RestoreOriginal");
+     const bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&write(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker))&&(!bufferTest||write(customFormat,customBytes,sizeof(customBytes)));
      CloseClipboard();if(!ok)return 96;
      // For upstream parity, the focused target itself dispatches the pinned
      // Ditto WM_PASTE_CLIP. No controller-process launch or ready-file polling
@@ -232,7 +237,7 @@ int main(int argc,char** argv) {
      }
      {std::ofstream file(std::filesystem::path(ready),std::ios::binary);file<<"ready";if(!file)return 97;}
      if(GetEnvironmentVariableW(L"DASTE_CI_PASTE_HOTKEY",hotkey,16)&&wcscmp(hotkey,L"1")==0){
-      INPUT keys[6]{};const WORD vks[]={VK_CONTROL,VK_MENU,VK_F8,VK_F8,VK_MENU,VK_CONTROL};
+      INPUT keys[6]{};const WORD key=bufferTest?VK_F9:VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
       for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
       if(SendInput(6,keys,sizeof(INPUT))!=6)return 98;
      }
@@ -242,6 +247,21 @@ int main(int argc,char** argv) {
      char utf[2048]{};const auto n=WideCharToMultiByte(CP_UTF8,0,actual,-1,utf,sizeof(utf),nullptr,nullptr);
      {std::ofstream file(std::filesystem::path(resultPath),std::ios::binary);if(n>0)file.write(utf,n-1);if(!file)return 99;}
      const bool match=wcscmp(actual,expected)==0;
+     if(match&&bufferTest){
+      auto matches=[&](UINT format,const void* value,std::size_t bytes){auto h=GetClipboardData(format);if(!h||GlobalSize(h)<bytes)return false;auto p=GlobalLock(h);if(!p)return false;const bool same=std::memcmp(p,value,bytes)==0;GlobalUnlock(h);return same;};
+      bool restored=false;const auto end=GetTickCount64()+5000;
+      while(GetTickCount64()<end){
+       pump();
+       if(OpenClipboard(root)){
+        restored=matches(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&matches(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker))&&matches(customFormat,customBytes,sizeof(customBytes));
+        CloseClipboard();
+       }
+       if(restored)break;Sleep(50);
+      }
+      std::ofstream evidence(std::filesystem::path(std::wstring(resultPath)+L".restore"),std::ios::binary);
+      evidence<<(restored?"original text + ignore marker + custom bytes restored":"restore failed");
+      if(!restored){DestroyWindow(root);return 107;}
+     }
      DestroyWindow(root);return match?0:100;
     }
     // External source process, owned HWND and normal Win32 clipboard data.

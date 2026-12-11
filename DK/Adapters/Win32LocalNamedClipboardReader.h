@@ -26,7 +26,7 @@ inline std::string localClipboardName(CLIPFORMAT id){
 }
 class Win32LocalNamedClipboardReader final:public IClipboardPayloadReader{
  using Open=Win32ClipboardPayloadReader::Open;
- Open open_;bool tolerant_=false;
+ Open open_;bool tolerant_=false,snapshot_=false;
  template<class T> struct Release{void operator()(T* p)const noexcept{if(p)p->Release();}};
  struct Medium{STGMEDIUM value{};bool owns=false;~Medium(){if(owns)ReleaseStgMedium(&value);}};
  struct Format{FORMATETC value{};~Format(){CoTaskMemFree(value.ptd);}};
@@ -34,7 +34,7 @@ class Win32LocalNamedClipboardReader final:public IClipboardPayloadReader{
   return !(cancel&&cancel->load())&&port.validate(t)==ClipboardCaptureStatus::observed;
  }
 public:
- explicit Win32LocalNamedClipboardReader(Open open=&OleGetClipboard,bool tolerant=false):open_(open),tolerant_(tolerant){}
+ explicit Win32LocalNamedClipboardReader(Open open=&OleGetClipboard,bool tolerant=false,bool snapshot=false):open_(open),tolerant_(tolerant&&!snapshot),snapshot_(snapshot){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& port,const ClipboardCaptureToken& token,const std::atomic_bool* cancel)noexcept override{
   using S=ClipboardPayloadReadStatus;
   try{
@@ -45,13 +45,13 @@ public:
    // Use the same native availability list for a real standalone clipboard;
    // injected IDataObject readers still use their explicit OLE enumeration.
    std::vector<CLIPFORMAT> nativeTypes;bool truncated=false;
-   const bool nativeList=tolerant_&&open_==&OleGetClipboard;
+   const bool nativeList=(tolerant_||snapshot_)&&open_==&OleGetClipboard;
    if(nativeList){
     if(!OpenClipboard(nullptr))return {S::unavailable,{}};
     {struct Close{~Close(){CloseClipboard();}} close;
      if(!current(port,token,cancel))return {S::stale,{}};
      UINT id=0;while((id=EnumClipboardFormats(id))!=0){
-      if(id==CF_MAX||id>0xffff)continue;
+      if(id==CF_MAX||id>0xffff||(snapshot_&&clipboardInfrastructureFormat(id)))continue;
       if(nativeTypes.size()>=localNamedFormatLimit){truncated=true;break;}
       nativeTypes.push_back(static_cast<CLIPFORMAT>(id));
      }
@@ -80,7 +80,7 @@ public:
     auto& f=entry.value;
     // CF_OWNERDISPLAY is an owner-window rendering callback, not clipboard bytes.
     // Exclude the nonpersistent marker; never transfer its owner handle.
-    if(f.cfFormat==CF_OWNERDISPLAY)continue;
+    if(f.cfFormat==CF_OWNERDISPLAY){if(snapshot_)return {S::unsupported,{}};continue;}
     if(tolerant_&&clipboardPrivacyMetadata(f.cfFormat)){partial=true;continue;}
     if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL))){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
@@ -89,7 +89,7 @@ public:
     if(f.cfFormat==virtualW())name=virtualDescriptorW;else if(f.cfFormat==virtualA())name=virtualDescriptorA;
     // Fail closed rather than claim a partial original-format snapshot.
     f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
-    if(name.empty()||localNamedWriteFormat(name)!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
+    if(name.empty()||(snapshot_?snapshotWriteFormat(name):localNamedWriteFormat(name))!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
     Medium medium;
     if(nativeList&&!gdiStoredName(f.cfFormat)){
      // Match Ditto's HGLOBAL-first, IStream fallback and bounded retry.
@@ -167,6 +167,15 @@ public:
     for(std::size_t i=named.size();i>0;--i){const auto& name=named[i-1].name;if(name==virtualDescriptorW||name==virtualDescriptorA||virtualIndex(name)){named.erase(named.begin()+i-1);if(i-1<ids.size())ids.erase(ids.begin()+i-1);}}
    }
    if(!validLocalNamedFormats(named))return {S::unsupported,{}};
+   if(snapshot_){
+    // No projection, history write, or sync. Every explicit privacy marker
+    // must have been enumerated and copied, even if OLE did not advertise it.
+    for(auto name:restoreMetadataNames){
+     const auto id=RegisterClipboardFormatW(name);
+     if(!id|| (IsClipboardFormatAvailable(id)&&std::find(ids.begin(),ids.end(),id)==ids.end()))return {S::unsupported,{}};
+    }
+    return {S::ok,{},std::move(named),false,true};
+   }
    ClipboardPayload preview;bool eligible=sizes.empty()&&!partial;DWORD cp=0;
    for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){

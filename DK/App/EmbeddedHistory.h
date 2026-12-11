@@ -2385,6 +2385,7 @@ void advancedSetting(HWND hwnd,int choice){
   if(settingsPage==hotkeyDetailsPage&&choice==2){auto v=editCoreNumber(hwnd,L"First history position",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeFirstPosition",1),1000000);if(v>0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeFirstPosition",v);return;}
   if(settingsPage==filtersPage&&(choice==0||choice==1)){dk::panel::services().localCaptureSettings(hwnd);return;}
   if(settingsPage==capturePage&&choice==6){goSettingsPage(hwnd,enginePage);return;}
+  if(settingsPage==pastePage&&choice==3){auto v=editCoreNumber(hwnd,L"Clipboard restore delay (ms)",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeRestoreClipboardDelay",750),600000);if(v>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeRestoreClipboardDelay",v);return;}
   if(settingsPage==pastePage&&choice==2){
    std::wstring value;if(editOptionText(hwnd,L"Multi-paste separator",L"Use [LF] for a new line. Empty is allowed.",dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"),value))dk::panel::PanelProfile::SetProfileString(L"DasteNativeMultiPasteSeparator",value);return;
   }
@@ -2450,6 +2451,7 @@ bool advancedToggle(int i,bool& on){
 std::wstring advancedValue(int i){
  if(dk::panel::nativeProfile()){
   if(settingsPage==pastePage&&i==2)return optionText(dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"));
+  if(settingsPage==pastePage&&i==3)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeRestoreClipboardDelay",750));
   if(settingsPage==hotkeyDetailsPage&&i==2)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeFirstPosition",1));
   if(settingsPage==statsPage&&i<4){const wchar_t* keys[]={L"DasteNativeTotalCopies",L"DasteNativeTotalPastes",L"DasteNativeSessionCopies",L"DasteNativeSessionPastes"};return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(keys[i],0));}
   if(settingsPage==behaviorPage&&i==3)return tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateOrderOnPaste",0)?L"On":L"Off");
