@@ -145,6 +145,13 @@ int main(int argc,char** argv) {
         !settings.setInteger(u"DasteNativeBuffer1Paste",MAKEWORD(VK_F9,HOTKEYF_CONTROL|HOTKEYF_ALT))||
         !settings.setInteger(u"DasteNativeFirstPosition",4)||!settings.setInteger(u"DasteNativePasteOnPosition",1)||
         !settings.setInteger(u"DasteNativePasteAfterSelection",1))return 98;
+     for(unsigned slot=0;slot<5;++slot){
+      const std::u16string prefix=u"DasteNativeBuffer"+std::u16string(1,static_cast<char16_t>(u'1'+slot));
+      const auto chord=[](unsigned key){return MAKEWORD(key,HOTKEYF_CONTROL|HOTKEYF_ALT);};
+      if(!settings.setInteger(prefix+u"Store",chord(VK_F1+slot))||
+         !settings.setInteger(prefix+u"Cut",chord(VK_F15+slot))||
+         !settings.setInteger(prefix+u"Paste",chord(slot?VK_F19+slot:VK_F9)))return 98;
+     }
      return 0;
     }
     if(argc==2&&std::strcmp(argv[1],"--ci-paste-target")==0){
@@ -176,12 +183,20 @@ int main(int argc,char** argv) {
      auto write=[](UINT format,const void* bytes,std::size_t n){HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* p=GlobalLock(h);if(!p){GlobalFree(h);return false;}std::memcpy(p,bytes,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
      wchar_t bufferMode[16]{};
      const auto bufferTest=GetEnvironmentVariableW(L"DASTE_CI_BUFFER_RESTORE",bufferMode,16)>0;
+     wchar_t bufferAction[16]{},slotText[8]{};
+     GetEnvironmentVariableW(L"DASTE_CI_BUFFER_ACTION",bufferAction,16);
+     GetEnvironmentVariableW(L"DASTE_CI_BUFFER_SLOT",slotText,8);
+     const bool copyTest=!wcscmp(bufferAction,L"copy"),cutTest=!wcscmp(bufferAction,L"cut");
+     const unsigned slot=slotText[0]?static_cast<unsigned>(slotText[0]-L'0'):0;
+     if(slot>=5)return 108;
      const wchar_t sentinel[]=L"Daste CI sentinel - must not be pasted";
      const char marker[]="Ignore";
      const unsigned char customBytes[]={0,0xFE,0x53,0};
      const auto customFormat=RegisterClipboardFormatW(L"Daste.CI.RestoreOriginal");
      const bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&write(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker))&&(!bufferTest||write(customFormat,customBytes,sizeof(customBytes)));
      CloseClipboard();if(!ok)return 96;
+     const auto beforeBuffer=GetClipboardSequenceNumber();
+     if(copyTest||cutTest){SetWindowTextW(edit,expected);SendMessageW(edit,EM_SETSEL,0,-1);}
      // For upstream parity, the focused target itself dispatches the pinned
      // Ditto WM_PASTE_CLIP. No controller-process launch or ready-file polling
      // between focus verification and dispatch. Never resend a paste.
@@ -238,16 +253,16 @@ int main(int argc,char** argv) {
      }
      {std::ofstream file(std::filesystem::path(ready),std::ios::binary);file<<"ready";if(!file)return 97;}
      if(GetEnvironmentVariableW(L"DASTE_CI_PASTE_HOTKEY",hotkey,16)&&wcscmp(hotkey,L"1")==0){
-      INPUT keys[6]{};const WORD key=bufferTest?VK_F9:VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
+      INPUT keys[6]{};const WORD key=copyTest?static_cast<WORD>(VK_F1+slot):cutTest?static_cast<WORD>(VK_F15+slot):bufferTest?static_cast<WORD>(slot?VK_F19+slot:VK_F9):VK_F8;const WORD vks[]={VK_CONTROL,VK_MENU,key,key,VK_MENU,VK_CONTROL};
       for(unsigned i=0;i<6;++i){keys[i].type=INPUT_KEYBOARD;keys[i].ki.wVk=vks[i];if(i>=3)keys[i].ki.dwFlags=KEYEVENTF_KEYUP;}
       if(SendInput(6,keys,sizeof(INPUT))!=6)return 98;
      }
      wchar_t actual[512]{};
      const auto deadline=GetTickCount64()+10000;
-     while(GetTickCount64()<deadline){pump();GetWindowTextW(edit,actual,512);if(actual[0])break;Sleep(20);}
+     while(GetTickCount64()<deadline){pump();GetWindowTextW(edit,actual,512);if(cutTest?!actual[0]:actual[0]!=0)break;Sleep(20);}
      char utf[2048]{};const auto n=WideCharToMultiByte(CP_UTF8,0,actual,-1,utf,sizeof(utf),nullptr,nullptr);
      {std::ofstream file(std::filesystem::path(resultPath),std::ios::binary);if(n>0)file.write(utf,n-1);if(!file)return 99;}
-     const bool match=wcscmp(actual,expected)==0;
+     const bool match=cutTest?!actual[0]:wcscmp(actual,expected)==0;
      if(match&&bufferTest){
       auto matches=[&](UINT format,const void* value,std::size_t bytes){auto h=GetClipboardData(format);if(!h||GlobalSize(h)<bytes)return false;auto p=GlobalLock(h);if(!p)return false;const bool same=std::memcmp(p,value,bytes)==0;GlobalUnlock(h);return same;};
       bool restored=false,textRestored=false,markerRestored=false,customRestored=false;const auto end=GetTickCount64()+5000;
@@ -257,7 +272,8 @@ int main(int argc,char** argv) {
         textRestored=matches(CF_UNICODETEXT,sentinel,sizeof(sentinel));
         markerRestored=matches(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
         customRestored=matches(customFormat,customBytes,sizeof(customBytes));
-        restored=textRestored&&markerRestored&&customRestored;
+        DWORD ownerPid=0;GetWindowThreadProcessId(GetClipboardOwner(),&ownerPid);
+        restored=textRestored&&markerRestored&&customRestored&&GetClipboardSequenceNumber()!=beforeBuffer&&ownerPid&&ownerPid!=GetCurrentProcessId();
         CloseClipboard();
        }
        if(restored)break;Sleep(50);

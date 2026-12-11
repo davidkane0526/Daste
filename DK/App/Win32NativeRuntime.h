@@ -18,6 +18,10 @@ class Win32NativeRuntime{
  DWORD owner_=GetCurrentThreadId();
  std::thread capture_;
  std::atomic_bool stop_{false},running_{false};std::atomic<std::uint64_t> saveRequested_{0};
+ // UI submits one exact external clipboard observation; capture worker
+ // owns its database connection and reports only committed slot assignment.
+ std::atomic<int> bufferStatus_{0}; // idle, queued, running, saved, failed
+ ClipboardCaptureToken bufferToken_{};unsigned bufferSlot_=0;
  bool namedCapture_=false;const std::atomic_bool* enabled_=nullptr;
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
@@ -43,6 +47,18 @@ public:
      if(started){
       while(!stop_.load()){
        if(!session.pump())break;
+       int queued=1;
+       if(bufferStatus_.compare_exchange_strong(queued,2)){
+        bool saved=false;
+        win32::Win32ClipboardCapturePort port;
+        if(port.validate(bufferToken_)==ClipboardCaptureStatus::observed){
+         auto result=session.saveCurrent(bufferToken_.generation);
+         if((result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(bufferSlot_,result.id)){
+          saved=true;if(notify_)notify_(context_,result.id);
+         }
+        }
+        bufferStatus_.store(saved?3:4);
+       }
        const auto request=saveRequested_.exchange(0);
        if(request){const int requested=static_cast<int>(request&255)-2;auto result=session.saveCurrent(request>>8);if(requested>=0&&(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(static_cast<unsigned>(requested),result.id)){if(notify_)notify_(context_,result.id);}}
        if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED)break;
@@ -57,6 +73,18 @@ public:
   stop();return false;
  }
  bool requestSaveCurrent(int buffer=-1)noexcept{if(!running()||buffer< -1||buffer>=5)return false;const auto generation=GetClipboardSequenceNumber();if(!generation)return false;std::uint64_t expected=0;return saveRequested_.compare_exchange_strong(expected,(std::uint64_t(generation)<<8)|static_cast<unsigned>(buffer+2));}
+ bool requestBufferCapture(const ClipboardCaptureToken& token,unsigned slot)noexcept{
+  if(GetCurrentThreadId()!=owner_||!running()||slot>=5||!token.valid())return false;
+  const auto state=bufferStatus_.load();if(state==1||state==2)return false;
+  bufferToken_=token;bufferSlot_=slot;bufferStatus_.store(1);return true;
+ }
+ // 0=pending, 1=saved, -1=failed. Only the UI owner consumes results.
+ int takeBufferCaptureResult()noexcept{
+  if(GetCurrentThreadId()!=owner_||!running())return -1;
+  const auto state=bufferStatus_.load();
+  if(state==3||state==4){bufferStatus_.store(0);return state==3?1:-1;}
+  return state==1||state==2?0:-1;
+ }
  bool running()const noexcept{return running_.load();}
  bool pump()noexcept{return GetCurrentThreadId()==owner_&&running();}
  bool stop()noexcept{

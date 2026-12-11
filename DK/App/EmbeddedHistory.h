@@ -2139,7 +2139,7 @@ void selectShortcut(HWND hwnd,int group){
   if(group==0)label=std::wstring(tr(L"Activation"))+L" "+std::to_wstring(i+2);
   else if(group==1)label=std::wstring(tr(L"History position"))+L" "+std::to_wstring(i+1);
   else if(group==2)label=tr(i==0?L"Save clipboard":L"Copy and save clipboard");
-  else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+(dk::panel::nativeProfile()&&i%3==0?(language?L"保存当前剪贴板":L"Store current clipboard"):tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut"));
+  else label=std::wstring(tr(L"Buffer"))+L" "+std::to_wstring(i/3+1)+L" / "+tr(i%3==0?L"Copy":i%3==1?L"Paste":L"Cut");
   const dk::ShortcutSlot slot{selectedGroup,static_cast<unsigned>(i)};
   label+=L"    "+hotkeyDisplay(slot);AppendMenuW(menu,MF_STRING|(dk::panel::backend().shortcuts().binding(slot).available?0:MF_GRAYED),5800+i,label.c_str());
  }

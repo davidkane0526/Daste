@@ -13,11 +13,11 @@ namespace dk::win32 {
 class NativeShortcutRegistry final:public IShortcutRegistry{
  ISettingsStore& settings_;HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  struct Slot{DWORD code=0,error=0;bool bound=false;};
- std::array<Slot,25> keys_{};
- static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;if(s.group==ShortcutGroup::save&&s.index==0)return 14;if(s.group==ShortcutGroup::buffer&&s.index%3!=2)return 15+static_cast<int>(s.index/3*2+s.index%3);return -1;}
- static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};if(i==13)return {ShortcutGroup::textOnly,0};if(i==14)return {ShortcutGroup::save,0};return {ShortcutGroup::buffer,static_cast<unsigned>((i-15)/2*3+(i-15)%2)};}
+ std::array<Slot,30> keys_{};
+ static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;if(s.group==ShortcutGroup::save&&s.index==0)return 14;if(s.group==ShortcutGroup::buffer)return 15+static_cast<int>(s.index);return -1;}
+ static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};if(i==13)return {ShortcutGroup::textOnly,0};if(i==14)return {ShortcutGroup::save,0};return {ShortcutGroup::buffer,static_cast<unsigned>(i-15)};}
  static std::u16string number(int i){auto n=std::to_string(i);return {n.begin(),n.end()};}
- static std::u16string key(int i){if(i==0)return u"DastePrimaryHotkey";if(i<3)return u"DasteNativeActivation"+number(i+1);if(i<13)return u"DasteNativePosition"+number(i-2);if(i==13)return u"DasteNativeTextOnly";if(i==14)return u"DasteNativeSaveClipboard";return u"DasteNativeBuffer"+number((i-15)/2+1)+((i-15)%2?u"Paste":u"Store");}
+ static std::u16string key(int i){if(i==0)return u"DastePrimaryHotkey";if(i<3)return u"DasteNativeActivation"+number(i+1);if(i<13)return u"DasteNativePosition"+number(i-2);if(i==13)return u"DasteNativeTextOnly";if(i==14)return u"DasteNativeSaveClipboard";return u"DasteNativeBuffer"+number((i-15)/3+1)+((i-15)%3==0?u"Store":(i-15)%3==1?u"Paste":u"Cut");}
  static constexpr int first=0x5b10;
  static bool valid(DWORD code){return !code||(code<=0xffff&&LOBYTE(LOWORD(code))&&!(HIBYTE(LOWORD(code))&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)));}
  bool bind(int i,DWORD code){
@@ -60,7 +60,7 @@ public:
   const auto e=k.error;bind(i,previous);return {failure(e)==ShortcutFailure::conflict?R::conflict:R::failed,e};
  }
  std::vector<ShortcutDiagnostic> diagnostics(bool)override{
-  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):i<15?std::u16string(i==13?u"Text-only paste":u"Save clipboard"):u"Buffer "+number((i-15)/2+1)+((i-15)%2?u" / Paste":u" / Store current clipboard");result.push_back({std::move(name),s.display,s.report,!s.code});}return result;
+  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):i<15?std::u16string(i==13?u"Text-only paste":u"Save clipboard"):u"Buffer "+number((i-15)/3+1)+((i-15)%3==0?u" / Copy":(i-15)%3==1?u" / Paste":u" / Cut");result.push_back({std::move(name),s.display,s.report,!s.code});}return result;
  }
 };
 class NativeTray{

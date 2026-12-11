@@ -17,6 +17,7 @@ public:
  virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
  virtual void bindClipboardWriter(win32::Win32ClipboardPayloadWriter*)noexcept{}
+ virtual void bindBufferCapture(Win32NativeRuntime*)noexcept{}
  virtual void close()noexcept=0;
 };
 // Native app owns its message loop, shell, capture worker and provider.
@@ -35,12 +36,12 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
  static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
  static bool manualSave(void* context)noexcept{auto& h=*static_cast<Win32NativeAppHost*>(context);return h.runtime_&&h.runtime_->requestSaveCurrent();}
- static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else if(slot.group==ShortcutGroup::buffer&&slot.index%3==0){if(host.runtime_)host.runtime_->requestSaveCurrent(static_cast<int>(slot.index/3));}else host.ui_.shortcut(slot);}
+ static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else host.ui_.shortcut(slot);}
  bool openUi()override{
   // The shell owns its own OLE reference; keep a separate UI reference
   // until panel destruction, even when shell startup or capture fails.
   if(FAILED(OleInitialize(nullptr)))return false;
-  uiOle_=true;ui_.bindManualSave(manualSave,this);ui_.bindClipboardWriter(&runtime_->clipboardWriter());return ui_.open(runtime_->backend());
+  uiOle_=true;ui_.bindManualSave(manualSave,this);ui_.bindClipboardWriter(&runtime_->clipboardWriter());ui_.bindBufferCapture(runtime_.get());return ui_.open(runtime_->backend());
  }
  bool openShell()override{return platform_->shell().start(true,icon_,action,this,command);}
  bool openCapture()override{
@@ -50,7 +51,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  }
  void closeCapture()noexcept override{runtime_->stop();platform_->captureStatus().connected(false);platform_->captureStatus().setRequested(false);}
  void closeShell()noexcept override{platform_->shell().stop();}
- void closeUi()noexcept override{ui_.bindManualSave(nullptr,nullptr);ui_.close();ui_.bindClipboardWriter(nullptr);if(uiOle_){OleUninitialize();uiOle_=false;}}
+ void closeUi()noexcept override{ui_.bindManualSave(nullptr,nullptr);ui_.close();ui_.bindClipboardWriter(nullptr);ui_.bindBufferCapture(nullptr);if(uiOle_){OleUninitialize();uiOle_=false;}}
  static std::u16string nativePath(const std::string& path){
   const int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.data(),static_cast<int>(path.size()),nullptr,0);
   if(length<=0)throw std::invalid_argument("native path");

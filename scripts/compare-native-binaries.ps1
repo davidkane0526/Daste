@@ -163,6 +163,29 @@ function Replay([string]$exe,[string]$kind){
    Read-Snapshot $db (Join-Path $outputPath 'candidate-post-buffer.json')
    $afterBuffer=Get-Content -LiteralPath (Join-Path $outputPath 'candidate-post-buffer.json') -Raw | ConvertFrom-Json
    if(@($afterBuffer.rows).Count -ne 8){throw 'Buffer restore created an unexpected history entry'}
+   # Five independent copy/cut/paste slots, using actual selected EDIT text,
+   # registered shortcuts, original bytes and persisted ID mapping.
+   foreach($slot in 0..4){
+    $env:DASTE_CI_BUFFER_SLOT="$slot"
+    foreach($action in @('copy','cut','paste')){
+     $env:DASTE_CI_BUFFER_ACTION=$action
+     $env:DASTE_CI_BUFFER_RESTORE='1'
+     $env:DASTE_CI_PASTE_EXPECTED=if($action -eq 'copy'){"Daste buffer $slot copy"}else{"Daste buffer $slot cut"}
+     $env:DASTE_CI_PASTE_READY=Join-Path $outputPath "buffer-$slot-$action-ready.txt"
+     $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath "buffer-$slot-$action.txt"
+     try{Invoke-Producer '--ci-paste-target'}finally{
+      $detail="$env:DASTE_CI_PASTE_RESULT.restore-detail"
+      if(Test-Path -LiteralPath $detail){Get-Content -LiteralPath $detail | ForEach-Object {Write-Host "slot=$slot action=$action $_"}}
+      Remove-Item Env:DASTE_CI_BUFFER_RESTORE,Env:DASTE_CI_BUFFER_ACTION -ErrorAction SilentlyContinue
+     }
+     $stored=(& python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); r=c.execute('SELECT c.title FROM native_copy_buffers b JOIN clips c ON c.id=b.clip_id WHERE b.slot=?',(int(sys.argv[2]),)).fetchone(); print(r[0] if r else '')" $db $slot).Trim()
+     if($LASTEXITCODE -or $stored -ne $env:DASTE_CI_PASTE_EXPECTED){throw "Buffer $slot $action wrong stored text '$stored'"}
+    }
+   }
+   Remove-Item Env:DASTE_CI_BUFFER_SLOT -ErrorAction SilentlyContinue
+   Read-Snapshot $db (Join-Path $outputPath 'candidate-all-buffers.json')
+   $all=Get-Content -LiteralPath (Join-Path $outputPath 'candidate-all-buffers.json') -Raw | ConvertFrom-Json
+   if(@($all.rows).Count -ne 18){throw "Unexpected history count after five copy/cut/paste slots: $(@($all.rows).Count)"}
   }
  }finally{
   if($p -and -not $p.HasExited){

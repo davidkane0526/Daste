@@ -56,6 +56,13 @@ bool activateBoundTarget() override{
  SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
  if(GetForegroundWindow()==hwnd){restoreFocus();return true;}return false;
 }
+bool sendBoundCopy(std::uint64_t sequence,bool cut){
+ if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
+ // Respect the current selection; do not move the caret or select text.
+ INPUT keys[4]{};for(auto& k:keys)k.type=INPUT_KEYBOARD;
+ keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk=cut?'X':'C';keys[2].ki.wVk=keys[1].ki.wVk;keys[2].ki.dwFlags=KEYEVENTF_KEYUP;keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
+ return SendInput(4,keys,sizeof(INPUT))==4;
+}
 bool sendBoundPaste(std::uint64_t sequence) override{
  if(hasSelection && focusedTarget()){
    DWORD_PTR result=0;

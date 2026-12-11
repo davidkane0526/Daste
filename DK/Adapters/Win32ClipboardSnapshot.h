@@ -100,8 +100,17 @@ public:
   if(pid!=GetCurrentProcessId())return false;
   replacement_=std::move(object);replacementToken_=observed.token;return true;
  }
+ // A copied/cut selection belongs to the validated external target, not
+ // Daste's writer. Record only its exact generation; never follow later
+ // updates by that same application (they could be a new user copy).
+ bool markExternalReplacement(const ClipboardCaptureToken& token)noexcept{
+  if(!ready_||!token.valid()||token.matches(originalToken_)||
+     port_.validate(token)!=ClipboardCaptureStatus::observed)return false;
+  replacement_.reset();replacementToken_=token;return true;
+ }
  bool replacementIntact()noexcept{
-  if(!ready_||!replacement_)return false;
+  if(!ready_||!replacementToken_.valid())return false;
+  if(!replacement_)return port_.validate(replacementToken_)==ClipboardCaptureStatus::observed;
   const auto current=OleIsCurrentClipboard(replacement_.get());
   // Rendering requested by the paste target may advance the native sequence.
   // Only the very same published OLE object can authorize restoration.
