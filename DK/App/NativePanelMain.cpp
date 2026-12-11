@@ -14,6 +14,7 @@
 #include "Win32NativeAppHost.h"
 #include "../Adapters/Win32NativeStartupChoice.h"
 #include "../Adapters/Win32ClipboardSnapshot.h"
+#include "../Adapters/Win32LegacyPreferences.h"
 #include "PanelHostServices.h"
 #include "EmbeddedHistory.h"
 namespace {
@@ -211,15 +212,32 @@ public:
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready())return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   wchar_t path[32768]{};OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
+   // Explicitly choose the installed configuration or a portable file.
+   const auto sourceChoice=MessageBoxW(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   if(sourceChoice!=IDYES&&sourceChoice!=IDNO)return false;
+   struct RegistryHandle{HKEY key=nullptr;~RegistryHandle(){if(key)RegCloseKey(key);}} registry;
+   wchar_t path[32768]{};
+   if(sourceChoice==IDYES){
+    const auto installed=MessageBoxW(hwnd,chinese?L"选择已安装的旧版。\n是：Daste；否：Ditto；取消：返回。":L"Choose installed legacy version.\nYes: Daste; No: Ditto; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+    if(installed!=IDYES&&installed!=IDNO)return false;
+    if(RegOpenKeyExW(HKEY_CURRENT_USER,installed==IDYES?L"Software\\Daste":L"Software\\Ditto",0,KEY_QUERY_VALUE,&registry.key)!=ERROR_SUCCESS){
+     MessageBoxW(hwnd,chinese?L"未找到所选版本的注册表设置。":L"Selected legacy registry settings were not found.",L"Daste",MB_OK|MB_ICONINFORMATION);return false;
+    }
+   }else{
+   OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
    dialog.lpstrFile=path;dialog.nMaxFile=32768;dialog.lpstrFilter=L"Daste / Ditto settings (*.Settings;*.ini)\0*.Settings;*.ini\0\0";
    dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_HIDEREADONLY;
    if(!GetOpenFileNameW(&dialog))return false;
    const auto attr=GetFileAttributesW(path);
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
+   }
    const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(choice!=IDYES&&choice!=IDNO)return false;
+   dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
+   dk::NativeSettingsStore prefs(target.path());dk::NativeSettingsStore::PreferencesReport report;
+   if(registry.key)report=dk::win32::importLegacyRegistryPreferences(prefs,registry.key,choice==IDYES);
+   else{
    std::vector<wchar_t> section(1048576);
    DWORD n=GetPrivateProfileSectionW(L"Daste",section.data(),static_cast<DWORD>(section.size()),path);
    if(!n)n=GetPrivateProfileSectionW(L"Ditto",section.data(),static_cast<DWORD>(section.size()),path);
@@ -230,8 +248,8 @@ public:
     if(eq!=line.npos&&eq)values.emplace_back(std::u16string(line.begin(),line.begin()+eq),std::u16string(line.begin()+eq+1,line.end()));
     p+=line.size()+1;
    }
-   dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
-   dk::NativeSettingsStore prefs(target.path());auto report=prefs.importLegacyPreferences(values,choice==IDYES);
+   report=prefs.importLegacyPreferences(values,choice==IDYES);
+   }
    if(!report.committed){MessageBoxW(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    auto result=(chinese?std::wstring(L"已导入："):std::wstring(L"Imported: "))+std::to_wstring(report.imported)+(chinese?L"\n保留已有：":L"\nExisting kept: ")+std::to_wstring(report.existing)+(chinese?L"\n无效值：":L"\nInvalid values: ")+std::to_wstring(report.rejected)+(chinese?L"\n配置内快捷键冲突：":L"\nShortcut conflicts in profile: ")+std::to_wstring(report.shortcutConflicts)+(chinese?L"\n请重启 Daste，并在全局快捷键页面检查实际注册状态。":L"\nRestart Daste and check actual registration in Global hotkeys.");
    MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
@@ -483,7 +501,7 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  return launchStandalone(destination,policy,true,policy.images);
 }
 int selfTest(bool acrylic=false){
- // No registry writes, no user history, no clipboard writes. The randomly
+ // No production registry writes, no user history, no clipboard writes. The randomly
  // named allowed executable does not exist; actual capture admission denies
  // the ambient clipboard. Exercise the installed real frontend and host.
  namespace fs=std::filesystem;
@@ -499,6 +517,23 @@ int selfTest(bool acrylic=false){
   dk::sync::win::HistoryFile file(path);if(!dk::win32::standaloneIdentity(file))return 14;
   dk::NativeSettingsStore settings(file.path());
   if(!settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DasteAnimations",0)||!settings.setInteger(u"DasteAcrylic",acrylic?1:0)||!settings.setInteger(u"DasteMaterialMode",3)||!settings.setInteger(u"DasteSystemAcrylicTint",12)||!settings.setInteger(u"DasteSystemAcrylicLuminosity",65))return 15;
+  // Real read-only registry adapter regression using a unique volatile
+  // fixture key, never Software\Daste or Software\Ditto. Delete only the
+  // key created by this test, including on failure.
+  {
+   const auto fixtureKey=std::wstring(L"Software\\Daste-CI-Preferences-")+fs::path(name).filename().wstring()+L"-"+std::to_wstring(GetCurrentProcessId());
+   HKEY writable=nullptr;DWORD disposition=0;
+   if(RegCreateKeyExW(HKEY_CURRENT_USER,fixtureKey.c_str(),0,nullptr,REG_OPTION_VOLATILE,KEY_SET_VALUE|KEY_QUERY_VALUE,nullptr,&writable,&disposition)!=ERROR_SUCCESS)return 45;
+   struct CleanupKey{HKEY key;std::wstring path;bool owned;~CleanupKey(){RegCloseKey(key);if(owned)RegDeleteKeyW(HKEY_CURRENT_USER,path.c_str());}} fixture{writable,fixtureKey,disposition==REG_CREATED_NEW_KEY};
+   if(!fixture.owned)return 45;
+   auto number=[&](const wchar_t* key,DWORD v){return RegSetValueExW(writable,key,0,REG_DWORD,reinterpret_cast<const BYTE*>(&v),sizeof(v))==ERROR_SUCCESS;};
+   const wchar_t sep[]=L" [LF] ";
+   if(!number(L"RestoreClipboardDelay",850)||!number(L"DittoHotKey",704)||!number(L"DasteMaterialMode",6)||!number(L"DasteNativeExpireEnabled",1)||RegSetValueExW(writable,L"MultiPasteSeparator",0,REG_SZ,reinterpret_cast<const BYTE*>(sep),sizeof(sep))!=ERROR_SUCCESS)return 46;
+   HKEY readOnly=nullptr;if(RegOpenKeyExW(HKEY_CURRENT_USER,fixtureKey.c_str(),0,KEY_QUERY_VALUE,&readOnly)!=ERROR_SUCCESS)return 47;
+   auto report=dk::win32::importLegacyRegistryPreferences(settings,readOnly,false);RegCloseKey(readOnly);
+   if(!report.committed||report.imported!=2||report.existing!=1||settings.integer(u"DasteNativeRestoreClipboardDelay",0)!=850||settings.text(u"DasteNativeMultiPasteSeparator",u"")!=u" [LF] "||settings.integer(u"DasteMaterialMode",0)!=3||settings.integer(u"DastePrimaryHotkey",-1)!=-1||settings.integer(u"DasteNativeExpireEnabled",-1)!=-1)return 48;
+   if(dk::win32::legacyPreferenceValue(writable,u"RestoreClipboardDelay")!=std::optional<std::u16string>(u"850"))return 49;
+  }
   dk::NativeHistoryStore store(file.path(),false);
   dk::ClipboardPayload a,b;
   if(a.add(dk::ClipboardFormatId::unicodeText,{65,0,0,0})!=dk::ClipboardPayloadStatus::ok||b.add(dk::ClipboardFormatId::unicodeText,{66,0,0,0})!=dk::ClipboardPayloadStatus::ok)return 16;
