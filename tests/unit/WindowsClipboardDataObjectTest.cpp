@@ -11,6 +11,8 @@
 #include <shlobj.h>
 #include <cassert>
 #include <cstring>
+#include <cwchar>
+#include <limits>
 #include <vector>
 #include <fstream>
 #include <filesystem>
@@ -174,6 +176,60 @@ int main(int argc,char** argv) {
      const char marker[]="Ignore";
      const bool ok=EmptyClipboard()&&write(CF_UNICODETEXT,sentinel,sizeof(sentinel))&&write(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
      CloseClipboard();if(!ok)return 96;
+     // For upstream parity, the focused target itself dispatches the pinned
+     // Ditto WM_PASTE_CLIP. No controller-process launch or ready-file polling
+     // between focus verification and dispatch. Never resend a paste.
+     wchar_t upstreamWindow[32]{},upstreamPid[32]{},upstreamClip[32]{};
+     const auto upstreamLength=GetEnvironmentVariableW(L"DASTE_CI_DITTO_HWND",upstreamWindow,32);
+     if(upstreamLength){
+      std::ofstream trace(std::filesystem::path(std::wstring(resultPath)+L".trace"),std::ios::binary);
+      auto logFocus=[&](const char* stage){DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);trace<<stage<<" foreground_pid="<<pid<<" target_pid="<<GetCurrentProcessId()<<" edit_focus="<<(GetFocus()==edit)<<" sequence="<<GetClipboardSequenceNumber()<<"\n";trace.flush();};
+      logFocus("before-upstream");
+      if(upstreamLength>=32||!GetEnvironmentVariableW(L"DASTE_CI_DITTO_PID",upstreamPid,32)||!GetEnvironmentVariableW(L"DASTE_CI_DITTO_CLIP",upstreamClip,32))return 101;
+      auto number=[](const wchar_t* v)->unsigned long long{wchar_t* end=nullptr;auto n=std::wcstoull(v,&end,10);return end&&end!=v&&!*end?n:0;};
+      auto hwndValue=number(upstreamWindow),pidValue=number(upstreamPid),clipValue=number(upstreamClip);
+      HWND upstream=reinterpret_cast<HWND>(static_cast<UINT_PTR>(hwndValue));
+      DWORD actualPid=0;GetWindowThreadProcessId(upstream,&actualPid);
+      if(!IsWindow(upstream)||!actualPid||actualPid!=pidValue||!clipValue||clipValue>0x7fffffffULL)return 102;
+      HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,actualPid);
+      if(!process)return 103;
+      wchar_t image[32768]{};DWORD size=32768;const bool named=QueryFullProcessImageNameW(process,0,image,&size)!=FALSE;CloseHandle(process);
+      DWORD targetSession=0,upstreamSession=0;
+      if(!named||_wcsicmp(std::filesystem::path(image).filename().c_str(),L"Ditto.exe")||
+         !ProcessIdToSessionId(GetCurrentProcessId(),&targetSession)||!ProcessIdToSessionId(actualPid,&upstreamSession)||targetSession!=upstreamSession)return 104;
+      // The test target may be briefly displaced by the hosted runner's
+      // console. Establish a stable foreground interval before the one
+      // actual paste. Only click inside the fixture's own edit control.
+      SetWindowPos(root,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
+      auto focused=[&]{return GetForegroundWindow()==root&&GetFocus()==edit;};
+      ULONGLONG stableSince=0,focusDeadline=GetTickCount64()+4000;
+      bool clicked=false;
+      while(GetTickCount64()<focusDeadline){
+       pump();
+       if(focused()){
+        if(!stableSince)stableSince=GetTickCount64();
+        if(GetTickCount64()-stableSince>=200)break;
+       }else{
+        stableSince=0;SetForegroundWindow(root);SetFocus(edit);
+        if(!focused()&&!clicked){
+         POINT point{30,20};ClientToScreen(edit,&point);
+         if(WindowFromPoint(point)==edit){
+          SetCursorPos(point.x,point.y);INPUT click[2]{};for(auto& item:click)item.type=INPUT_MOUSE;
+          click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+          clicked=SendInput(2,click,sizeof(INPUT))==2;
+         }
+        }
+       }
+       Sleep(20);
+      }
+      logFocus("dispatch");
+      if(!stableSince||GetTickCount64()-stableSince<200||!focused())return 105;
+      DWORD_PTR response=0;
+      // Ditto Misc.h WM_PASTE_CLIP = WM_USER+233, same as /paste forwarding.
+      const auto sent=SendMessageTimeoutW(upstream,WM_USER+233,static_cast<WPARAM>(clipValue),0,SMTO_ABORTIFHUNG,5000,&response);
+      trace<<"message_sent="<<bool(sent)<<" response="<<response<<" error="<<(sent?0:GetLastError())<<"\n";logFocus("after-dispatch");
+      if(!sent||!response)return 106;
+     }
      {std::ofstream file(std::filesystem::path(ready),std::ios::binary);file<<"ready";if(!file)return 97;}
      if(GetEnvironmentVariableW(L"DASTE_CI_PASTE_HOTKEY",hotkey,16)&&wcscmp(hotkey,L"1")==0){
       INPUT keys[6]{};const WORD vks[]={VK_CONTROL,VK_MENU,VK_F8,VK_F8,VK_MENU,VK_CONTROL};

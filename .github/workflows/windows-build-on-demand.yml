@@ -487,6 +487,7 @@ jobs:
           path: |
             build/clipboard-parity.json
             build/ditto-paste.txt
+            build/ditto-paste.txt.trace
           if-no-files-found: warn
           retention-days: 14
 

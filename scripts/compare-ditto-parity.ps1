@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$NativeReference,[Parameter(Mandatory=$true)][string]$Output)
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP){throw 'Disposable CI only'}
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP){throw 'Hosted disposable CI only'}
 $root=Split-Path -Parent $PSScriptRoot
 if((& git -C (Join-Path $root 'vendor/Ditto') rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983'){throw 'Unexpected upstream revision'}
 $producer=@(Get-ChildItem -LiteralPath $NativeReference -Recurse -File -Filter windows_clipboard_data_object_test.exe)
@@ -19,26 +19,10 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class DittoParityWindow {
- [StructLayout(LayoutKind.Sequential)] private struct Rect {public int l,t,r,b;}
- [StructLayout(LayoutKind.Sequential)] private struct GuiInfo {
-  public uint size,flags; public IntPtr active,focus,capture,menu,move,caret; public Rect caretRect;
- }
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
- [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint tid,ref GuiInfo info);
- [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
- [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeoutW(IntPtr h,uint m,UIntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileInt(string section,string key,int fallback,string path);
  public static uint Pid(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
- public static bool Focused(uint pid) {
-  IntPtr root=GetForegroundWindow();uint actual;uint tid=GetWindowThreadProcessId(root,out actual);
-  var info=new GuiInfo{size=(uint)Marshal.SizeOf(typeof(GuiInfo))};
-  return tid!=0 && actual==pid && GetGUIThreadInfo(tid,ref info) && info.focus!=IntPtr.Zero && Pid(info.focus)==pid;
- }
- public static bool Dispatch(IntPtr main,uint owner,uint clip,uint target){
-  if(!IsWindow(main)||Pid(main)!=owner||!Focused(target))return false;
-  UIntPtr result;return SendMessageTimeoutW(main,0x400+233,(UIntPtr)clip,IntPtr.Zero,2,5000,out result)!=IntPtr.Zero && result.ToUInt64()!=0;
- }
 }
 '@
 try{
@@ -75,24 +59,22 @@ try{
  $env:DASTE_CI_PASTE_READY=Join-Path $evidenceDir 'ditto-paste-ready.txt'
  $env:DASTE_CI_PASTE_RESULT=Join-Path $evidenceDir 'ditto-paste.txt'
  $env:DASTE_CI_PASTE_HOTKEY='0'
- $target=Start-Process -FilePath $producer[0].FullName -ArgumentList '--ci-paste-target' -PassThru
+ $hwnd=[IntPtr]([long][DittoParityWindow]::GetPrivateProfileInt('Ditto','MainhWnd',0,(Join-Path $dir 'Ditto.Settings')))
+ if($hwnd -eq [IntPtr]::Zero -or [DittoParityWindow]::Pid($hwnd) -ne [uint32]$proc.Id){throw 'Pinned Ditto main window unavailable'}
+ $env:DASTE_CI_DITTO_HWND=$hwnd.ToInt64().ToString()
+ $env:DASTE_CI_DITTO_PID=$proc.Id.ToString()
+ $env:DASTE_CI_DITTO_CLIP=$id
+ # Launch the focused target without creating another console window.
+ # The target establishes stable focus and calls the pinned message itself.
+ $target=Start-Process -FilePath $producer[0].FullName -ArgumentList '--ci-paste-target' -NoNewWindow -PassThru
  try{
-  $deadline=[DateTime]::UtcNow.AddSeconds(10)
-  while(-not(Test-Path -LiteralPath $env:DASTE_CI_PASTE_READY) -and [DateTime]::UtcNow -lt $deadline){
-   if($target.HasExited){throw "Paste target exited: $($target.ExitCode)"}
-   Start-Sleep -Milliseconds 100
-  }
-  if(-not(Test-Path -LiteralPath $env:DASTE_CI_PASTE_READY)){throw 'Paste target not ready'}
-  $hwnd=[IntPtr]([long][DittoParityWindow]::GetPrivateProfileInt('Ditto','MainhWnd',0,(Join-Path $dir 'Ditto.Settings')))
-  if($hwnd -eq [IntPtr]::Zero -or [DittoParityWindow]::Pid($hwnd) -ne [uint32]$proc.Id){throw 'Pinned Ditto main window unavailable'}
-  if(-not [DittoParityWindow]::Focused([uint32]$target.Id)){throw "Paste target lost focus before dispatch; foreground PID $([DittoParityWindow]::Pid([DittoParityWindow]::GetForegroundWindow()))"}
-  Write-Host "Dispatching WM_PASTE_CLIP to PID $($proc.Id), clip $id, focused target PID $($target.Id)"
-  if(-not [DittoParityWindow]::Dispatch($hwnd,[uint32]$proc.Id,[uint32]$id,[uint32]$target.Id)){throw 'Ditto WM_PASTE_CLIP dispatch failed'}
-  if(-not $target.WaitForExit(15000)){throw 'Actual target paste timed out'}
+  if(-not $target.WaitForExit(25000)){throw 'Actual target paste timed out'}
+  $tracePath="$env:DASTE_CI_PASTE_RESULT.trace"
+  if(Test-Path -LiteralPath $tracePath){Get-Content -LiteralPath $tracePath | ForEach-Object {Write-Host $_}}
   $actual=if(Test-Path -LiteralPath $env:DASTE_CI_PASTE_RESULT){Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw}else{''}
   Write-Host "Ditto target exit=$($target.ExitCode), actual='$actual', expected='$env:DASTE_CI_PASTE_EXPECTED'"
   if($target.ExitCode -ne 0 -or $actual -ne $env:DASTE_CI_PASTE_EXPECTED){throw 'Ditto actual target paste mismatch'}
- }finally{if(-not $target.HasExited){Stop-Process -Id $target.Id -Force;$target.WaitForExit()}}
+ }finally{if(-not $target.HasExited){Stop-Process -Id $target.Id -Force;$target.WaitForExit()};Remove-Item Env:DASTE_CI_DITTO_HWND,Env:DASTE_CI_DITTO_PID,Env:DASTE_CI_DITTO_CLIP -ErrorAction SilentlyContinue}
  $evidence=Get-Content -LiteralPath $Output -Raw | ConvertFrom-Json -AsHashtable
  $evidence['actual_target_paste']=[ordered]@{expected=$env:DASTE_CI_PASTE_EXPECTED;actual=(Get-Content -LiteralPath $env:DASTE_CI_PASTE_RESULT -Raw);passed=$true}
  $evidence | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $Output -Encoding utf8
