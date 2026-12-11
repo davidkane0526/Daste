@@ -63,7 +63,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   KillTimer(owner_,importTimer);
   dk::NativeHistoryStore::ImportReport report;try{report=importTask_.get();}catch(...){}
   if(backend_)backend_->captureControl().setRequested(resumeCapture_);
-  dk_native::busy=false;dk::historyCommitted();
+  dk_native::busy=false;if(backend_)backend_->shortcuts().refreshHistory();dk::historyCommitted();
   const auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
   MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
@@ -133,10 +133,21 @@ public:
  void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
  void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void bindBufferCapture(dk::app::Win32NativeRuntime* runtime)noexcept override{bufferCapture_=runtime;}
- void shortcut(dk::ShortcutSlot slot)noexcept override{
+ void historyShortcut(dk::HistoryShortcut action)noexcept override{
+  if(action.action!=dk::HistoryShortcutAction::pasteOrOpen)return;
+  if(action.group){
+   try{
+    if(!backend_||!owner_||dk_native::busy||dk_native::previewEditing||bufferClipboard_.ready()||quickId_)return;
+    if(!dk_native::show(owner_,false)||!dk_native::panel)return;
+    dk_native::closeSettings(dk_native::panel);dk_native::board=action.id;dk_native::favorites=false;dk_native::filter=0;dk_native::query.clear();dk_native::cursors.assign(1,0);dk_native::requestPage(dk_native::panel);
+   }catch(...){}
+  }else runShortcut({},action.id);
+ }
+ void shortcut(dk::ShortcutSlot slot)noexcept override{runShortcut(slot,0);}
+ void runShortcut(dk::ShortcutSlot slot,std::int64_t directId)noexcept{
   try{
    if(!backend_||!owner_||quickId_||bufferClipboard_.ready()||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
-   if(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer))return;
+   if(!directId&&(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;
    quickTarget_.bind(root,lastFocus_);if(!quickTarget_.focusedTarget())return;
@@ -146,7 +157,7 @@ public:
     if(!SetTimer(owner_,copyTimer,25,nullptr)){finishBufferRestore(true);return;}completeBufferCopy();return;
    }
    const auto start=std::clamp<int>(backend_->settings().integer(u"DasteNativeFirstPosition",1),1,1000000);
-   const auto id=slot.group==dk::ShortcutGroup::buffer?backend_->engineCompatibility().copyBuffer(slot.index/3):backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
+   const auto id=directId?directId:slot.group==dk::ShortcutGroup::buffer?backend_->engineCompatibility().copyBuffer(slot.index/3):backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
    if(id<=0)return;
    const bool buffer=slot.group==dk::ShortcutGroup::buffer;
    // Buffer paste always sends paste, independent of the history-panel
@@ -261,7 +272,7 @@ public:
    wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!GetOpenFileNameW(&ofn))return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto destination=dk::win32::standalonePath();const std::wstring source=path;
    resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
    if(!SetTimer(owner_,importTimer,100,nullptr)){backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
@@ -395,7 +406,7 @@ public:
   if(external(lastRoot_)&&GetWindowThreadProcessId(lastRoot_,&pid)==lastTid_&&pid==lastPid_&&IsWindow(lastFocus_)&&GetAncestor(lastFocus_,GA_ROOT)==lastRoot_){root=lastRoot_;child=lastFocus_;}
   else root=child=nullptr;
  }
- void notifyHistoryDeleted(std::int64_t)noexcept override{}
+ void notifyHistoryDeleted(std::int64_t)noexcept override{if(backend_)backend_->shortcuts().refreshHistory();}
  void requestLegacyEdit(HWND,std::int64_t)noexcept override{}
  void openLegacySettings(HWND)noexcept override{}
  void reopenDatabase(HWND)noexcept override{}
@@ -491,7 +502,7 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  if(destination.empty()||source.empty())return warning(L"Source or native profile location unavailable.");
  if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return warning(L"Invalid capture application list.");
  const auto question=std::wstring(L"Import a read-only snapshot into a new independent Daste profile?\n\nSource: ")+source+L"\nDestination: "+destination+
-  L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. If import fails, an incomplete destination may remain for inspection.";
+  L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. Global clip and open-group shortcuts are retained and registered when available; local-only and copy-to-group shortcuts are archived. If import fails, an incomplete destination may remain for inspection.";
  if(MessageBoxW(nullptr,question.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  const auto report=importStandalone(source,destination);
  if(!report.committed)return warning(L"Import failed or destination already exists. The original is unchanged; do not delete any existing native history without a backup.");

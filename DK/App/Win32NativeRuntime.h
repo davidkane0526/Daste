@@ -52,7 +52,7 @@ public:
         bool saved=false;
         win32::Win32ClipboardCapturePort port;
         if(port.validate(bufferToken_)==ClipboardCaptureStatus::observed){
-         auto result=session.saveCurrent(bufferToken_.generation);
+         auto result=session.saveSelection(bufferToken_);
          if((result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(bufferSlot_,result.id)){
           saved=true;if(notify_)notify_(context_,result.id);
          }

@@ -34,11 +34,14 @@ public:
 class NativeCapturePipeline{
  IClipboardCapturePort& port_;IClipboardPayloadReader& reader_;ICaptureAdmission& admission_;
  ILocalClipboardStore& store_;sync::CapturePolicy policy_;
- ClipboardCaptureToken last_{};
+ ClipboardCaptureToken last_{};LocalSaveResult lastResult_{};
  sync::ICaptureCommitPort* syncCommit_=nullptr;std::string profile_;
 public:
  NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={})
  :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)){}
+ // Selection shortcuts reuse a committed exact observation; explicit
+ // manual saves retain their separate behavior.
+ LocalSaveResult committedSelection(const ClipboardCaptureToken& token)const noexcept{return last_.matches(token)?lastResult_:LocalSaveResult{LocalSaveStatus::rejected};}
  template<class Notify> LocalSaveResult capture(Notify&& notify,const std::atomic_bool* cancel=nullptr,bool manual=false,std::uint64_t expectedGeneration=0)noexcept{
   using S=LocalSaveStatus;
   try{
@@ -63,7 +66,7 @@ public:
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    auto result=store_.saveLocal(record);
    if(result.status==S::inserted||result.status==S::duplicate){
-    last_=observed.token;
+    last_=observed.token;lastResult_=result;
     if(result.status==S::inserted){
      if(permitted)syncCommit_->committed({sync::LocalCommitKind::newLocal,ticket,profile_,result.id,result.revision,source},record.payload);
      try{notify(result.id);}catch(...){}

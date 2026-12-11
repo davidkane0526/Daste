@@ -283,7 +283,7 @@ int main(int argc,char** argv){
   {
    win32::HostWindow host;
    assert(host.start([](void*,UINT)noexcept{},nullptr,false));
-   win32::NativeShortcutRegistry registry(nativePorts.settings);
+   win32::NativeShortcutRegistry registry(nativePorts.settings,nativePath);
    assert(registry.start(host.window()));
    for(unsigned slot=0;slot<15;++slot){
     const auto chord=MAKEWORD(VK_F1+slot,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT);
@@ -295,6 +295,13 @@ int main(int argc,char** argv){
     assert(nativePorts.settings.integer(key,0)==chord);
    }
    assert(!registry.command(0x5b10+30));
+   auto clipKey=MAKEWORD(VK_F20,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT);
+   assert(registry.changeHistory(saved.id,HistoryShortcutAction::pasteOrOpen,clipKey).status==ShortcutEditStatus::applied);
+   assert(registry.historyBinding(saved.id,HistoryShortcutAction::pasteOrOpen).report.bound());
+   assert(registry.changeHistory(second.id,HistoryShortcutAction::pasteOrOpen,clipKey).status==ShortcutEditStatus::conflict);
+   assert(registry.changeHistory(second.id,HistoryShortcutAction::pasteOrOpen,MAKEWORD(VK_F1,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT)).status==ShortcutEditStatus::conflict);
+   auto direct=registry.historyCommand(0x6000,MAKELPARAM(MOD_CONTROL|MOD_ALT|MOD_SHIFT,VK_F20));assert(direct&&direct->id==saved.id&&!direct->group);
+   assert(!registry.historyCommand(0x6000,MAKELPARAM(MOD_CONTROL,VK_F20)));
    assert(registry.stop());
    assert(registry.start(host.window()));
    for(unsigned slot=0;slot<15;++slot){
@@ -303,6 +310,9 @@ int main(int argc,char** argv){
     assert(binding.code==chord&&binding.report.bound());
     assert(registry.change(action,0).status==ShortcutEditStatus::applied);
    }
+   assert(registry.historyBinding(saved.id,HistoryShortcutAction::pasteOrOpen).code==clipKey&&registry.historyBinding(saved.id,HistoryShortcutAction::pasteOrOpen).report.bound());
+   assert(registry.changeHistory(saved.id,HistoryShortcutAction::pasteOrOpen,0).status==ShortcutEditStatus::applied);
+   assert(!registry.historyCommand(0x6001,MAKELPARAM(MOD_CONTROL|MOD_ALT|MOD_SHIFT,VK_F20)));
    assert(registry.stop()&&host.stop());
   }
   assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,0}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available);

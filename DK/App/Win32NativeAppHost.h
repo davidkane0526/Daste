@@ -15,6 +15,7 @@ public:
  virtual bool open(IApplicationBackend&)=0;
  virtual void activate(bool menu)noexcept=0;
  virtual void shortcut(ShortcutSlot)noexcept{}
+ virtual void historyShortcut(HistoryShortcut)noexcept{}
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
  virtual void bindClipboardWriter(win32::Win32ClipboardPayloadWriter*)noexcept{}
  virtual void bindBufferCapture(Win32NativeRuntime*)noexcept{}
@@ -37,13 +38,14 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
  static bool manualSave(void* context)noexcept{auto& h=*static_cast<Win32NativeAppHost*>(context);return h.runtime_&&h.runtime_->requestSaveCurrent();}
  static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else host.ui_.shortcut(slot);}
+ static void historyCommand(void* context,HistoryShortcut shortcut)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.historyShortcut(shortcut);}
  bool openUi()override{
   // The shell owns its own OLE reference; keep a separate UI reference
   // until panel destruction, even when shell startup or capture fails.
   if(FAILED(OleInitialize(nullptr)))return false;
   uiOle_=true;ui_.bindManualSave(manualSave,this);ui_.bindClipboardWriter(&runtime_->clipboardWriter());ui_.bindBufferCapture(runtime_.get());return ui_.open(runtime_->backend());
  }
- bool openShell()override{return platform_->shell().start(true,icon_,action,this,command);}
+ bool openShell()override{return platform_->shell().start(true,icon_,action,this,command,historyCommand);}
  bool openCapture()override{
   platform_->captureStatus().setRequested(true);
   const bool started=runtime_->start(true,true);

@@ -2,6 +2,8 @@
 #include "Win32HostWindow.h"
 #include "../Services/ShortcutRegistry.h"
 #include "../Services/SettingsStore.h"
+#include "../Storage/NativeHistoryStore.h"
+#include <map>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <array>
@@ -14,6 +16,20 @@ class NativeShortcutRegistry final:public IShortcutRegistry{
  ISettingsStore& settings_;HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  struct Slot{DWORD code=0,error=0;bool bound=false;};
  std::array<Slot,30> keys_{};
+ std::string historyPath_;
+ struct HistoryKey{HistoryShortcut target;Slot binding;};
+ std::map<int,HistoryKey> history_;
+ int nextHistoryId_=0x6000;
+ static constexpr int endHistoryId=0xbfff;
+ static UINT modifiers(DWORD code){auto flags=HIBYTE(LOWORD(code));return MOD_NOREPEAT|((flags&HOTKEYF_SHIFT)?MOD_SHIFT:0)|((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0)|((flags&HOTKEYF_EXT)?MOD_WIN:0);}
+ static bool sameTarget(const HistoryShortcut& a,const HistoryShortcut& b){return a.id==b.id&&a.action==b.action;}
+ bool bindHistory(int id,HistoryKey& h){
+  h.binding={h.target.code,0,false};
+  if(!host_||!h.target.global||h.target.action!=HistoryShortcutAction::pasteOrOpen)return false;
+  if(std::any_of(keys_.begin(),keys_.end(),[&](const auto& k){return k.code==h.target.code;})){h.binding.error=ERROR_HOTKEY_ALREADY_REGISTERED;return false;}
+  h.binding.bound=RegisterHotKey(host_,id,modifiers(h.target.code),LOBYTE(LOWORD(h.target.code)))!=FALSE;
+  if(!h.binding.bound)h.binding.error=GetLastError();return h.binding.bound;
+ }
  static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;if(s.group==ShortcutGroup::save&&s.index==0)return 14;if(s.group==ShortcutGroup::buffer)return 15+static_cast<int>(s.index);return -1;}
  static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};if(i==13)return {ShortcutGroup::textOnly,0};if(i==14)return {ShortcutGroup::save,0};return {ShortcutGroup::buffer,static_cast<unsigned>(i-15)};}
  static std::u16string number(int i){auto n=std::to_string(i);return {n.begin(),n.end()};}
@@ -30,15 +46,68 @@ class NativeShortcutRegistry final:public IShortcutRegistry{
  bool unbind(int i){auto& k=keys_[i];if(k.bound&&!UnregisterHotKey(host_,first+i)){k.error=GetLastError();return false;}k.bound=false;return true;}
  static ShortcutFailure failure(DWORD e){return e==ERROR_HOTKEY_ALREADY_REGISTERED?ShortcutFailure::conflict:e==ERROR_ACCESS_DENIED?ShortcutFailure::denied:ShortcutFailure::other;}
 public:
- explicit NativeShortcutRegistry(ISettingsStore& s):settings_(s){}
+ explicit NativeShortcutRegistry(ISettingsStore& s,std::string historyPath={}):settings_(s),historyPath_(std::move(historyPath)){}
  ~NativeShortcutRegistry(){stop();}
  bool start(HWND host){
   if(GetCurrentThreadId()!=owner_||host_||!IsWindow(host)||GetWindowThreadProcessId(host,nullptr)!=owner_)return false;
-  host_=host;for(int i=0;i<static_cast<int>(keys_.size());++i){auto& k=keys_[i];k.code=static_cast<DWORD>(settings_.integer(key(i),0));bind(i,k.code);}return true;
+  host_=host;for(int i=0;i<static_cast<int>(keys_.size());++i){auto& k=keys_[i];k.code=static_cast<DWORD>(settings_.integer(key(i),0));bind(i,k.code);}refreshHistory();return true;
  }
- bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(int i=0;i<static_cast<int>(keys_.size());++i)unbind(i);host_=nullptr;}return true;}
+ bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(auto& [id,h]:history_)if(h.binding.bound)UnregisterHotKey(host_,id);history_.clear();for(int i=0;i<static_cast<int>(keys_.size());++i)unbind(i);host_=nullptr;}return true;}
  bool activation(WPARAM id)const noexcept{return id>=first&&id<first+3&&keys_[static_cast<std::size_t>(id-first)].bound;}
  std::optional<ShortcutSlot> command(WPARAM id)const noexcept{if(id<first+3||id>=first+keys_.size()||!keys_[id-first].bound)return {};return slot(static_cast<int>(id-first));}
+ void refreshHistory()noexcept override{
+  if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_)return;
+  try{
+   NativeHistoryStore store(historyPath_,false);auto wanted=store.historyShortcuts();
+   // Keep unchanged registrations. Never recycle IDs while this object lives.
+   for(auto it=history_.begin();it!=history_.end();){
+    auto& h=it->second;
+    auto match=std::find_if(wanted.begin(),wanted.end(),[&](const auto& v){return sameTarget(v,h.target)&&v.code==h.target.code&&v.global&&v.action==HistoryShortcutAction::pasteOrOpen;});
+    if(match==wanted.end()){if(h.binding.bound)UnregisterHotKey(host_,it->first);it=history_.erase(it);}else{wanted.erase(match);++it;}
+   }
+   for(const auto& v:wanted)if(v.global&&v.action==HistoryShortcutAction::pasteOrOpen&&nextHistoryId_<=endHistoryId){
+    int id=nextHistoryId_++;auto [it,ok]=history_.emplace(id,HistoryKey{v,{}});if(ok)bindHistory(id,it->second);
+   }
+  }catch(...){}
+ }
+ std::optional<HistoryShortcut> historyCommand(WPARAM id,LPARAM lp){
+  if(id<0x6000||id>endHistoryId)return {};
+  auto it=history_.find(static_cast<int>(id));if(it==history_.end()||!it->second.binding.bound)return {};
+  const auto& v=it->second.target;
+  if(HIWORD(lp)!=LOBYTE(LOWORD(v.code))||(LOWORD(lp)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN))!=(modifiers(v.code)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)))return {};
+  try{NativeHistoryStore store(historyPath_,false);for(const auto& actual:store.historyShortcuts())if(sameTarget(v,actual)&&actual.code==v.code&&actual.global)return actual;}catch(...){}
+  refreshHistory();return {};
+ }
+ ShortcutBinding historyBinding(std::int64_t id,HistoryShortcutAction action)override{
+  if(historyPath_.empty()||action!=HistoryShortcutAction::pasteOrOpen)return {};
+  try{
+   NativeHistoryStore store(historyPath_,false);if(!store.historyShortcutTarget(id))return {};
+   for(const auto& [key,h]:history_)if(h.target.id==id&&h.target.action==action){auto& k=h.binding;return {true,k.code,describe(k.code),shortcutReport(k.code!=0,k.bound,false,failure(k.error),k.error)};}
+   for(const auto& v:store.historyShortcuts())if(v.id==id&&v.action==action)return {true,v.code,describe(v.code),shortcutReport(true,false,false,ShortcutFailure::other,0)};
+   return {true,0,{},shortcutReport(false,false,false,ShortcutFailure::other,0)};
+  }catch(...){return {};}
+ }
+ ShortcutEditResult changeHistory(std::int64_t id,HistoryShortcutAction action,std::uint32_t code)override{
+  using R=ShortcutEditStatus;
+  if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_||!valid(code)||action!=HistoryShortcutAction::pasteOrOpen)return {R::unavailable};
+  try{
+   NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target)return {R::unavailable};
+   refreshHistory();
+   auto old=std::find_if(history_.begin(),history_.end(),[&](const auto& pair){return pair.second.target.id==id&&pair.second.target.action==action;});
+   if(old!=history_.end()&&old->second.target.code==code&&old->second.binding.bound)return {R::unchanged};
+   if(code){
+    for(const auto& k:keys_)if(k.code==code)return {R::conflict};
+    for(const auto& h:store.historyShortcuts())if(h.global&&h.code==code&&(h.id!=id||h.action!=action))return {R::conflict};
+    if(nextHistoryId_>endHistoryId)return {R::failed};
+    const auto key=nextHistoryId_++;HistoryKey proposed{{id,action,code,true,*target},{}};
+    if(!bindHistory(key,proposed))return {failure(proposed.binding.error)==ShortcutFailure::conflict?R::conflict:R::failed,proposed.binding.error};
+    if(!store.setHistoryShortcut(id,action,code,true)){UnregisterHotKey(host_,key);return {R::failed};}
+    history_.emplace(key,std::move(proposed));
+   }else if(!store.setHistoryShortcut(id,action,0,true))return {R::failed};
+   if(old!=history_.end()){if(old->second.binding.bound)UnregisterHotKey(host_,old->first);history_.erase(old);}
+   return {R::applied};
+  }catch(...){return {R::failed};}
+ }
  std::u16string describe(std::uint32_t code)override{
   if(!code)return {};if(!valid(code))return u"Unsupported";
   std::u16string out;auto flags=HIBYTE(LOWORD(code));if(flags&HOTKEYF_CONTROL)out+=u"Ctrl+";if(flags&HOTKEYF_SHIFT)out+=u"Shift+";if(flags&HOTKEYF_ALT)out+=u"Alt+";if(flags&HOTKEYF_EXT)out+=u"Win+";
@@ -52,6 +121,7 @@ public:
   using R=ShortcutEditStatus;int i=index(slot);if(i<0||!host_||GetCurrentThreadId()!=owner_||!valid(code))return {R::unavailable};
   auto& k=keys_[i];if(code==k.code&&(!code||k.bound))return {R::unchanged};
   for(int j=0;j<static_cast<int>(keys_.size());++j)if(j!=i&&code&&keys_[j].code==code)return {R::conflict};
+  for(const auto& [id,h]:history_)if(code&&h.target.code==code)return {R::conflict};
   const DWORD previous=k.code;if(!unbind(i))return {R::failed,k.error};
   if(bind(i,code)){
    try{if(settings_.setInteger(key(i),static_cast<std::int32_t>(code))){k.code=code;return {R::applied};}}catch(...){}
@@ -59,8 +129,15 @@ public:
   }
   const auto e=k.error;bind(i,previous);return {failure(e)==ShortcutFailure::conflict?R::conflict:R::failed,e};
  }
- std::vector<ShortcutDiagnostic> diagnostics(bool)override{
-  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):i<15?std::u16string(i==13?u"Text-only paste":u"Save clipboard"):u"Buffer "+number((i-15)/3+1)+((i-15)%3==0?u" / Copy":(i-15)%3==1?u" / Paste":u" / Cut");result.push_back({std::move(name),s.display,s.report,!s.code});}return result;
+ std::vector<ShortcutDiagnostic> diagnostics(bool chinese)override{
+  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):i<15?std::u16string(i==13?u"Text-only paste":u"Save clipboard"):u"Buffer "+number((i-15)/3+1)+((i-15)%3==0?u" / Copy":(i-15)%3==1?u" / Paste":u" / Cut");result.push_back({std::move(name),s.display,s.report,!s.code});}
+  if(!historyPath_.empty())try{NativeHistoryStore store(historyPath_,false);for(const auto& v:store.historyShortcuts()){
+   auto name=std::u16string(v.action==HistoryShortcutAction::copyToGroup?(chinese?u"复制到分组 ":u"Copy to group "):v.group?(chinese?u"打开分组 ":u"Open group "):(chinese?u"粘贴条目 ":u"Paste clip "));
+   auto n=std::to_string(v.id);name.append(n.begin(),n.end());
+   if(!v.global)name+=chinese?u"（仅面板）":u" (panel only)";
+   auto s=historyBinding(v.id,v.action);result.push_back({std::move(name),describe(v.code),s.available?s.report:shortcutReport(true,false,false,ShortcutFailure::other,0),false});
+  }}catch(...){}
+  return result;
  }
 };
 class NativeTray{
@@ -83,23 +160,24 @@ class NativeShell{
  HostWindow host_;NativeShortcutRegistry keys_;NativeTray tray_;
  using Action=void(*)(void*,bool)noexcept;
  using Command=void(*)(void*,ShortcutSlot)noexcept;
- Action action_=nullptr;Command command_=nullptr;void* context_=nullptr;
+ using HistoryCommand=void(*)(void*,HistoryShortcut)noexcept;
+ Action action_=nullptr;Command command_=nullptr;HistoryCommand historyCommand_=nullptr;void* context_=nullptr;
  static void unused(void*,UINT)noexcept{}
  static void dispatch(void* context,UINT msg,WPARAM wp,LPARAM lp)noexcept{
   auto& self=*static_cast<NativeShell*>(context);
   if(!self.action_)return;
   if(msg==RegisterWindowMessageW(L"TaskbarCreated")){self.tray_.recover();return;}
   if((msg==WM_HOTKEY&&self.keys_.activation(wp))||(msg==WM_APP+52&&self.tray_.activation(lp)))self.action_(self.context_,false);
-  else if(msg==WM_HOTKEY){auto slot=self.keys_.command(wp);if(slot&&self.command_)self.command_(self.context_,*slot);}
+  else if(msg==WM_HOTKEY){auto slot=self.keys_.command(wp);if(slot&&self.command_)self.command_(self.context_,*slot);else if(self.historyCommand_){auto history=self.keys_.historyCommand(wp,lp);if(history)self.historyCommand_(self.context_,*history);}}
   else if(msg==WM_APP+52&&self.tray_.menu(lp))self.action_(self.context_,true);
  }
 public:
- explicit NativeShell(ISettingsStore& settings):keys_(settings){}
+ explicit NativeShell(ISettingsStore& settings,std::string path={}):keys_(settings,std::move(path)){}
  ~NativeShell(){stop();}
  IShortcutRegistry& shortcuts()noexcept{return keys_;}
- bool start(bool authorized,HICON icon,Action action,void* context,Command command=nullptr){
+ bool start(bool authorized,HICON icon,Action action,void* context,Command command=nullptr,HistoryCommand historyCommand=nullptr){
   if(!authorized||!action||!icon||!host_.start(unused,this,false,true))return false;
-  action_=action;context_=context;command_=command;
+  action_=action;context_=context;command_=command;historyCommand_=historyCommand;
   if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())||!tray_.start(host_.window(),icon)){stop();return false;}return true;
  }
  // Disposable installed-app smoke only: remove the real shell icon,
@@ -115,6 +193,6 @@ public:
   return Shell_NotifyIconW(NIM_MODIFY,&probe)!=FALSE;
  }
  bool pump()noexcept{return host_.pump();}
- bool stop()noexcept{tray_.stop();keys_.stop();action_=nullptr;command_=nullptr;context_=nullptr;return host_.stop();}
+ bool stop()noexcept{tray_.stop();keys_.stop();action_=nullptr;command_=nullptr;historyCommand_=nullptr;context_=nullptr;return host_.stop();}
 };
 }

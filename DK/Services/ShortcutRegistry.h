@@ -13,6 +13,9 @@ inline unsigned shortcutSlotCount(ShortcutGroup g)noexcept{
  case ShortcutGroup::position:return 10;case ShortcutGroup::buffer:return 15;}return 0;
 }
 inline bool validShortcutSlot(ShortcutSlot s)noexcept{return s.index<shortcutSlotCount(s.group);}
+enum class HistoryShortcutAction{pasteOrOpen,copyToGroup};
+struct HistoryShortcut{std::int64_t id=0;HistoryShortcutAction action=HistoryShortcutAction::pasteOrOpen;std::uint32_t code=0;bool global=false,group=false;};
+inline bool validHistoryShortcutCode(std::uint32_t code){return !code||(code<=65535&&(code&255)&&!((code>>8)&~15u));}
 struct ShortcutBinding{
  bool available=false;
  std::uint32_t code=0;
@@ -33,5 +36,8 @@ public:
  virtual std::u16string describe(std::uint32_t code)=0;
  virtual ShortcutEditResult change(ShortcutSlot,std::uint32_t code)=0;
  virtual std::vector<ShortcutDiagnostic> diagnostics(bool chinese)=0;
+ virtual ShortcutBinding historyBinding(std::int64_t,HistoryShortcutAction){return {};}
+ virtual ShortcutEditResult changeHistory(std::int64_t,HistoryShortcutAction,std::uint32_t){return {ShortcutEditStatus::unavailable};}
+ virtual void refreshHistory()noexcept{}
 };
 }

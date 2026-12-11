@@ -108,6 +108,7 @@ int main(int argc,char** argv){
   assert(pipeline.capture(notify).status==LocalSaveStatus::duplicate&&store.count()==1&&notices==1);
   auto queued=mailbox.take(lease);assert(queued&&queued->id==1&&queued->crc==1&&queued->payload==text&&!mailbox.take(lease));
   ++port.token.generation;assert(pipeline.capture(notify,nullptr,true).status==LocalSaveStatus::duplicate&&!mailbox.take(lease));
+  assert(pipeline.committedSelection(port.token).id==1);auto different=port.token;++different.generation;assert(pipeline.committedSelection(different).status==LocalSaveStatus::rejected);
   assert(store.readPayload(1).payload==text&&store.readPayload(999).status==ClipboardLoadStatus::unavailable);
   ClipboardPayload first,second;assert(first.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);assert(first.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);
   assert(second.add(ClipboardFormatId::richText,{123,125,0})==ClipboardPayloadStatus::ok);assert(second.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
@@ -121,6 +122,9 @@ int main(int argc,char** argv){
    "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
    "INSERT INTO Main VALUES(7,'Group',100,1,0,0,1,1,-2147483647,-2147483647,0),(8,'Text',101,0,7,123,2,3,4,5,456),(9,'Unknown',102,0,7,0,6,7,-2147483647,-2147483647,789);"
    "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102'),(4,9,'CF_UNICODETEXT',X'41000000');"
+   "ALTER TABLE Main ADD COLUMN lShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN globalShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN MoveToGroupShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN GlobalMoveToGroupShortCut INTEGER NOT NULL DEFAULT 0;"
+   "UPDATE Main SET lShortCut=577,globalShortCut=1,MoveToGroupShortCut=578,GlobalMoveToGroupShortCut=1 WHERE lID=7;"
+   "UPDATE Main SET lShortCut=579,globalShortCut=1 WHERE lID=8;UPDATE Main SET lShortCut=580,globalShortCut=0 WHERE lID=9;"
    "CREATE TABLE daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL);"
    "INSERT INTO daste_ui_source VALUES(7,'group.exe'),(8,'WORD.EXE'),(9,'My Editor.exe'),(999,'orphan.exe');"
    "CREATE TABLE daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY,pixels BLOB NOT NULL);"
@@ -259,6 +263,8 @@ int main(int argc,char** argv){
   assert(group.second.rows.size()==1&&group.second.rows.front().id==4);
   assert(group.first.rows.front().ownerExe=="word.exe"&&group.first.rows.front().appIcon);
   assert(store.copyBuffer(0)==saved.id&&store.copyBuffer(1)==4&&store.copyBuffer(2)==3&&store.copyBuffer(3)==4&&store.copyBuffer(4)==3);
+  auto keys=store.historyShortcuts();assert(keys.size()==4&&keys[0].id==2&&keys[0].group&&keys[0].code==577&&keys[1].id==2&&keys[1].action==HistoryShortcutAction::copyToGroup&&keys[1].code==578&&keys[2].id==3&&keys[2].global&&keys[3].id==4&&!keys[3].global);
+  assert(!store.setHistoryShortcut(3,HistoryShortcutAction::copyToGroup,581,true));
   assert(store.readLocalNamed(4)&&store.readLocalNamed(4)->front().name=="CustomVendorFormat");
  }
  assert(bytes(legacy)==original);
@@ -273,6 +279,9 @@ int main(int argc,char** argv){
    assert(restored.committed&&restored.records==4&&target.count()==5&&target.readPayload(existing.id).payload==text);
    // Native recovery remaps IDs and retains the destination's occupied slot.
    assert(target.copyBuffer(0)==existing.id&&target.copyBuffer(1)==5&&target.copyBuffer(2)==4&&target.copyBuffer(3)==5&&target.copyBuffer(4)==4);
+   auto migratedKeys=target.historyShortcuts();assert(migratedKeys.size()==4&&migratedKeys[0].id==3&&migratedKeys[1].id==3&&migratedKeys[2].id==4&&migratedKeys[3].id==5);
+   assert(target.setHistoryShortcut(5,HistoryShortcutAction::pasteOrOpen,581,true));assert(target.historyShortcuts().back().code==581&&target.historyShortcuts().back().global);
+   assert(target.setHistoryShortcut(5,HistoryShortcutAction::pasteOrOpen,0,true)&&target.historyShortcuts().size()==3);
    assert(target.readLocalNamed(5)&&target.readLocalNamed(5)->front().name=="CustomVendorFormat");
    assert(!target.mergeNativeSnapshot(mergedPath,"backup-fixture").committed&&target.count()==5);
    assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity");

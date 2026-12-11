@@ -26,7 +26,7 @@ class Win32NativePlatform{
  win32::NativeShell shell_;
  win32::Win32ClipboardPayloadWriter writer_;
 public:
- Win32NativePlatform(const std::string& path,std::u16string nativePath):settings_(path),location_(std::move(nativePath)),engine_(path,settings_),shell_(settings_){}
+ Win32NativePlatform(const std::string& path,std::u16string nativePath):settings_(path),location_(std::move(nativePath)),engine_(path,settings_),shell_(settings_,path){}
  NativeBackendPorts ports()noexcept{return {settings_,location_,shell_.shortcuts(),startup_,status_,engine_,writer_};}
  NativeCaptureStatus& captureStatus()noexcept{return status_;}
  win32::NativeShell& shell()noexcept{return shell_;}

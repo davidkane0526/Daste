@@ -1,6 +1,7 @@
 #pragma once
 #include "../Services/NativeCapturePipeline.h"
 #include "../Services/PayloadClipboardLoader.h"
+#include "../Services/ShortcutRegistry.h"
 #include "../Sync/ClipPayload.h"
 #include "../Adapters/SqliteWrite.h"
 #include "../UI/Renderer/PreviewContent.h"
@@ -205,7 +206,7 @@ public:
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
   }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
-  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);CREATE TABLE IF NOT EXISTS native_copy_buffers(slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 4),clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE);");
+  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);CREATE TABLE IF NOT EXISTS native_copy_buffers(slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 4),clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS native_history_shortcuts(clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,action INTEGER NOT NULL CHECK(action IN(0,1)),code INTEGER NOT NULL CHECK(code BETWEEN 1 AND 65535),global_scope INTEGER NOT NULL CHECK(global_scope IN(0,1)),PRIMARY KEY(clip_id,action));");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
@@ -265,6 +266,32 @@ public:
  }
  std::size_t cleanupHistory(std::int64_t now){
   if(readOnly_)return 0;auto* db=db_.get();Tx tx(db);auto before=count();prune(db,now,0);auto after=count();tx.commit();return static_cast<std::size_t>(before-after);
+ }
+ // Preserve local/global scope and distinct group-copy actions.
+ std::vector<HistoryShortcut> historyShortcuts(){
+  using namespace sqlite_write;std::vector<HistoryShortcut> result;
+  auto q=prepare(db_.get(),"SELECT s.clip_id,s.action,s.code,s.global_scope,c.is_group FROM native_history_shortcuts s JOIN clips c ON c.id=s.clip_id ORDER BY s.clip_id,s.action");
+  int rc=0;while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
+   auto code=sqlite3_column_int64(q.get(),2);auto action=sqlite3_column_int(q.get(),1);bool group=sqlite3_column_int(q.get(),4)!=0;
+   if(code<=0||code>65535||!validHistoryShortcutCode(static_cast<std::uint32_t>(code))||(action!=0&&action!=1)||(action==1&&!group))continue;
+   result.push_back({sqlite3_column_int64(q.get(),0),static_cast<HistoryShortcutAction>(action),static_cast<std::uint32_t>(code),sqlite3_column_int(q.get(),3)!=0,group});
+  }require(rc==SQLITE_DONE);return result;
+ }
+ std::optional<bool> historyShortcutTarget(ClipId id){
+  using namespace sqlite_write;auto q=prepare(db_.get(),"SELECT is_group FROM clips WHERE id=?");integer(q.get(),1,id);
+  auto rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return {};require(rc==SQLITE_ROW);return sqlite3_column_int(q.get(),0)!=0;
+ }
+ bool setHistoryShortcut(ClipId id,HistoryShortcutAction action,std::uint32_t code,bool global){
+  using namespace sqlite_write;
+  if(readOnly_||id<=0||!validHistoryShortcutCode(code)||(action!=HistoryShortcutAction::pasteOrOpen&&action!=HistoryShortcutAction::copyToGroup))return false;
+  try{
+   auto* db=db_.get();Tx tx(db);auto target=historyShortcutTarget(id);
+   if(!target||(action==HistoryShortcutAction::copyToGroup&&!*target))return false;
+   if(code){auto q=prepare(db,"INSERT INTO native_history_shortcuts VALUES(?,?,?,?) ON CONFLICT(clip_id,action) DO UPDATE SET code=excluded.code,global_scope=excluded.global_scope");
+    integer(q.get(),1,id);integer(q.get(),2,static_cast<int>(action));integer(q.get(),3,code);integer(q.get(),4,global);require(sqlite3_step(q.get())==SQLITE_DONE);}
+   else{auto q=prepare(db,"DELETE FROM native_history_shortcuts WHERE clip_id=? AND action=?");integer(q.get(),1,id);integer(q.get(),2,static_cast<int>(action));require(sqlite3_step(q.get())==SQLITE_DONE);}
+   tx.commit();return true;
+  }catch(...){return false;}
  }
  // Five explicit local buffers hold native history IDs. Deleting a clip
  // clears its slot; retention never silently removes a buffered clip.
@@ -497,6 +524,14 @@ public:
     while((rc=sqlite3_step(icons.get()))==SQLITE_ROW){auto name=columnText(icons.get(),0);auto pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(icons.get(),1));if(!sync::sourceIdValid(name)||!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;auto ins=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");text(ins.get(),1,name);require(sqlite3_bind_value(ins.get(),2,sqlite3_column_value(icons.get(),1))==SQLITE_OK);require(sqlite3_step(ins.get())==SQLITE_DONE);}
     require(rc==SQLITE_DONE);
    }
+   if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_history_shortcuts'")==1){
+    auto shortcuts=prepare(raw,"SELECT clip_id,action,code,global_scope FROM native_history_shortcuts");
+    while((rc=sqlite3_step(shortcuts.get()))==SQLITE_ROW){
+     auto old=sqlite3_column_int64(shortcuts.get(),0),code=sqlite3_column_int64(shortcuts.get(),2);auto action=sqlite3_column_int(shortcuts.get(),1),global=sqlite3_column_int(shortcuts.get(),3);
+     if(!ids.count(old)||code<=0||code>65535||!validHistoryShortcutCode(static_cast<std::uint32_t>(code))||(action!=0&&action!=1)||(global!=0&&global!=1)||(action==1&&!groups.count(old)))continue;
+     auto q=prepare(dst,"INSERT OR IGNORE INTO native_history_shortcuts VALUES(?,?,?,?)");integer(q.get(),1,ids.at(old));integer(q.get(),2,action);integer(q.get(),3,code);integer(q.get(),4,global);require(sqlite3_step(q.get())==SQLITE_DONE);
+    }require(rc==SQLITE_DONE);
+   }
    // Buffer slots are history references, not settings or trust. Map each
    // old ID into this recovery transaction and keep occupied local slots.
    if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_copy_buffers'")==1){
@@ -579,6 +614,21 @@ public:
    exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
     "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
+   }
+   // Pinned Ditto CP_Main.cpp LoadGlobalClips uses these exact columns.
+   auto column=[&](const char* name){
+    auto q=prepare(raw,"SELECT count(*) FROM pragma_table_info('Main') WHERE lower(name)=lower(?)");text(q.get(),1,name);require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int(q.get(),0)==1;
+   };
+   for(int action=0;action<2;++action){
+    const char* key=action?"MoveToGroupShortCut":"lShortCut";const char* scope=action?"GlobalMoveToGroupShortCut":"globalShortCut";
+    if(!column(key)||!column(scope))continue;
+    auto query=std::string("SELECT lID,")+key+","+scope+" FROM Main WHERE "+key+">0";
+    auto shortcuts=prepare(raw,query.c_str());
+    while((rc=sqlite3_step(shortcuts.get()))==SQLITE_ROW){
+     auto old=sqlite3_column_int64(shortcuts.get(),0),code=sqlite3_column_int64(shortcuts.get(),1);
+     if(!ids.count(old)||code<=0||code>65535||!validHistoryShortcutCode(static_cast<std::uint32_t>(code))||(action&&!groups.count(old)))continue;
+     auto q=prepare(dst,"INSERT OR IGNORE INTO native_history_shortcuts VALUES(?,?,?,?)");integer(q.get(),1,ids.at(old));integer(q.get(),2,action);integer(q.get(),3,code);integer(q.get(),4,sqlite3_column_int(shortcuts.get(),2)==1);require(sqlite3_step(q.get())==SQLITE_DONE);
+    }require(rc==SQLITE_DONE);
    }
    // Optional integrated Daste source names and icons. Never invent
    // attribution for plain Ditto or overwrite existing destination icons.
