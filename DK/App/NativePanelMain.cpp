@@ -134,7 +134,18 @@ public:
  void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
  void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void bindBufferCapture(dk::app::Win32NativeRuntime* runtime)noexcept override{bufferCapture_=runtime;}
+ bool copySelectionToGroup(HWND panel,std::int64_t group)noexcept override{
+  if(group<=0||!panel||!dk_native::pasteTargetPort.validTarget()||!dk_native::foregroundBelongsToPanel(panel))return false;
+  auto target=dk_native::pasteTarget;
+  if(!target.activateBoundTarget()||!target.focusedTarget())return false;
+  dk_native::parkPanel(panel);
+  if(!target.focusedTarget())return false;
+  runShortcut({},0,group);return copyGroup_==group;
+ }
  void historyShortcut(dk::HistoryShortcut action)noexcept override{
+  if(dk_native::panel&&IsWindowVisible(dk_native::panel)&&dk_native::foregroundBelongsToPanel(dk_native::panel)){
+   try{dk_native::executeHistoryShortcut(dk_native::panel,action);}catch(...){}return;
+  }
   if(action.action==dk::HistoryShortcutAction::copyToGroup){if(action.group)runShortcut({},0,action.id);return;}
   if(action.action!=dk::HistoryShortcutAction::pasteOrOpen)return;
   if(action.group){
@@ -509,7 +520,7 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  if(destination.empty()||source.empty())return warning(L"Source or native profile location unavailable.");
  if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return warning(L"Invalid capture application list.");
  const auto question=std::wstring(L"Import a read-only snapshot into a new independent Daste profile?\n\nSource: ")+source+L"\nDestination: "+destination+
-  L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. Global clip and open-group shortcuts are retained and registered when available; local-only and copy-to-group shortcuts are archived. If import fails, an incomplete destination may remain for inspection.";
+  L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. Record shortcuts are retained with their original scope; conflicts are shown in Global hotkeys. If import fails, an incomplete destination may remain for inspection.";
  if(MessageBoxW(nullptr,question.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  const auto report=importStandalone(source,destination);
  if(!report.committed)return warning(L"Import failed or destination already exists. The original is unchanged; do not delete any existing native history without a backup.");

@@ -1,6 +1,7 @@
 #pragma once
 #include "ShortcutPolicy.h"
 #include <string>
+#include <optional>
 #include <vector>
 namespace dk {
 // Logical slots are stable; encoded chords are backend-specific. Never
@@ -21,6 +22,7 @@ struct ShortcutBinding{
  std::uint32_t code=0;
  std::u16string display;
  ShortcutReport report;
+ bool global=true;
 };
 enum class ShortcutEditStatus{applied,unchanged,conflict,unavailable,failed};
 struct ShortcutEditResult{ShortcutEditStatus status=ShortcutEditStatus::failed;std::uint32_t nativeError=0;};
@@ -37,7 +39,8 @@ public:
  virtual ShortcutEditResult change(ShortcutSlot,std::uint32_t code)=0;
  virtual std::vector<ShortcutDiagnostic> diagnostics(bool chinese)=0;
  virtual ShortcutBinding historyBinding(std::int64_t,HistoryShortcutAction){return {};}
- virtual ShortcutEditResult changeHistory(std::int64_t,HistoryShortcutAction,std::uint32_t){return {ShortcutEditStatus::unavailable};}
+ virtual ShortcutEditResult changeHistory(std::int64_t,HistoryShortcutAction,std::uint32_t,bool global=true){return {ShortcutEditStatus::unavailable};}
+ virtual std::optional<HistoryShortcut> panelHistoryCommand(std::uint32_t){return {};}
  virtual void refreshHistory()noexcept{}
 };
 }

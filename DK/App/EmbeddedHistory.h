@@ -933,6 +933,29 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  }
  busy=false; InvalidateRect(hwnd,nullptr,FALSE);
 }
+// Both scopes use the existing bound-target paste and board capture path.
+bool executeHistoryShortcut(HWND hwnd,const dk::HistoryShortcut& v){
+ if(!hwnd||archivePreview||!nativeScope()||busy||loading||settingsOpen||previewing||drag.armed()||transition.closing()||!sameDatabase()||!foregroundBelongsToPanel(hwnd)||v.id<=0)return false;
+ if(v.action==dk::HistoryShortcutAction::copyToGroup)return v.group&&dk::panel::services().copySelectionToGroup(hwnd,v.id);
+ if(v.group){board=v.id;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return true;}
+ busy=true;
+ try{
+  auto clipboard=panelClipboardLoader();
+  if(!clipboard->load({{v.id},dk::PasteMode::Original}).loaded()){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return true;}
+  if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)||!pasteTargetPort.validTarget()){busy=false;status=tr(L"Copied without sending paste");InvalidateRect(hwnd,nullptr,FALSE);return true;}
+  nativePasteIds={v.id};pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
+  if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){nativePasteIds.clear();pastePending=false;busy=false;return true;}
+  finishFocusPaste(hwnd);return true;
+ }catch(...){busy=false;return true;}
+}
+bool handleHistoryKey(HWND hwnd,WPARAM key,LPARAM flags,bool fromSearch=false){
+ if(!hwnd||!nativeScope()||archivePreview||busy||settingsOpen||previewing||key>255||(flags&(1L<<30)))return false;
+ BYTE mods=0;if(GetKeyState(VK_SHIFT)&0x8000)mods|=HOTKEYF_SHIFT;if(GetKeyState(VK_CONTROL)&0x8000)mods|=HOTKEYF_CONTROL;
+ if(GetKeyState(VK_MENU)&0x8000)mods|=HOTKEYF_ALT;if((GetKeyState(VK_LWIN)&0x8000)||(GetKeyState(VK_RWIN)&0x8000))mods|=HOTKEYF_EXT;
+ // Preserve unmodified typing and IME input in the search field.
+ if(fromSearch&&!(mods&(HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT))&&(key<VK_F1||key>VK_F24))return false;
+ try{auto v=dk::panel::backend().shortcuts().panelHistoryCommand(MAKEWORD(key,mods));return v&&executeHistoryShortcut(hwnd,*v);}catch(...){return false;}
+}
 void requestPreview(HWND hwnd){
  if(previewing){if(!previewEditing)closePreview(hwnd);return;}
  if(busy||loading||settingsOpen||transition.closing()||!worker||layout.selected>=page.rows.size())return;
@@ -976,6 +999,7 @@ bool composing(HWND hwnd){
 COLORREF winColor(std::uint32_t c);
 void previewTextMenu(HWND owner,POINT point);
 LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+ if(id==searchId&&(msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN)&&!searchImeActive&&!composing(hwnd)&&handleHistoryKey(searchOwner(),wp,lp,true))return 0;
  if(msg==WM_KEYDOWN&&!(id==searchId&&searchImeActive)&&!composing(hwnd)){
    auto parent=id==searchId?searchOwner():id==previewEditId&&previewHost?GetWindow(previewHost,GW_OWNER):GetParent(hwnd);
    if(wp==VK_ESCAPE||wp==VK_F12||(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000))){SendMessageW(parent,WM_KEYDOWN,wp,lp);return 0;}
@@ -2134,7 +2158,12 @@ void editHistoryKey(HWND hwnd,std::int64_t id,dk::HistoryShortcutAction kind=dk:
  auto& registry=dk::panel::backend().shortcuts();auto current=registry.historyBinding(id,kind);if(!current.available)return;
  dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=current.code;
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;
- const auto result=registry.changeHistory(id,kind,editor.key);
+ bool global=current.global;
+ if(editor.key){
+  busy=true;const auto scope=prompt(hwnd,language?L"快捷键生效范围？\n是：全局；否：仅历史面板；取消：不修改。":L"Shortcut scope?\nYes: global; No: history panel only; Cancel: keep unchanged.",L"Daste",MB_YESNOCANCEL|(global?MB_DEFBUTTON1:MB_DEFBUTTON2)|MB_ICONQUESTION);busy=false;
+  if(scope!=IDYES&&scope!=IDNO)return;global=scope==IDYES;
+ }
+ const auto result=registry.changeHistory(id,kind,editor.key,global);
  if(result.status==dk::ShortcutEditStatus::conflict)prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);
  else if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged)prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
 }
@@ -3699,7 +3728,7 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,tr(L"Preview"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),8,tr(L"Edit (F2)..."));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
- if(nativeScope())AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目全局快捷键…":L"Set clip global shortcut...");
+ if(nativeScope())AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目快捷键…":L"Set clip shortcut...");
  const auto kind=page.rows[layout.selected].kind;
  const bool textCandidate=kind==1||kind==3||kind==6;
  AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),10,tr(L"Send text to device"));
@@ -4028,8 +4057,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_CHAR:
    if(previewing){if(previewEditing&&previewEdit&&(wp>=32||wp==L'\r'||wp==L'\t')&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000))SendMessageW(previewEdit,WM_CHAR,wp,lp);return 0;}
    if(!boardsOpen&&!previewing&&!settingsOpen&&!transition.closing()&&!drag.armed()&&searchBox&&wp>32&&wp!=127&&!(GetKeyState(VK_CONTROL)&0x8000)) {if(GetFocus()!=searchBox){activateSearch(hwnd);SendMessageW(searchBox,EM_SETSEL,-1,-1);}SendMessageW(searchBox,WM_CHAR,wp,lp);return 0;}break;
+ case WM_SYSKEYDOWN:
+   if(handleHistoryKey(hwnd,wp,lp))return 0;break;
  case WM_KEYDOWN:
    if(busy||nativeUpdate.installing())return 0;
+   if(handleHistoryKey(hwnd,wp,lp))return 0;
    if(wp=='F'&&(GetKeyState(VK_CONTROL)&0x8000)&&!settingsOpen&&!boardsOpen&&!previewing){activateSearch(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==VK_F5&&(GetKeyState(VK_CONTROL)&0x8000)&&(GetKeyState(VK_SHIFT)&0x8000)){PostMessageW(hwnd,uiReload,0,0);return 0;}
    if(drag.armed()){if(wp==VK_ESCAPE){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}

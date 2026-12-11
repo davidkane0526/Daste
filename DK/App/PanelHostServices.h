@@ -16,6 +16,7 @@ public:
  virtual std::wstring localCaptureSummary()noexcept{return {};}
  virtual bool openLocalImport(HWND)noexcept{return false;}
  virtual bool manageLocalHistory(HWND)noexcept{return false;}
+ virtual bool copySelectionToGroup(HWND,std::int64_t)noexcept{return false;}
  virtual app::ILegacyPanelOptions* legacy()noexcept=0;
  virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
  virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;

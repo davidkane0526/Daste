@@ -19,6 +19,7 @@ class NativeShortcutRegistry final:public IShortcutRegistry{
  std::string historyPath_;
  struct HistoryKey{HistoryShortcut target;Slot binding;};
  std::map<int,HistoryKey> history_;
+ std::vector<HistoryShortcut> panelKeys_;
  int nextHistoryId_=0x6000;
  static constexpr int endHistoryId=0xbfff;
  static UINT modifiers(DWORD code){auto flags=HIBYTE(LOWORD(code));return MOD_NOREPEAT|((flags&HOTKEYF_SHIFT)?MOD_SHIFT:0)|((flags&HOTKEYF_CONTROL)?MOD_CONTROL:0)|((flags&HOTKEYF_ALT)?MOD_ALT:0)|((flags&HOTKEYF_EXT)?MOD_WIN:0);}
@@ -52,13 +53,13 @@ public:
   if(GetCurrentThreadId()!=owner_||host_||!IsWindow(host)||GetWindowThreadProcessId(host,nullptr)!=owner_)return false;
   host_=host;for(int i=0;i<static_cast<int>(keys_.size());++i){auto& k=keys_[i];k.code=static_cast<DWORD>(settings_.integer(key(i),0));bind(i,k.code);}refreshHistory();return true;
  }
- bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(auto& [id,h]:history_)if(h.binding.bound)UnregisterHotKey(host_,id);history_.clear();for(int i=0;i<static_cast<int>(keys_.size());++i)unbind(i);host_=nullptr;}return true;}
+ bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){for(auto& [id,h]:history_)if(h.binding.bound)UnregisterHotKey(host_,id);history_.clear();panelKeys_.clear();for(int i=0;i<static_cast<int>(keys_.size());++i)unbind(i);host_=nullptr;}return true;}
  bool activation(WPARAM id)const noexcept{return id>=first&&id<first+3&&keys_[static_cast<std::size_t>(id-first)].bound;}
  std::optional<ShortcutSlot> command(WPARAM id)const noexcept{if(id<first+3||id>=first+keys_.size()||!keys_[id-first].bound)return {};return slot(static_cast<int>(id-first));}
  void refreshHistory()noexcept override{
   if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_)return;
   try{
-   NativeHistoryStore store(historyPath_,false);auto wanted=store.historyShortcuts();
+   NativeHistoryStore store(historyPath_,false);auto wanted=store.historyShortcuts();panelKeys_=wanted;
    // Keep unchanged registrations. Never recycle IDs while this object lives.
    for(auto it=history_.begin();it!=history_.end();){
     auto& h=it->second;
@@ -78,26 +79,42 @@ public:
   try{NativeHistoryStore store(historyPath_,false);for(const auto& actual:store.historyShortcuts())if(sameTarget(v,actual)&&actual.code==v.code&&actual.global)return actual;}catch(...){}
   refreshHistory();return {};
  }
+ // Local accelerators never register with the OS. Revalidate a matched
+ // cached chord against the current record and reject ambiguous imports.
+ std::optional<HistoryShortcut> panelHistoryCommand(std::uint32_t code)override{
+  if(!code||!valid(code)||historyPath_.empty()||!host_)return {};
+  if(std::none_of(panelKeys_.begin(),panelKeys_.end(),[&](const auto& v){return !v.global&&v.code==code;}))return {};
+  try{
+   NativeHistoryStore store(historyPath_,false);std::optional<HistoryShortcut> match;
+   for(const auto& v:store.historyShortcuts())if(!v.global&&v.code==code){if(match)return {};match=v;}
+   return match;
+  }catch(...){return {};}
+ }
  ShortcutBinding historyBinding(std::int64_t id,HistoryShortcutAction action)override{
   if(historyPath_.empty())return {};
   try{
    NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target||(action==HistoryShortcutAction::copyToGroup&&!*target))return {};
    for(const auto& [key,h]:history_)if(h.target.id==id&&h.target.action==action){auto& k=h.binding;return {true,k.code,describe(k.code),shortcutReport(k.code!=0,k.bound,false,failure(k.error),k.error)};}
-   for(const auto& v:store.historyShortcuts())if(v.id==id&&v.action==action)return {true,v.code,describe(v.code),shortcutReport(true,false,false,ShortcutFailure::other,0)};
+   for(const auto& v:store.historyShortcuts())if(v.id==id&&v.action==action)return {true,v.code,describe(v.code),shortcutReport(true,false,!v.global,ShortcutFailure::other,0),v.global};
    return {true,0,{},shortcutReport(false,false,false,ShortcutFailure::other,0)};
   }catch(...){return {};}
  }
- ShortcutEditResult changeHistory(std::int64_t id,HistoryShortcutAction action,std::uint32_t code)override{
+ ShortcutEditResult changeHistory(std::int64_t id,HistoryShortcutAction action,std::uint32_t code,bool global=true)override{
   using R=ShortcutEditStatus;
   if(historyPath_.empty()||!host_||GetCurrentThreadId()!=owner_||!valid(code))return {R::unavailable};
   try{
    NativeHistoryStore store(historyPath_,false);auto target=store.historyShortcutTarget(id);if(!target||(action==HistoryShortcutAction::copyToGroup&&!*target))return {R::unavailable};
    refreshHistory();
    auto old=std::find_if(history_.begin(),history_.end(),[&](const auto& pair){return pair.second.target.id==id&&pair.second.target.action==action;});
-   if(old!=history_.end()&&old->second.target.code==code&&old->second.binding.bound)return {R::unchanged};
+   if(global&&old!=history_.end()&&old->second.target.code==code&&old->second.binding.bound)return {R::unchanged};
    if(code){
     for(const auto& k:keys_)if(k.code==code)return {R::conflict};
-    for(const auto& h:store.historyShortcuts())if(h.global&&h.code==code&&(h.id!=id||h.action!=action))return {R::conflict};
+    for(const auto& h:store.historyShortcuts())if(h.code==code&&(h.id!=id||h.action!=action))return {R::conflict};
+    if(!global){
+     if(!store.setHistoryShortcut(id,action,code,false))return {R::failed};
+     if(old!=history_.end()){if(old->second.binding.bound)UnregisterHotKey(host_,old->first);history_.erase(old);}
+     refreshHistory();return {R::applied};
+    }
     if(nextHistoryId_>endHistoryId)return {R::failed};
     const auto key=nextHistoryId_++;HistoryKey proposed{{id,action,code,true,*target},{}};
     if(!bindHistory(key,proposed))return {failure(proposed.binding.error)==ShortcutFailure::conflict?R::conflict:R::failed,proposed.binding.error};
@@ -105,7 +122,7 @@ public:
     history_.emplace(key,std::move(proposed));
    }else if(!store.setHistoryShortcut(id,action,0,true))return {R::failed};
    if(old!=history_.end()){if(old->second.binding.bound)UnregisterHotKey(host_,old->first);history_.erase(old);}
-   return {R::applied};
+   refreshHistory();return {R::applied};
   }catch(...){return {R::failed};}
  }
  std::u16string describe(std::uint32_t code)override{
@@ -121,7 +138,7 @@ public:
   using R=ShortcutEditStatus;int i=index(slot);if(i<0||!host_||GetCurrentThreadId()!=owner_||!valid(code))return {R::unavailable};
   auto& k=keys_[i];if(code==k.code&&(!code||k.bound))return {R::unchanged};
   for(int j=0;j<static_cast<int>(keys_.size());++j)if(j!=i&&code&&keys_[j].code==code)return {R::conflict};
-  for(const auto& [id,h]:history_)if(code&&h.target.code==code)return {R::conflict};
+  for(const auto& h:panelKeys_)if(code&&h.code==code)return {R::conflict};
   const DWORD previous=k.code;if(!unbind(i))return {R::failed,k.error};
   if(bind(i,code)){
    try{if(settings_.setInteger(key(i),static_cast<std::int32_t>(code))){k.code=code;return {R::applied};}}catch(...){}
