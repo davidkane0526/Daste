@@ -16,12 +16,13 @@ public:
  }
  // Explicit import of user-selected legacy preferences. The source is a
  // list of raw INI entries, never an executable or registry hive.
- struct PreferencesReport{bool committed=false;unsigned imported=0,existing=0,rejected=0;};
- PreferencesReport importLegacyPreferences(const std::vector<std::pair<std::u16string,std::u16string>>& values){
+ struct PreferencesReport{bool committed=false;unsigned imported=0,existing=0,rejected=0,shortcutConflicts=0;};
+ PreferencesReport importLegacyPreferences(const std::vector<std::pair<std::u16string,std::u16string>>& values,bool includeShortcuts=false){
   struct NumberRule{const char16_t* old;const char16_t* key;int min,max;};
   // The legacy aliases below are verified against pinned Ditto Options.cpp.
   // Do not import consent, DB paths, credentials, autostart, scripts,
   // deletion policies, updater state or live global shortcut registrations.
+  // Explicitly opted-in shortcut preferences are staged for the next launch.
   static constexpr NumberRule rules[]={
    {u"DasteLanguage",u"DasteLanguage",0,1},{u"DasteAppearance",u"DasteAppearance",0,2},
    {u"DasteAnimations",u"DasteAnimations",0,1},{u"DasteAcrylic",u"DasteAcrylic",0,1},
@@ -48,7 +49,8 @@ public:
    {u"UpdateClipOrderOnCtrlC",u"DasteNativeUpdateOrderOnCopy",0,1},
    {u"DasteNativeAllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
    {u"AllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
-   {u"DasteNativePasteOnPosition",u"DasteNativePasteOnPosition",0,1}
+   {u"DasteNativePasteOnPosition",u"DasteNativePasteOnPosition",0,1},
+   {u"SendPasteOnFirstTenHotKeys",u"DasteNativePasteOnPosition",0,1}
   };
   auto equal=[](std::u16string_view a,std::u16string_view b){
    if(a.size()!=b.size())return false;auto lower=[](char16_t c){return c>=u'A'&&c<=u'Z'?static_cast<char16_t>(c+32):c;};
@@ -82,6 +84,40 @@ public:
     if(separator->size()>2048||separator->find(u'\0')!=separator->npos)++report.rejected;
     else{auto q=sqlite_write::prepare(db,"INSERT OR IGNORE INTO native_settings(key,kind,number,value) VALUES('DasteNativeMultiPasteSeparator',1,NULL,?)");
      S::text16(q.get(),1,*separator);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);if(sqlite3_changes(db))++report.imported;else ++report.existing;}
+   }
+   if(includeShortcuts){
+    // Pinned CP_Main.cpp constructs these exact legacy CHotKey names.
+    // HOTKEYF_EXT is Win in both implementations, not the extended-key bit.
+    auto number=[](unsigned n){auto v=std::to_string(n);return std::u16string(v.begin(),v.end());};
+    std::vector<std::pair<std::u16string,std::u16string>> bindings{
+     {u"DastePrimaryHotkey",u"DittoHotKey"},{u"DasteNativeActivation2",u"DittoHotKey2"},
+     {u"DasteNativeActivation3",u"DittoHotKey3"},{u"DasteNativeTextOnly",u"TextOnlyPaste"},
+     {u"DasteNativeSaveClipboard",u"SaveClipboard"}
+    };
+    // Activation1 has no separate legacy counterpart; reserve any native value.
+    bindings.emplace_back(u"DasteNativeActivation1",u"");
+    for(unsigned i=1;i<=10;++i)bindings.emplace_back(u"DasteNativePosition"+number(i),u"Position"+number(i));
+    for(unsigned i=0;i<5;++i)for(unsigned action=0;action<3;++action){
+     bindings.emplace_back(u"DasteNativeBuffer"+number(i+1)+(action==0?u"Store":action==1?u"Paste":u"Cut"),
+      std::u16string(action==0?u"CopyBufferCopyHotKey_":action==1?u"CopyBufferPasteHotKey_":u"CopyBufferCutHotKey_")+number(i));
+    }
+    std::set<int> used;std::set<std::u16string> occupied;
+    for(const auto& [key,alias]:bindings){
+     auto q=sqlite_write::prepare(db,"SELECT kind,number FROM native_settings WHERE key=?");S::text16(q.get(),1,key);
+     const auto rc=sqlite3_step(q.get());if(rc==SQLITE_ROW){
+      occupied.insert(key);const auto n=sqlite3_column_int64(q.get(),1);
+      if(sqlite3_column_int(q.get(),0)==0&&n>0&&n<=65535)used.insert(static_cast<int>(n));
+     }else sqlite_write::require(rc==SQLITE_DONE);
+    }
+    for(const auto& [key,alias]:bindings){
+     const auto* value=lookup(key);if(!value&&!alias.empty())value=lookup(alias);if(!value)continue;
+     if(occupied.count(key)){++report.existing;continue;}
+     auto n=numeric(*value);
+     // 0 is explicitly disabled. Reject unknown flags and zero virtual keys.
+     if(!n||*n>65535||(*n&&(!(*n&255)||((*n>>8)&~15)))){++report.rejected;continue;}
+     if(*n&&!used.insert(*n).second){++report.shortcutConflicts;continue;}
+     putNumber(key,*n);
+    }
    }
    tx.commit();report.committed=true;return report;
   }catch(...){return {};}

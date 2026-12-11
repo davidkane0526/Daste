@@ -218,7 +218,8 @@ public:
    const auto attr=GetFileAttributesW(path);
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
-   if(MessageBoxW(hwnd,chinese?L"仅导入缺失的外观及粘贴偏好。已有设置不覆盖；不导入快捷键、授权、数据库路径、密码、同步及自动清理设置。源文件不修改。继续？":L"Import missing appearance and paste preferences only? Existing settings are preserved. Hotkeys, consent, database paths, credentials, sync and automatic deletion settings are excluded. The source file stays unchanged.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return false;
+   const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   if(choice!=IDYES&&choice!=IDNO)return false;
    std::vector<wchar_t> section(1048576);
    DWORD n=GetPrivateProfileSectionW(L"Daste",section.data(),static_cast<DWORD>(section.size()),path);
    if(!n)n=GetPrivateProfileSectionW(L"Ditto",section.data(),static_cast<DWORD>(section.size()),path);
@@ -230,9 +231,9 @@ public:
     p+=line.size()+1;
    }
    dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
-   dk::NativeSettingsStore prefs(target.path());auto report=prefs.importLegacyPreferences(values);
+   dk::NativeSettingsStore prefs(target.path());auto report=prefs.importLegacyPreferences(values,choice==IDYES);
    if(!report.committed){MessageBoxW(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
-   auto result=(chinese?std::wstring(L"已导入："):std::wstring(L"Imported: "))+std::to_wstring(report.imported)+(chinese?L"\n保留已有：":L"\nExisting kept: ")+std::to_wstring(report.existing)+(chinese?L"\n无效值：":L"\nInvalid values: ")+std::to_wstring(report.rejected)+(chinese?L"\n请重启 Daste 使外观生效。":L"\nRestart Daste to apply appearance preferences.");
+   auto result=(chinese?std::wstring(L"已导入："):std::wstring(L"Imported: "))+std::to_wstring(report.imported)+(chinese?L"\n保留已有：":L"\nExisting kept: ")+std::to_wstring(report.existing)+(chinese?L"\n无效值：":L"\nInvalid values: ")+std::to_wstring(report.rejected)+(chinese?L"\n配置内快捷键冲突：":L"\nShortcut conflicts in profile: ")+std::to_wstring(report.shortcutConflicts)+(chinese?L"\n请重启 Daste，并在全局快捷键页面检查实际注册状态。":L"\nRestart Daste and check actual registration in Global hotkeys.");
    MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
   }catch(...){return false;}
  }
@@ -307,6 +308,33 @@ public:
   }
   return true;
  }
+ void dispatchTrayCommand(UINT cmd){
+  if(!owner_||!backend_)return;
+  const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||cmd==12||cmd==13))return;
+   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
+   else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
+   else if(cmd==5)dk_native::toggleCapture(owner_);
+   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
+   else if(cmd==6)manageLocalHistoryAction(owner_,1);
+   else if(cmd==7)openLocalImport(owner_);
+   else if(cmd==13)manageLocalHistoryAction(owner_,2);
+   else if(cmd==12)importLocalPreferences(owner_);
+   else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
+   else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
+   else if(cmd==10){auto about=L"Daste Native Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
+ }
+ // The installed self-test calls the exact same dispatch as the tracked
+ // popup; no test-only command messages or access to the real profile.
+ bool trayCommandSelfTest(){
+  if(!owner_||!backend_||persistentSync_)return false;
+  dispatchTrayCommand(1);if(!dk_native::panel||!IsWindow(dk_native::panel))return false;
+  dispatchTrayCommand(2);if(!dk_native::settingsOpen)return false;
+  // Persistent-only actions must be no-ops in the disposable review host.
+  const auto page=dk_native::settingsPage;
+  for(UINT cmd:{6u,7u,8u,12u,13u})dispatchTrayCommand(cmd);
+  return dk_native::settingsOpen&&dk_native::settingsPage==page&&!importTask_.valid();
+ }
  void activate(bool menu)noexcept override{
   if(!owner_||!backend_)return;
   try{
@@ -327,17 +355,7 @@ public:
    }
    if(!shown)cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);
    DestroyMenu(popup);PostMessageW(owner_,WM_NULL,0,0);
-   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
-   else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
-   else if(cmd==5)dk_native::toggleCapture(owner_);
-   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
-   else if(cmd==6)manageLocalHistoryAction(owner_,1);
-   else if(cmd==7)openLocalImport(owner_);
-   else if(cmd==13)manageLocalHistoryAction(owner_,2);
-   else if(cmd==12)importLocalPreferences(owner_);
-   else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
-   else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
-   else if(cmd==10){auto about=L"Daste Native Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
+   dispatchTrayCommand(cmd);
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
@@ -503,7 +521,7 @@ int selfTest(bool acrylic=false){
    MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
   }
   if(!shown)return 22;
-  if(!ui.trayMenuSelfTest())return 42;
+  if(!ui.trayMenuSelfTest()||!ui.trayCommandSelfTest())return 42;
    // Verify persistent-only entries without binding another UI or opening
    // the real standalone profile: menu construction is pure Win32.
    {NativePanelFrontend standaloneMenu(true);if(!standaloneMenu.trayMenuSelfTest())return 44;}
