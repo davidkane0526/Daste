@@ -504,8 +504,18 @@ public:
  // snapshot, never attached as writable, and all raw format names/bytes
  // are retained even if the current writer cannot load them. IDs of
  // imported records remain distinct from new local history and sync events.
- // Scope: Main clip/group metadata + Data; not legacy scripts, copy buffers,
- // app icons, settings or trust/outbox/receipt migration. Keep source backup.
+ // Historical metadata only: no old scripts, settings, trust or credentials.
+ static std::string legacyOwnerSource(std::string name){
+  if(name.size()<5||name.size()>160)return {};
+  for(unsigned char c:name)if(c<32||c==127||c=='/'||c==92||c==':')return {};
+  for(char& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
+  if(name.substr(name.size()-4)!=".exe")return {};
+  bool simple=true;for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-')){simple=false;break;}
+  if(simple)return "win32:"+name;
+  static constexpr char hex[]="0123456789abcdef";std::string id="win32:";
+  for(unsigned char c:name){id.push_back('%');id.push_back(hex[c>>4]);id.push_back(hex[c&15]);}
+  return id;
+ }
  ImportReport importDitto(const std::string& source,std::string_view mergeIdentity={}){
   using namespace sqlite_write;
   if(readOnly_||source.empty()||source.find('\0')!=source.npos||mergeIdentity.size()>512||mergeIdentity.find('\0')!=mergeIdentity.npos)return {};
@@ -526,7 +536,7 @@ public:
     for(int i=6;i<=9;++i)require(sqlite3_bind_double(ins.get(),i+1,sqlite3_column_double(rows.get(),i))==SQLITE_OK);
     integer(ins.get(),11,sqlite3_column_int64(rows.get(),10));changed(dst,ins.get(),1);
     auto local=sqlite3_last_insert_rowid(dst);++report.records;ins.reset();
-    if(merging){require(ids.emplace(id,local).second);parents[id]=sqlite3_column_int64(rows.get(),4);if(sqlite3_column_int64(rows.get(),3))groups.insert(id);}
+    require(ids.emplace(id,local).second);parents[id]=sqlite3_column_int64(rows.get(),4);if(sqlite3_column_int64(rows.get(),3))groups.insert(id);
     auto data=prepare(raw,"SELECT lID,strClipBoardFormat,length(ooData),ooData FROM Data WHERE lParentID=? ORDER BY lID");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
@@ -557,6 +567,40 @@ public:
    exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
     "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
+   }
+   // Optional integrated Daste source names and icons. Never invent
+   // attribution for plain Ditto or overwrite existing destination icons.
+   std::set<std::string> importedOwners;
+   if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='daste_ui_source'")==1){
+    auto sourceRows=prepare(raw,"SELECT clip_id,owner_exe FROM daste_ui_source WHERE typeof(owner_exe)='text' AND length(owner_exe) BETWEEN 5 AND 128");
+    while((rc=sqlite3_step(sourceRows.get()))==SQLITE_ROW){
+     const auto old=sqlite3_column_int64(sourceRows.get(),0);auto found=ids.find(old);
+     if(found==ids.end()||groups.count(old))continue;
+     auto owner=legacyOwnerSource(columnText(sourceRows.get(),1));if(!sync::sourceIdValid(owner))continue;
+     auto q=prepare(dst,"UPDATE clips SET source=? WHERE id=? AND is_group=0");
+     text(q.get(),1,owner);integer(q.get(),2,found->second);changed(dst,q.get(),1);importedOwners.insert(std::move(owner));
+    }
+    require(rc==SQLITE_DONE);
+   }
+   if(!importedOwners.empty()&&scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='daste_ui_app_icon'")==1){
+    auto iconRows=prepare(raw,"SELECT owner_exe,pixels FROM daste_ui_app_icon WHERE typeof(owner_exe)='text' AND typeof(pixels)='blob' AND length(pixels)=16384");
+    while((rc=sqlite3_step(iconRows.get()))==SQLITE_ROW){
+     auto owner=legacyOwnerSource(columnText(iconRows.get(),0));if(!importedOwners.count(owner))continue;
+     const auto* pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(iconRows.get(),1));
+     if(!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;
+     auto q=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");
+     text(q.get(),1,owner);require(sqlite3_bind_value(q.get(),2,sqlite3_column_value(iconRows.get(),1))==SQLITE_OK);require(sqlite3_step(q.get())==SQLITE_DONE);
+    }
+    require(rc==SQLITE_DONE);
+   }
+   if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='CopyBuffers'")==1){
+    auto buffers=prepare(raw,"SELECT lCopyBuffer,lClipID FROM CopyBuffers WHERE lCopyBuffer BETWEEN 0 AND 4 ORDER BY lID DESC");
+    while((rc=sqlite3_step(buffers.get()))==SQLITE_ROW){
+     auto old=sqlite3_column_int64(buffers.get(),1);auto found=ids.find(old);if(found==ids.end()||groups.count(old))continue;
+     auto q=prepare(dst,"INSERT OR IGNORE INTO native_copy_buffers(slot,clip_id) VALUES(?,?)");
+     integer(q.get(),1,sqlite3_column_int64(buffers.get(),0));integer(q.get(),2,found->second);require(sqlite3_step(q.get())==SQLITE_DONE);
+    }
+    require(rc==SQLITE_DONE);
    }
    snapshot.commit();target.commit();report.committed=true;return report;
   }catch(...){return {};}

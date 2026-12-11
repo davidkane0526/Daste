@@ -120,7 +120,13 @@ int main(int argc,char** argv){
   exec(src.get(),"CREATE TABLE Main(lID INTEGER PRIMARY KEY,mText TEXT,lDate INTEGER,bIsGroup INTEGER,lParentID INTEGER,lDontAutoDelete INTEGER,clipOrder REAL,clipGroupOrder REAL,stickyClipOrder REAL,stickyClipGroupOrder REAL,CRC INTEGER);"
    "CREATE TABLE Data(lID INTEGER PRIMARY KEY,lParentID INTEGER,strClipBoardFormat TEXT,ooData BLOB);"
    "INSERT INTO Main VALUES(7,'Group',100,1,0,0,1,1,-2147483647,-2147483647,0),(8,'Text',101,0,7,123,2,3,4,5,456),(9,'Unknown',102,0,7,0,6,7,-2147483647,-2147483647,789);"
-   "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102'),(4,9,'CF_UNICODETEXT',X'41000000');");
+   "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102'),(4,9,'CF_UNICODETEXT',X'41000000');"
+   "CREATE TABLE daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL);"
+   "INSERT INTO daste_ui_source VALUES(7,'group.exe'),(8,'WORD.EXE'),(9,'My Editor.exe'),(999,'orphan.exe');"
+   "CREATE TABLE daste_ui_app_icon(owner_exe TEXT COLLATE NOCASE PRIMARY KEY,pixels BLOB NOT NULL);"
+   "INSERT INTO daste_ui_app_icon VALUES('Word.exe',zeroblob(16384)),('orphan.exe',zeroblob(16384));"
+   "CREATE TABLE CopyBuffers(lID INTEGER PRIMARY KEY,lClipID INTEGER,lCopyBuffer INTEGER);"
+   "INSERT INTO CopyBuffers VALUES(1,8,0),(2,9,1),(3,8,2),(4,9,3),(5,8,4),(6,7,4),(7,999,3),(8,9,5);");
  }
  {
   NativeHistoryRepository repo(local);using K=HistoryMutationKind;
@@ -227,6 +233,9 @@ int main(int argc,char** argv){
   assert(!store.importDitto(legacy).committed&&store.count()==3);
   NativeHistoryRepository repository(imported);auto group=repository.queryLayers("",0,48,0,1);assert(group.first.rows.size()==1&&group.first.rows[0].id==2&&group.second.rows.size()==1&&group.second.rows[0].id==3);
   assert(!repository.detail(2).revision.complete);
+  assert(group.first.rows[0].ownerExe=="word.exe"&&group.first.rows[0].appIcon&&group.first.rows[0].appIcon->bgra.size()==ownerIconBytes);
+  assert(group.second.rows[0].ownerExe=="my editor.exe");
+  assert(store.copyBuffer(0)==2&&store.copyBuffer(1)==3&&store.copyBuffer(2)==2&&store.copyBuffer(3)==3&&store.copyBuffer(4)==2&&store.copyBuffer(5)==0);
   const auto beforeReadOnly=bytes(imported);
   NativeHistoryRepository readonly(imported,true);assert(readonly.queryLayers("",0,48,0,1).first.rows.front().id==2);
   assert(!readonly.mutate({HistoryMutationKind::favorite,{2},0,false}).committed());HistoryEditRequest denied;denied.source=2;denied.text=u"No";assert(!readonly.saveEdit(denied,false).saved);
@@ -241,12 +250,15 @@ int main(int argc,char** argv){
  const auto mergedPath=base+"-merged.db";std::filesystem::remove(mergedPath);
  {
   NativeHistoryStore store(mergedPath);auto saved=store.saveLocal({text,"win32:chrome.exe",1000});assert(saved.status==LocalSaveStatus::inserted);
+  assert(store.assignCopyBuffer(0,saved.id));
   auto report=store.importDitto(legacy,"source-fixture-1");
   assert(report.committed&&report.records==3&&report.formats==3&&store.count()==4&&store.readPayload(saved.id).payload==text);
   assert(!store.importDitto(legacy,"source-fixture-1").committed&&store.count()==4);
   NativeHistoryRepository repo(mergedPath);auto group=repo.queryLayers("",0,48,0,2);
   assert(group.first.rows.size()==1&&group.first.rows.front().id==3&&group.first.rows.front().favorite);
   assert(group.second.rows.size()==1&&group.second.rows.front().id==4);
+  assert(group.first.rows.front().ownerExe=="word.exe"&&group.first.rows.front().appIcon);
+  assert(store.copyBuffer(0)==saved.id&&store.copyBuffer(1)==4&&store.copyBuffer(2)==3&&store.copyBuffer(3)==4&&store.copyBuffer(4)==3);
   assert(store.readLocalNamed(4)&&store.readLocalNamed(4)->front().name=="CustomVendorFormat");
  }
  assert(bytes(legacy)==original);

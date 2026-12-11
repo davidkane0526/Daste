@@ -23,6 +23,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncRestored_=false;
+ bool(*manualSave_)(void*)noexcept=nullptr;void* manualSaveContext_=nullptr;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
@@ -66,6 +67,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
 public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
+ void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
  void shortcut(dk::ShortcutSlot slot)noexcept override{
   try{
    if(!backend_||!owner_||quickId_||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
@@ -165,6 +167,7 @@ public:
    AppendMenuW(popup,MF_STRING,4,chinese?L"全局快捷键":L"Global hotkeys");
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING|(capturing?MF_CHECKED:0),5,chinese?L"剪贴板捕获":L"Clipboard capture");
+   AppendMenuW(popup,MF_STRING,11,chinese?L"保存当前剪贴板":L"Save current clipboard");
    if(persistentSync_){AppendMenuW(popup,MF_STRING,6,chinese?L"数据库管理":L"Database management");AppendMenuW(popup,MF_STRING,7,chinese?L"导入旧版历史":L"Import legacy history");AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");}
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
@@ -176,7 +179,7 @@ public:
  HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{6,L"数据库管理",L"Database management"},{7,L"导入旧版历史",L"Import legacy history"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{6,L"数据库管理",L"Database management"},{7,L"导入旧版历史",L"Import legacy history"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
@@ -215,6 +218,7 @@ public:
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
+   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
    else if(cmd==6)manageLocalHistory(owner_);
    else if(cmd==7)openLocalImport(owner_);
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
