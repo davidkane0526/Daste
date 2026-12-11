@@ -102,6 +102,18 @@ public:
   action_=action;context_=context;command_=command;
   if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())||!tray_.start(host_.window(),icon)){stop();return false;}return true;
  }
+ // Disposable installed-app smoke only: remove the real shell icon,
+ // deliver the actual registered broadcast message, and require that
+ // Shell_NotifyIcon accepts a modification again. No Explorer termination.
+ bool trayRecoverySelfTest()noexcept{
+  if(!host_.window())return false;
+  NOTIFYICONDATAW probe{};probe.cbSize=sizeof(probe);probe.hWnd=host_.window();probe.uID=1;probe.uFlags=NIF_TIP;
+  wcscpy_s(probe.szTip,L"Daste");
+  if(!Shell_NotifyIconW(NIM_DELETE,&probe))return false;
+  const auto msg=RegisterWindowMessageW(L"TaskbarCreated");if(!msg)return false;
+  SendMessageW(host_.window(),msg,0,0);
+  return Shell_NotifyIconW(NIM_MODIFY,&probe)!=FALSE;
+ }
  bool pump()noexcept{return host_.pump();}
  bool stop()noexcept{tray_.stop();keys_.stop();action_=nullptr;command_=nullptr;context_=nullptr;return host_.stop();}
 };

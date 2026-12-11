@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
@@ -122,18 +123,37 @@ int main(int argc,char** argv) {
      const bool cloudCopy=std::strcmp(argv[1],"--ci-copy-cloud")==0;
      const bool parityCopy=std::strcmp(argv[1],"--ci-copy-parity")==0;
      const bool delayedCopy=std::strcmp(argv[1],"--ci-copy-delayed")==0;
+     const bool burstCopy=std::strcmp(argv[1],"--ci-copy-burst")==0;
+     const bool alternateIcon=std::strcmp(argv[1],"--ci-copy-alternate-icon")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
-      if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t text[]=L"Delayed Unicode fixture";auto h=GlobalAlloc(GMEM_MOVEABLE,sizeof(text));if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,sizeof(text));GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
+      if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
       return DefWindowProcW(hwnd,message,wp,lp);
-     };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
+     };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(nullptr,alternateIcon?IDI_WARNING:IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
      if(!RegisterClassW(&cls))return 94;
      HWND owner=CreateWindowExW(0,cls.lpszClassName,L"External clipboard fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,cls.hInstance,nullptr);
      if(!owner)return 91;
-     SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(LoadIconW(nullptr,IDI_APPLICATION)));
+     SendMessageW(owner,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(cls.hIcon));
      if(!GetClassLongPtrW(owner,GCLP_HICON)||dk::renderOwnedIcon(CopyIcon(cls.hIcon)).size()!=dk::ownerIconBytes)return 95;
      bool opened=false;for(int i=0;i<50;++i){if(OpenClipboard(owner)){opened=true;break;}Sleep(20);}if(!opened)return 92;
      auto write=[](UINT format,const void* p,std::size_t n){auto h=GlobalAlloc(GMEM_MOVEABLE,n);if(!h)return false;auto* dst=GlobalLock(h);if(!dst){GlobalFree(h);return false;}std::memcpy(dst,p,n);GlobalUnlock(h);if(!SetClipboardData(format,h)){GlobalFree(h);return false;}return true;};
-     const wchar_t* value=privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
+     if(burstCopy){
+      if(!SetPropW(owner,L"Daste.CI.Burst",reinterpret_cast<HANDLE>(1)))return 96;
+      for(unsigned i=1;i<=3;++i){
+       if(i!=1){bool acquired=false;for(int j=0;j<50;++j){if(OpenClipboard(owner)){acquired=true;break;}Sleep(10);}if(!acquired)return 92;}
+       const wchar_t* text=i==1?L"Daste burst 01":i==2?L"Daste burst 02":L"Daste burst 03";
+       const char* ansi=i==1?"Daste burst 01":i==2?"Daste burst 02":"Daste burst 03";
+       const LCID locale=0x0409;const std::uint8_t raw[]={0,255,42,static_cast<std::uint8_t>(i)};
+       bool ok=EmptyClipboard();
+       if(i==2){SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
+       else ok=ok&&write(CF_UNICODETEXT,text,(wcslen(text)+1)*sizeof(wchar_t));
+       ok=ok&&write(CF_TEXT,ansi,std::strlen(ansi)+1)&&write(CF_OEMTEXT,ansi,std::strlen(ansi)+1)&&write(CF_LOCALE,&locale,sizeof(locale))&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
+       CloseClipboard();if(!ok)return 93;
+       const auto until=GetTickCount64()+(i==3?1800:250);
+       while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(5);}
+      }
+      RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
+     }
+     const wchar_t* value=alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard();
      if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
@@ -397,11 +417,40 @@ int main(int argc,char** argv) {
       if(report.is_open()){report<<name<<'\t';for(auto b:f->bytes)report<<hex[b>>4]<<hex[b&15];report<<'\n';}
      }
      if(report.is_open()){report.close();assert(report);}
+     // All eleven original formats are selected before appending more records.
+     // The vector can reallocate during the next capture.
+     LocalNamedFormats parityNamed=parity.named;
+     const auto firstIcon=liveStore.records.front().sourceIcon;
+     const auto beforeBurst=liveStore.records.size();
+     copy(L"--ci-copy-burst");
+     const auto burstCount=liveStore.records.size()-beforeBurst;
+     std::fprintf(stderr,"Burst: expected 3, captured %zu\n",burstCount);
+     std::ofstream burstReport;
+     if(length&&length<32768){burstReport.open(std::filesystem::path(output).parent_path()/L"native-burst.tsv",std::ios::binary|std::ios::trunc);assert(burstReport);}
+     for(std::size_t i=beforeBurst;i<liveStore.records.size();++i){
+      const auto& capturedRecord=liveStore.records[i];
+      for(const auto& format:capturedRecord.named)if(burstReport.is_open()){
+       burstReport<<(i-beforeBurst+1)<<'\t'<<format.name<<'\t';for(auto b:format.bytes)burstReport<<hex[b>>4]<<hex[b&15];burstReport<<'\n';
+      }
+     }
+     if(burstReport.is_open()){burstReport.close();assert(burstReport);}
+     assert(burstCount==3);
+     for(unsigned i=0;i<3;++i){
+      auto expected=std::wstring(L"Daste burst 0")+wchar_t(L'1'+i);
+      const auto* text=liveStore.records[beforeBurst+i].payload.find(ClipboardFormatId::unicodeText);
+      assert(text&&text->bytes.size()>=(expected.size()+1)*sizeof(wchar_t)&&std::memcmp(text->bytes.data(),expected.c_str(),(expected.size()+1)*sizeof(wchar_t))==0);
+     }
+     copy(L"--ci-copy-alternate-icon");
+     assert(liveStore.records.size()==beforeBurst+4);
+     assert(liveStore.records.back().sourceIcon.size()==dk::ownerIconBytes);
+     // Different live windows of the same executable must not inherit the
+     // first window's cached icon. This fails on the published basename cache.
+     assert(liveStore.records.back().sourceIcon!=firstIcon);
      assert(listener.stop());
      // Actual round trip of the compared formats, independent of the
      // application's history display or any synthetic clipboard owner.
      LocalNamedFormats selected;
-     for(const auto& name:compare){auto f=std::find_if(parity.named.begin(),parity.named.end(),[&](const auto& entry){return entry.name==name;});selected.push_back(*f);}
+     for(const auto& name:compare){auto f=std::find_if(parityNamed.begin(),parityNamed.end(),[&](const auto& entry){return entry.name==name;});selected.push_back(*f);}
      assert(actual.writeLocalNamed(selected).written());
      IDataObject* round=nullptr;assert(SUCCEEDED(OleGetClipboard(&round))&&round);
      for(const auto& f:selected){

@@ -31,6 +31,9 @@ try{
  Start-Sleep -Seconds 2
  $p=Start-Process -FilePath $producer[0].FullName -ArgumentList '--ci-copy-parity' -Wait -PassThru
  if($p.ExitCode){throw "Reference producer failed: $($p.ExitCode)"}
+ $phase='produce-rapid-clipboard-fixture'
+ $p=Start-Process -FilePath $producer[0].FullName -ArgumentList '--ci-copy-burst' -Wait -PassThru
+ if($p.ExitCode){throw "Burst producer failed: $($p.ExitCode)"}
  $phase='compare-captured-bytes'
  & python (Join-Path $PSScriptRoot 'compare-ditto-parity.py') $db $reference[0].FullName $Output
  if($LASTEXITCODE){throw 'Actual Ditto/native format byte comparison failed'}

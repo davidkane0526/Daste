@@ -158,10 +158,8 @@ public:
   foreground_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,foregroundEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
   return true;
  }
- HMENU buildTrayMenu(){
+ HMENU buildTrayMenu(bool chinese,bool capturing){
    HMENU popup=CreatePopupMenu();if(!popup)return nullptr;
-   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   const bool capturing=backend_->captureControl().requested();
    AppendMenuW(popup,MF_STRING,1,chinese?L"打开剪贴板历史":L"Open clipboard history");
    AppendMenuW(popup,MF_STRING,2,chinese?L"设置":L"Settings");
    AppendMenuW(popup,MF_STRING,4,chinese?L"全局快捷键":L"Global hotkeys");
@@ -175,11 +173,24 @@ public:
    AppendMenuW(popup,MF_STRING,3,chinese?L"退出 Daste":L"Exit Daste");
    return popup;
  }
+ HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
  bool trayMenuSelfTest(){
-  auto menu=buildTrayMenu();if(!menu)return false;
-  const auto state=GetMenuState(menu,5,MF_BYCOMMAND);
-  bool good=GetMenuItemCount(menu)>=9&&GetMenuState(menu,1,MF_BYCOMMAND)!=UINT(-1)&&GetMenuState(menu,4,MF_BYCOMMAND)!=UINT(-1)&&GetMenuState(menu,9,MF_BYCOMMAND)!=UINT(-1)&&state!=UINT(-1)&&bool(state&MF_CHECKED)==backend_->captureControl().requested();
-  DestroyMenu(menu);return good;
+  struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{6,L"数据库管理",L"Database management"},{7,L"导入旧版历史",L"Import legacy history"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  for(bool chinese:{false,true})for(bool capturing:{false,true}){
+   auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
+   bool good=true;int position=0;
+   for(const auto& item:expected){
+    if(!persistentSync_&&item.id>=6&&item.id<=8)continue;
+    MENUITEMINFOW info{sizeof(info)};wchar_t label[128]{};
+    info.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING;info.dwTypeData=label;info.cch=128;
+    if(!GetMenuItemInfoW(menu,position++,TRUE,&info)){good=false;break;}
+    if(!item.id){good=good&&bool(info.fType&MFT_SEPARATOR);continue;}
+    good=good&&info.wID==item.id&&!(info.fType&MFT_SEPARATOR)&&!(info.fState&(MFS_DISABLED|MFS_GRAYED))&&bool(info.fState&MFS_CHECKED)==(item.id==5&&capturing)&&wcscmp(label,chinese?item.zh:item.en)==0;
+   }
+   good=good&&GetMenuItemCount(menu)==position;DestroyMenu(menu);if(!good)return false;
+  }
+  return true;
  }
  void activate(bool menu)noexcept override{
   if(!owner_||!backend_)return;

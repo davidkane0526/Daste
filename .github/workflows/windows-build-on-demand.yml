@@ -117,6 +117,7 @@ jobs:
           name: native-clipboard-reference
           path: |
             build/native-parity.tsv
+            build/native-burst.tsv
             build/native-tests/Release/windows_clipboard_data_object_test.exe
           if-no-files-found: error
           retention-days: 7
@@ -426,7 +427,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
 
   clipboard-parity:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha185]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha185]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
     needs: [native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
