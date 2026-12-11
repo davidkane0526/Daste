@@ -7,9 +7,9 @@
 #include <array>
 #include <optional>
 namespace dk::win32 {
-// Native shell uses explicit logical action callbacks. Only activation
-// slots have a handler here; copy-buffer/position/save slots remain unavailable
-// until the application supplies their complete behavior. No global hook.
+// Native shell registers explicit logical action callbacks for activation,
+// position, text-only paste, manual save and all five copy/paste/cut buffers.
+// Actual clipboard actions are provided by the host/frontend. No global hook.
 class NativeShortcutRegistry final:public IShortcutRegistry{
  ISettingsStore& settings_;HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  struct Slot{DWORD code=0,error=0;bool bound=false;};

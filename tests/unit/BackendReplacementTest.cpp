@@ -253,7 +253,38 @@ int main(int argc,char** argv){
   assert(restored.decideReview(u"fixture-source:fixture-archive:policy",BackendTrialPhase::prepared,reviewGates)==app::NativeStartupDecision::review);
   assert(restored.decideReview(u"fixture-source:fixture-archive:other",BackendTrialPhase::prepared,reviewGates)==app::NativeStartupDecision::denied);
   assert(restored.clearReview());
-  assert(nativePorts.shortcuts.binding({ShortcutGroup::buffer,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::buffer,1}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::buffer,2}).available);
+  // All five native buffer slots now expose copy, paste and cut. Check
+  // every logical action, plus the out-of-range boundary, not just slot 1.
+  for(unsigned slot=0;slot<15;++slot)assert(nativePorts.shortcuts.binding({ShortcutGroup::buffer,slot}).available);
+  assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,15}).available);
+  assert(nativePorts.shortcuts.diagnostics(false).size()==30);
+  // Validate persisted chord mapping and dispatch for all fifteen actions
+  // on a disposable host, without installing any clipboard listener.
+  {
+   win32::HostWindow host;
+   assert(host.start([](void*,UINT)noexcept{},nullptr,false));
+   win32::NativeShortcutRegistry registry(nativePorts.settings);
+   assert(registry.start(host.window()));
+   for(unsigned slot=0;slot<15;++slot){
+    const auto chord=MAKEWORD(VK_F1+slot,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT);
+    const ShortcutSlot action{ShortcutGroup::buffer,slot};
+    assert(registry.change(action,chord).status==ShortcutEditStatus::applied);
+    auto binding=registry.binding(action);assert(binding.available&&binding.code==chord&&binding.report.bound());
+    const auto actual=registry.command(0x5b10+15+slot);assert(actual&&actual->group==action.group&&actual->index==action.index);
+    const auto key=u"DasteNativeBuffer"+std::u16string(1,static_cast<char16_t>(u'1'+slot/3))+(slot%3==0?u"Store":slot%3==1?u"Paste":u"Cut");
+    assert(nativePorts.settings.integer(key,0)==chord);
+   }
+   assert(!registry.command(0x5b10+30));
+   assert(registry.stop());
+   assert(registry.start(host.window()));
+   for(unsigned slot=0;slot<15;++slot){
+    const auto chord=MAKEWORD(VK_F1+slot,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT);
+    const ShortcutSlot action{ShortcutGroup::buffer,slot};auto binding=registry.binding(action);
+    assert(binding.code==chord&&binding.report.bound());
+    assert(registry.change(action,0).status==ShortcutEditStatus::applied);
+   }
+   assert(registry.stop()&&host.stop());
+  }
   assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,0}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available);
   assert(nativePorts.engine.historyPosition(0)==second.id&&nativePorts.engine.historyPosition(1)==saved.id);
   auto backupPath=nativePath+".backup";std::filesystem::remove(backupPath);{std::ofstream empty(backupPath,std::ios::binary);}assert(nativePorts.engine.backupNativeHistory(backupPath));assert(!nativePorts.engine.backupNativeHistory(backupPath));{NativeHistoryStore backup(backupPath,false,true);assert(backup.count()==2&&backup.readPayload(saved.id).payload==p);}std::filesystem::remove(backupPath);
