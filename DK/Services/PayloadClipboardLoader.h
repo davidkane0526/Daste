@@ -26,8 +26,8 @@ public:
  virtual std::optional<std::u16string> decodeAnsiFileDropName(std::string_view){return std::nullopt;}
  virtual void saveCombined(const ClipboardPayload&){}
 };
-// Native backend loading: single original formats, multi-selection Unicode
-// and file drops. Rich/HTML composition and scripts remain unsupported.
+// Native backend loading: single original formats and multi-selection
+// text, file drops, HTML and bounded text RTF. Scripts remain unsupported.
 class PayloadClipboardLoader final:public IClipboardLoadPort{
  IHistoryPayloadSource& source_;IClipboardPayloadWriter& writer_;
  std::u16string separator_;bool reverse_=false,save_=false;
@@ -59,7 +59,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
       if(read.payload.totalBytes()>ClipboardPayload::maxBytes-collected)return {L::unsupported};collected+=read.payload.totalBytes();
       if(r)rich.push_back(r->bytes);if(h)html.push_back(h->bytes);
      }
-     if(allRich){auto data=composeSimpleRtf(rich,separator_);if(!data||combined.add(ClipboardFormatId::richText,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
+     if(allRich){auto data=composeTextRtf(rich,separator_);if(!data||combined.add(ClipboardFormatId::richText,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
      if(allHtml){auto data=composeHtml(html,separator_);if(!data||combined.add(ClipboardFormatId::html,std::move(*data))!=ClipboardPayloadStatus::ok)return {L::unsupported};}
      if(allFiles){
       auto joined=composeMixedFileDrops(files,[&](std::string_view name){return source_.decodeAnsiFileDropName(name);});if(!joined)return {L::unsupported};

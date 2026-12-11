@@ -268,12 +268,20 @@ int main(int argc,char** argv){
   auto before=bytes(mergedPath);
   {NativeHistoryStore target(recovered);NativeSettingsStore prefs(recovered);assert(prefs.setText(u"DasteStandaloneIdentityV1",u"current-identity"));
    auto existing=target.saveLocal({text,"win32:chrome.exe",1000});assert(existing.status==LocalSaveStatus::inserted);
+   assert(target.assignCopyBuffer(0,existing.id));
    auto restored=target.mergeNativeSnapshot(mergedPath,"backup-fixture");
    assert(restored.committed&&restored.records==4&&target.count()==5&&target.readPayload(existing.id).payload==text);
+   // Native recovery remaps IDs and retains the destination's occupied slot.
+   assert(target.copyBuffer(0)==existing.id&&target.copyBuffer(1)==5&&target.copyBuffer(2)==4&&target.copyBuffer(3)==5&&target.copyBuffer(4)==4);
    assert(target.readLocalNamed(5)&&target.readLocalNamed(5)->front().name=="CustomVendorFormat");
    assert(!target.mergeNativeSnapshot(mergedPath,"backup-fixture").committed&&target.count()==5);
    assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity");
    NativeHistoryRepository repo(recovered);auto group=repo.queryLayers("",0,48,0,3);assert(group.first.rows.size()==1&&group.first.rows.front().id==4&&group.second.rows.size()==1&&group.second.rows.front().id==5);
+  }assert(bytes(mergedPath)==before);std::filesystem::remove(recovered);
+  // Fresh destination: all five slots map to imported history IDs.
+  {NativeHistoryStore target(recovered);auto restored=target.mergeNativeSnapshot(mergedPath,"backup-fresh");
+   assert(restored.committed&&target.count()==4);
+   assert(target.copyBuffer(0)==1&&target.copyBuffer(1)==4&&target.copyBuffer(2)==3&&target.copyBuffer(3)==4&&target.copyBuffer(4)==3);
   }assert(bytes(mergedPath)==before);std::filesystem::remove(recovered);
  }
  // Orphan formats must roll the entire destination transaction back.

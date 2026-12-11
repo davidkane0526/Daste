@@ -224,6 +224,19 @@ int main(int argc,char** argv){
   auto rtf=[](std::string_view value){std::vector<std::uint8_t> v(value.begin(),value.end());v.push_back(0);return v;};
   auto rich=composeSimpleRtf({rtf("{\\rtf1\\ansi \\b A}"),rtf("{\\rtf1\\ansi \\i B}")},u"\r\n");
   assert(rich&&simpleRtfBody(*rich)&&!composeSimpleRtf({rtf("{\\rtf1\\ansi {\\fonttbl X}A}")},u""));
+  // Different documents use the same source resource IDs for different
+  // fonts and colors. The merged document must retain both associations.
+  auto aRtf=rtf("{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\colortbl;\\red255\\green0\\blue0;}\\f0\\cf1\\b A}");
+  auto bRtf=rtf("{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\froman Times New Roman;}}{\\colortbl;\\red0\\green0\\blue255;}\\f0\\cf1\\i B}");
+  auto resourceRich=composeTextRtf({aRtf,bRtf},u"\r\n");
+  assert(resourceRich);std::string rendered(resourceRich->begin(),resourceRich->end()-1);
+  assert(rendered.find("{\\f0 \\fswiss Arial;}")!=rendered.npos&&rendered.find("{\\f1 \\froman Times New Roman;}")!=rendered.npos);
+  assert(rendered.find("\\f0 \\cf1 \\b A")!=rendered.npos&&rendered.find("\\f1 \\cf2 \\i B")!=rendered.npos);
+  assert(rendered.find("{\\uc1 \\par }")!=rendered.npos);
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fnil Arial;}}\\f9 A}")},u""));
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg936{\\fonttbl{\\f0\\fnil Arial;}}\\f0 A}")},u""));
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fnil Arial;}}{\\object X}}")},u""));
+  assert(!composeTextRtf({aRtf,rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fnil Arial;}}\\cf9 A}")},u""));
   // Build valid CF_HTML with byte offsets (not character indices).
   std::string h="Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
   auto start=h.size(),end=start+8;auto digits=[](std::size_t n){auto x=std::to_string(n);return std::string(10-x.size(),'0')+x;};

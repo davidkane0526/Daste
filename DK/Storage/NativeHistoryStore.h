@@ -497,6 +497,18 @@ public:
     while((rc=sqlite3_step(icons.get()))==SQLITE_ROW){auto name=columnText(icons.get(),0);auto pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(icons.get(),1));if(!sync::sourceIdValid(name)||!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;auto ins=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");text(ins.get(),1,name);require(sqlite3_bind_value(ins.get(),2,sqlite3_column_value(icons.get(),1))==SQLITE_OK);require(sqlite3_step(ins.get())==SQLITE_DONE);}
     require(rc==SQLITE_DONE);
    }
+   // Buffer slots are history references, not settings or trust. Map each
+   // old ID into this recovery transaction and keep occupied local slots.
+   if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_copy_buffers'")==1){
+    auto buffers=prepare(raw,"SELECT slot,clip_id FROM native_copy_buffers WHERE typeof(slot)='integer' AND slot BETWEEN 0 AND 4 AND typeof(clip_id)='integer'");
+    while((rc=sqlite3_step(buffers.get()))==SQLITE_ROW){
+     const auto old=sqlite3_column_int64(buffers.get(),1);auto found=ids.find(old);
+     if(found==ids.end()||groups.count(old))continue;
+     auto q=prepare(dst,"INSERT OR IGNORE INTO native_copy_buffers(slot,clip_id) VALUES(?,?)");
+     integer(q.get(),1,sqlite3_column_int64(buffers.get(),0));integer(q.get(),2,found->second);require(sqlite3_step(q.get())==SQLITE_DONE);
+    }
+    require(rc==SQLITE_DONE);
+   }
    snapshot.commit();target.commit();report.committed=true;return report;
   }catch(...){return {};}
  }

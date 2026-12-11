@@ -4,6 +4,8 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <map>
+#include <limits>
 namespace dk {
 inline std::optional<std::string> richSeparator(std::u16string_view value){
  std::string out;
@@ -80,5 +82,181 @@ inline std::optional<std::vector<std::uint8_t>> composeSimpleRtf(const std::vect
  std::string result="{\\rtf1\\ansi ";bool first=true;
  for(const auto& item:inputs){auto body=simpleRtfBody(item);if(!body||result.size()+sep.size()+body->size()+4>ClipboardPayload::maxBytes)return {};if(!first)result+=sep;first=false;result+='{';result+=*body;result+='}';}
  result+='}';std::vector<std::uint8_t> bytes(result.begin(),result.end());bytes.push_back(0);return bytes;
+}
+
+// Text RTF with font/color resource tables. Parse only known document,
+// resource and text controls. Do not concatenate nested \rtf documents;
+// the upstream aggregator does not remap independent resource indices.
+namespace rtf_compose {
+inline bool alpha(char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z');}
+inline bool digit(char c){return c>='0'&&c<='9';}
+inline bool oneOf(std::string_view word,std::string_view allowed){
+ for(std::size_t p=0;p<allowed.size();){auto e=allowed.find(' ',p);if(e==allowed.npos)e=allowed.size();if(word==allowed.substr(p,e-p))return true;p=e+1;}return false;
+}
+struct Control{std::string_view word;int number=0;bool has=false;std::size_t end=0;};
+inline std::optional<Control> control(std::string_view s,std::size_t p){
+ if(p>=s.size()||s[p]!='\\'||++p>=s.size()||!alpha(s[p]))return {};
+ const auto start=p;while(p<s.size()&&alpha(s[p]))++p;
+ Control c{s.substr(start,p-start)};if(c.word.size()>32)return {};
+ const bool neg=p<s.size()&&s[p]=='-';if(neg)++p;
+ unsigned n=0,count=0;while(p<s.size()&&digit(s[p])){if(++count>5)return {};n=n*10+unsigned(s[p++]-'0');}
+ if(n>65535||(neg&&!count))return {};
+ c.number=neg?-static_cast<int>(n):static_cast<int>(n);c.has=count!=0;
+ if(p<s.size()&&s[p]==' ')++p;c.end=p;return c;
+}
+inline void whitespace(std::string_view s,std::size_t& p){while(p<s.size()&&(s[p]==' '||s[p]=='\r'||s[p]=='\n'||s[p]=='\t'))++p;}
+inline std::optional<std::size_t> groupEnd(std::string_view s,std::size_t p){
+ if(p>=s.size()||s[p]!='{')return {};int depth=0;
+ for(;p<s.size();++p){
+  if(s[p]=='\\'){if(++p>=s.size())return {};continue;}
+  if(s[p]=='{'){if(++depth>32)return {};}
+  else if(s[p]=='}'&&!--depth)return p+1;
+ }return {};
+}
+struct Document{
+ int codepage=1252,defaultFont=0,uc=1,language=0,languageFe=0;
+ std::map<int,std::string> fonts;
+ std::vector<std::string> colors;
+ std::string_view body;
+};
+// A font entry is a known text font definition, no destinations or nested
+// tables. Store all font attributes/name verbatim after its source index.
+inline bool fontTable(Document& doc,std::string_view table){
+ std::size_t p=9; // "{\fonttbl"
+ while(p+1<table.size()){
+  whitespace(table,p);if(p+1==table.size())break;
+  auto end=groupEnd(table,p);if(!end||*end>=table.size())return false;
+  auto entry=table.substr(p,*end-p);auto index=control(entry,1);
+  if(!index||index->word!="f"||!index->has||index->number<0||doc.fonts.size()>=256)return false;
+  auto rest=entry.substr(index->end,entry.size()-index->end-1);
+  if(rest.empty()||rest.back()!=';')return false;
+  for(std::size_t j=0;j<rest.size();){
+   if(rest[j]=='\\'){
+    auto c=control(rest,j);if(!c||!oneOf(c->word,"fnil froman fswiss fmodern fscript fdecor ftech fbidi fcharset fprq cpg"))return false;
+    if(c->has&&(c->number<0||c->number>65535))return false;j=c->end;
+   }else{unsigned char v=rest[j++];if(v=='{'||v=='}'||v<32||v>=127)return false;}
+  }
+  if(!doc.fonts.emplace(index->number,std::string(rest)).second)return false;p=*end;
+ }return !doc.fonts.empty()&&p+1==table.size();
+}
+inline bool colorTable(Document& doc,std::string_view table){
+ std::size_t p=10; // "{\colortbl"
+ while(p+1<table.size()){
+  whitespace(table,p);if(p+1==table.size())break;
+  if(doc.colors.size()>=256)return false;
+  int r=-1,g=-1,b=-1;
+  while(p<table.size()&&table[p]!=';'){
+   auto c=control(table,p);if(!c||!c->has||c->number<0||c->number>255)return false;
+   int* v=c->word=="red"?&r:c->word=="green"?&g:c->word=="blue"?&b:nullptr;
+   if(!v||*v!=-1)return false;*v=c->number;p=c->end;
+  }
+  if(p>=table.size()||table[p++]!=';')return false;
+  if(r<0&&g<0&&b<0){if(!doc.colors.empty())return false;doc.colors.emplace_back();}
+  else if(r<0||g<0||b<0)return false;
+  else doc.colors.push_back("\\red"+std::to_string(r)+"\\green"+std::to_string(g)+"\\blue"+std::to_string(b));
+ }return !doc.colors.empty()&&p+1==table.size();
+}
+inline std::optional<Document> parse(const std::vector<std::uint8_t>& bytes){
+ auto s=terminatedRich(bytes);if(!s||s->size()>2u*1024u*1024u||s->rfind("{\\rtf1\\ansi",0)!=0||s->back()!='}')return {};
+ Document doc;std::size_t p=11; // after "{\rtf1\ansi"
+ while(p<s->size()-1){
+  // Header control delimiters are not displayed. Do not strip arbitrary
+  // spaces at the start of the body (they are real text).
+  if((*s)[p]=='\r'||(*s)[p]=='\n'){++p;continue;}
+  if((*s)[p]==' '){++p;break;}
+  if(s->substr(p,9)=="{\\fonttbl"||s->substr(p,10)=="{\\colortbl"){
+   auto end=groupEnd(*s,p);if(!end||*end>=s->size())return {};
+   auto group=s->substr(p,*end-p);
+   if(group.rfind("{\\fonttbl",0)==0){if(!doc.fonts.empty()||!fontTable(doc,group))return {};}
+   else if(!doc.colors.empty()||!colorTable(doc,group))return {};
+   p=*end;continue;
+  }
+  auto c=control(*s,p);if(!c||!oneOf(c->word,"ansicpg deff deflang deflangfe uc viewkind"))break;
+  if(!c->has||c->number<0)return {};
+  if(c->word=="ansicpg")doc.codepage=c->number;
+  else if(c->word=="deff")doc.defaultFont=c->number;
+  else if(c->word=="deflang")doc.language=c->number;
+  else if(c->word=="deflangfe")doc.languageFe=c->number;
+  else if(c->word=="uc"){if(c->number>4)return {};doc.uc=c->number;}
+  p=c->end;
+ }
+ if(!doc.codepage||(!doc.fonts.empty()&&!doc.fonts.count(doc.defaultFont)))return {};
+ doc.body=s->substr(p,s->size()-p-1);return doc;
+}
+inline std::string separatorRtf(std::u16string_view value){
+ std::string result;
+ for(std::size_t i=0;i<value.size();++i){auto c=value[i];
+  if(c=='\r'&&i+1<value.size()&&value[i+1]=='\n'){result+="\\par ";++i;}
+  else if(c=='\n')result+="\\par ";
+  else if(c=='\\'||c=='{'||c=='}'){result+='\\';result+=static_cast<char>(c);}
+  else if(c>=32&&c<127)result+=static_cast<char>(c);
+  else result+="\\u"+std::to_string(static_cast<std::int16_t>(c))+"?";
+ }return result;
+}
+inline std::optional<std::string> rewrite(const Document& doc,const std::map<int,int>& fonts,const std::vector<int>& colors){
+ std::string out;int depth=0;
+ const auto defaultFont=fonts.find(doc.defaultFont);
+ auto defaults=[&](){std::string v;if(defaultFont!=fonts.end())v+="\\f"+std::to_string(defaultFont->second)+" ";return v;};
+ out+="\\uc"+std::to_string(doc.uc)+" ";out+=defaults();
+ if(doc.language)out+="\\lang"+std::to_string(doc.language)+" ";
+ if(doc.languageFe)out+="\\langfe"+std::to_string(doc.languageFe)+" ";
+ auto s=doc.body;
+ for(std::size_t p=0;p<s.size();){
+  char c=s[p];
+  if(c=='{'){if(++depth>32)return {};out+=c;++p;continue;}
+  if(c=='}'){if(--depth<0)return {};out+=c;++p;continue;}
+  if(c!='\\'){unsigned char v=c;if(v<32&&c!='\r'&&c!='\n'&&c!='\t')return {};out+=c;++p;continue;}
+  if(p+1>=s.size())return {};
+  char next=s[p+1];if(next=='\\'||next=='{'||next=='}'||next=='~'||next=='-'||next=='_'){out.append(s.substr(p,2));p+=2;continue;}
+  if(next=='\''){auto hex=[](char h){return digit(h)||(h>='a'&&h<='f')||(h>='A'&&h<='F');};if(p+3>=s.size()||!hex(s[p+2])||!hex(s[p+3]))return {};out.append(s.substr(p,4));p+=4;continue;}
+  auto k=control(s,p);
+  if(!k||!oneOf(k->word,"f cf highlight b i ul ulnone strike plain par line tab fs super sub nosupersub u uc pard ql qr qc qj li ri fi sb sa sl slmult lang langfe ltrch rtlch ltrpar rtlpar"))return {};
+  if(k->word=="f"||k->word=="cf"||k->word=="highlight"){
+   if(!k->has||k->number<0)return {};int mapped=0;
+   if(k->word=="f"){auto it=fonts.find(k->number);if(it==fonts.end())return {};mapped=it->second;}
+   else{if(static_cast<std::size_t>(k->number)>=colors.size())return {};mapped=colors[k->number];}
+   out+='\\';out+=k->word;out+=std::to_string(mapped);out+=' ';
+  }else{
+   if(k->word=="uc"&&(!k->has||k->number<0||k->number>4))return {};
+   if(k->word=="fs"&&(!k->has||k->number<2||k->number>144))return {};
+   out.append(s.substr(p,k->end-p));
+   if(k->word=="plain"){out+=' ';out+=defaults();}
+  }
+  p=k->end;
+ }
+ if(depth)return {};return out;
+}
+}
+inline std::optional<std::vector<std::uint8_t>> composeTextRtf(const std::vector<std::vector<std::uint8_t>>& inputs,std::u16string_view separator){
+ if(auto simple=composeSimpleRtf(inputs,separator))return simple;
+ if(inputs.empty())return {};
+ using namespace rtf_compose;
+ std::vector<Document> docs;std::vector<std::string> fonts,colors{""};
+ for(const auto& input:inputs){auto d=parse(input);if(!d||(!docs.empty()&&d->codepage!=docs.front().codepage))return {};docs.push_back(std::move(*d));}
+ // When some sources have explicit fonts, a source with an implicit font
+ // cannot be faithfully mapped onto a different document default.
+ const bool explicitFonts=std::any_of(docs.begin(),docs.end(),[](const auto& d){return !d.fonts.empty();});
+ std::string body;bool first=true;const auto sep=separatorRtf(separator);
+ auto remap=[](std::vector<std::string>& target,const std::string& value)->int{
+  auto i=std::find(target.begin(),target.end(),value);if(i!=target.end())return static_cast<int>(i-target.begin());
+  if(target.size()>=256)return -1;target.push_back(value);return static_cast<int>(target.size()-1);
+ };
+ for(const auto& doc:docs){
+  if(explicitFonts&&doc.fonts.empty())return {};
+  std::map<int,int> fm;std::vector<int> cm;
+  for(const auto& [id,font]:doc.fonts){auto index=remap(fonts,font);if(index<0)return {};fm.emplace(id,index);}
+  for(const auto& color:doc.colors){auto index=remap(colors,color);if(index<0)return {};cm.push_back(index);}
+  if(cm.empty())cm.push_back(0);
+  auto text=rewrite(doc,fm,cm);if(!text||body.size()+sep.size()+text->size()+4>ClipboardPayload::maxBytes-65536)return {};
+  if(!first)body+="{\\uc1 "+sep+"}";first=false;body+='{';body+=*text;body+='}';
+ }
+ std::string out="{\\rtf1\\ansi\\ansicpg"+std::to_string(docs.front().codepage)+"\\uc1";
+ if(!fonts.empty()){
+  out+="\\deff0{\\fonttbl";for(std::size_t i=0;i<fonts.size();++i)out+="{\\f"+std::to_string(i)+" "+fonts[i]+"}";out+='}';
+ }
+ if(colors.size()>1){out+="{\\colortbl";for(const auto& color:colors)out+=color+";";out+='}';}
+ out+=' ';out+=body;out+='}';
+ if(out.size()>=ClipboardPayload::maxBytes)return {};
+ std::vector<std::uint8_t> bytes(out.begin(),out.end());bytes.push_back(0);return bytes;
 }
 }
