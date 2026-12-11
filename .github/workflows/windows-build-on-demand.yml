@@ -29,6 +29,7 @@ on:
       - 'scripts/compare-ditto-parity.py'
       - 'scripts/compare-ditto-parity.ps1'
       - 'scripts/compare-native-binaries.ps1'
+      - 'scripts/test-native-tray-commands.ps1'
       - 'scripts/compare-native-binaries.py'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
