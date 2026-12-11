@@ -18,17 +18,34 @@ inline void traceClipboardRestore(const char* stage,DWORD expected=0,long result
 // replacement it may be disconnected or unable to render delayed data.
 class ClipboardSnapshot final{
  struct Release{void operator()(IDataObject* p)const noexcept{if(p)p->Release();}};
+ // Native handles are fully materialized before the clipboard is replaced.
+ // Ownership transfers to Windows only after successful SetClipboardData.
+ struct NativeMedium{
+  CLIPFORMAT format=0;STGMEDIUM medium{};
+  ~NativeMedium(){if(medium.tymed)ReleaseStgMedium(&medium);}
+  HANDLE handle()const noexcept{
+   switch(medium.tymed){
+   case TYMED_HGLOBAL:return medium.hGlobal;
+   case TYMED_GDI:return medium.hBitmap;
+   case TYMED_ENHMF:return medium.hEnhMetaFile;
+   case TYMED_MFPICT:return medium.hMetaFilePict;
+   default:return nullptr;
+   }
+  }
+ };
+ std::vector<std::unique_ptr<NativeMedium>> direct_;
+ bool requiresOle_=false;
  Win32ClipboardCapturePort port_;
  std::unique_ptr<IDataObject,Release> original_,replacement_;
  ClipboardCaptureToken originalToken_{},replacementToken_{};
  bool ready_=false,empty_=false;
 public:
- enum class Restore{restored,changed,failed};
+ enum class Restore{restored,changed,failed,partial};
  ClipboardSnapshot()=default;
  ClipboardSnapshot(const ClipboardSnapshot&)=delete;
  ClipboardSnapshot& operator=(const ClipboardSnapshot&)=delete;
  bool ready()const noexcept{return ready_;}
- void clear()noexcept{replacement_.reset();original_.reset();originalToken_={};replacementToken_={};ready_=empty_=false;}
+ void clear()noexcept{direct_.clear();requiresOle_=false;replacement_.reset();original_.reset();originalToken_={};replacementToken_={};ready_=empty_=false;}
  bool capture()noexcept{
   clear();
   try{
@@ -47,8 +64,23 @@ public:
     if(read.status!=ClipboardPayloadReadStatus::ok)return false;
     std::unique_ptr<IDataObject,Release> saved(prepareNamedClipboard(read.named,true));
     if(!saved)return false;
+    // Indexed virtual file streams require IDataObject semantics. All other
+    // formats can use the same direct Win32 publication as Ditto.
+    const bool requiresOle=std::any_of(read.named.begin(),read.named.end(),[](const auto& f){return virtualIndex(f.name).has_value();});
+    std::vector<std::unique_ptr<NativeMedium>> native;
+    if(!requiresOle){
+     for(const auto& item:read.named){
+      const auto format=snapshotWriteFormat(item.name);
+      auto data=std::make_unique<NativeMedium>();data->format=format;
+      FORMATETC request{format,nullptr,DVASPECT_CONTENT,-1,namedGdiMedium(format)};
+      if(!format||FAILED(saved->GetData(&request,&data->medium))||data->medium.pUnkForRelease||!data->handle())return false;
+      native.push_back(std::move(data));
+     }
+    }
     if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed)continue;
-    original_=std::move(saved);originalToken_=observed.token;ready_=true;return true;
+    direct_=std::move(native);requiresOle_=requiresOle;
+    original_=std::move(saved);originalToken_=observed.token;ready_=true;
+    traceClipboardRestore(requiresOle?"snapshot-ole":"snapshot-native",originalSequence(),static_cast<long>(direct_.size()));return true;
    }
   }catch(...){}
   clear();return false;
@@ -76,13 +108,37 @@ public:
   if(current!=S_OK){traceClipboardRestore("replacement-changed",static_cast<DWORD>(replacementToken_.generation),current);return false;}
   return true;
  }
- Restore restore()noexcept{
+ Restore restore(HWND owner)noexcept{
   if(!replacementIntact()){clear();return Restore::changed;}
-  // Prebuilt, owned data; no foreign delayed rendering during restoration.
-  const auto result=OleSetClipboard(empty_?nullptr:original_.get());
-  traceClipboardRestore("restore-publish",static_cast<DWORD>(replacementToken_.generation),result);
-  if(FAILED(result))return Restore::failed;
-  clear();return Restore::restored;
+  if(requiresOle_){
+   // Indexed virtual files cannot be represented as one native handle per
+   // format. Keep their owned stream data object, never flatten them.
+   const auto result=OleSetClipboard(original_.get());
+   traceClipboardRestore("restore-ole",static_cast<DWORD>(replacementToken_.generation),result);
+   if(FAILED(result))return Restore::failed;
+   clear();return Restore::restored;
+  }
+  if(!owner||!IsWindow(owner)||GetWindowThreadProcessId(owner,nullptr)!=GetCurrentThreadId())return Restore::failed;
+  // Acquire the clipboard lock before the final token validation and keep
+  // it across EmptyClipboard/SetClipboardData. A different process cannot
+  // publish a new clipboard between validation and native restoration.
+  const auto current=port_.observe();
+  if(!current.ready()||!replacementIntact())return Restore::failed;
+  if(!OpenClipboard(owner))return Restore::failed;
+  struct Close{~Close(){CloseClipboard();}} close;
+  if(port_.validate(current.token)!=ClipboardCaptureStatus::observed)return Restore::failed;
+  if(!EmptyClipboard())return Restore::failed;
+  bool complete=true;
+  for(auto& item:direct_){
+   SetLastError(ERROR_SUCCESS);
+   const auto written=SetClipboardData(item->format,item->handle());
+   const auto error=written?ERROR_SUCCESS:GetLastError();
+   traceClipboardRestore("restore-native-format",item->format,static_cast<long>(error));
+   if(written)item->medium={}; // Windows now owns the native handle.
+   else complete=false;
+  }
+  traceClipboardRestore("restore-native-complete",static_cast<DWORD>(replacementToken_.generation),complete?0:1);
+  clear();return complete?Restore::restored:Restore::partial;
  }
 };
 }

@@ -154,7 +154,11 @@ function Replay([string]$exe,[string]$kind){
    $env:DASTE_CI_PASTE_READY=Join-Path $outputPath 'candidate-buffer-paste-ready.txt'
    $env:DASTE_CI_PASTE_RESULT=Join-Path $outputPath 'candidate-buffer-paste.txt'
    $env:DASTE_CI_BUFFER_RESTORE='1'
-   try{Invoke-Producer '--ci-paste-target'}finally{Remove-Item Env:DASTE_CI_BUFFER_RESTORE -ErrorAction SilentlyContinue}
+   try{Invoke-Producer '--ci-paste-target'}finally{
+    Remove-Item Env:DASTE_CI_BUFFER_RESTORE -ErrorAction SilentlyContinue
+    $detail="$env:DASTE_CI_PASTE_RESULT.restore-detail"
+    if(Test-Path -LiteralPath $detail){Get-Content -LiteralPath $detail | ForEach-Object {Write-Host $_}}
+   }
    if((Get-Content -LiteralPath "$env:DASTE_CI_PASTE_RESULT.restore" -Raw) -ne 'original text + ignore marker + custom bytes restored'){throw 'Buffer clipboard restoration failed'}
    Read-Snapshot $db (Join-Path $outputPath 'candidate-post-buffer.json')
    $afterBuffer=Get-Content -LiteralPath (Join-Path $outputPath 'candidate-post-buffer.json') -Raw | ConvertFrom-Json

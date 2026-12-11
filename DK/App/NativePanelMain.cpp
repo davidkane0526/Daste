@@ -70,8 +70,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   if(GetTickCount64()<restoreAt_)return;
   // Ditto allows Shift to suppress the scheduled restoration.
   if(GetAsyncKeyState(VK_SHIFT)&0x8000){dk::win32::traceClipboardRestore("shift-opt-out");finishBufferRestore();return;}
-  const auto result=bufferClipboard_.restore();
-  if(result!=dk::win32::ClipboardSnapshot::Restore::failed){finishBufferRestore();return;}
+  const auto result=bufferClipboard_.restore(owner_);
+  if(result!=dk::win32::ClipboardSnapshot::Restore::failed){finishBufferRestore(result==dk::win32::ClipboardSnapshot::Restore::partial);return;}
   if(GetTickCount64()>=restoreDeadline_)finishBufferRestore(true);
  }
  void scheduleBufferRestore(bool sent)noexcept{
@@ -79,7 +79,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   const auto delay=sent?std::clamp(backend_->settings().integer(u"DasteNativeRestoreClipboardDelay",750),0,600000):0;
   restoreAt_=GetTickCount64()+static_cast<ULONGLONG>(delay);restoreDeadline_=restoreAt_+2000;dk::win32::traceClipboardRestore("scheduled",quickSequence_,delay);
   if(!SetTimer(owner_,restoreTimer,25,nullptr)){
-   auto result=bufferClipboard_.restore();finishBufferRestore(result==dk::win32::ClipboardSnapshot::Restore::failed);return;
+   auto result=bufferClipboard_.restore(owner_);finishBufferRestore(result==dk::win32::ClipboardSnapshot::Restore::failed||result==dk::win32::ClipboardSnapshot::Restore::partial);return;
   }
   completeBufferRestore();
  }
@@ -265,7 +265,7 @@ public:
  }
  void close()noexcept override{
   if(owner_){KillTimer(owner_,quickTimer);KillTimer(owner_,importTimer);}quickId_=0;
-  if(bufferClipboard_.ready())bufferClipboard_.restore();finishBufferRestore();
+  if(bufferClipboard_.ready())bufferClipboard_.restore(owner_);finishBufferRestore();
   if(importTask_.valid()){try{importTask_.wait();(void)importTask_.get();}catch(...){}dk_native::busy=false;}
   if(foreground_){UnhookWinEvent(foreground_);foreground_=nullptr;}if(instance_==this)instance_=nullptr;
   if(backend_){try{dk_native::shutdownSyncService();dk_native::close();}catch(...){}dk::panel::unbindHost(*this);}

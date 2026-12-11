@@ -265,6 +265,8 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"Buffer restore: text=%d marker=%d custom=%d sequence=%lu\n",textRestored,markerRestored,customRestored,static_cast<unsigned long>(GetClipboardSequenceNumber()));
       std::ofstream evidence(std::filesystem::path(std::wstring(resultPath)+L".restore"),std::ios::binary);
       evidence<<(restored?"original text + ignore marker + custom bytes restored":"restore failed");
+      std::ofstream detail(std::filesystem::path(std::wstring(resultPath)+L".restore-detail"),std::ios::binary);
+      detail<<"text="<<textRestored<<" marker="<<markerRestored<<" custom="<<customRestored<<" sequence="<<GetClipboardSequenceNumber()<<"\n";
       if(!restored){DestroyWindow(root);return 107;}
      }
      DestroyWindow(root);return match?0:100;
@@ -528,10 +530,20 @@ int main(int argc,char** argv) {
      {
       LocalNamedFormats original{{"CF_UNICODETEXT",{65,0,0,0}},{"Clipboard Viewer Ignore",{73,0}},{"Daste.CI.SnapshotBytes",{0,255,13,0}}};
       auto* saved=prepareNamedClipboard(original,true);assert(saved&&SUCCEEDED(OleSetClipboard(saved)));saved->Release();
+      HWND restoreOwner=CreateWindowExW(0,L"STATIC",L"Daste CI restore owner",WS_POPUP,0,0,1,1,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);assert(restoreOwner);
+      struct RestoreOwner{HWND hwnd;~RestoreOwner(){DestroyWindow(hwnd);}} ownerGuard{restoreOwner};
       ClipboardSnapshot snapshot;assert(snapshot.capture()&&snapshot.originalIntact());
       actual.watchPublication();assert(actual.writeLocalNamed(fixture).written()&&snapshot.markReplacement(actual.takePublication()));
       assert(OpenClipboard(nullptr));assert(GetClipboardData(CF_UNICODETEXT));CloseClipboard();
-      assert(snapshot.replacementIntact()&&snapshot.restore()==ClipboardSnapshot::Restore::restored);
+      assert(snapshot.replacementIntact()&&snapshot.restore(restoreOwner)==ClipboardSnapshot::Restore::restored);
+      // The previous test only read via OLE and missed native interoperability.
+      assert(OpenClipboard(nullptr));
+      for(const auto& f:original){
+       auto h=GetClipboardData(snapshotWriteFormat(f.name));assert(h);
+       auto p=static_cast<const std::uint8_t*>(GlobalLock(h));
+       assert(p&&GlobalSize(h)>=f.bytes.size()&&std::equal(f.bytes.begin(),f.bytes.end(),p));GlobalUnlock(h);
+      }
+      CloseClipboard();
       IDataObject* restored=nullptr;assert(SUCCEEDED(OleGetClipboard(&restored))&&restored);
       for(const auto& f:original){
        FORMATETC req{snapshotWriteFormat(f.name),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};STGMEDIUM m{};
@@ -541,7 +553,7 @@ int main(int argc,char** argv) {
       restored->Release();
       assert(snapshot.capture());actual.watchPublication();assert(actual.writeLocalNamed(fixture).written()&&snapshot.markReplacement(actual.takePublication()));
       LocalNamedFormats newer{{"CF_UNICODETEXT",{90,0,0,0}}};assert(actual.writeLocalNamed(newer).written());
-      assert(!snapshot.replacementIntact()&&snapshot.restore()==ClipboardSnapshot::Restore::changed);
+      assert(!snapshot.replacementIntact()&&snapshot.restore(restoreOwner)==ClipboardSnapshot::Restore::changed);
       assert(OpenClipboard(nullptr));auto h=GetClipboardData(CF_UNICODETEXT);auto p=static_cast<const wchar_t*>(GlobalLock(h));assert(p&&p[0]==L'Z');GlobalUnlock(h);CloseClipboard();
      }
      OleSetClipboard(nullptr);
