@@ -119,7 +119,7 @@ jobs:
           $env:DASTE_REAL_CLIPBOARD_TEST = "1"
           $env:DASTE_CI_CAPTURE_TRACE = "1"
           $env:DASTE_PARITY_OUTPUT = Join-Path $env:GITHUB_WORKSPACE "build/native-parity.tsv"
-          ctest --test-dir build/native-tests -C Release -R "^windows_clipboard_data_object$" --output-on-failure --no-tests=error
+          ctest --test-dir build/native-tests -C Release -R "^windows_clipboard_data_object$" --repeat until-fail:3 --verbose --no-tests=error 2>&1 | Tee-Object -FilePath build/native-clipboard-repeat.log
           if ($LASTEXITCODE) { throw "Real OLE clipboard test failed" }
       - name: Preserve native real-clipboard reference fixture
         if: always()
@@ -129,6 +129,7 @@ jobs:
           path: |
             build/native-parity.tsv
             build/native-burst.tsv
+            build/native-clipboard-repeat.log
             build/native-tests/Release/windows_clipboard_data_object_test.exe
           if-no-files-found: error
           retention-days: 7

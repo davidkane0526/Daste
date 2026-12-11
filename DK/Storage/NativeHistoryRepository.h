@@ -96,7 +96,10 @@ public:
  std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false)override{
   using namespace sqlite_write;
   if(!validHistoryQuery({std::string(text),before,limit})||kind<0||kind>6||board<0)throw std::invalid_argument("panel query");
-  S::Tx tx(db(),"BEGIN");auto pins=page(text,0,200,kind,board,favorites,true),ordinary=page(text,before,limit,kind,board,favorites,false);
+  // Share icons only within a coherent view snapshot. A separate capture
+   // connection may have updated pixels since the previous query.
+   icons_.clear();
+   S::Tx tx(db(),"BEGIN");auto pins=page(text,0,200,kind,board,favorites,true),ordinary=page(text,before,limit,kind,board,favorites,false);
   auto q=prepare(db(),"SELECT id,substr(title,1,128) FROM clips WHERE is_group=1 ORDER BY title COLLATE NOCASE,id LIMIT 100");int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW)ordinary.boards.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});require(rc==SQLITE_DONE);q.reset();pins.boards=ordinary.boards;tx.commit();return {std::move(pins),std::move(ordinary)};
  }
  ClipDetail detail(std::int64_t id)override{

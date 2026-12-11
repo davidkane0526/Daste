@@ -382,6 +382,9 @@ int selfTest(bool acrylic=false){
   }
   if(!shown)return 22;
   if(!ui.trayMenuSelfTest())return 42;
+   // Verify persistent-only entries without binding another UI or opening
+   // the real standalone profile: menu construction is pure Win32.
+   {NativePanelFrontend standaloneMenu(true);if(!standaloneMenu.trayMenuSelfTest())return 44;}
   // Real Explorer restart remains a separate desktop acceptance gate.
   wchar_t ci[16]{};if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&!host.trayRecoverySelfTest())return 43;
   // Exercise every supported native settings value and toggle without

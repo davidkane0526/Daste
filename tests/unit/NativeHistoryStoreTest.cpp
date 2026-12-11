@@ -284,7 +284,17 @@ int main(int argc,char** argv){
    assert(store.readPlainPayload(first.id).payload==text);
   }
   {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);
-   {NativeHistoryRepository icons(namedPath);auto page=icons.queryLayers("",0,48,0).second;assert(page.rows.size()==2&&page.rows.front().ownerExe=="word.exe"&&page.rows.front().appIcon&&page.rows.front().appIcon->width==64);assert(page.rows[0].appIcon==page.rows[1].appIcon);}
+   {NativeHistoryRepository icons(namedPath);auto page=icons.queryLayers("",0,48,0).second;assert(page.rows.size()==2&&page.rows.front().ownerExe=="word.exe"&&page.rows.front().appIcon&&page.rows.front().appIcon->width==64);assert(page.rows[0].appIcon==page.rows[1].appIcon);
+     const auto originalIcon=page.rows.front().appIcon;
+     LocalClipboardRecord updated{text,"win32:word.exe",150,{{"CF_UNICODETEXT",{65,0,0,0}},{"Vendor.Custom",{0,254,3}}}};
+     updated.sourceIcon.assign(ownerIconBytes,0);
+     for(std::size_t i=0;i<updated.sourceIcon.size();i+=4){updated.sourceIcon[i]=80;updated.sourceIcon[i+3]=255;}
+     auto update=reopened.saveLocal(updated);
+     assert(update.status==LocalSaveStatus::duplicate&&update.revision!=0&&reopened.count()==2);
+     auto refresh=icons.queryLayers("",0,48,0).second;
+     assert(refresh.rows.size()==2&&refresh.rows[0].appIcon&&refresh.rows[0].appIcon==refresh.rows[1].appIcon);
+     assert(refresh.rows[0].appIcon->bgra==updated.sourceIcon&&originalIcon->bgra!=updated.sourceIcon);
+    }
    LocalClipboardRecord safe{text,"win32:notepad.exe",200,{{"CF_UNICODETEXT",{65,0,0,0}},{"CF_LOCALE",{9,4,0,0}}},true};
    auto saved=reopened.saveLocal(safe);assert(saved.status==LocalSaveStatus::inserted&&reopened.readPayload(saved.id).payload==text&&reopened.readLocalNamed(saved.id)->size()==2);
    assert(reopened.saveLocal(safe).status==LocalSaveStatus::duplicate);
