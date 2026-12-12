@@ -8,5 +8,7 @@ int main(){
  assert(t.bgra[4]==127&&t.bgra[5]==255&&t.bgra[6]==127&&t.bgra[7]==255);
  assert(dk::pngThumbnail(png,8).bgra.empty());
  std::atomic<bool> cancelled{true};assert(dk::pngThumbnail(png,sizeof(png),160,&cancelled).bgra.empty());
+ assert(dk::pngThumbnail(png,sizeof(png),1,nullptr,1).bgra.empty());
+ assert(dk::pngThumbnail(png,sizeof(png),1,nullptr,2).bgra==t.bgra);
  auto reduced=dk::pngThumbnail(png,sizeof(png),1);assert(reduced.width==1&&reduced.height==1);
 }

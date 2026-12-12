@@ -5,6 +5,7 @@
 #include "ApplicationHost.h"
 #include "EngineCompatibility.h"
 #include "ClipboardLoadPort.h"
+#include "../Core/ClipboardPayload.h"
 #include "../Storage/HistoryViewRepository.h"
 #include <atomic>
 #include <memory>
@@ -14,6 +15,7 @@ namespace dk {
 struct BackendCapabilities {
  bool pasteScripts=false;
  bool searchModes=false;
+ bool imageComposition=false;
 };
 struct HistoryReadStats{std::uint64_t thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailBytes=0;};
 // A read session belongs to one worker and one repository scope; cancellation
@@ -33,6 +35,9 @@ class IApplicationBackend{
 public:
  virtual ~IApplicationBackend()=default;
  virtual BackendCapabilities capabilities()const noexcept{return {};}
+ // Worker prepares owned bytes. Only the clipboard owner may stage the result.
+ virtual ClipboardPayload composeImages(const std::vector<ClipId>&,bool){return {};}
+ virtual bool stageImage(const ClipboardPayload&)noexcept{return false;}
  virtual rules::Book* applicationRules()noexcept{return nullptr;}
  virtual ISettingsStore& settings()noexcept=0;
  virtual IHistoryLocation& historyLocation()noexcept=0;

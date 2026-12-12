@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
+#include "../../DK/Core/ImageComposition.h"
 #include "../../DK/Adapters/Win32ClipboardSnapshot.h"
 #include "Win32ClipboardChangeSource.h"
 #include "Win32NativeCaptureSession.h"
@@ -374,7 +375,11 @@ int main(int argc,char** argv) {
       bool restored=false,textRestored=false,markerRestored=false,customRestored=false;const auto end=GetTickCount64()+5000;
       while(GetTickCount64()<end){
        pump();
-       if(OpenClipboard(root)){
+       // The source edit already contains the expected text for copy.
+       // Do not lock its clipboard while Daste is trying to snapshot it.
+       DWORD observedOwner=0;
+       GetWindowThreadProcessId(GetClipboardOwner(),&observedOwner);
+       if(GetClipboardSequenceNumber()!=beforeBuffer&&observedOwner&&observedOwner!=GetCurrentProcessId()&&OpenClipboard(root)){
         textRestored=matches(CF_UNICODETEXT,sentinel,sizeof(sentinel));
         markerRestored=matches(RegisterClipboardFormatW(L"Clipboard Viewer Ignore"),marker,sizeof(marker));
         customRestored=matches(customFormat,customBytes,sizeof(customBytes));
@@ -384,7 +389,7 @@ int main(int argc,char** argv) {
        }
        if(restored)break;Sleep(50);
       }
-      std::fprintf(stderr,"Buffer restore: text=%d marker=%d custom=%d sequence=%lu\n",textRestored,markerRestored,customRestored,static_cast<unsigned long>(GetClipboardSequenceNumber()));
+      std::fprintf(stderr,"Buffer restore: before=%lu text=%d marker=%d custom=%d sequence=%lu\n",static_cast<unsigned long>(beforeBuffer),textRestored,markerRestored,customRestored,static_cast<unsigned long>(GetClipboardSequenceNumber()));
       std::ofstream evidence(std::filesystem::path(std::wstring(resultPath)+L".restore"),std::ios::binary);
       evidence<<(restored?"original text + ignore marker + custom bytes restored":"restore failed");
       std::ofstream detail(std::filesystem::path(std::wstring(resultPath)+L".restore-detail"),std::ios::binary);
@@ -666,6 +671,19 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"Structured IStorage: real OLE storage read passed; native partial capture and strict snapshot rejection verified (known unsupported medium)\n");
      }
      Win32ClipboardPayloadWriter actual;
+     for(bool horizontal:{false,true}){
+      ImageComposition canvas(horizontal);
+      assert(canvas.append({1,1,{11,22,33,255}})&&canvas.append({1,1,{44,55,66,255}}));
+      auto joined=canvas.finish();
+      assert(actual.write(joined).written()&&OpenClipboard(nullptr));
+      auto handle=GetClipboardData(CF_DIB);
+      const auto& expected=joined.find(ClipboardFormatId::dib)->bytes;
+      assert(handle&&GlobalSize(handle)>=expected.size());
+      auto* pixels=GlobalLock(handle);
+      assert(pixels&&std::memcmp(pixels,expected.data(),expected.size())==0);
+      GlobalUnlock(handle);CloseClipboard();
+     }
+     std::fprintf(stderr,"Joined horizontal and vertical bitmap bytes verified via GetClipboardData\n");
      // Browser consumers use GetClipboardData, not only IDataObject::GetData.
      {
       LocalNamedFormats browser{{"CF_UNICODETEXT",{65,0,0,0}},{"HTML Format",{60,98,62,65,60,47,98,62,0}}};

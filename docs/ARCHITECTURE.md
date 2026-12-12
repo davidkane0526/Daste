@@ -174,3 +174,5 @@ Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboa
 `partial` 从读取器经协调器传到本地记录，强制禁用同步。快照或格式筛选发生损失时独立保存标记，面板仓库查询后交给 UI 展示。
 
 原生搜索通过 BackendCapabilities.searchModes 启用。Services/SearchSyntax.h 负责模式与筛选组合，Storage/HistorySearch.h 用绑定参数和只在该连接可用的 SQLite 函数执行筛选。分页和置顶排序前过滤。默认搜索不读取正文，显式正文搜索在只读工作线程按需解码，不新增明文索引。新请求可取消旧查询和模式匹配。
+
+图片拼接通过 IApplicationBackend 的 composeImages 和 stageImage 分离。后台只读连接取得本地格式，Windows WIC 负责 PNG，Core/DibPixels.h 读取 RGB24/32 的未压缩 DIB，Core/ImageComposition.h 输出 32 位 CF_DIB。单边上限 8192 像素，含白边及头部不超过 16 MiB，PNG 输入不超过 8 MiB。面板校验前台窗口、目标代次、查询代次、选中 ID、数据库和剪贴板序号后，由 OLE 所属线程写入并复用焦点恢复流程。

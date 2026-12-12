@@ -368,6 +368,32 @@ int main(int argc,char** argv){
   assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);
   assert(!nativePlatform.shell().start(false,nullptr,nullptr,nullptr)&&nativePlatform.shell().stop());
 #endif
+  auto savePicture=[&](unsigned width,unsigned height,unsigned char blue){
+   std::vector<std::uint8_t> dib(40+4*width*height);
+   dib[0]=40;dib[4]=static_cast<unsigned char>(width);dib[8]=static_cast<unsigned char>(height);dib[12]=1;dib[14]=32;
+   for(unsigned j=0;j<width*height;++j)dib[40+4*j]=static_cast<unsigned char>(blue+j);
+   ClipboardPayload data;
+   assert(data.add(ClipboardFormatId::dib,std::move(dib))==ClipboardPayloadStatus::ok);
+   auto row=capture.saveLocal({data,"win32:paint.exe",3000u+blue});
+   assert(row.status==LocalSaveStatus::inserted);return row.id;
+  };
+  auto left=savePicture(1,2,10),right=savePicture(2,1,20);
+  auto& api=native.backend();
+  assert(api.capabilities().imageComposition&&!a.backend().capabilities().imageComposition);
+  auto result=api.composeImages({left,right},true);
+  assert(api.stageImage(result));
+  auto& pixels=result.find(ClipboardFormatId::dib)->bytes;
+  assert(pixels.size()==64&&pixels[4]==3&&pixels[8]==2);
+  assert(pixels[40]==10&&pixels[44]==255&&pixels[48]==255&&pixels[52]==11&&pixels[56]==20&&pixels[60]==21);
+  auto stacked=api.composeImages({right,left},false);
+  auto& rows=stacked.find(ClipboardFormatId::dib)->bytes;
+  assert(rows[4]==2&&rows[8]==3&&rows[40]==10&&rows[44]==255&&rows[48]==11&&rows[56]==20&&rows[60]==21);
+  assert(api.composeImages({left,left},true).empty()&&api.composeImages({left,saved.id},true).empty());
+  assert(!api.stageImage(p));
+  ImageComposition oversized(true);
+  assert(oversized.append({1,8192,std::vector<std::uint8_t>(8192*4)}));
+  assert(!oversized.append({8192,1,std::vector<std::uint8_t>(8192*4)}));
+  assert(oversized.finish().empty());
  }
  std::filesystem::remove(nativePath);
 }

@@ -1,3 +1,4 @@
+#include "ImageComposition.h"
 #include "ContentExclusions.h"
 #include "FileDrop.h"
 #include "OwnerIconPixels.h"

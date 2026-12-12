@@ -1,5 +1,9 @@
 #pragma once
 #include "../Services/BackendOwner.h"
+#include "../Core/ImageComposition.h"
+#ifdef _WIN32
+#include "../Adapters/Win32PngPixels.h"
+#endif
 #include "../Storage/NativeHistoryRepository.h"
 #include "../Services/PayloadClipboardLoader.h"
 namespace dk::app {
@@ -38,7 +42,32 @@ public:
   if(path_.empty()||path_==":memory:")throw std::invalid_argument("native backend needs persistent scope");
   NativeHistoryStore check(path_);
  }
- BackendCapabilities capabilities()const noexcept override{return {.searchModes=true};}
+ BackendCapabilities capabilities()const noexcept override{return {.searchModes=true,.imageComposition=true};}
+ ClipboardPayload composeImages(const std::vector<ClipId>& ids,bool horizontal)override{
+  if(ids.size()<2||!validClipboardLoad({ids}))return {};
+  NativeHistoryStore source(path_,false,true);
+  ImageComposition canvas(horizontal);
+  for(auto id:ids){
+   if(!canvas.remaining())return {};
+   auto read=source.readCompositionPayload(id);
+   if(read.status!=ClipboardLoadStatus::loaded)return {};
+   Thumbnail image;
+#ifdef _WIN32
+   if(auto png=read.payload.find(ClipboardFormatId::png))
+    image=pngThumbnail(png->bytes.data(),png->bytes.size(),160,nullptr,canvas.remaining());
+#endif
+   for(auto format:{ClipboardFormatId::dib,ClipboardFormatId::dibV5}){
+    if(image.width)break;
+    if(auto dib=read.payload.find(format))
+     image=dibThumbnail(dib->bytes.data(),dib->bytes.size(),160,nullptr,canvas.remaining());
+   }
+   if(!canvas.append(std::move(image)))return {};
+  }
+  return canvas.finish();
+ }
+ bool stageImage(const ClipboardPayload& image)noexcept override{
+  return image.formatCount()==1&&image.contains(ClipboardFormatId::dib)&&ports_.writer.write(image).written();
+ }
  rules::Book* applicationRules()noexcept override{return &rules_;}
  ISettingsStore& settings()noexcept override{return ports_.settings;}
  IHistoryLocation& historyLocation()noexcept override{return ports_.location;}

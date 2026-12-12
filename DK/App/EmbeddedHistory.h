@@ -873,6 +873,53 @@ void completeClipMutation(HWND hwnd){
 }
 
 void requestPreview(HWND hwnd);
+void dispatchMultiPaste(HWND hwnd,std::vector<dk::ClipId> ids){
+    if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)||!pasteTargetPort.validTarget()){busy=false;status=tr(L"Copied without sending paste");InvalidateRect(hwnd,nullptr,FALSE);return;}
+    nativePasteIds=std::move(ids);pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
+    if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){nativePasteIds.clear();pastePending=false;busy=false;return;}
+    finishFocusPaste(hwnd);return;
+}
+constexpr UINT_PTR imagePasteTimer=528;
+dk::BackgroundTaskSlot<dk::ClipboardPayload> imagePasteTask{databaseTaskGate};
+std::uint64_t targetGeneration=0;
+struct ImagePasteRequest {
+ std::vector<dk::ClipId> ids;
+ DWORD sequence=0;
+ std::uint64_t target=0,history=0;
+} imageRequest;
+void startImagePaste(HWND hwnd,bool horizontal){
+ if(busy||loading||nativeTrial||!sameDatabase()||!currentSearchForAction(hwnd))return;
+ auto& provider=dk::panel::backend();
+ auto ids=selectedIds();
+ const auto seq=GetClipboardSequenceNumber();
+ if(!seq||ids.size()<2||!provider.capabilities().imageComposition)return;
+ imageRequest={ids,seq,targetGeneration,activeGeneration};
+ if(provider.settings().integer(u"DasteNativeReverseMultiPaste",0))std::reverse(ids.begin(),ids.end());
+ if(!SetTimer(hwnd,imagePasteTimer,40,nullptr)||
+    !dk::launchBackgroundTask(imagePasteTask,[backend=&provider,ids=std::move(ids),horizontal]{
+      return backend->composeImages(ids,horizontal);
+    })){
+  KillTimer(hwnd,imagePasteTimer);imageRequest={};status=tr(L"Multi-copy failed");
+ }else busy=true;
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
+void completeImagePaste(HWND hwnd){
+ if(!imagePasteTask.valid()||imagePasteTask.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+ KillTimer(hwnd,imagePasteTimer);
+ auto request=std::move(imageRequest);
+ dk::ClipboardPayload image;
+ try{image=imagePasteTask.get();}catch(...){}
+ if(!image.empty()&&IsWindowVisible(hwnd)&&GetForegroundWindow()==hwnd&&!transition.closing()&&
+    request.target==targetGeneration&&request.history==activeGeneration&&!loading&&!nativeTrial&&
+    sameDatabase()&&request.ids==selectedIds()&&request.sequence==GetClipboardSequenceNumber()&&
+    dk::panel::backend().stageImage(image)){
+  dispatchMultiPaste(hwnd,std::move(request.ids));return;
+ }
+ busy=false;
+ status=image.empty()?(language?L"无法拼接，请检查图片格式和尺寸":L"Check image formats and dimensions"):
+  tr(L"Multi-copy failed");
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptGuid=std::wstring()) {
  if(archivePreview){if(command==0)requestPreview(hwnd);return;}
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
@@ -886,10 +933,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
      if(prompt(hwnd,language?L"原始多选格式暂不支持。是否合并为纯文本？":L"Original multi-paste is unavailable for these formats. Combine as plain text instead?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)loaded=clipboard->load({ids,dk::PasteMode::PlainText});
     }
     if(!loaded.loaded()){busy=false;status=tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
-    if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection)||!pasteTargetPort.validTarget()){busy=false;status=tr(L"Copied without sending paste");InvalidateRect(hwnd,nullptr,FALSE);return;}
-    nativePasteIds=std::move(ids);pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64());pastePending=true;
-    if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){nativePasteIds.clear();pastePending=false;busy=false;return;}
-    finishFocusPaste(hwnd);return;
+    dispatchMultiPaste(hwnd,std::move(ids));return;
    }
    if(dk::panel::nativeProfile()&&command==2){if(!sameDatabase())return;auto ids=selectedIds();if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,language?L"删除选中的历史条目？":L"Delete the selected history entries?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)startClipMutation(hwnd,dk::ClipMutationKind::remove,std::move(ids));return;}
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -3781,6 +3825,10 @@ void cardMenu(HWND hwnd,POINT pt){
  if(archivePreview){AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,tr(L"Preview"));AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(choice==4)requestPreview(hwnd);else if(choice==9)showProperties(hwnd);return;}
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),1,tr(L"Paste"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,tr(L"Paste as plain text"));
+ if(multiple&&!nativeTrial&&dk::panel::backend().capabilities().imageComposition){
+  AppendMenuW(menu,MF_STRING,21,language?L"横向拼接图片并粘贴":L"Paste images side by side");
+  AppendMenuW(menu,MF_STRING,22,language?L"纵向拼接图片并粘贴":L"Paste images vertically");
+ }
  AppendMenuW(menu,MF_STRING,3,multiple?tr(L"Copy selected clips"):tr(L"Copy to clipboard"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,tr(L"Preview"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),8,tr(L"Edit (F2)..."));
@@ -3822,6 +3870,7 @@ void cardMenu(HWND hwnd,POINT pt){
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  if(selected>=6800&&selected-6800<scriptGuids.size()){action(hwnd,0,false,scriptGuids[selected-6800]);return;}
+ if(selected==21||selected==22){startImagePaste(hwnd,selected==21);return;}
  switch(selected){case 20:if(!multiple)editHistoryKey(hwnd,id);break;case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 17:case 18:{auto i=layout.selected;if(i<page.pinned&&((selected==17&&i>0)||(selected==18&&i+1<page.pinned))){auto& row=page.rows[i];insertCard(hwnd,{row.id,board,row.stickyOrder,true},selected==17?i-1:i+1,selected==17);}break;}case 19:pinnedOrderMenu(hwnd,pt,layout.selected);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
@@ -4049,6 +4098,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_TIMER:
    if(wp==aiResultTimer){completePreviewAi(hwnd);return 0;}
    if(wp==previewSaveTimer){completePreviewSave(hwnd);return 0;}
+   if(wp==imagePasteTimer){completeImagePaste(hwnd);return 0;}
    if(wp==clipMutationTimer){completeClipMutation(hwnd);return 0;}
    if(wp==syncSettingsTimer){completeSyncSettings(hwnd);return 0;}
    if(wp==peerConnectionTimer){pollPeerConnection(hwnd);return 0;}
@@ -4551,6 +4601,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
    KillTimer(hwnd,nativeTrialTimer);KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
+   KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};
    nativeTrialTask.drain();clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
    KillTimer(hwnd,nativeCaptureMonitor);if(nativeTrial){stopLiveSync();worker.reset();nativeTrialController.stop();nativeTrial.reset();resetTrialSyncView(hwnd);RemovePropW(hwnd,L"Daste.NativeTrial");}
    pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset();archivePreview=false;RemovePropW(hwnd,L"Daste.NativeArchivePreview"); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;
@@ -4580,7 +4631,7 @@ bool show(HWND owner,bool toggle=true) {
    GUITHREADINFO info{sizeof(info)};
    HWND child=thread&&GetGUIThreadInfo(thread,&info)?info.hwndFocus:nullptr;
    dk::panel::resolvePasteTarget(root,child,pid);
-   pasteTarget.bind(root,child?child:root,dk::panel::backend().applicationRules());
+   ++targetGeneration;pasteTarget.bind(root,child?child:root,dk::panel::backend().applicationRules());
    auto dbPath=dk::panel::PanelProfile::GetDBPath();
    auto newPath=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
