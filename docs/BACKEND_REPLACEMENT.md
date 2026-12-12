@@ -2,6 +2,22 @@
 
 功能对照固定在 Daste `27e85df` 和 Ditto `a80fd353`。历史范围见[两遍审计](DITTO_TWO_PASS_AUDIT.md)。下表追踪后续实现，发布版本单独查[发布记录](RELEASES.md)。验收结果只适用于对应提交。实际构建见 [GitHub Actions](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)。
 
+## 2026-12-12 验收记录
+
+业务提交 [a49f30b](https://github.com/davidkane0526/Daste/commit/a49f30b5f7526b46772f03cbf47af7b0207cb262) 的 [Run 48930099464](https://github.com/davidkane0526/Daste/actions/runs/48930099464) 已完成，结论为成功。未执行发布。
+
+| 验收 | 结果与范围 |
+|---|---|
+| Linux 本地 | 完整测试 60/60，独立核心 Release 33/33，两组有重叠 |
+| Ubuntu、macOS | 两个独立核心作业均成功 |
+| [Windows 原生作业](https://github.com/davidkane0526/Daste/actions/runs/48930099464/job/150489985476) | 注册测试 78/78，真实 OLE 连续三轮、独立包、已发布版本回放、13 项托盘命令和安装验证通过 |
+| 混合媒介 | 合成提供者通过真实系统剪贴板发布 Unicode 和 IStorage。有效文本可在本地捕获，同步资格关闭，严格快照被拒绝 |
+| Edge、Chrome | 两款浏览器的 Unicode 和 HTML 原始、入库、回填 SHA-256 各自一致。目标页面保留中文、表格、链接和列表 |
+| Word、Excel | BLOCKED。运行机未安装或未注册 Office，需另行实测 |
+| [独立 Ditto 对照作业](https://github.com/davidkane0526/Daste/actions/runs/48930099464/job/150493921777) | 11 种格式逐字节相同。连续复制 3 条的顺序、格式和内容一致。单独的旧集成构建作业跳过 |
+
+仍需实测真实用户旧库、管理员窗口与自动焦点恢复、长时间多设备同步。当前验证不足以移除回退路径。
+
 ## 按任务定位代码
 
 | 用户操作 | 入口与边界 | 具体实现 | 验证入口 |
