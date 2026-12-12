@@ -46,6 +46,31 @@ int main(int argc,char** argv){
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
+  const auto fixture=base+"-usage.db";std::filesystem::remove(fixture);
+  {
+   NativeHistoryStore store(fixture);NativeSettingsStore prefs(fixture);
+   assert(prefs.setInteger(u"DasteNativeAllowDuplicates",1)&&prefs.setInteger(u"DasteNativeAllowConsecutiveDuplicates",1));
+   assert(prefs.setInteger(u"DasteNativeExpireEnabled",1)&&prefs.setInteger(u"DasteNativeRetentionDays",1));
+   const auto pasted=store.saveLocal({text,"win32:test.exe",1000}).id;
+   const auto bound=store.saveLocal({text,"win32:test.exe",2000}).id;
+   assert(pasted>0&&bound>pasted&&store.setHistoryShortcut(bound,HistoryShortcutAction::pasteOrOpen,581,true));
+   constexpr std::int64_t day=86400000;
+   store.recordPaste({pasted},day);
+   store.recordPaste({pasted},day-1);
+   assert(store.cleanupHistory(2*day)==0&&store.count()==2);
+   assert(store.cleanupHistory(2*day+1)==1&&store.historyShortcuts().size()==1);
+   assert(prefs.setInteger(u"DasteNativeLimitEnabled",1)&&prefs.setInteger(u"DasteNativeMaxEntries",1));
+   assert(store.saveLocal({text,"win32:test.exe",3*day}).status==LocalSaveStatus::inserted);
+   assert(store.count()==2&&store.historyShortcuts().front().id==bound);
+   assert(store.setHistoryShortcut(bound,HistoryShortcutAction::pasteOrOpen,0,true));
+   assert(store.cleanupHistory(3*day)==1&&store.count()==1);
+  }
+  {auto old=open(fixture);exec(old.get(),"DROP TABLE native_clip_usage");}
+  {NativeHistoryRepository ro(fixture,true);assert(ro.query({"A",0,10}).records.size()==1);}
+  {NativeHistoryStore upgraded(fixture,false);assert(upgraded.count()==1);}
+  std::filesystem::remove(fixture);
+ }
+ {
   auto fixture=base+"-prefs.db";std::filesystem::remove(fixture);
   {NativeHistoryStore store(fixture);NativeSettingsStore prefs(fixture);
    assert(prefs.setInteger(u"DasteNativeAllowDuplicates",1));
@@ -64,7 +89,7 @@ int main(int argc,char** argv){
    assert(store.count()==2&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded&&store.readPayload(second.id).status==ClipboardLoadStatus::unavailable);
    assert(store.assignCopyBuffer(0,third.id)&&store.copyBuffer(0)==third.id&&!store.assignCopyBuffer(5,third.id));
    assert(store.assignCopyBuffer(0,first.id)&&store.copyBuffer(0)==first.id);
-   store.recordPaste({third.id});assert(prefs.integer(u"DasteNativeTotalPastes",0)==1);
+   store.recordPaste({third.id},2000);assert(prefs.integer(u"DasteNativeTotalPastes",0)==1);
    assert(prefs.setInteger(u"DasteNativeLimitEnabled",0)&&prefs.setInteger(u"DasteNativeExpireEnabled",1)&&prefs.setInteger(u"DasteNativeRetentionDays",1));
    assert(store.cleanupHistory(172800000)==1&&store.count()==1&&store.readPayload(first.id).status==ClipboardLoadStatus::loaded);
   }std::filesystem::remove(fixture);
@@ -139,6 +164,8 @@ int main(int argc,char** argv){
    "INSERT INTO Main VALUES(7,'Group',100,1,0,0,1,1,-2147483647,-2147483647,0),(8,'Text',101,0,7,123,2,3,4,5,456),(9,'Unknown',102,0,7,0,6,7,-2147483647,-2147483647,789);"
    "INSERT INTO Data VALUES(1,8,'CF_UNICODETEXT',X'41000000'),(2,9,'CustomVendorFormat',X'00FF0102'),(4,9,'CF_UNICODETEXT',X'41000000');"
    "ALTER TABLE Main ADD COLUMN lShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN globalShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN MoveToGroupShortCut INTEGER NOT NULL DEFAULT 0;ALTER TABLE Main ADD COLUMN GlobalMoveToGroupShortCut INTEGER NOT NULL DEFAULT 0;"
+   "ALTER TABLE Main ADD COLUMN lastPasteDate INTEGER;ALTER TABLE Main ADD COLUMN QuickPasteText TEXT;"
+   "UPDATE Main SET lastPasteDate=123456,QuickPasteText='Alias42' WHERE lID=8;"
    "UPDATE Main SET lShortCut=577,globalShortCut=1,MoveToGroupShortCut=578,GlobalMoveToGroupShortCut=1 WHERE lID=7;"
    "UPDATE Main SET lShortCut=579,globalShortCut=1 WHERE lID=8;UPDATE Main SET lShortCut=580,globalShortCut=0 WHERE lID=9;"
    "CREATE TABLE daste_ui_source(clip_id INTEGER PRIMARY KEY,owner_exe TEXT NOT NULL);"
@@ -263,6 +290,7 @@ int main(int argc,char** argv){
   assert(bytes(imported)==beforeReadOnly);
   bool deniedMissing=false;try{NativeHistoryStore missing(imported+".absent",false,true);}catch(...){deniedMissing=true;}assert(deniedMissing&&!std::filesystem::exists(imported+".absent"));
   auto raw=open(imported,SQLITE_OPEN_READONLY);
+  assert(scalar(raw.get(),"SELECT count(*) FROM native_clip_usage WHERE clip_id=2 AND last_paste_ms=123456000 AND quick_paste='Alias42'")==1);
   assert(scalar(raw.get(),"SELECT count(*) FROM clips WHERE legacy_id=8 AND parent_legacy=7 AND favorite=123 AND pin=4 AND group_pin=5 AND origin=1")==1);
   assert(scalar(raw.get(),"SELECT count(*) FROM imported_formats WHERE format_name='CustomVendorFormat' AND bytes=X'00FF0102'")==1);
  }
@@ -293,6 +321,12 @@ int main(int argc,char** argv){
    assert(target.assignCopyBuffer(0,existing.id));
    auto restored=target.mergeNativeSnapshot(mergedPath,"backup-fixture");
    assert(restored.committed&&restored.records==4&&target.count()==5&&target.readPayload(existing.id).payload==text);
+   NativeHistoryRepository restoredRepo(recovered,true);
+   const auto matches=restoredRepo.query({"alias42",0,10});
+   assert(matches.records.size()==1&&matches.records.front().id==4);
+   assert(restoredRepo.queryLayers("ALIAS42",0,10,0).first.rows.size()==1);
+   target.recordPaste({4},123456001);
+   assert(restoredRepo.query({"alias42",0,10}).records.size()==1);
    // Native recovery remaps IDs and retains the destination's occupied slot.
    assert(target.copyBuffer(0)==existing.id&&target.copyBuffer(1)==5&&target.copyBuffer(2)==4&&target.copyBuffer(3)==5&&target.copyBuffer(4)==4);
    auto migratedKeys=target.historyShortcuts();assert(migratedKeys.size()==4&&migratedKeys[0].id==3&&migratedKeys[1].id==3&&migratedKeys[2].id==4&&migratedKeys[3].id==5);

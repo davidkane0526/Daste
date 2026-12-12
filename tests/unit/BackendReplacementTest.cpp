@@ -169,6 +169,10 @@ int main(int argc,char** argv){
   NativeHistoryStore capture(nativePath);ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
   const auto saved=capture.saveLocal({p,"win32:notepad.exe",1000});assert(saved.status==LocalSaveStatus::inserted);
   BackendOwner native(std::make_unique<app::NativeBackend>(nativePath,ports));PanelBackendAccess panel(native.backend());
+  assert(!native.backend().capabilities().pasteScripts);
+  bool rejectedScript=false;
+  try{native.backend().clipboardLoader(u"unsupported");}catch(const std::invalid_argument&){rejectedScript=true;}
+  assert(rejectedScript);
   auto reader=panel.reader(nativePath);std::atomic_bool cancel=false;assert(reader->detail(saved.id,cancel).text==u"A");
   auto repository=panel.history(nativePath);assert(repository->mutate({HistoryMutationKind::favorite,{saved.id},0,true}).committed());
   auto loader=panel.loader();assert(loader->load({{saved.id},PasteMode::PlainText}).loaded()&&state.last==p);

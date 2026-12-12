@@ -456,3 +456,9 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - [ ] No listener, capture queue or clipboard replacement starts from opening settings.
 - [ ] Results are discarded if the active history database path changes during the task.
 - [ ] The Windows UI fixture verifies identity load, default-off consent and name persistence.
+
+## 后端替换回归入口
+
+- `native_history_store` 覆盖过期边界、绑定快捷键保护、旧 v2 只读、Ditto 使用记录与别名迁移、原生快照 ID 重映射。
+- `native_backend_composition` 验证 Native 脚本能力声明和拒绝行为。
+- `windows_clipboard_data_object` 必须验证混合 Unicode 与 IStorage 捕获只保存在本机、不能加入同步、严格快照拒绝。注入对象与 Windows 实际剪贴板分开验收。应用验收被跳过时记为 NOT RUN。

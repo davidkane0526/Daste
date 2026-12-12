@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <ctime>
+#include "HistoryUsage.h"
 #include <map>
 #include <set>
 #include "../UI/Renderer/OwnerIcon.h"
@@ -120,10 +121,10 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   using namespace sqlite_write;
   // Protect favorites, both pin scopes, boards and board members. Retention
   // is local and opt-in, and always preserves the just-captured record.
-  constexpr const char* safe="is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 AND parent_id=0 AND NOT EXISTS(SELECT 1 FROM native_copy_buffers b WHERE b.clip_id=clips.id)";
+  constexpr const char* safe="is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 AND parent_id=0 AND NOT EXISTS(SELECT 1 FROM native_history_shortcuts s WHERE s.clip_id=clips.id) AND NOT EXISTS(SELECT 1 FROM native_copy_buffers b WHERE b.clip_id=clips.id)";
   if(nativeNumber(db,"DasteNativeExpireEnabled",0)){
    const auto days=std::clamp<std::int64_t>(nativeNumber(db,"DasteNativeRetentionDays",30),1,36500);
-   auto q=prepare(db,(std::string("DELETE FROM clips WHERE ")+safe+" AND id<>? AND captured_ms>0 AND captured_ms<?").c_str());
+   auto q=prepare(db,(std::string("DELETE FROM clips WHERE ")+safe+" AND id<>? AND captured_ms>0 AND captured_ms<?2 AND NOT EXISTS(SELECT 1 FROM native_clip_usage u WHERE u.clip_id=clips.id AND u.last_paste_ms>=?2)").c_str());
    integer(q.get(),1,keep);integer(q.get(),2,now-days*86400000ll);require(sqlite3_step(q.get())==SQLITE_DONE);
   }
   if(nativeNumber(db,"DasteNativeLimitEnabled",0)){
@@ -223,6 +224,7 @@ public:
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
+  exec(raw,history_usage::schema);
   if(scalar(raw,"PRAGMA user_version")==1){
    Tx tx(raw);
    if(scalar(raw,"PRAGMA user_version")==1){
@@ -324,8 +326,16 @@ public:
   auto* db=db_.get();Tx tx(db);
   insertPayload(db,payload,*encoded,1,"",static_cast<std::int64_t>(std::time(nullptr))*1000);tx.commit();
  }
- void recordPaste(const std::vector<std::int64_t>& ids){
+ void recordPaste(const std::vector<std::int64_t>& ids,std::int64_t now=static_cast<std::int64_t>(std::time(nullptr))*1000){
   if(readOnly_||ids.empty())return;auto* db=db_.get();Tx tx(db);
+  auto usage=sqlite_write::prepare(db,
+   "INSERT INTO native_clip_usage(clip_id,last_paste_ms) SELECT id,? FROM clips WHERE id=? AND is_group=0 "
+   "ON CONFLICT(clip_id) DO UPDATE SET last_paste_ms=max(last_paste_ms,excluded.last_paste_ms)");
+  for(auto id:ids){
+   sqlite_write::integer(usage.get(),1,now);sqlite_write::integer(usage.get(),2,id);
+   sqlite_write::require(sqlite3_step(usage.get())==SQLITE_DONE);
+   sqlite_write::require(sqlite3_reset(usage.get())==SQLITE_OK);
+  }
   countEvent(db,"DasteNativeTotalPastes");countEvent(db,"DasteNativeSessionPastes");
   if(nativeNumber(db,"DasteNativeUpdateOrderOnPaste",0))for(auto it=ids.rbegin();it!=ids.rend();++it){
    auto q=sqlite_write::prepare(db,"UPDATE clips SET rank=? WHERE id=? AND is_group=0 AND pin=-2147483647");
@@ -504,7 +514,11 @@ public:
    exec(dst,"CREATE TABLE IF NOT EXISTS native_import_sources(identity TEXT PRIMARY KEY,records INTEGER NOT NULL,formats INTEGER NOT NULL)");
    auto prior=prepare(dst,"SELECT 1 FROM native_import_sources WHERE identity=?");text(prior.get(),1,identity);require(sqlite3_step(prior.get())==SQLITE_DONE);prior.reset();
    ImportReport report;std::map<std::int64_t,std::int64_t> ids,parents;std::set<std::int64_t> groups;
-   auto rows=prepare(raw,"SELECT id,source,captured_ms,title,is_group,parent_id,favorite,rank,group_rank,pin,group_pin,kind,legacy_crc,payload FROM clips ORDER BY id");
+   std::string query="SELECT id,source,captured_ms,title,is_group,parent_id,favorite,rank,group_rank,pin,group_pin,kind,legacy_crc,payload,";
+   query+=history_usage::available(raw)
+    ? "coalesce(u.last_paste_ms,0),coalesce(u.quick_paste,'') FROM clips LEFT JOIN native_clip_usage u ON u.clip_id=clips.id ORDER BY id"
+    : "0,'' FROM clips ORDER BY id";
+   auto rows=prepare(raw,query.c_str());
    int rc=0;
    while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
     auto id=sqlite3_column_int64(rows.get(),0),parent=sqlite3_column_int64(rows.get(),5);
@@ -517,6 +531,7 @@ public:
     auto insert=prepare(dst,"INSERT INTO clips(origin,source,captured_ms,title,is_group,parent_id,favorite,rank,group_rank,pin,group_pin,kind,legacy_crc,payload) VALUES(1,?,?,?,?,0,?,?,?,?,?,?,?,?)");
     int targetColumn=1;for(int i=1;i<=13;++i){if(i==5)continue;require(sqlite3_bind_value(insert.get(),targetColumn++,sqlite3_column_value(rows.get(),i))==SQLITE_OK);}
     changed(dst,insert.get(),1);auto local=sqlite3_last_insert_rowid(dst);insert.reset();require(ids.emplace(id,local).second);parents[id]=parent;if(sqlite3_column_int(rows.get(),4))groups.insert(id);++report.records;
+    history_usage::importRow(dst,local,rows.get(),14,false);
     auto data=prepare(raw,"SELECT ordinal,format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
@@ -587,7 +602,14 @@ public:
    sqlite3* raw=nullptr;int rc=sqlite3_open_v2(source.c_str(),&raw,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,nullptr);Db src(raw,sqlite3_close);require(rc==SQLITE_OK);
    sqlite3_busy_timeout(raw,1500);exec(raw,"PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;");
    Tx snapshot(raw,"BEGIN");ImportReport report;
-   auto rows=prepare(raw,"SELECT lID,coalesce(mText,''),coalesce(lDate,0),coalesce(bIsGroup,0),coalesce(lParentID,0),coalesce(lDontAutoDelete,0),coalesce(clipOrder,0),coalesce(clipGroupOrder,0),coalesce(stickyClipOrder,-2147483647),coalesce(stickyClipGroupOrder,-2147483647),coalesce(CRC,0) FROM Main ORDER BY lID");
+   auto column=[&](const char* name){
+    auto q=prepare(raw,"SELECT count(*) FROM pragma_table_info('Main') WHERE lower(name)=lower(?)");text(q.get(),1,name);require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int(q.get(),0)==1;
+   };
+   std::string select="SELECT lID,coalesce(mText,''),coalesce(lDate,0),coalesce(bIsGroup,0),coalesce(lParentID,0),coalesce(lDontAutoDelete,0),coalesce(clipOrder,0),coalesce(clipGroupOrder,0),coalesce(stickyClipOrder,-2147483647),coalesce(stickyClipGroupOrder,-2147483647),coalesce(CRC,0),";
+   select+=column("lastPasteDate")?"coalesce(lastPasteDate,0),":"0,";
+   select+=column("QuickPasteText")?"coalesce(QuickPasteText,'')":"''";
+   select+=" FROM Main ORDER BY lID";
+   auto rows=prepare(raw,select.c_str());
    while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
     auto id=sqlite3_column_int64(rows.get(),0);require(id>0);
     auto ins=prepare(dst,"INSERT INTO clips(legacy_id,origin,title,captured_ms,is_group,parent_legacy,favorite,rank,group_rank,pin,group_pin,legacy_crc) VALUES(?,1,?,?,?,?,?,?,?,?,?,?)");
@@ -598,6 +620,7 @@ public:
     integer(ins.get(),11,sqlite3_column_int64(rows.get(),10));changed(dst,ins.get(),1);
     auto local=sqlite3_last_insert_rowid(dst);++report.records;ins.reset();
     require(ids.emplace(id,local).second);parents[id]=sqlite3_column_int64(rows.get(),4);if(sqlite3_column_int64(rows.get(),3))groups.insert(id);
+    history_usage::importRow(dst,local,rows.get(),11,true);
     auto data=prepare(raw,"SELECT lID,strClipBoardFormat,length(ooData),ooData FROM Data WHERE lParentID=? ORDER BY lID");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
@@ -630,9 +653,6 @@ public:
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
    }
    // Pinned Ditto CP_Main.cpp LoadGlobalClips uses these exact columns.
-   auto column=[&](const char* name){
-    auto q=prepare(raw,"SELECT count(*) FROM pragma_table_info('Main') WHERE lower(name)=lower(?)");text(q.get(),1,name);require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int(q.get(),0)==1;
-   };
    for(int action=0;action<2;++action){
     const char* key=action?"MoveToGroupShortCut":"lShortCut";const char* scope=action?"GlobalMoveToGroupShortCut":"globalShortCut";
     if(!column(key)||!column(scope))continue;

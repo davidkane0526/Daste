@@ -3735,7 +3735,7 @@ void cardMenu(HWND hwnd,POINT pt){
  const bool richCandidate=kind!=4;
  AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
  std::vector<std::wstring> scriptGuids;
- if(!multiple&&!nativeScope()){
+ if(!multiple&&!nativeTrial&&dk::panel::backend().capabilities().pasteScripts){
   for(const auto& script:dk::panel::legacyOptions().activePasteScripts().m_list){
    if(!script.m_active||script.m_guid.empty()||scriptGuids.size()>=99)continue;
    auto label=std::wstring(tr(L"Paste with script"))+L": "+std::wstring(script.m_name.c_str());

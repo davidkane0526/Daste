@@ -160,3 +160,9 @@ Win32ClipboardPayloadReader accepts an injectable IDataObject opener (production
 ## Alpha 122: production capture bridge
 
 Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboard` once. After a successful load, `Win32LoadedClipFormatsReader` builds an optional portable snapshot from the HGLOBAL formats already owned by `CClipFormats`, using the same previously observed clipboard token through `ClipboardCaptureCoordinator::captureObserved`. This avoids a second OLE read and does not replace or filter original CClip formats: custom formats, large payloads and legacy paste data remain in the original Ditto object. The snapshot is owned by the in-memory CClip and is not yet persisted or transmitted. CF_TEXT uses CF_LOCALE when available; otherwise its code page is explicitly unknown (0), never guessed from the host ACP.
+
+## 后端能力与本地使用记录
+
+`IApplicationBackend::capabilities()` 声明可选能力，默认关闭。粘贴脚本菜单由 `pasteScripts` 控制，Ditto 提供实现，Native 继续拒绝脚本请求。试用会话使用独立加载器，保持脚本关闭。新增能力应同时验证声明、调用行为和拒绝路径。
+
+`DK/Storage/HistoryUsage.h` 集中管理本地使用记录的表定义、导入和查询条件。应用通过成功派发回调记录粘贴时间。前端无需读取表结构。Win32 本地捕获对照 OLE 提供者声明与原生格式列表，遇到不支持的独占存储媒介时只允许部分本地捕获，严格快照必须拒绝。未实现 IStorage 回填。

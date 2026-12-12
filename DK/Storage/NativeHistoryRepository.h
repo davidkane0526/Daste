@@ -71,7 +71,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  PanelPage page(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorite,bool pinned){
   using namespace sqlite_write;PanelPage p;
   const char* rank=board?"group_rank":"rank";const char* pin=board?"group_pin":"pin";
-  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND (?2='' OR instr(lower(title),lower(?2))>0) AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
+  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+history_usage::searchPredicate(db())+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
   if(!pinned)sql+=" AND (?5=0 OR ("+std::string(rank)+",id)<(SELECT "+rank+",id FROM clips WHERE id=?5))";
   sql+=" ORDER BY "+std::string(pin)+" DESC,"+rank+" DESC,id DESC LIMIT ?6";
   std::size_t thumbnailBytes=0;
@@ -89,7 +89,7 @@ public:
  ~NativeHistoryRepository()override{sqlite3_progress_handler(db(),0,nullptr,nullptr);}
  RepositoryPage query(const HistoryQueryRequest& request)override{
   using namespace sqlite_write;if(!validHistoryQuery(request))throw std::invalid_argument("query");
-  auto q=prepare(db(),"SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND (?2='' OR instr(lower(title),lower(?2))>0) ORDER BY id DESC LIMIT ?3");
+  auto q=prepare(db(),("SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND "+history_usage::searchPredicate(db())+" ORDER BY id DESC LIMIT ?3").c_str());
   integer(q.get(),1,request.before);S::text(q.get(),2,request.text);integer(q.get(),3,request.limit+1);
   RepositoryPage p;int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW){if(p.records.size()==request.limit){p.hasMore=true;break;}p.records.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});}require(rc==SQLITE_DONE||p.hasMore);return p;
  }

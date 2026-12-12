@@ -63,7 +63,7 @@ public:
         if (f->cfFormat == CF_UNICODETEXT) {
             ++reads;
             const unsigned char bytes[]{65,0,0,0};
-            HGLOBAL h = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(bytes));
+            HGLOBAL h = ::GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT, sizeof(bytes));
             if (!h) return E_OUTOFMEMORY;
             void* p = ::GlobalLock(h);
             if (!p) { ::GlobalFree(h); return E_FAIL; }
@@ -502,6 +502,13 @@ int main(int argc,char** argv) {
     result = ClipboardCaptureCoordinator::capture(port, reader);
     assert(result.outcome == ClipboardCaptureOutcome::unsupported && result.payload.empty());
 
+    object.entries={{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                    {object.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE}};
+    Win32LocalNamedClipboardReader partialReader(openMock,true),snapshotReader(openMock,false,true);
+    auto mixed=ClipboardCaptureCoordinator::capture(port,partialReader);
+    assert(mixed.captured()&&mixed.localOnly&&!mixed.namedSyncEligible&&mixed.named.size()==1);
+    assert(mixed.payload.contains(ClipboardFormatId::unicodeText));
+    assert(ClipboardCaptureCoordinator::capture(port,snapshotReader).outcome==ClipboardCaptureOutcome::unsupported);
     current = nullptr;
     result = ClipboardCaptureCoordinator::capture(port, reader);
     assert(result.outcome == ClipboardCaptureOutcome::unavailable && result.payload.empty());
@@ -645,6 +652,10 @@ int main(int argc,char** argv) {
       Win32ClipboardCapturePort port;Win32LocalNamedClipboardReader tolerant(&OleGetClipboard,true);
       auto partial=ClipboardCaptureCoordinator::capture(port,tolerant);
       if(partial.outcome==ClipboardCaptureOutcome::stale)partial=ClipboardCaptureCoordinator::capture(port,tolerant);
+      std::fprintf(stderr,"Structured OLE capture outcome=%u localOnly=%d unicode=%d named=%zu syncEligible=%d\n",
+       static_cast<unsigned>(partial.outcome),partial.localOnly,partial.payload.contains(ClipboardFormatId::unicodeText),
+       partial.named.size(),partial.namedSyncEligible);
+      assert(!partial.namedSyncEligible);
       assert(partial.captured()&&partial.localOnly&&partial.payload.contains(ClipboardFormatId::unicodeText));
       ClipboardSnapshot snapshot;assert(!snapshot.capture());
       assert(SUCCEEDED(OleSetClipboard(nullptr)));

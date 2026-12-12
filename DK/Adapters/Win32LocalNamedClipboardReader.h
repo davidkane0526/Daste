@@ -51,7 +51,7 @@ public:
     {struct Close{~Close(){CloseClipboard();}} close;
      if(!current(port,token,cancel))return {S::stale,{}};
      UINT id=0;while((id=EnumClipboardFormats(id))!=0){
-      if(id==CF_MAX||id>0xffff||(snapshot_&&clipboardInfrastructureFormat(id)))continue;
+      if(id==CF_MAX||id>0xffff||clipboardInfrastructureFormat(id))continue;
       if(nativeTypes.size()>=localNamedFormatLimit){truncated=true;break;}
       nativeTypes.push_back(static_cast<CLIPFORMAT>(id));
      }
@@ -65,8 +65,32 @@ public:
    if(FAILED(hr)||!object)return {hr==E_ACCESSDENIED?S::permissionDenied:S::unavailable,{}};
    IEnumFORMATETC* e=nullptr;if(!nativeList)hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(!nativeList&&(FAILED(hr)||!enumeration))return {S::failed,{}};
-   if(snapshot_&&truncated)return {S::unsupported,{}}; // Never replace a clipboard whose snapshot is incomplete.
-   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=truncated;
+   // EnumClipboardFormats can omit OLE-only formats and carries no
+   // TYMED information. Check the provider's declarations as well, without
+   // retrieving an IStorage or mistaking its handle for clipboard bytes.
+   bool unsupportedMedium=false;
+   if(nativeList){
+    IEnumFORMATETC* advertised=nullptr;
+    const auto status=object->EnumFormatEtc(DATADIR_GET,&advertised);
+    std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> formats(advertised);
+    if(SUCCEEDED(status)&&formats){
+     for(std::size_t i=0;i<=localNamedFormatLimit;++i){
+      if(!current(port,token,cancel))return {S::stale,{}};
+      Format item;ULONG count=0;
+      const auto next=formats->Next(1,&item.value,&count);
+      if(next==S_FALSE&&!count)break;
+      if(next!=S_OK||count!=1||i==localNamedFormatLimit){truncated=true;break;}
+      const auto& f=item.value;
+      if(!(f.tymed&(TYMED_ISTORAGE|TYMED_FILE)))continue;
+      if((f.tymed&(TYMED_HGLOBAL|TYMED_ISTREAM))&&
+         std::find(nativeTypes.begin(),nativeTypes.end(),f.cfFormat)!=nativeTypes.end())continue;
+      unsupportedMedium=true;
+      break;
+     }
+    }
+   }
+   if(snapshot_&&(truncated||unsupportedMedium))return {S::unsupported,{}}; // Never replace a clipboard whose snapshot is incomplete.
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=truncated||unsupportedMedium;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;

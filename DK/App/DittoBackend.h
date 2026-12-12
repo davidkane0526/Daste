@@ -38,6 +38,7 @@ class DittoBackend final:public IApplicationBackend{
  DittoCaptureControl capture_;
  ditto::EngineCompatibility engine_;
 public:
+ BackendCapabilities capabilities()const noexcept override{return {.pasteScripts=true};}
  ISettingsStore& settings()noexcept override{return settings_;}
  IHistoryLocation& historyLocation()noexcept override{return location_;}
  IShortcutRegistry& shortcuts()noexcept override{return shortcuts_;}

@@ -9,6 +9,10 @@
 #include <memory>
 #include <optional>
 namespace dk {
+// Safe defaults for optional operations. Each provider opts in explicitly.
+struct BackendCapabilities {
+ bool pasteScripts=false;
+};
 struct HistoryReadStats{std::uint64_t thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailBytes=0;};
 // A read session belongs to one worker and one repository scope; cancellation
 // is borrowed only for a single call, never stored between operations.
@@ -26,6 +30,7 @@ public:
 class IApplicationBackend{
 public:
  virtual ~IApplicationBackend()=default;
+ virtual BackendCapabilities capabilities()const noexcept{return {};}
  virtual ISettingsStore& settings()noexcept=0;
  virtual IHistoryLocation& historyLocation()noexcept=0;
  virtual IShortcutRegistry& shortcuts()noexcept=0;

@@ -99,3 +99,11 @@ A valid multi-peer v5 sidecar is migrated to v6 in the same schema transaction w
 ### Alpha 123 — settings UI access
 
 The Secure Sync settings page opens the sidecar only when the user navigates to that page. All SQLite work runs in a dedicated `BackgroundTaskSlot`; no connection crosses the worker/UI boundary. The active history database path is captured before launch and checked again before the UI accepts the result. The device ID and name are read from `dk_local_identity`; the two consent values are read from `dk_sync_preferences`. Renaming updates the sidecar, not Ditto Main/Data. The UI does not start capture or networking.
+
+## Native v2 可选使用记录
+
+可写打开时增量创建 `native_clip_usage`，主键 `clip_id` 引用 `clips.id`，删除条目时级联删除。保留 v2 原表、版本号和旧库只读入口。旧版本的清理器不识别新增保护，回退前应保留备份并停用自动清理。
+
+- `last_paste_ms` 为本地成功派发粘贴时的 Unix 毫秒数，未知为 0。Ditto 的 `lastPasteDate` 从秒转换。过期清理要求捕获时间和最近粘贴时间都早于截止时刻。按数量或按日期清理均保护绑定快捷键的条目。
+- `quick_paste` 保存原库 `QuickPasteText`，与标题一起做字面包含搜索。别名只在本地历史使用。旧库缺字段时保留默认值。
+- Ditto 导入和原生快照合并在目标事务内重新映射 ID。旧快照缺少此表时仍可查询和合并。已经导入且没有这些字段的历史不会自动回读旧库。
