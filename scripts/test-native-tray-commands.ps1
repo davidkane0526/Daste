@@ -475,7 +475,7 @@ try{
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
  Note 'sync settings and manual update request reached; no server response asserted'
  Select-Tray 10
- Acknowledge-Dialog 'Daste Native Alpha'
+ Acknowledge-Dialog 'Daste Alpha 186'
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
  Note 'PASS all 13 tray commands via actual menu and dialogs'
