@@ -2,6 +2,31 @@
 
 功能对照固定在 Daste `27e85df` 和 Ditto `a80fd353`。历史范围见[两遍审计](DITTO_TWO_PASS_AUDIT.md)。下表追踪后续实现，发布版本单独查[发布记录](RELEASES.md)。验收结果只适用于对应提交。实际构建见 [GitHub Actions](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)。
 
+## 2026-12-12 当前验收
+
+代码 [20577cf](https://github.com/davidkane0526/Daste/commit/20577cf70aaeb589beab20a62431374039d15b5f) 的 [Windows 原生作业](https://github.com/davidkane0526/Daste/actions/runs/48957416015/job/150578545749) 已通过。[Windows x64 测试包](https://github.com/davidkane0526/Daste/actions/runs/48957416015/artifacts/16610042186) 是该次运行的临时产物，未发布版本。
+
+| 项目 | 结论 |
+|---|---|
+| 本地与可移植性 | Linux 61/61，独立核心 Release 33/33，覆盖有重叠。历史存储用例在 ASan 和 UBSan 下重复 8 次通过。Ubuntu 和 macOS 的可移植核心作业成功 |
+| Windows | 79/79，独立打包、历史版本回放、五组缓冲区、13 项托盘命令和安装验证均通过 |
+| 捕获与图片 | 三轮 OLE 测试每轮均捕获三条记录，第二条为延迟渲染。每轮从系统剪贴板回读两种拼接方向的 CF_DIB，字节一致。尚需从面板实际粘贴到画图和 Office |
+| 浏览器 | Edge、Chrome 的仅复制与自动粘贴四项均通过，Unicode 和 HTML 三阶段哈希一致，中文、表格、链接和列表保留。两个自动用例均验证排除样本未入库及 Shift+Insert 到达目标 |
+| [Ditto 独立对照](https://github.com/davidkane0526/Daste/actions/runs/48957416015/job/150582261510) | 固定上游 11 种格式逐字节相同。连续三条顺序一致，每条的五种格式均一致。完整工作流成功，旧集成构建及发布跳过 |
+| Office | BLOCKED。运行机未安装或未注册 Word 和 Excel，不能据此认定 Office 格式保真 |
+
+## 2026-12-12 后续修复记录
+
+| 提交及运行 | 证据和跟进 |
+|---|---|
+| [43ab384](https://github.com/davidkane0526/Daste/actions/runs/48934847168) | 内容排除、部分捕获提示、按应用派发按键。缓冲区复制回放失败，原始数据仍在但所有者和序号没有变化。后续测试先等所有者和序号改变，再锁定剪贴板逐项检查 |
+| [1741bf8](https://github.com/davidkane0526/Daste/actions/runs/48935391729) | 搜索和组合筛选。Windows 原生作业及 Ditto 独立对照通过。Edge、Chrome 的仅复制和自动粘贴四项均通过 |
+| [d698239](https://github.com/davidkane0526/Daste/actions/runs/48935742823) | 三轮拼图字节回读和五组缓冲区通过。Edge 自动粘贴出现空事件内容。调整取证时机，避免浏览器粘贴时测试程序同时打开剪贴板 |
+| [a922049](https://github.com/davidkane0526/Daste/actions/runs/48956315193) | Windows 注册测试 78/78，浏览器四项均通过。两个自动用例核对排除、Shift+Insert 和 DOM，各自的 Unicode 与 HTML 三阶段哈希一致。Word、Excel 缺失 |
+| [50360c8](https://github.com/davidkane0526/Daste/actions/runs/48956526291) | 新增离线导入核对工具。Windows 真实连续复制漏掉第二条，独立对照也失败。保留三条、250 毫秒间隔、第二条延迟渲染及三轮要求，改进捕获与写入的并行处理 |
+
+新版仍需用用户环境验证后再切换。既有导入不会自动补齐过去没有保存的元数据。
+
 ## 2026-12-12 首轮验收记录
 
 业务提交 [a49f30b](https://github.com/davidkane0526/Daste/commit/a49f30b5f7526b46772f03cbf47af7b0207cb262) 的 [Run 48930099464](https://github.com/davidkane0526/Daste/actions/runs/48930099464) 已完成，结论为成功。未执行发布。
@@ -23,6 +48,7 @@
 | 用户操作 | 入口与边界 | 具体实现 | 验证入口 |
 |---|---|---|---|
 | 切换后端 | `DK/Services/ApplicationBackend.h`、`PanelBackendAccess.h` | `DK/App/NativeBackend.h`、`DittoBackend.h` | `BackendReplacementTest.cpp` |
+| 连续复制 | `DK/Services/NativeCapturePipeline.h`、`CaptureWriter.h` | `DK/Adapters/Win32NativeCaptureSession.h`、`DK/App/Win32NativeRuntime.h` | `NativeHistoryStoreTest.cpp` 慢写入和 Windows 连续三条 |
 | 复制入库 | `DK/Services/NativeCapturePipeline.h` | `DK/Adapters/Win32NativeCaptureAdmission.h`、`Win32LocalNamedClipboardReader.h` | `WindowsClipboardDataObjectTest.cpp` |
 | 导入、合并、清理 | `DK/Storage/NativeHistoryStore.h` | `HistoryUsage.h`、`NativeSettingsStore.h` | `NativeHistoryStoreTest.cpp` |
 | 内容过滤与部分捕获 | `DK/Services/ApplicationRules.h`、`ContentExclusions.h` | `DK/Core/ContentPattern.h`、`DK/Storage/PartialCapture.h` | `NativeHistoryStoreTest.cpp`、浏览器自动回填 |
