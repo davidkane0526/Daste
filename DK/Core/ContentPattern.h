@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -76,12 +77,26 @@ public:
   if(result.atoms_.empty())return {};
   return result;
  }
+ // Wildcards match the entire value. SQLite lower() folds ASCII on both sides.
+ static std::optional<ContentPattern> wildcard(std::u16string_view input){
+  if(input.empty()||input.size()>limit)return {};
+  ContentPattern result;
+  result.start_=result.end_=true;
+  for(auto c:input){
+   Atom a;
+   if(c==u'*'||c==u'?')a.kind=u'.';
+   else a.ranges.emplace_back(c,c);
+   a.optional=a.repeat=c==u'*';
+   result.atoms_.push_back(std::move(a));
+  }
+  return result;
+ }
  // Exhausting the shared budget is distinct from a non-match.
- std::optional<bool> search(std::u16string_view text,std::size_t& budget)const noexcept{
+ std::optional<bool> search(std::u16string_view text,std::size_t& budget,const std::atomic_bool* cancel=nullptr)const noexcept{
   const auto n=atoms_.size();
   std::array<bool,limit+1> active{},next{};
   for(std::size_t at=0;;++at){
-   if(budget<n)return {};
+   if(budget<n||(cancel&&at%1024==0&&cancel->load(std::memory_order_relaxed)))return {};
    budget-=n;
    if(!at||!start_)active[0]=true;
    for(std::size_t i=0;i<n;++i)if(active[i]&&atoms_[i].optional)active[i+1]=true;

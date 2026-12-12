@@ -55,6 +55,7 @@
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/Win32PasteTarget.h"
+#include "../Services/SearchSyntax.h"
 #include "../Adapters/Win32TrayCommandPort.h"
 // The host supplies the selected backend and optional legacy capabilities.
 #include "../Services/LatestQuery.h"
@@ -3554,7 +3555,7 @@ void drawSettings(float w,float h){
  }
 }
 void applyVisualSearch(HWND hwnd,int command){
- if(archivePreview||nativeScope())return; // native reader supports literal search, not legacy advanced syntax
+ if(archivePreview||nativeTrial)return;
  if(!searchBox||busy||settingsOpen||boardsOpen||previewing||transition.closing()||composing(searchBox))return;
  std::string app;
  if(command==3){
@@ -3562,7 +3563,10 @@ void applyVisualSearch(HWND hwnd,int command){
   app=utf8(page.rows[layout.selected].ownerExe.c_str());
  }
  std::string next;
- if(!dk::visualSearchQuery(utf8(searchText().c_str()),command,app,next)||wide(next).size()>1024){
+ const auto input=utf8(searchText().c_str());
+ const bool valid=dk::panel::backend().capabilities().searchModes
+  ?dk::nativeVisualSearch(input,command,app,next):dk::visualSearchQuery(input,command,app,next);
+ if(!valid||wide(next).size()>1024){
   busy=true;prompt(hwnd,language?L"\u8bf7\u5148\u4fee\u6b63\u5f53\u524d\u641c\u7d22\u6761\u4ef6\u3002":L"Correct or shorten the current search before adding filters.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
  }
  auto text=wide(next);
@@ -3573,8 +3577,18 @@ void selectFilter(HWND hwnd){
  if(busy)return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,tr(kinds[k]));
- if(!archivePreview&&!nativeScope()){
- const auto advanced=dk::parseAdvancedSearch(utf8(searchText().c_str()));
+ const bool modes=!archivePreview&&!nativeTrial&&dk::panel::backend().capabilities().searchModes;
+ const auto input=utf8(searchText().c_str());
+ const dk::SearchSyntax parsed(input);
+ if(modes){
+  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+  AppendMenuW(menu,MF_STRING|(parsed.body?MF_CHECKED:0),1021,language?L"\u641c\u7d22\u6b63\u6587":L"Search full text");
+  AppendMenuW(menu,MF_STRING|(parsed.glob?MF_CHECKED:0),1022,language?L"\u901a\u914d\u7b26\u5339\u914d":L"Wildcard match");
+  AppendMenuW(menu,MF_STRING|(parsed.regex?MF_CHECKED:0),1023,language?L"\u6b63\u5219\u8868\u8fbe\u5f0f":L"Regular expression");
+  AppendMenuW(menu,MF_STRING,1024,language?L"\u666e\u901a\u641c\u7d22":L"Default search");
+ }
+ if(!archivePreview&&!nativeTrial){
+ const auto advanced=dk::parseAdvancedSearch(modes?parsed.term:std::string_view(input));
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(advanced.favorite?MF_CHECKED:0),1011,language?L"\u4ec5\u6536\u85cf":L"Only favorites");
  AppendMenuW(menu,MF_STRING|(advanced.pinned?MF_CHECKED:0),1012,language?L"\u4ec5\u7f6e\u9876":L"Only pinned");
@@ -3589,6 +3603,12 @@ void selectFilter(HWND hwnd){
  busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
  else if(choice>=1011&&choice<=1015)applyVisualSearch(hwnd,int(choice-1010));
+ else if(modes&&choice>=1021&&choice<=1024&&searchBox){
+  const auto next=parsed.toggle(static_cast<dk::SearchToggle>(choice-1021));
+  auto value=wide(next);if(value.size()>1024){status=tr(L"Invalid search");return;}
+  SetWindowTextW(searchBox,value.c_str());submitChangedSearch(hwnd,true);activateSearch(hwnd);
+  SendMessageW(searchBox,EM_SETSEL,value.size(),value.size());
+ }
 }
 void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  if(!id||busy||loading||!sameDatabase())return;
@@ -4004,7 +4024,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          if(page.rows.empty()) status+=tr(L" | No results");
          if(page.more && cursors.size()>=10000) status+=tr(L" | Page limit; refine search");
          if(!operationNotice.empty()){status=operationNotice;operationNotice.clear();}
-       } else { page={}; selection.reset(0);layout.count=layout.pinned=0; status=tr(L"Cannot read database");operationNotice.clear(); }
+       } else { page={}; selection.reset(0);layout.count=layout.pinned=0; status=dk::panel::backend().capabilities().searchModes&&(query.starts_with(":")||query.starts_with("? "))?tr(L"Invalid search"):tr(L"Cannot read database");operationNotice.clear(); }
        layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);visualSelection=layout.selected;
        if(IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&keep&&keep==lastQuickId&&GetTickCount64()-lastQuickTick<650){actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);}
        if(IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&!paginating&&historyReady&&!page.rows.empty()){pageReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}

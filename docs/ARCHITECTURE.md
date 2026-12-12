@@ -172,3 +172,5 @@ Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboa
 `IApplicationBackend::applicationRules()` 返回可选的 `rules::Book`，由 UI 线程在配置和绑定目标时使用。原生捕获线程通过自身 SQLite 连接读取已提交的规则，先检查排除项，再筛选格式、保存和交付同步。未经识别的来源保守应用全部内容规则。正则编译为最多 128 个原子，迭代执行，单条捕获共享 16 Mi 次状态预算。每次绑定目标只选择固定按键组合，派发前再次确认目标、焦点、剪贴板代次和修饰键。
 
 `partial` 从读取器经协调器传到本地记录，强制禁用同步。快照或格式筛选发生损失时独立保存标记，面板仓库查询后交给 UI 展示。
+
+原生搜索通过 BackendCapabilities.searchModes 启用。Services/SearchSyntax.h 负责模式与筛选组合，Storage/HistorySearch.h 用绑定参数和只在该连接可用的 SQLite 函数执行筛选。分页和置顶排序前过滤。默认搜索不读取正文，显式正文搜索在只读工作线程按需解码，不新增明文索引。新请求可取消旧查询和模式匹配。

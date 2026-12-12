@@ -13,6 +13,7 @@ namespace dk {
 // Safe defaults for optional operations. Each provider opts in explicitly.
 struct BackendCapabilities {
  bool pasteScripts=false;
+ bool searchModes=false;
 };
 struct HistoryReadStats{std::uint64_t thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailBytes=0;};
 // A read session belongs to one worker and one repository scope; cancellation

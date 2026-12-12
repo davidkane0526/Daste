@@ -19,10 +19,10 @@ class NativeBackend final:public IApplicationBackend{
  public:
   explicit ReadSession(std::string path):path_(std::move(path)){}
   std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorites,const std::atomic_bool& cancel)override{
-   if(cancel.load())return {};NativeHistoryRepository repo(path_);auto result=repo.queryLayers(text,before,limit,kind,board,favorites);return cancel.load()?std::pair<PanelPage,PanelPage>{}:std::move(result);
+   if(cancel.load())return {};NativeHistoryRepository repo(path_,true,&cancel);auto result=repo.queryLayers(text,before,limit,kind,board,favorites);return cancel.load()?std::pair<PanelPage,PanelPage>{}:std::move(result);
   }
   ClipDetail detail(std::int64_t id,const std::atomic_bool& cancel)override{
-   if(cancel.load())return {};NativeHistoryRepository repo(path_);auto d=repo.detail(id);return cancel.load()?ClipDetail{}:std::move(d);
+   if(cancel.load())return {};NativeHistoryRepository repo(path_,true,&cancel);auto d=repo.detail(id);return cancel.load()?ClipDetail{}:std::move(d);
   }
   HistoryReadStats stats()const noexcept override{return {};}
  };
@@ -38,6 +38,7 @@ public:
   if(path_.empty()||path_==":memory:")throw std::invalid_argument("native backend needs persistent scope");
   NativeHistoryStore check(path_);
  }
+ BackendCapabilities capabilities()const noexcept override{return {.searchModes=true};}
  rules::Book* applicationRules()noexcept override{return &rules_;}
  ISettingsStore& settings()noexcept override{return ports_.settings;}
  IHistoryLocation& historyLocation()noexcept override{return ports_.location;}

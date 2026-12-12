@@ -46,6 +46,49 @@ int main(int argc,char** argv){
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
+  const auto path=base+"-search.db";std::filesystem::remove(path);
+  {
+   NativeHistoryStore store(path);
+   NativeHistoryRepository repo(path,true);
+   std::u16string plain(1300,u'a');plain+=u" \u4e2d\u6587 Needle42";
+   std::vector<std::uint8_t> bytes;
+   for(auto c:plain){bytes.push_back(c&255);bytes.push_back(c>>8);}
+   bytes.push_back(0);bytes.push_back(0);
+   ClipboardPayload data;assert(data.addCopy(ClipboardFormatId::unicodeText,bytes.data(),bytes.size())==ClipboardPayloadStatus::ok);
+   const auto encoded=store.saveLocal({data,"win32:one.exe",1000});
+   const auto raw=store.saveLocal({data,"win32:two.exe",2000,{{"CF_UNICODETEXT",bytes}},false,true});
+   assert(encoded.status==LocalSaveStatus::inserted&&raw.status==LocalSaveStatus::inserted);
+   assert(repo.query({"Needle42",0,10}).records.empty());
+   auto hit=repo.query({":body needle42",0,1});
+   assert(hit.hasMore&&hit.records.front().id==raw.id);
+   assert(repo.query({":body \xe4\xb8\xad\xe6\x96\x87",raw.id,1}).records.front().id==encoded.id);
+   assert(repo.queryLayers(":body :re Needle\\d{2}$",0,10,0).second.rows.size()==2);
+   assert(repo.queryLayers(":body :glob *NEEDLE??",0,10,0).second.rows.size()==2);
+   assert(repo.query({":body :re ^Needle",0,10}).records.empty());
+   assert(repo.query({":body %",0,10}).records.empty());
+   assert(repo.query({":text :body needle42",0,10}).records.empty());
+   assert(repo.query({":body x' OR 1=1 --",0,10}).records.empty());
+   assert(repo.query({"? app:ONE type:text",0,10}).records.size()==1);
+   assert(repo.query({":body ? app:two \"Needle42\" aaa",0,10}).records.at(0).id==raw.id);
+   assert(repo.queryLayers("? app:two aaa aaa",0,10,0).second.rows.at(0).id==raw.id);
+   assert(repo.query({":text ? app:two",0,10}).records.empty());
+   assert(SearchSyntax(":body :re x").toggle(SearchToggle::glob)==":body :glob x");
+   assert(SearchSyntax(":body :glob x").toggle(SearchToggle::body)==":glob x");
+   assert(SearchSyntax(":glob x").toggle(SearchToggle::glob)=="x");
+   assert(SearchSyntax(":body :re x").toggle(SearchToggle::reset)=="x");
+   std::string filtered;
+   assert(nativeVisualSearch(":body :re Needle",1,"",filtered)&&filtered==":body :re ? \"Needle\" is:favorite");
+   assert(repo.query({filtered,0,10}).records.empty());
+   exec(open(path).get(),"UPDATE clips SET favorite=1,pin=1 WHERE source='win32:two.exe'");
+   auto pins=repo.queryLayers(":body ? is:favorite is:pinned Needle42",0,10,0);
+   assert(pins.first.rows.size()==1&&pins.second.rows.empty());
+   assert(repo.query({filtered,0,10}).records.size()==1);
+   bool invalid=false;try{repo.query({":re [",0,10});}catch(const std::exception&){invalid=true;}
+   assert(invalid&&repo.query({":re ^a+",0,10}).records.size()==2);
+  }
+  std::filesystem::remove(path);
+ }
+ {
   const auto path=base+"-partial.db",copy=base+"-partial-copy.db";
   std::filesystem::remove(path);std::filesystem::remove(copy);
   {
@@ -365,6 +408,8 @@ int main(int argc,char** argv){
    auto restored=target.mergeNativeSnapshot(mergedPath,"backup-fixture");
    assert(restored.committed&&restored.records==4&&target.count()==5&&target.readPayload(existing.id).payload==text);
    NativeHistoryRepository restoredRepo(recovered,true);
+   assert(restoredRepo.query({":re Alias[0-9]+",0,10}).records.size()==1);
+   assert(restoredRepo.queryLayers(":glob alias??",0,10,0).first.rows.size()==1);
    const auto matches=restoredRepo.query({"alias42",0,10});
    assert(matches.records.size()==1&&matches.records.front().id==4);
    assert(restoredRepo.queryLayers("ALIAS42",0,10,0).first.rows.size()==1);

@@ -178,3 +178,19 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 - 适用规则检查完整 Unicode 文本，超出 2 MiB、缺少可读 Unicode 的文本或计算超过预算时拒绝保存。不会解析图片、文件内容或 HTML 私有字段。规则只处理新捕获，不扫描既有历史。Ditto 规则不会自动执行。
 - 例如 `WindowsTerminal.exe=Ctrl+Shift+V` 或 `editor.exe=Shift+Insert`。复制、剪切、粘贴分别采用首个匹配槽位，支持 Ctrl+C/X/V、Ctrl+Shift+C/X/V 以及 Ctrl+Insert、Shift+Delete、Shift+Insert。未匹配时使用标准按键。按键以目标主窗口的进程为准，重新绑定目标后生效。
 - 卡片标注“部分格式”时可在属性中查看提示。已丢弃的格式无法恢复，记录不会进入同步。
+
+### 原生历史搜索
+
+筛选菜单中可以切换正文、通配符、正则或恢复普通搜索。搜索框里的前缀可直接编辑。
+
+| 输入 | 匹配规则 |
+|---|---|
+| `发票` | 标题或快速粘贴名称包含该文字 |
+| `:body 发票` | 已存 Unicode 正文包含该文字 |
+| `:glob *202?-*` | 整个字段匹配，星号代表任意长度，问号代表一个 UTF-16 码元 |
+| `:body :re 单号\d{6}$` | 正文使用与内容排除规则相同的受限正则，区分大小写 |
+| `:body ? app:chrome type:text "项目 1" is:favorite` | 来源名包含 chrome，文本类型，正文含短语且已收藏 |
+| `? is:pinned` | 当前范围的置顶条目 |
+| `:text ? is:pinned` | 在标题和别名中按原文查找问号及后续内容 |
+
+普通和通配符匹配只折叠 ASCII 大小写。`? ` 后最多八个词，均需满足。正文仅查 CF_UNICODETEXT 或可解码的原生 Unicode 数据，不解析 RTF 和图片。正则及通配符最多 128 个状态，超出匹配预算会中止查询。

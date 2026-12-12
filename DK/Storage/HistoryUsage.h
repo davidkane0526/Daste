@@ -16,12 +16,6 @@ inline bool available(sqlite3* db){
  return sqlite3_column_int(q.get(),0)!=0;
 }
 
-inline std::string searchPredicate(sqlite3* db){
- std::string sql="(?2='' OR instr(lower(title),lower(?2))>0";
- if(available(db))sql+=" OR EXISTS(SELECT 1 FROM native_clip_usage u WHERE u.clip_id=clips.id AND instr(lower(u.quick_paste),lower(?2))>0)";
- return sql+")";
-}
-
 // Source columns are always timestamp followed by the alias. Called inside
 // the import transaction after remapping the clip ID.
 inline void importRow(sqlite3* db,std::int64_t id,sqlite3_stmt* row,int col,bool seconds){

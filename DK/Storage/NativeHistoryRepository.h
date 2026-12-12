@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeHistoryStore.h"
 #include "HistoryViewRepository.h"
+#include "HistorySearch.h"
 #include "PinnedOrderStore.h"
 #include "../Core/TextModel.h"
 #include "../UI/Renderer/DibThumbnail.h"
@@ -71,13 +72,14 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  PanelPage page(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorite,bool pinned){
   using namespace sqlite_write;PanelPage p;
   const char* rank=board?"group_rank":"rank";const char* pin=board?"group_pin":"pin";
+  history_search::Query search(db(),text,board!=0);
   const std::string partial=partial_capture::available(db())
    ?"EXISTS(SELECT 1 FROM native_partial_clips p WHERE p.clip_id=clips.id)":"0";
-  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc,"+partial+" FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+history_usage::searchPredicate(db())+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
+  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc,"+partial+" FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+search.predicate+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
   if(!pinned)sql+=" AND (?5=0 OR ("+std::string(rank)+",id)<(SELECT "+rank+",id FROM clips WHERE id=?5))";
   sql+=" ORDER BY "+std::string(pin)+" DESC,"+rank+" DESC,id DESC LIMIT ?6";
   std::size_t thumbnailBytes=0;
-  auto q=prepare(db(),sql.c_str());integer(q.get(),1,board);S::text(q.get(),2,text);integer(q.get(),3,kind);integer(q.get(),4,favorite);
+  auto q=prepare(db(),sql.c_str());integer(q.get(),1,board);search.bind(q.get());integer(q.get(),3,kind);integer(q.get(),4,favorite);
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
@@ -86,13 +88,15 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  }
 public:
  explicit NativeHistoryRepository(std::string path,bool readOnly=false,const std::atomic_bool* cancel=nullptr,bool allowCreate=true):store_(path,!readOnly&&allowCreate,readOnly),cancelled_(cancel){
+  history_search::install(db(),cancelled_);
   if(cancelled_)sqlite3_progress_handler(db(),1000,[](void* p)->int{return static_cast<const std::atomic_bool*>(p)->load(std::memory_order_relaxed)?1:0;},const_cast<std::atomic_bool*>(cancelled_));
  }
  ~NativeHistoryRepository()override{sqlite3_progress_handler(db(),0,nullptr,nullptr);}
  RepositoryPage query(const HistoryQueryRequest& request)override{
   using namespace sqlite_write;if(!validHistoryQuery(request))throw std::invalid_argument("query");
-  auto q=prepare(db(),("SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND "+history_usage::searchPredicate(db())+" ORDER BY id DESC LIMIT ?3").c_str());
-  integer(q.get(),1,request.before);S::text(q.get(),2,request.text);integer(q.get(),3,request.limit+1);
+  history_search::Query search(db(),request.text);
+  auto q=prepare(db(),("SELECT id,substr(title,1,512) FROM clips WHERE is_group=0 AND (?1=0 OR id<?1) AND "+search.predicate+" ORDER BY id DESC LIMIT ?3").c_str());
+  integer(q.get(),1,request.before);search.bind(q.get());integer(q.get(),3,request.limit+1);
   RepositoryPage p;int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW){if(p.records.size()==request.limit){p.hasMore=true;break;}p.records.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});}require(rc==SQLITE_DONE||p.hasMore);return p;
  }
  std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board=0,bool favorites=false)override{
