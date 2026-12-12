@@ -2,6 +2,9 @@
 
 Windows x64 · [首次升级说明](RELEASE_ALPHA186.md)
 
-新通道尚未发布安装包。[查看已发布版本](https://github.com/davidkane0526/Daste/releases)
+## [Alpha 186](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.186)
+
+- [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.186/Daste-alpha186-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.186/Daste-alpha186-setup-x64.exe.sha256)
+- [便携版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.186/Daste-alpha186-win-x64.zip) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.186/Daste-alpha186-win-x64.zip.sha256)
 
 [早期版本索引（冻结）](archive/RELEASES-before-186.md)
