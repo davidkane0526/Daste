@@ -7,10 +7,10 @@ int main(){
  assert(dk::parseNativeVersion("DASTE-NATIVE 1 18\r\n",v)&&v==18);
  for(auto s:{"DASTE-NATIVE 1 019","DASTE-NATIVE 1 -1","DASTE-NATIVE 2 19","DASTE-NATIVE 1 10000","DASTE-NATIVE 1 19-a0001","DASTE-NATIVE 1 19\nextra"})assert(!dk::parseNativeVersion(s,v)&&v==18);
  assert(dk::nativeReleaseUrl(19)==L"https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.19");assert(dk::nativeReleaseUrl(0).empty());
- assert(std::wstring(dk::standaloneManifestPath)==L"/davidkane0526/Daste/main/ui/standalone-release.txt");
+ assert(std::wstring(dk::standaloneManifestPath)==L"/davidkane0526/Daste/main/ui/daste-release.txt");
  assert(dk::parseStandaloneVersion("DASTE-STANDALONE 1 0\n",v)&&v==0);
- assert(dk::parseStandaloneVersion("DASTE-STANDALONE 1 167\r\n",v)&&v==167);
- for(auto s:{"DASTE-NATIVE 1 167","DASTE-STANDALONE 1 166","DASTE-STANDALONE 1 0167","DASTE-STANDALONE 2 167","DASTE-STANDALONE 1 10000","DASTE-STANDALONE 1 167\nextra"})assert(!dk::parseStandaloneVersion(s,v)&&v==167);
+ assert(dk::parseStandaloneVersion("DASTE-STANDALONE 1 186\r\n",v)&&v==186);
+ for(auto s:{"DASTE-NATIVE 1 167","DASTE-STANDALONE 1 166","DASTE-STANDALONE 1 0167","DASTE-STANDALONE 2 167","DASTE-STANDALONE 1 10000","DASTE-STANDALONE 1 167\nextra"})assert(!dk::parseStandaloneVersion(s,v)&&v==186);
  dk::UiManifest m;
  const std::string hash(64,'a');
  auto valid=std::string("{\"version\":1,\"native\":34,\"revision\":2,\"size\":200,\"sha256\":\"")+hash+"\"}";
