@@ -763,6 +763,17 @@ int main(int argc,char** argv) {
      assert(!sync::sourceAllowed(sync::windowsStandaloneCapturePolicy(excluded),sync::windowsCaptureSource(L"chrome.exe")));
      std::atomic_bool enabled{true};
      NativeCaptureSession listener(liveStore,localPolicy,nullptr,nullptr,nullptr,{},true,&enabled);
+     struct CaptureSink final:ILocalClipboardStore{
+      NativeHistoryStore connection;
+      LiveStore& observed;
+      CaptureSink(const std::string& path,LiveStore& target):connection(path,false),observed(target){}
+      LocalSaveResult saveLocal(const LocalClipboardRecord& r)override{
+       auto result=connection.saveLocal(r);
+       if(result.status==LocalSaveStatus::inserted){observed.records.push_back(r);observed.ids.push_back(result.id);}
+       return result;
+      }
+     };
+     listener.startWriter([&]{return std::make_unique<CaptureSink>(dbPath,liveStore);});
      assert(listener.start(true));
      auto copy=[&](const wchar_t* arg){
       wchar_t exe[32768]{};assert(GetModuleFileNameW(nullptr,exe,32768));
@@ -770,7 +781,7 @@ int main(int argc,char** argv) {
       assert(CreateProcessW(exe,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
       CloseHandle(pi.hThread);const auto deadline=GetTickCount64()+7000;
       while(WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT&&GetTickCount64()<deadline){assert(listener.pump());MsgWaitForMultipleObjects(0,nullptr,FALSE,20,QS_ALLINPUT);}
-      assert(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0);DWORD code=99;assert(GetExitCodeProcess(pi.hProcess,&code)&&code==0);CloseHandle(pi.hProcess);assert(listener.pump());
+      assert(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0);DWORD code=99;assert(GetExitCodeProcess(pi.hProcess,&code)&&code==0);CloseHandle(pi.hProcess);assert(listener.pump());listener.flush();
      };
      copy(L"--ci-copy-public");
      assert(liveStore.records.size()==1);

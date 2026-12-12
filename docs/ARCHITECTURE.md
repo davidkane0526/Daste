@@ -176,3 +176,5 @@ Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboa
 原生搜索通过 BackendCapabilities.searchModes 启用。Services/SearchSyntax.h 负责模式与筛选组合，Storage/HistorySearch.h 用绑定参数和只在该连接可用的 SQLite 函数执行筛选。分页和置顶排序前过滤。默认搜索不读取正文，显式正文搜索在只读工作线程按需解码，不新增明文索引。新请求可取消旧查询和模式匹配。
 
 图片拼接通过 IApplicationBackend 的 composeImages 和 stageImage 分离。后台只读连接取得本地格式，Windows WIC 负责 PNG，Core/DibPixels.h 读取 RGB24/32 的未压缩 DIB，Core/ImageComposition.h 输出 32 位 CF_DIB。单边上限 8192 像素，含白边及头部不超过 16 MiB，PNG 输入不超过 8 MiB。面板校验前台窗口、目标代次、查询代次、选中 ID、数据库和剪贴板序号后，由 OLE 所属线程写入并复用焦点恢复流程。
+
+独立原生的自动捕获在 OLE 线程完成来源、隐私和快照校验。CaptureWriter 在专用线程打开独立 SQLite 连接，用条件变量等待保存请求，最多一笔待完成写入。新一代剪贴板可先读取到自有内存，再等待上一笔提交后执行格式筛选和入队。超过 16 MiB 的命名格式、手动保存与分组快捷键保留顺序同步写入。queued 只表示交给写线程，提交结果回到捕获线程后才能发布通知或提交同步。关闭时等待在途写入，保留 SQLite FULL 持久化。此机制不保证能捕获任意速度的连续覆盖。

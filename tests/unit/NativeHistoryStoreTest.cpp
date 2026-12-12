@@ -15,9 +15,9 @@ struct Port final:IClipboardCapturePort{
  ClipboardCaptureStatus validate(const ClipboardCaptureToken& t)noexcept override{return token.matches(t)?ClipboardCaptureStatus::observed:ClipboardCaptureStatus::stale;}
 };
 struct Reader final:IClipboardPayloadReader{
- ClipboardPayload data;Port* mutate=nullptr;int calls=0;
+ ClipboardPayload data;Port* mutate=nullptr;int calls=0;std::promise<void>* secondRead=nullptr;
  ClipboardPayloadReadResult read(IClipboardCapturePort&,const ClipboardCaptureToken&,const std::atomic_bool*)noexcept override{
-  ++calls;if(mutate)++mutate->token.generation;
+  ++calls;if(calls==2&&secondRead)secondRead->set_value();if(mutate)++mutate->token.generation;
   return {ClipboardPayloadReadStatus::ok,data};
  }
 };
@@ -45,6 +45,39 @@ int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+ {
+  // A slow first commit may only finish after the second snapshot is owned.
+  struct SlowStore final:ILocalClipboardStore{
+   std::future<void> second;
+   std::thread::id owner=std::this_thread::get_id();
+   int written=0;
+   LocalSaveResult saveLocal(const LocalClipboardRecord& record)override{
+    assert(std::this_thread::get_id()==owner);
+    if(!written)assert(second.wait_for(std::chrono::seconds(3))==std::future_status::ready);
+    assert(record.payload.find(ClipboardFormatId::unicodeText)->bytes[0]==65+written);
+    return {LocalSaveStatus::inserted,++written};
+   }
+  } localOnly;
+  Port port;Reader reader;Admission admission;
+  reader.data=text;std::promise<void> second;reader.secondRead=&second;
+  NativeCapturePipeline pipeline(port,reader,admission,localOnly,{{"win32:notepad.exe"},{},true});
+  const auto mainThread=std::this_thread::get_id();
+  pipeline.startWriter([&]{
+   assert(std::this_thread::get_id()!=mainThread);
+   auto store=std::make_unique<SlowStore>();store->second=second.get_future();return store;
+  });
+  std::int64_t notices=0;
+  auto notify=[&](auto id){assert(mainThread==std::this_thread::get_id()&&id==++notices);};
+  assert(pipeline.capture(notify).status==LocalSaveStatus::queued);
+  assert(pipeline.capture(notify).status==LocalSaveStatus::queued&&reader.calls==1&&notices==0);
+  assert(!pipeline.complete(notify,false));
+  ++port.token.generation;
+  reader.data={};assert(reader.data.add(ClipboardFormatId::unicodeText,{66,0,0,0})==ClipboardPayloadStatus::ok);
+  assert(pipeline.capture(notify).status==LocalSaveStatus::queued&&notices==1);
+  assert(pipeline.complete(notify,true)->id==2&&notices==2);
+  assert(pipeline.committedSelection(port.token).id==2&&localOnly.written==0);
+  assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);
+ }
  {
   const auto path=base+"-search.db";std::filesystem::remove(path);
   {

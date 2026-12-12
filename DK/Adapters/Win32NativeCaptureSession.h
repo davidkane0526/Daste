@@ -50,6 +50,7 @@ class NativeCaptureSession{
     if(pass+1<3)continue;
     break;
    }
+   if(result.status==LocalSaveStatus::queued){retryAt_=0;break;}
    if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;break;}
    if(retries_){--retries_;retrySequence_=after;retryAt_=GetTickCount64()+60;}else retryAt_=0;
    break;
@@ -66,8 +67,12 @@ class NativeCaptureSession{
 public:
  NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr,const std::atomic<DWORD>* selectionPid=nullptr,const std::atomic<DWORD>* selectionFocusPid=nullptr)
  :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled),selectionPid_(selectionPid),selectionFocusPid_(selectionFocusPid){}
+ void startWriter(CaptureWriter::Factory factory){pipeline_.startWriter(std::move(factory));}
+ void flush()noexcept{pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},true);}
+ ~NativeCaptureSession(){flush();}
  bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
  LocalSaveResult saveSelection(const ClipboardCaptureToken& token)noexcept{
+  flush();
   auto saved=pipeline_.committedSelection(token);
   if(saved.status==LocalSaveStatus::inserted||saved.status==LocalSaveStatus::duplicate)return saved;
   return saveCurrent(token.generation);
@@ -79,10 +84,14 @@ public:
  LocalSaveResult saveCurrent(std::uint64_t generation=0)noexcept{return pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true,generation);}
  bool pump()noexcept{
   if(!host_.pump())return false;
+  auto completed=pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},false);
+  if(completed&&completed->status==LocalSaveStatus::failed&&retries_){
+   --retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+60;
+  }
   if(enabled_&&!enabled_->load()){retryAt_=0;retries_=0;return true;}
   if(retryAt_&&GetTickCount64()>=retryAt_){retryAt_=0;if(GetClipboardSequenceNumber()==retrySequence_)attempt();else retries_=0;}
   return true;
  }
- bool stop()noexcept{return host_.stop();}
+ bool stop()noexcept{flush();return host_.stop();}
 };
 }

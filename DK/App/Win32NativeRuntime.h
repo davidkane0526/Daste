@@ -44,6 +44,7 @@ public:
     try{
      NativeHistoryStore store(path_,false);
      win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_);
+     session.startWriter([this]{return std::make_unique<NativeHistoryStore>(path_,false);});
      const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
      if(started){
       while(!stop_.load()){
