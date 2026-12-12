@@ -72,13 +72,14 @@ public static class DasteTrayFixture {
  static Input Keyboard(ushort vk,ushort scan,uint flags){
   return new Input{Type=1,Data=new InputUnion{Key=new KeyInput{Vk=vk,Scan=scan,Flags=flags}}};
  }
- static void SendKeysToDialog(IntPtr dialog,Input[] inputs){
-  if(GetForegroundWindow()!=dialog)throw new InvalidOperationException("File picker lost foreground; input not sent");
+ static bool TrySendKeysToDialog(IntPtr dialog,Input[] inputs){
+  if(GetForegroundWindow()!=dialog)return false;
   if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))!=(uint)inputs.Length)
-   throw new InvalidOperationException("SendInput failed: "+Marshal.GetLastWin32Error());
+   throw new InvalidOperationException("SendInput incomplete: "+Marshal.GetLastWin32Error());
+  return true;
  }
- public static void FileNameMnemonic(IntPtr dialog){
-  SendKeysToDialog(dialog,new[]{Keyboard(0x12,0,0),Keyboard(0x4e,0,0),Keyboard(0x4e,0,2),Keyboard(0x12,0,2)});
+ public static bool TryFileNameMnemonic(IntPtr dialog){
+  return TrySendKeysToDialog(dialog,new[]{Keyboard(0x12,0,0),Keyboard(0x4e,0,0),Keyboard(0x4e,0,2),Keyboard(0x12,0,2)});
  }
  public static IntPtr FocusedFileEdit(IntPtr dialog){
   if(GetForegroundWindow()!=dialog)return IntPtr.Zero;
@@ -86,22 +87,26 @@ public static class DasteTrayFixture {
   var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
   if(tid==0||!GetGUIThreadInfo(tid,ref info))return IntPtr.Zero;
   var edit=info.Focus;
-  // Alt+N is the Windows English file-name mnemonic. Restrict typing to its
-  // focused native edit inside the exact dialog, not an arbitrary child.
   if(edit==IntPtr.Zero||Class(edit)!="Edit"||!IsWindowVisible(edit)||!IsWindowEnabled(edit)||GetAncestor(edit,2)!=dialog)return IntPtr.Zero;
-  return edit;
+  // Filename controls observed in both real Explorer dialog variants.
+  for(var h=edit;h!=IntPtr.Zero&&h!=dialog;h=GetParent(h)){
+   int id=GetDlgCtrlID(h);
+   if(id==1148||id==1152)return edit;
+  }
+  var parent=GetParent(edit);
+  return GetDlgCtrlID(edit)==1001&&(Class(parent)=="ComboBox"||Class(parent)=="ComboBoxEx32")?edit:IntPtr.Zero;
  }
- public static void TypeFileName(IntPtr dialog,IntPtr edit,string path){
-  if(FocusedFileEdit(dialog)!=edit)throw new InvalidOperationException("Filename focus changed before typing");
+ public static bool TryTypeFileName(IntPtr dialog,IntPtr edit,string path){
   var keys=new System.Collections.Generic.List<Input>();
   keys.Add(Keyboard(0x11,0,0));keys.Add(Keyboard(0x41,0,0));keys.Add(Keyboard(0x41,0,2));keys.Add(Keyboard(0x11,0,2));
   foreach(char ch in path){keys.Add(Keyboard(0,ch,4));keys.Add(Keyboard(0,ch,6));}
-  SendKeysToDialog(dialog,keys.ToArray());
+  if(edit==IntPtr.Zero||FocusedFileEdit(dialog)!=edit)return false;
+  return TrySendKeysToDialog(dialog,keys.ToArray());
  }
- public static void AcceptFileName(IntPtr dialog,IntPtr edit,string path){
-  if(FocusedFileEdit(dialog)!=edit||!String.Equals(Text(edit),path,StringComparison.OrdinalIgnoreCase))
-   throw new InvalidOperationException("Filename focus or text changed before acceptance");
-  SendKeysToDialog(dialog,new[]{Keyboard(0x0d,0,0),Keyboard(0x0d,0,2)});
+ public static bool TryAcceptFileName(IntPtr dialog,IntPtr edit,string path){
+  if(edit==IntPtr.Zero||FocusedFileEdit(dialog)!=edit||!String.Equals(Text(edit),path,StringComparison.OrdinalIgnoreCase))return false;
+  if(FocusedFileEdit(dialog)!=edit)return false;
+  return TrySendKeysToDialog(dialog,new[]{Keyboard(0x0d,0,0),Keyboard(0x0d,0,2)});
  }
  public static string Controls(IntPtr dialog){
   var s=new StringBuilder(Caption(dialog));
@@ -300,18 +305,46 @@ function Pick-File([string]$path,[string]$title,[string]$buttonName){
    [void][DasteTrayFixture]::SetForegroundWindow($h)
    return $false
   } "foreground file picker [$title]")
-  # Do not use WM_SETTEXT or BM_CLICK: the common dialog may return the
-  # previous name even when the native edit's displayed text was changed.
-  [DasteTrayFixture]::FileNameMnemonic($h)
-  $edit=Wait-For {
-   $focused=[DasteTrayFixture]::FocusedFileEdit($h)
-   if($focused -ne [IntPtr]::Zero){$focused}
-  } "filename focus via Alt+N in [$title]"
-  Note ("filename focus HWND="+$edit+" id="+[DasteTrayFixture]::GetDlgCtrlID($edit)+" old=["+[DasteTrayFixture]::Text($edit)+"]")
-  [DasteTrayFixture]::TypeFileName($h,$edit,$path)
-  [void](Wait-For { [DasteTrayFixture]::FocusedFileEdit($h) -eq $edit -and [DasteTrayFixture]::Text($edit) -eq $path } "typed filename in [$title]")
-  Note "verified typed filename [$title] [$path]"
-  [DasteTrayFixture]::AcceptFileName($h,$edit,$path)
+  # Acquire stable focus; the shell can recreate its edit during startup.
+  # Retry only the full filename, never a partially entered path or Enter.
+  $submitted=$false
+  for($attempt=1;$attempt -le 3;$attempt++){
+   $edit=Wait-For {
+    if([DasteTrayFixture]::GetForegroundWindow() -ne $h){
+     [void][DasteTrayFixture]::SetForegroundWindow($h)
+     return
+    }
+    $focused=[DasteTrayFixture]::FocusedFileEdit($h)
+    if($focused -eq [IntPtr]::Zero){
+     [void][DasteTrayFixture]::TryFileNameMnemonic($h)
+     Start-Sleep -Milliseconds 250
+     return
+    }
+    Start-Sleep -Milliseconds 250
+    if([DasteTrayFixture]::FocusedFileEdit($h) -eq $focused){$focused}
+   } "stable filename focus in [$title]"
+   Note ("filename focus attempt "+$attempt+" HWND="+$edit+" id="+[DasteTrayFixture]::GetDlgCtrlID($edit))
+   if(-not [DasteTrayFixture]::TryTypeFileName($h,$edit,$path)){
+    Note 'filename focus changed before input; reacquiring'
+    continue
+   }
+   $until=[DateTime]::UtcNow.AddSeconds(3)
+   do{
+    Start-Sleep -Milliseconds 120
+    $current=[DasteTrayFixture]::FocusedFileEdit($h)
+    if($current -ne [IntPtr]::Zero -and [DasteTrayFixture]::Text($current) -eq $path){
+     Start-Sleep -Milliseconds 150
+     if([DasteTrayFixture]::TryAcceptFileName($h,$current,$path)){
+      $submitted=$true
+      Note "verified typed filename and sent Enter [$title] [$path]"
+      break
+     }
+    }
+   }while([DateTime]::UtcNow -lt $until)
+   if($submitted){break}
+   Note 'filename not yet committed; reacquiring and replacing full text'
+  }
+  if(-not $submitted){throw "Could not enter and accept exact filename in [$title] after three attempts"}
   [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "file picker [$title] closed")
   Note "file picker [$title] closed"
  }catch{

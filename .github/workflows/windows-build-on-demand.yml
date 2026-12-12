@@ -64,7 +64,26 @@ jobs:
           persist-credentials: false
       - name: Install SQLite development dependency on Linux
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+        shell: bash
+        run: |
+          set -euo pipefail
+          if dpkg-query -W -f='${Status}' libsqlite3-dev 2>/dev/null | grep -qx 'install ok installed'; then
+            echo 'SQLite development package is already installed'
+          else
+            # Only the official Ubuntu source is needed for SQLite.
+            apt_options=(-o Acquire::Retries=3 -o Dir::Etc::sourceparts=-)
+            if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+              apt_options+=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources)
+            elif [[ -s /etc/apt/sources.list ]]; then
+              apt_options+=(-o Dir::Etc::sourcelist=/etc/apt/sources.list)
+            else
+              echo 'Ubuntu package sources not found' >&2
+              exit 1
+            fi
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y libsqlite3-dev
+          fi
+          dpkg-query -W -f='${Status}\n' libsqlite3-dev | grep -qx 'install ok installed'
       - name: Configure independent core (no Ditto checkout)
         run: cmake -S DK/Core -B build/portable-core -DCMAKE_BUILD_TYPE=Release
       - name: Build independent core
