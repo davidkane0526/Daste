@@ -13,6 +13,7 @@
 #include "../UI/Renderer/OwnerIcon.h"
 #ifdef _WIN32
 #include "../UI/Renderer/WindowsOwnerIcon.h"
+#include "../Adapters/Win32MetafileThumbnail.h"
 #endif
 namespace dk {
 // Independent repository; no vendor table names. One worker owns the
@@ -47,6 +48,35 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
 #endif
   for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_);if(image.width)return image;}
   return {};
+ }
+ // Fetch only presentation data on the repository worker. Large archive
+ // images can exceed the portable clipboard payload budget.
+ Thumbnail imagePreview(ClipId id,unsigned edge){
+  using namespace sqlite_write;
+  // Sort only ordinal keys. OFFSET 0 prevents subquery flattening, keeping
+  // potentially large image blobs out of SQLite's temporary sort records.
+  auto q=prepare(db(),"SELECT format_name,(SELECT bytes FROM imported_formats WHERE clip_id=?1 AND ordinal=candidate.ordinal) "
+   "FROM (SELECT format_name,ordinal FROM imported_formats WHERE clip_id=?1 "
+   "AND format_name IN ('PNG','CF_DIB','CF_DIBV5','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap',"
+   "'Daste.Media.V1/EnhancedMetafile','Daste.Media.V1/DisplayEnhancedMetafile') AND length(bytes) BETWEEN 1 AND 67108864 "
+   "ORDER BY CASE format_name WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 WHEN 'CF_DIBV5' THEN 2 ELSE 3 END,ordinal LIMIT 7 OFFSET 0) candidate");
+  integer(q.get(),1,id);
+  while(!thumbnailCancelled(cancelled_)&&sqlite3_step(q.get())==SQLITE_ROW){
+   const auto name=S::columnText(q.get(),0);
+   const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
+   const auto n=sqlite3_column_bytes(q.get(),1);
+   Thumbnail image;
+   if(name=="PNG"||name.ends_with("Metafile")){
+#ifdef _WIN32
+    image=name=="PNG"?pngThumbnail(bytes,n,edge,cancelled_):win32::metafileThumbnail(bytes,n,edge,cancelled_);
+#endif
+   }else image=dibThumbnail(bytes,n,edge,cancelled_);
+   if(image.width)return image;
+  }
+  q.reset();
+  if(thumbnailCancelled(cancelled_))return {};
+  auto data=store_.readPayload(id);
+  return data.status==ClipboardLoadStatus::loaded?thumbnail(data.payload,edge):Thumbnail{};
  }
  static bool editable(const ClipboardPayload& p){
   if(!p.contains(ClipboardFormatId::unicodeText))return false;if(p.formatCount()==1)return true;
@@ -83,7 +113,16 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());
+   constexpr std::size_t budget=8*1024*1024;
+   if(r.kind==2&&thumbnailBytes<budget){
+    // Prioritize visible cards. Reserve room for later thumbnails.
+    const auto remaining=budget-thumbnailBytes;
+    const auto edge=remaining>=4*1024*1024?512u:remaining>=2*1024*1024?320u:160u;
+    auto image=imagePreview(r.id,edge);
+    if(image.bgra.size()<=remaining){thumbnailBytes+=image.bgra.size();r.preview=std::move(image);}
+   }
+   p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:
@@ -114,9 +153,17 @@ public:
   auto data=store_.readLocalPreview(id);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
    d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
    if(store_.readOnly_)d.revision.complete=false;
-   d.image=thumbnail(data.payload,640);if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
+   if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
    if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
+  }
+  if(native&&data.status==ClipboardLoadStatus::loaded)d.image=thumbnail(data.payload,2048);
+  else d.image=imagePreview(id,2048);
+  if(!d.image.width&&d.text.empty()&&d.markup.empty()&&d.files.names.empty()){
+   auto metadata=prepare(db(),"SELECT count(*),sum(format_name IN ('DataObject','Ole Private Data')) FROM imported_formats WHERE clip_id=?");
+   integer(metadata.get(),1,id);
+   if(sqlite3_step(metadata.get())==SQLITE_ROW&&sqlite3_column_int(metadata.get(),0)>0&&sqlite3_column_int(metadata.get(),0)==sqlite3_column_int(metadata.get(),1))
+    d.summary="[OLE metadata only]";
   }
   tx.commit();return d;
  }

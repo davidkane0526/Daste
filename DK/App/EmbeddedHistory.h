@@ -27,6 +27,9 @@
 #include "../UI/Renderer/OwnedTextSurface.h"
 #include <richedit.h>
 #include "PanelHostServices.h"
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+#include "../Adapters/Win32NativeTools.h"
+#endif
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
 #include "../UI/Layout/CardLayout.h"
@@ -230,6 +233,9 @@ bool nativeSettingSupported(int i){
  case shortcutsPage:return true;
  case hotkeyDetailsPage:return i==2||i==6||i==7;
  case statsPage:return true;
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ case toolsPage:return true;
+#endif
  case behaviorPage:return i==0||i==1||i==2||i==3||i==4||i==7;
  default:return i==7;
  }
@@ -255,6 +261,10 @@ std::shared_ptr<dk::AiJob> aiJob;
 std::int64_t aiSource=0;
 constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524,peerConnectionTimer=525;
 dk::BackgroundTaskGate databaseTaskGate;
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+constexpr UINT_PTR toolTimer=529;
+dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
+#endif
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
 constexpr UINT_PTR nativeTrialTimer=526;
 dk::BackgroundTaskSlot<dk::app::NativeArchiveResult> nativeTrialTask{databaseTaskGate};
@@ -1184,6 +1194,7 @@ void showPreviewText(HWND hwnd){
    if(!readable.empty()){content=tr(L"HTML text preview");content+=L"\r\n\r\n";content+=wide(readable);}
    else{content=tr(L"Stored markup - plain text only");content+=L"\r\n\r\n";content+=wide(detail.markup);}
  }
+ else if(detail.summary=="[OLE metadata only]")content=language?L"此条目仅保存了 OLE 管理信息，没有可显示的内容。请在源应用中重新复制对象。":L"Only OLE metadata was saved. Copy the object again in the source application.";
  else content=wide(detail.summary);
  if(detail.truncated){content+=L"\r\n\r\n";content+=tr(L"[Preview limited to first 64 KiB]");}
  if(content.empty())content=tr(L"No stored text preview");
@@ -2175,6 +2186,7 @@ void editFormats(HWND hwnd){
   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
   if(id==5699){
    dk::NameDialog d{tr(L"Add custom clipboard format"),tr(L"Clipboard format name"),tr(L"Use the registered Windows clipboard format name."),tr(L"Apply"),tr(L"Cancel"),L"",palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
+   d.outlined=true;d.maxLength=255;
    busy=true;auto ok=d.run(hwnd);busy=false;if(!ok)return;
    if(!RegisterClipboardFormatW(d.value.c_str()))return;
    if(std::find(formats.begin(),formats.end(),d.value)!=formats.end())return;
@@ -2241,7 +2253,7 @@ void editSeparator(HWND hwnd){
 }
 bool editOptionText(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& result,bool password=false){
  dk::NameDialog d{tr(title),tr(title),tr(hint),tr(L"Apply"),tr(L"Cancel"),std::wstring(initial.c_str(),initial.size()),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode)};
- d.allowEmpty=true;d.maxLength=2048;d.password=password;
+ d.allowEmpty=true;d.maxLength=2048;d.password=password;d.outlined=true;
  busy=true;bool ok=d.run(hwnd);busy=false;
  if(ok)result=std::wstring(d.value.c_str());return ok;
 }
@@ -2490,7 +2502,35 @@ void extraSetting(HWND hwnd,int choice){
   }
  }
 }
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+void refreshCaptureFeedback(){
+ using namespace dk::win32::tools;
+ feedback.configure(dk::panel::PanelProfile::GetProfileString(keys[4],L""),dk::panel::PanelProfile::GetProfileLong(keys[6],0)!=0);
+}
+void changeNativeTool(HWND hwnd,int choice){
+ using Profile=dk::panel::PanelProfile;
+ using namespace dk::win32::tools;
+ if(choice<0||choice>6)return;
+ if(choice>=5){
+  bool on=Profile::GetProfileLong(keys[choice],choice==5)!=0;
+  if(choice==6&&!on&&!confirmOption(hwnd,language?L"记录复制成功的时间到本机 capture.log？不记录剪贴板内容。":L"Log capture timestamps locally to capture.log? Clipboard content is excluded."))return;
+  Profile::SetProfileLong(keys[choice],!on);
+ }else{
+  const auto sound=choice==4;
+  std::wstring value;
+  auto hint=sound?(language?L"输入本地 WAV 文件路径，留空关闭。":L"Local WAV path. Leave empty to disable."):(language?L"输入本地程序的 .exe 路径。右键打开副本，留空禁用。":L"Local .exe path for opening copies. Leave empty to disable.");
+  if(!editOptionText(hwnd,settingName(choice),hint,Profile::GetProfileString(keys[choice],L""),value))return;
+  if(value.size()>1&&value.front()==L'"'&&value.back()==L'"')value=value.substr(1,value.size()-2);
+  if(!value.empty()&&!localFile(value,sound)){prompt(hwnd,language?L"请填写有效的本地文件路径。":L"Select an existing local file.",L"Daste",MB_OK);return;}
+  if(!Profile::SetProfileString(keys[choice],value)){status=tr(L"Save failed");return;}
+ }
+ if(choice==4||choice==6)refreshCaptureFeedback();
+}
+#endif
 void advancedSetting(HWND hwnd,int choice){
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ if(settingsPage==toolsPage&&choice<7){changeNativeTool(hwnd,choice);return;}
+#endif
  if(dk::panel::nativeProfile()){
   if(settingsPage==capturePage&&(choice==4||choice==5)){editApplicationRule(hwnd,choice==5);return;}
   if(settingsPage==capturePage&&choice==0){editFormats(hwnd);return;}
@@ -2545,6 +2585,12 @@ void advancedSetting(HWND hwnd,int choice){
  }
 }
 bool advancedToggle(int i,bool& on){
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ if(settingsPage==toolsPage){
+  if(i!=5&&i!=6)return false;
+  on=dk::panel::PanelProfile::GetProfileLong(dk::win32::tools::keys[i],i==5)!=0;return true;
+ }
+#endif
  if(dk::panel::nativeProfile()){
   const wchar_t* key=nullptr;long fallback=0;
   if(settingsPage==shortcutsPage&&i==6){on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativePasteOnPosition",1)!=0;return true;}
@@ -2562,6 +2608,13 @@ bool advancedToggle(int i,bool& on){
  if(settingsPage==shortcutsPage&&i==6){on=dk::panel::legacyOptions().GetSendPasteOnFirstTenHotKeys();return true;}return false;
 }
 std::wstring advancedValue(int i){
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ if(settingsPage==toolsPage&&i<7){
+  if(i>=5){bool on=false;advancedToggle(i,on);return tr(on?L"On":L"Off");}
+  const auto value=dk::panel::PanelProfile::GetProfileString(dk::win32::tools::keys[i],L"");
+  return value.empty()?(language?L"未设置":L"Not set"):value.substr(value.find_last_of(L"/\\")+1);
+ }
+#endif
  if(dk::panel::nativeProfile()){
   if(settingsPage==pastePage&&i==2)return optionText(dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"));
   if(settingsPage==pastePage&&i==3)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeRestoreClipboardDelay",750));
@@ -3832,6 +3885,12 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING,3,multiple?tr(L"Copy selected clips"):tr(L"Copy to clipboard"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,tr(L"Preview"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),8,tr(L"Edit (F2)..."));
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ const wchar_t* zhTools[]={L"打开文本副本…",L"打开图片副本…",L"打开富文本副本…",L"比较两条文本…"};
+ const wchar_t* enTools[]={L"Open text copy...",L"Open image copy...",L"Open RTF copy...",L"Compare two texts..."};
+ for(int i=0;i<4;++i)if(selection.size()==(i==3?2:1)&&!dk::panel::PanelProfile::GetProfileString(dk::win32::tools::keys[i],L"").empty())
+  AppendMenuW(menu,MF_STRING,7300+i,language?zhTools[i]:enTools[i]);
+#endif
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
  if(nativeScope())AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目快捷键…":L"Set clip shortcut...");
  const auto kind=page.rows[layout.selected].kind;
@@ -3870,6 +3929,21 @@ void cardMenu(HWND hwnd,POINT pt){
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  if(selected>=6800&&selected-6800<scriptGuids.size()){action(hwnd,0,false,scriptGuids[selected-6800]);return;}
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+ if(selected>=7300&&selected<=7303&&sameDatabase()){
+  const int i=selected-7300;
+  auto exe=dk::panel::PanelProfile::GetProfileString(dk::win32::tools::keys[i],L"");
+  auto ids=selectedIds();
+  auto question=(language?L"保存副本到 %LOCALAPPDATA%\\DasteNative\\Exports 并使用以下程序打开？修改不会写回历史。\n":L"Keep copies in %LOCALAPPDATA%\\DasteNative\\Exports and open with the following program? Edits do not change history.\n")+exe;
+  if(!confirmOption(hwnd,question.c_str())||!sameDatabase()||ids!=selectedIds())return;
+  bool useUtf8=i!=3||dk::panel::PanelProfile::GetProfileLong(dk::win32::tools::keys[5],1)!=0;
+  if(!SetTimer(hwnd,toolTimer,80,nullptr))return;
+  if(!toolJob.start([db=path,ids,exe,i,useUtf8]{return dk::win32::tools::launch(db,ids,static_cast<dk::win32::tools::Action>(i),exe,useUtf8);})){
+   KillTimer(hwnd,toolTimer);return;
+  }
+  busy=true;return;
+ }
+#endif
  if(selected==21||selected==22){startImagePaste(hwnd,selected==21);return;}
  switch(selected){case 20:if(!multiple)editHistoryKey(hwnd,id);break;case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 17:case 18:{auto i=layout.selected;if(i<page.pinned&&((selected==17&&i>0)||(selected==18&&i+1<page.pinned))){auto& row=page.rows[i];insertCard(hwnd,{row.id,board,row.stickyOrder,true},selected==17?i-1:i+1,selected==17);}break;}case 19:pinnedOrderMenu(hwnd,pt,layout.selected);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
@@ -4096,6 +4170,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
  case WM_TIMER:
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+   if(wp==toolTimer){
+    if(toolJob.valid()&&toolJob.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+     KillTimer(hwnd,toolTimer);busy=false;
+     if(!toolJob.get())prompt(hwnd,language?L"条目缺少所需格式，或无法打开外部工具。":L"Missing format or external application unavailable.",L"Daste",MB_OK);
+    }
+    return 0;
+   }
+#endif
    if(wp==aiResultTimer){completePreviewAi(hwnd);return 0;}
    if(wp==previewSaveTimer){completePreviewSave(hwnd);return 0;}
    if(wp==imagePasteTimer){completeImagePaste(hwnd);return 0;}
@@ -4602,6 +4685,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    KillTimer(hwnd,nativeTrialTimer);KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,protectedImportTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+   KillTimer(hwnd,toolTimer);toolJob.drain();
+#endif
    nativeTrialTask.drain();clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;
    KillTimer(hwnd,nativeCaptureMonitor);if(nativeTrial){stopLiveSync();worker.reset();nativeTrialController.stop();nativeTrial.reset();resetTrialSyncView(hwnd);RemovePropW(hwnd,L"Daste.NativeTrial");}
    pendingMutation={};mutationQuick=false;RemovePropW(hwnd,L"Daste.ClipMutationPending");RemovePropW(hwnd,L"Daste.ResizeCalls");RemovePropW(hwnd,L"Daste.ResizeSkipped");RemovePropW(hwnd,L"Daste.DpiCalls");RemovePropW(hwnd,L"Daste.DpiSkipped");RemovePropW(hwnd,L"Daste.HistoryRefreshArms");cancelIdleCache(hwnd);RemovePropW(hwnd,L"Daste.IdleCacheTrims");RemovePropW(hwnd,L"Daste.SearchSubmissions");resetFrameRecovery(hwnd);RemovePropW(hwnd,L"Daste.FrameRecovery");RemovePropW(hwnd,L"Daste.RenderGeneration");renderer.requestHdr(false);RemovePropW(hwnd,L"Daste.HdrRequested");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");displayInfo={};RemovePropW(hwnd,L"Daste.DisplayProbe");RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");RemovePropW(hwnd,L"Daste.SyncDisplayNameLength");RemovePropW(hwnd,L"Daste.SyncEnabledState");RemovePropW(hwnd,L"Daste.ReceiveClipboardState");aiSource=0;aiJob.reset();KillTimer(hwnd,aiResultTimer);KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;RemovePropW(hwnd,L"Daste.PreviewSavePending");RemovePropW(hwnd,L"Daste.AiPending");if(searchHost){searchSurface.destroy();searchBox=nullptr;}RemovePropW(hwnd,L"Daste.SearchHost");RemovePropW(hwnd,L"Daste.SearchEdit");RemovePropW(hwnd,L"Daste.SearchFontPx");RemovePropW(hwnd,L"Daste.SearchFontWeight");RemovePropW(hwnd,L"Daste.ToolbarFontDip");KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);searchImeActive=false;searchImeUpdating=false;searchRich=false;KillTimer(hwnd,protectedImportTimer);busy=false;resetNavigation(hwnd); cancelMaterialRetry(hwnd);RemovePropW(hwnd,L"Daste.UiScale");RemovePropW(hwnd,L"Daste.SearchWidth");RemovePropW(hwnd,L"Daste.SearchFocused");RemovePropW(hwnd,L"Daste.SearchTransparency");RemovePropW(hwnd,L"Daste.SearchKey");RemovePropW(hwnd,L"Daste.ActivationForeground");RemovePropW(hwnd,L"Daste.ActivationSearchFocus");RemovePropW(hwnd,L"Daste.HotkeyRegistered");RemovePropW(hwnd,L"Daste.HotkeyError");RemovePropW(hwnd,L"Daste.WindowReused");RemovePropW(hwnd,L"Daste.AccentIndex");searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();KillTimer(hwnd,nativeUpdateTimer);nativeUpdate.detach();updateView=false;RemovePropW(hwnd,L"Daste.QuickFavoriteId");cardActionHover=0;lastQuickId=0;lastQuickTick=0;RemovePropW(hwnd,L"Daste.BoundRoot");RemovePropW(hwnd,L"Daste.BoundFocus");RemovePropW(hwnd,L"Daste.PinnedCount");RemovePropW(hwnd,L"Daste.FirstPinnedId");RemovePropW(hwnd,L"Daste.PinnedVisible");RemovePropW(hwnd,L"Daste.OrdinaryFirst");RemovePropW(hwnd,L"Daste.FirstPinnedX");stopForegroundWatch(hwnd);RemovePropW(hwnd,L"Daste.HistoryCommit");dk::unbindHistoryPanel(hwnd);KillTimer(hwnd,historyRefreshTimer);KillTimer(hwnd,pasteFocusTimer);historyDirty=liveRefresh=pastePending=false;KillTimer(hwnd,remoteCheckTimer);KillTimer(hwnd,remoteResultTimer);remoteManual=false;uiWatch.stop();KillTimer(hwnd,uiReloadTimer);RemovePropW(hwnd,L"Daste.UiConfigState");RemovePropW(hwnd,L"Daste.UiRevision");RemovePropW(hwnd,L"Daste.CardGap");RemovePropW(hwnd,L"Daste.CardRadius");uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();resizingHeight=false;RemovePropW(hwnd,L"Daste.MenuPainted");RemovePropW(hwnd,L"Daste.ScrollSettled");RemovePropW(hwnd,L"Daste.SelectedCard");resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();resetHover(hwnd);boardsOpen=false;pickedOrder={};RemovePropW(hwnd,L"Daste.AccessToken");cancelDrag(hwnd);RemovePropW(hwnd,L"Daste.MaterialPath");RemovePropW(hwnd,L"Daste.CardWidth");RemovePropW(hwnd,L"Daste.VisibleCards");RemovePropW(hwnd,L"Daste.RenderRows");stopTransition(hwnd);resetMotion(hwnd);settingsOpen=false;worker.reset();archivePreview=false;RemovePropW(hwnd,L"Daste.NativeArchivePreview"); previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;detail={};if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}renderer.discard(); if(searchFont){DeleteObject(searchFont);searchFont=nullptr;} brandIcon={};if(searchBrush){DeleteObject(searchBrush);searchBrush=nullptr;}searchBrushColor=CLR_INVALID; panel=nullptr; searchBox=nullptr; page={};selection.reset(0);operationNotice.clear(); layout={}; return 0;

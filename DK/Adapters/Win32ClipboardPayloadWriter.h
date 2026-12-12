@@ -63,7 +63,7 @@ inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
  for(auto handleName:{L"CF_BITMAP",L"CF_PALETTE",L"CF_METAFILEPICT",L"CF_ENHMETAFILE",L"CF_DSPBITMAP",
   L"CF_DSPMETAFILEPICT",L"CF_DSPENHMETAFILE",L"CF_OWNERDISPLAY"})
   if(_wcsicmp(wide.c_str(),handleName)==0)return 0;
- for(auto blocked:{L"ERROR",L"Ditto File Data",L"Ditto Ignore Clipboard",L"DittoIgnoreClipboard",
+ for(auto blocked:{L"DataObject",L"Ole Private Data",L"ERROR",L"Ditto File Data",L"Ditto Ignore Clipboard",L"DittoIgnoreClipboard",
   L"Clipboard Viewer Ignore",L"Ditto Ping Format",L"Ditto Delay Saving Data",L"Ditto Remote CF_HDROP",
   L"CanIncludeInClipboardHistory",L"CanUploadToCloudClipboard",L"ExcludeClipboardContentFromMonitorProcessing",
   L"FileContents",L"FileGroupDescriptor",L"FileGroupDescriptorW"})

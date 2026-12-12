@@ -175,6 +175,9 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  LocalSaveResult saveNamed(const LocalClipboardRecord& record){
   using namespace sqlite_write;using R=LocalSaveStatus;
   if(!validLocalNamedFormats(record.named)||!record.payload.valid())return {R::rejected};
+  if(std::all_of(record.named.begin(),record.named.end(),[](const auto& f){
+   return f.name=="DataObject"||f.name=="Ole Private Data";
+  }))return {R::rejected};
   for(std::size_t i=0;i<record.named.size();++i)for(std::size_t j=0;j<i;++j)if(record.named[i].name==record.named[j].name)return {R::rejected};
   try{
    auto* db=db_.get();Tx tx(db);

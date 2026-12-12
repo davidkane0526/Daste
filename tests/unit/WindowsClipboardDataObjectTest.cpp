@@ -1,5 +1,7 @@
 #include <cstdio>
 #include "Win32ClipboardPayloadReader.h"
+#include "Win32MetafileThumbnail.h"
+#include "Win32NativeTools.h"
 #include <commctrl.h>
 #include "Win32PasteTarget.h"
 #include "Win32ClipboardPayloadWriter.h"
@@ -595,6 +597,22 @@ int main(int argc,char** argv) {
     HENHMETAFILE emf=CloseEnhMetaFile(emfDc);assert(emf);
     STGMEDIUM emfMedium{};emfMedium.tymed=TYMED_ENHMF;emfMedium.hEnhMetaFile=emf;
     std::vector<std::uint8_t> emfBytes;assert(captureGdiBytes(CF_ENHMETAFILE,emfMedium,localNamedByteLimit,emfBytes));DeleteEnhMetaFile(emf);
+    auto picture=metafileThumbnail(emfBytes.data(),emfBytes.size(),512,nullptr);
+    assert(picture.width&&picture.height&&picture.width<=512&&picture.height<=512);
+    assert(std::any_of(picture.bgra.begin(),picture.bgra.end(),[](auto b){return b!=255;}));
+    assert(!metafileThumbnail(emfBytes.data(),emfBytes.size()-1,512,nullptr).width);
+    std::atomic_bool cancelImage{true};
+    assert(!metafileThumbnail(emfBytes.data(),emfBytes.size(),512,&cancelImage).width);
+    assert(!localNamedWriteFormat("DataObject")&&!localNamedWriteFormat("Ole Private Data"));
+    {
+     NativeHistoryStore toolsDb(":memory:");
+     auto id=toolsDb.saveLocal({{},"win32:fixture.exe",1,{{"CF_UNICODETEXT",{65,0,0,0}}}}).id;
+     assert(id>0);
+     assert(tools::exportCopy(toolsDb,id,tools::Action::text,true).bytes==std::vector<std::uint8_t>{65});
+     assert(tools::exportCopy(toolsDb,id,tools::Action::compare,false).bytes==(std::vector<std::uint8_t>{255,254,65,0}));
+     assert(tools::exportCopy(toolsDb,id,tools::Action::rtf,true).bytes.empty());
+     assert(!tools::localFile(L"relative.exe",false)&&!tools::localFile(L"editor.cmd",false));
+    }
     STGMEDIUM emfRestored{};assert(restoreGdiBytes(CF_ENHMETAFILE,emfBytes,emfRestored));assert(GetEnhMetaFileBits(emfRestored.hEnhMetaFile,0,nullptr)==emfBytes.size());ReleaseStgMedium(&emfRestored);
     HDC wmfDc=CreateMetaFileW(nullptr);assert(wmfDc);MoveToEx(wmfDc,0,0,nullptr);LineTo(wmfDc,10,10);
     HMETAFILE wmf=CloseMetaFile(wmfDc);assert(wmf);

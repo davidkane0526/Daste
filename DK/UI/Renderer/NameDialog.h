@@ -24,6 +24,7 @@ struct NameDialog {
  const wchar_t* unit=L"%";HWND slider=nullptr;
  void (*preview)(HWND,int)=nullptr;HWND previewOwner=nullptr;
  static constexpr int sliderId=2303,unitId=2304;
+ bool outlined=false;
  int readNumber(HWND h)const{
   wchar_t text[16]{};GetWindowTextW(GetDlgItem(h,inputId),text,16);
   if(!text[0])return number;
@@ -52,6 +53,8 @@ struct NameDialog {
      auto px=[&](int v){return MulDiv(v,dpi,96);};
      self->font=dialogChrome::font(dpi);
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(dialogChrome::editTone(self->theme));
+     // Text fields need an opaque surface for native IME and antialiasing.
+     if(self->outlined)self->materialMode=0;
      dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      const int header=px(dialogChrome::headerHeight(self->high));
@@ -82,7 +85,9 @@ struct NameDialog {
      dialogChrome::styleButtons(hwnd);
      // Native text entry stays immediately available, with no auto-selected
      // value, no client edge, and the shared subtle focus-only surface.
-     if(!dialogChrome::styleInlineEdit(input,self->theme,self->high,self->numeric?dialogChrome::InlineKind::number:dialogChrome::InlineKind::text,self->ok&&self->ok[0]>=0x2e80)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+     if(self->outlined&&!self->high){
+       SendMessageW(input,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(px(8),px(8)));
+     }else if(!dialogChrome::styleInlineEdit(input,self->theme,self->high,self->numeric?dialogChrome::InlineKind::number:dialogChrome::InlineKind::text,self->ok&&self->ok[0]>=0x2e80)){EndDialog(hwnd,IDCANCEL);return TRUE;}
      SendMessageW(input,EM_SETLIMITTEXT,self->numeric?6:self->maxLength,0);SendMessageW(hwnd,DM_SETDEFID,IDOK,0);
      EnableWindow(ok,self->allowEmpty||!trimmed(hwnd).empty());SetFocus(input);
      const auto end=GetWindowTextLengthW(input);SendMessageW(input,EM_SETSEL,end,end);return FALSE;
@@ -90,13 +95,30 @@ struct NameDialog {
    if(!self)return FALSE;
    switch(msg){
    case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:dialogChrome::refresh(hwnd,self->dark,self->high,self->materialMode);return FALSE;
-   case WM_ERASEBKGND:if(dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;break;
+   case WM_ERASEBKGND:
+    if(self->outlined&&!self->high){
+     HDC dc=reinterpret_cast<HDC>(wp);RECT client{};GetClientRect(hwnd,&client);FillRect(dc,&client,self->bg);
+     auto input=GetDlgItem(hwnd,inputId);RECT r{};
+     if(input&&GetWindowRect(input,&r)){
+      MapWindowPoints(HWND_DESKTOP,hwnd,reinterpret_cast<POINT*>(&r),2);
+      InflateRect(&r,dialogChrome::px(hwnd,2),dialogChrome::px(hwnd,4));
+      dialogChrome::rounded(dc,r,dialogChrome::px(hwnd,8),rgb(GetFocus()==input?self->theme.selection:self->theme.line));
+      InflateRect(&r,-1,-1);
+      dialogChrome::rounded(dc,r,dialogChrome::px(hwnd,7),dialogChrome::editTone(self->theme));
+     }
+     return TRUE;
+    }
+    if(dialogChrome::erase(hwnd,reinterpret_cast<HDC>(wp)))return TRUE;break;
    case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(dialogChrome::background(hwnd,self->bg));
    case WM_ACTIVATE:if(auto input=GetDlgItem(hwnd,inputId))InvalidateRect(input,nullptr,TRUE);break;
    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:{
      auto dc=reinterpret_cast<HDC>(wp);auto child=reinterpret_cast<HWND>(lp);
+     if(self->outlined&&!self->high&&GetDlgCtrlID(child)==inputId){
+      SetTextColor(dc,rgb(self->theme.foreground));SetBkColor(dc,dialogChrome::editTone(self->theme));
+      return reinterpret_cast<INT_PTR>(self->edit);
+     }
      if(GetDlgCtrlID(child)==inputId)return reinterpret_cast<INT_PTR>(dialogChrome::inputBackground(hwnd,child,dc,self->theme,self->bg,self->edit,self->high));
-     SetTextColor(dc,rgb(self->theme.muted));SetBkColor(dc,rgb(self->theme.bg));
+     SetTextColor(dc,rgb(GetDlgCtrlID(child)==hintId?self->theme.muted:self->theme.foreground));SetBkColor(dc,rgb(self->theme.bg));
      return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(hwnd,child,dc,self->bg));}
    case WM_DRAWITEM:{
      auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
@@ -105,6 +127,7 @@ struct NameDialog {
    case WM_HSCROLL:
      if(self->numeric&&reinterpret_cast<HWND>(lp)==self->slider){self->setNumber(hwnd,int(SendMessageW(self->slider,TBM_GETPOS,0,0)),true,true);return TRUE;}break;
    case WM_COMMAND:
+     if(self->outlined&&LOWORD(wp)==inputId&&(HIWORD(wp)==EN_SETFOCUS||HIWORD(wp)==EN_KILLFOCUS))InvalidateRect(hwnd,nullptr,TRUE);
      if(self->numeric&&LOWORD(wp)==inputId&&(HIWORD(wp)==EN_CHANGE||HIWORD(wp)==EN_KILLFOCUS)){
        if(!self->syncing)self->setNumber(hwnd,self->readNumber(hwnd),HIWORD(wp)==EN_KILLFOCUS,true);return TRUE;
      }

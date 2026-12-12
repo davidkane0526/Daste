@@ -11,7 +11,7 @@ namespace dk {
 // In-memory PNG only. Worker-local COM objects. No file or network access.
 inline Thumbnail pngThumbnail(const std::uint8_t* data,std::size_t size,unsigned edge=160,const std::atomic<bool>* cancelled=nullptr,std::size_t fullPixelBudget=0){
  static constexpr std::uint8_t sig[]={137,80,78,71,13,10,26,10};
- if(thumbnailCancelled(cancelled)||!data||size<33||size>8*1024*1024||!edge||edge>640||std::memcmp(data,sig,8)!=0)return {};
+ if(thumbnailCancelled(cancelled)||!data||size<33||size>8*1024*1024||!edge||edge>2048||std::memcmp(data,sig,8)!=0)return {};
  auto be=[&](std::size_t p){return (std::uint32_t(data[p])<<24)|(std::uint32_t(data[p+1])<<16)|(std::uint32_t(data[p+2])<<8)|data[p+3];};
  auto w=be(16),h=be(20);
  if(be(8)!=13||std::memcmp(data+12,"IHDR",4)!=0||!w||!h||w>8192||h>8192||std::uint64_t(w)*h>imagePixelLimit)return {};

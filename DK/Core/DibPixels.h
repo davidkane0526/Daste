@@ -12,7 +12,7 @@ inline constexpr std::size_t dibSourceLimit=64u*1024u*1024u;
 inline constexpr std::uint64_t imagePixelLimit=16777216;
 inline bool thumbnailCancelled(const std::atomic<bool>* flag){return flag&&flag->load(std::memory_order_relaxed);}
 inline Thumbnail dibThumbnail(const std::uint8_t* data,std::size_t size,unsigned edge=160,const std::atomic<bool>* cancelled=nullptr,std::size_t fullPixelBudget=0){
- if(thumbnailCancelled(cancelled)||!data||size<40||size>dibSourceLimit||!edge||edge>640)return {};
+ if(thumbnailCancelled(cancelled)||!data||size<40||size>dibSourceLimit||!edge||edge>2048)return {};
  auto u16=[&](std::size_t p){return unsigned(data[p])|(unsigned(data[p+1])<<8);};
  auto u32=[&](std::size_t p){return std::uint32_t(data[p])|(std::uint32_t(data[p+1])<<8)|(std::uint32_t(data[p+2])<<16)|(std::uint32_t(data[p+3])<<24);};
  const auto hsize=u32(0),w=u32(4),rawH=u32(8);bool top=(rawH&0x80000000u)!=0;

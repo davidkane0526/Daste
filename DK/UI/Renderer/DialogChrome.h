@@ -218,10 +218,13 @@ struct HeaderState{
     RECT body=r;const int inset=px(hwnd,2);InflateRect(&body,-inset,-inset);
     roundedControl(d->hwndItem,dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar),false);
     const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
-    {Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-     const auto color=rgb(self->theme.foreground);Gdiplus::Pen pen(Gdiplus::Color(255,GetRValue(color),GetGValue(color),GetBValue(color)),float((std::max)(1,px(hwnd,1))));
-     pen.SetStartCap(Gdiplus::LineCapRound);pen.SetEndCap(Gdiplus::LineCapRound);
-     g.DrawLine(&pen,float(x-s),float(y-s),float(x+s),float(y+s));g.DrawLine(&pen,float(x+s),float(y-s),float(x-s),float(y+s));}
+    // Native standalone dialogs do not require GDI+ initialization.
+    if(auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground))){
+     auto old=SelectObject(dc,pen);
+     MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);
+     MoveToEx(dc,x+s,y-s,nullptr);LineTo(dc,x-s-1,y+s+1);
+     SelectObject(dc,old);DeleteObject(pen);
+    }
     if(saved)RestoreDC(dc,saved);return TRUE;
    }
   }

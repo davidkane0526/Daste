@@ -594,6 +594,17 @@ int main(int argc,char** argv){
    assert(archive&&paste&&archive->size()==3&&paste->size()==3);
    assert(archive->front().name=="CF_UNICODETEXT"&&paste->front().name=="Rich Text Format");
    assert(paste->front().bytes==archive->back().bytes&&paste->at(1).name=="CF_UNICODETEXT"&&paste->back().name=="Object Descriptor");
+   LocalClipboardRecord metadata{{},"win32:test.exe",11000,{{"DataObject",{1}},{"Ole Private Data",{2}}}};
+   assert(reopened.saveLocal(metadata).status==LocalSaveStatus::rejected);
+   // The archive retains a much wider source than the old 160-pixel card.
+   std::vector<std::uint8_t> pixels(40+1200*32*4,255);
+   std::fill_n(pixels.begin(),40,0);pixels[0]=40;pixels[4]=176;pixels[5]=4;pixels[8]=32;pixels[12]=1;pixels[14]=32;
+   auto shot=reopened.saveLocal({{},"win32:test.exe",12000,{{"CF_DIB",pixels}}});
+   assert(shot.status==LocalSaveStatus::inserted);
+   auto cards=repo.queryLayers("",0,48,2).second;
+   assert(cards.rows.size()==1&&cards.rows.front().preview.width==512);
+   auto full=repo.detail(shot.id);
+   assert(full.image.width==1200&&full.image.height==32&&full.image.originalWidth==1200);
    auto excel=*archive;local_paste::preferRichText("win32:excel.exe",excel);assert(excel.front().name=="CF_UNICODETEXT");
   }
   std::filesystem::remove(namedPath);

@@ -1,5 +1,8 @@
 #pragma once
 #include "Win32NativePlatform.h"
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+#include "../Adapters/Win32NativeTools.h"
+#endif
 #include "../Services/NativeApplicationLifecycle.h"
 #include "../Services/NativeStartupSelection.h"
 #include "../Storage/NativeTrialJournal.h"
@@ -35,7 +38,12 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  NativeApplicationLifecycle lifecycle_;
  bool review_=false,uiOle_=false,namedCapture_=false;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
- static void committed(void*,std::int64_t)noexcept{dk::historyCommitted();}
+ static void committed(void*,std::int64_t)noexcept{
+  dk::historyCommitted();
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+  win32::tools::feedback.committed();
+#endif
+ }
  static bool manualSave(void* context)noexcept{auto& h=*static_cast<Win32NativeAppHost*>(context);return h.runtime_&&h.runtime_->requestSaveCurrent();}
  static void command(void* context,ShortcutSlot slot)noexcept{auto& host=*static_cast<Win32NativeAppHost*>(context);if(slot.group==ShortcutGroup::save&&slot.index==0){if(host.runtime_)host.runtime_->requestSaveCurrent();}else host.ui_.shortcut(slot);}
  static void historyCommand(void* context,HistoryShortcut shortcut)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.historyShortcut(shortcut);}
