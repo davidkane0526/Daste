@@ -118,12 +118,30 @@ public static class DasteTrayFixture {
   },IntPtr.Zero);
   return found;
  }
+ // MB_OK is not guaranteed to expose IDOK as the control identifier.
+ // Require exactly one visible button in a text-matched result dialog;
+ // never use this rule for multi-choice or destructive confirmations.
+ public static IntPtr SingleAcknowledgeButton(IntPtr dialog){
+  IntPtr found=IntPtr.Zero;int count=0;
+  EnumChildWindows(dialog,(h,l)=>{
+   if(Class(h)=="Button"&&IsWindowVisible(h)){++count;found=h;}
+   return true;
+  },IntPtr.Zero);
+  if(count!=1||!IsWindowEnabled(found))return IntPtr.Zero;
+  int id=GetDlgCtrlID(found);
+  return id==1||id==2?found:IntPtr.Zero;
+ }
+ public static bool Acknowledge(IntPtr dialog){
+  var b=SingleAcknowledgeButton(dialog);
+  return b!=IntPtr.Zero&&PostMessage(b,0xf5,IntPtr.Zero,IntPtr.Zero);
+ }
  public static IntPtr FindDialog(uint pid,string title,int button,string contains){
   IntPtr found=IntPtr.Zero;
   EnumWindows((h,l)=>{
    if(Pid(h)!=pid||!IsWindowVisible(h)||Class(h)!="#32770")return true;
    if(title!=""&&!String.Equals(Caption(h),title,StringComparison.Ordinal))return true;
-   if(button!=0&&Button(h,button)==IntPtr.Zero)return true;
+   if(button==-1&&SingleAcknowledgeButton(h)==IntPtr.Zero)return true;
+   if(button>0&&Button(h,button)==IntPtr.Zero)return true;
    if(contains!=""&&!DialogText(h).Contains(contains))return true;
    found=h;return false;
   },IntPtr.Zero);
@@ -154,6 +172,15 @@ public static class DasteTrayFixture {
  [DllImport("comdlg32.dll")] static extern uint CommDlgExtendedError();
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex,string cls,string name,int style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr instance,IntPtr param);
  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="MessageBoxW")] static extern int MessageBox(IntPtr owner,string text,string title,uint type);
+ public sealed class MessageProbe {
+  readonly Thread worker;public int Result;
+  public MessageProbe(string text,string title,uint flags){
+   worker=new Thread(()=>{Result=MessageBox(IntPtr.Zero,text,title,flags);});
+   worker.IsBackground=true;worker.SetApartmentState(ApartmentState.STA);worker.Start();
+  }
+  public bool Join(int ms){return worker.Join(ms);}
+ }
  public sealed class PickerProbe {
   readonly Thread worker;
   public bool Accepted;public uint Error;public string Chosen="",Failure="";
@@ -245,6 +272,22 @@ function Click-Dialog([IntPtr]$h,[int]$button){
  if(-not [DasteTrayFixture]::Click($h,$button)){throw "Visible enabled button $button unavailable"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "dialog $button closed")
 }
+function Acknowledge-Dialog([string]$contains){
+ if([string]::IsNullOrWhiteSpace($contains)){throw 'Acknowledgement requires expected message text'}
+ $h=Dialog -1 $contains
+ $b=[DasteTrayFixture]::SingleAcknowledgeButton($h)
+ if($b -eq [IntPtr]::Zero){throw "No unique acknowledge button: $contains"}
+ Note ("acknowledge [$contains] button ID="+[DasteTrayFixture]::GetDlgCtrlID($b))
+ if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
+ [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
+}
+function Assert-TrayAction([string]$description){
+ [void](Wait-For {
+  $result=[DasteTrayFixture]::GetProp($trayOwner,'Daste.TrayActionResult').ToInt64()
+  if($result -eq 2){throw "Native tray action failed: $description"}
+  $result -eq 1
+ } "native tray action completed: $description")
+}
 function Pick-File([string]$path,[string]$title,[string]$buttonName){
  $h=Wait-For {
   $candidate=[DasteTrayFixture]::FindDialog($pidUnderTest,$title,0,'')
@@ -298,6 +341,23 @@ if($Preflight){
   Pick-File $iniTarget 'Daste import preferences' 'Open'
   if(-not $probe.Join(5000) -or -not $probe.Accepted -or $probe.Chosen -ne $iniTarget){throw "Preferences probe failed: $($probe.Error) $($probe.Failure) [$($probe.Chosen)]"}
   Note 'PASS real Win32 save, restore and preferences dialog preflight'
+  # Exercise the same acknowledgment helper with actual MB_OK dialogs
+  # both with and without an icon, then check explicit YES/NO separately.
+  foreach($flags in @(0,64,48)){
+   $message="Daste acknowledgment preflight $flags"
+   $probe=[DasteTrayFixture+MessageProbe]::new($message,'Daste',$flags)
+   Acknowledge-Dialog $message
+   if(-not $probe.Join(5000) -or $probe.Result -notin @(1,2)){throw "Acknowledgment probe failed: $flags result=$($probe.Result)"}
+  }
+  $message='Daste explicit confirmation preflight'
+  $probe=[DasteTrayFixture+MessageProbe]::new($message,'Daste',292)
+  Click-Dialog (Dialog 6 $message) 6
+  if(-not $probe.Join(5000) -or $probe.Result -ne 6){throw "YES probe failed: $($probe.Result)"}
+  $message='Daste explicit source choice preflight'
+  $probe=[DasteTrayFixture+MessageProbe]::new($message,'Daste',291)
+  Click-Dialog (Dialog 7 $message) 7
+  if(-not $probe.Join(5000) -or $probe.Result -ne 7){throw "NO probe failed: $($probe.Result)"}
+  Note 'PASS native single-button and explicit confirmation preflight'
  }catch{Trace-Windows;throw}
  finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
  return
@@ -337,7 +397,8 @@ try{
  $before=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  Select-Tray 6
  Pick-File $backup 'Daste backup database' 'Save'
- Click-Dialog (Dialog 1 'Snapshot saved.') 1
+ Acknowledge-Dialog 'Snapshot saved.'
+ Assert-TrayAction 'backup'
  if(-not(Test-Path -LiteralPath $backup -PathType Leaf)){throw 'Backup missing'}
  $null=Sql "b=sqlite3.connect(sys.argv[2]); assert b.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert b.execute('SELECT count(*) FROM clips').fetchone()[0]==int(sys.argv[3]); assert b.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0]==1" @($backup,$before)
  $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
@@ -347,7 +408,8 @@ try{
  $null=Sql "c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeLimitEnabled',)); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeMaxEntries',)); c.commit()"
  Select-Tray 13
  Click-Dialog (Dialog 6 'Retention permanently deletes') 6
- Click-Dialog (Dialog 1 'Entries removed:') 1
+ Acknowledge-Dialog 'Entries removed:'
+ Assert-TrayAction 'retention'
  $after=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0]); assert c.execute('SELECT count(*) FROM native_copy_buffers').fetchone()[0]==5; assert c.execute('SELECT count(*) FROM clips WHERE is_group=1 AND title=?',('CI shortcut group',)).fetchone()[0]==1"
  if([int]$after -ge [int]$before){throw 'Retention did not remove eligible history'}
  $null=Sql "c.execute('UPDATE native_settings SET number=0 WHERE key=?',('DasteNativeLimitEnabled',)); c.commit()"
@@ -355,7 +417,8 @@ try{
  Select-Tray 7
  Pick-File $backup 'Daste restore history' 'Open'
  Click-Dialog (Dialog 6 'Merge legacy history or native backup') 6
- Click-Dialog (Dialog 1 'Imported') 1
+ Acknowledge-Dialog 'Imported '
+ Assert-TrayAction 'restore'
  $recovered=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  if([int]$recovered -ne ([int]$before+[int]$after) -or (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ne $hash){throw 'Backup recovery count or source integrity mismatch'}
  Note "recovery $recovered records; source SHA256 unchanged"
@@ -369,7 +432,8 @@ try{
  Click-Dialog (Dialog 7 'Choose legacy preferences source.') 7
  Pick-File $ini 'Daste import preferences' 'Open'
  Click-Dialog (Dialog 7 'Import missing appearance') 7
- Click-Dialog (Dialog 1 'Imported:') 1
+ Acknowledge-Dialog 'Imported:'
+ Assert-TrayAction 'preferences'
  if((Sql "print(c.execute('SELECT number FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)).fetchone()[0])") -ne '1' -or (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash -ne $iniHash){throw 'Settings import failed or source changed'}
  Note 'actual preference import saved mapped key'
  Select-Tray 8
@@ -378,7 +442,7 @@ try{
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
  Note 'sync settings and manual update request reached; no server response asserted'
  Select-Tray 10
- Click-Dialog (Dialog 1 'Daste Native Alpha') 1
+ Acknowledge-Dialog 'Daste Native Alpha'
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
  Note 'PASS all 13 tray commands via actual menu and dialogs'
