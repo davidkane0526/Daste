@@ -36,6 +36,7 @@ class Object final : public IDataObject {
 public:
     ULONG refs = 1;
     CLIPFORMAT png = static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG"));
+    CLIPFORMAT storage = static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"Daste.CI.StructuredStorage"));
     std::vector<FORMATETC> entries;
     Port* mutate = nullptr;
     std::atomic_bool* cancel = nullptr;
@@ -68,6 +69,26 @@ public:
             if (!p) { ::GlobalFree(h); return E_FAIL; }
             std::memcpy(p,bytes,sizeof(bytes)); ::GlobalUnlock(h);
             m->tymed = TYMED_HGLOBAL; m->hGlobal = h; return S_OK;
+        }
+        if (f->cfFormat == storage && (f->tymed&TYMED_ISTORAGE)) {
+            ILockBytes* bytes=nullptr;
+            HRESULT hr=CreateILockBytesOnHGlobal(nullptr,TRUE,&bytes);
+            if(FAILED(hr))return hr;
+            IStorage* st=nullptr;
+            hr=StgCreateDocfileOnILockBytes(bytes,STGM_CREATE|STGM_READWRITE|STGM_SHARE_EXCLUSIVE,0,&st);
+            bytes->Release();
+            if(FAILED(hr))return hr;
+            IStream* stream=nullptr;
+            hr=st->CreateStream(L"Payload",STGM_CREATE|STGM_READWRITE|STGM_SHARE_EXCLUSIVE,0,0,&stream);
+            if(SUCCEEDED(hr)){
+                const unsigned char payload[]{0x44,0,0xA5,0xFF};
+                ULONG written=0;hr=stream->Write(payload,sizeof(payload),&written);
+                if(SUCCEEDED(hr)&&written!=sizeof(payload))hr=E_FAIL;
+                stream->Release();
+            }
+            if(SUCCEEDED(hr))hr=st->Commit(STGC_DEFAULT);
+            if(FAILED(hr)){st->Release();return hr;}
+            m->tymed=TYMED_ISTORAGE;m->pstg=st;return S_OK;
         }
         if (f->cfFormat == png) {
             ++reads;
@@ -136,6 +157,9 @@ int main(int argc,char** argv) {
      dk::sync::win::HistoryFile file(path);if(!dk::win32::standaloneIdentity(file))return 96;
      wchar_t exe[32768]{};if(!GetModuleFileNameW(nullptr,exe,32768))return 97;
      auto basename=std::filesystem::path(exe).filename().wstring();
+     wchar_t appFixture[8]{};
+     const bool appReplay=GetEnvironmentVariableW(L"DASTE_CI_APPLICATION_CLIPBOARD",appFixture,8)&&!wcscmp(appFixture,L"1");
+     if(appReplay)basename+=L";msedge.exe;chrome.exe;winword.exe;excel.exe";
      dk::sync::AutoCapturePolicy policy{basename,{},true};
      dk::NativeSettingsStore settings(file.path());
      if(!dk::win32::saveStandalonePolicy(file,policy)||!dk::win32::saveStandaloneNamedConsent(file,policy,true)||
@@ -143,7 +167,7 @@ int main(int argc,char** argv) {
         !settings.setInteger(u"DasteNativeCaptureAllFormats",1)||
         !settings.setInteger(u"DasteNativePosition1",MAKEWORD(VK_F8,HOTKEYF_CONTROL|HOTKEYF_ALT))||
         !settings.setInteger(u"DasteNativeBuffer1Paste",MAKEWORD(VK_F9,HOTKEYF_CONTROL|HOTKEYF_ALT))||
-        !settings.setInteger(u"DasteNativeFirstPosition",4)||!settings.setInteger(u"DasteNativePasteOnPosition",1)||
+        !settings.setInteger(u"DasteNativeFirstPosition",appReplay?1:4)||!settings.setInteger(u"DasteNativePasteOnPosition",appReplay?0:1)||
         !settings.setInteger(u"DasteNativePasteAfterSelection",1))return 98;
      for(unsigned slot=0;slot<5;++slot){
       const std::u16string prefix=u"DasteNativeBuffer"+std::u16string(1,static_cast<char16_t>(u'1'+slot));
@@ -605,6 +629,27 @@ int main(int argc,char** argv) {
     if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&
        GetEnvironmentVariableW(L"DASTE_REAL_CLIPBOARD_TEST",opt,16)&&wcscmp(opt,L"1")==0){
      struct Clear{~Clear(){OleSetClipboard(nullptr);}} clear;
+     // Real OLE clipboard, synthetic provider: independently verify the
+     // currently unsupported structured-storage medium and fail-closed restore.
+     {
+      Object structured;
+      structured.entries={{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                          {structured.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE}};
+      assert(SUCCEEDED(OleSetClipboard(&structured)));
+      IDataObject* real=nullptr;assert(SUCCEEDED(OleGetClipboard(&real))&&real);
+      FORMATETC request{structured.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE};
+      STGMEDIUM medium{};assert(SUCCEEDED(real->GetData(&request,&medium))&&medium.tymed==TYMED_ISTORAGE&&medium.pstg);
+      IStream* read=nullptr;assert(SUCCEEDED(medium.pstg->OpenStream(L"Payload",nullptr,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&read)));
+      unsigned char bytes[4]{};ULONG count=0;assert(SUCCEEDED(read->Read(bytes,sizeof(bytes),&count))&&count==4&&bytes[0]==0x44&&bytes[2]==0xA5&&bytes[3]==0xFF);
+      read->Release();ReleaseStgMedium(&medium);real->Release();
+      Win32ClipboardCapturePort port;Win32LocalNamedClipboardReader tolerant(&OleGetClipboard,true);
+      auto partial=ClipboardCaptureCoordinator::capture(port,tolerant);
+      if(partial.outcome==ClipboardCaptureOutcome::stale)partial=ClipboardCaptureCoordinator::capture(port,tolerant);
+      assert(partial.captured()&&partial.localOnly&&partial.payload.contains(ClipboardFormatId::unicodeText));
+      ClipboardSnapshot snapshot;assert(!snapshot.capture());
+      assert(SUCCEEDED(OleSetClipboard(nullptr)));
+      std::fprintf(stderr,"Structured IStorage: real OLE storage read passed; native partial capture and strict snapshot rejection verified (known unsupported medium)\n");
+     }
      Win32ClipboardPayloadWriter actual;
      LocalNamedFormats fixture{{"CF_UNICODETEXT",{65,0,0,0}},{"Daste.CI.NativeFormat",{0,255,34,12}}};
      assert(actual.writeLocalNamed(fixture).written());

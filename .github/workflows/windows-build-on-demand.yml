@@ -30,6 +30,8 @@ on:
       - 'scripts/compare-ditto-parity.ps1'
       - 'scripts/compare-native-binaries.ps1'
       - 'scripts/test-native-tray-commands.ps1'
+      - 'scripts/test-native-application-clipboard.py'
+      - 'scripts/test-native-office-worker.ps1'
       - 'scripts/compare-native-binaries.py'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
@@ -112,12 +114,12 @@ jobs:
       - name: Check parity fixture scripts parse before build
         shell: pwsh
         run: |
-          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1")) {
+          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1")) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }
           }
-          python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py
+          python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py scripts/test-native-application-clipboard.py
           if ($LASTEXITCODE) { throw "Invalid Python fixture" }
       - name: Verify real Win32 file-picker automation before build
         id: picker_preflight
@@ -230,6 +232,19 @@ jobs:
             build/native-installer/DasteNative-alpha185-setup-x64.exe
             build/native-installer/DasteNative-alpha185-setup-x64.exe.sha256
           if-no-files-found: error
+          retention-days: 14
+      - name: Actual browser and installed Office application clipboard round trip
+        shell: pwsh
+        run: |
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip --output build/application-clipboard
+          if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
+      - name: Preserve real application clipboard evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-application-clipboard
+          path: build/application-clipboard/
+          if-no-files-found: warn
           retention-days: 14
       - name: Upload test logs
         if: always()
