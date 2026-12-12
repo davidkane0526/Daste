@@ -7,7 +7,7 @@
 #include <utility>
 namespace dk {
 struct HistoryRow { std::int64_t id; std::string summary; };
-struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; bool partial=false; };
+struct PanelRow { std::int64_t id; std::string summary; std::int64_t date; int kind; Thumbnail preview; bool favorite=false; std::string ownerExe; std::shared_ptr<const Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; bool partial=false; std::string savedFormats; };
 struct Board { std::int64_t id; std::string title; };
 struct ClipDetail { std::int64_t id=0; std::u16string text; std::string summary; bool truncated=false; Thumbnail image; FileList files; std::string markup; bool htmlMarkup=false; bool markupTruncated=false; PreviewSnapshot revision; };
 enum class HistoryLayer { combined=0, pinned=1, ordinary=2 };
@@ -22,6 +22,7 @@ struct HistoryEditRequest{
  std::u16string description,text;
  std::string rtf;
  int crc=0;
+ bool updateDescription=true;
 };
 struct HistoryEditResult{
  std::int64_t saved=0,backup=0;

@@ -1,5 +1,13 @@
 # Daste Native Alpha 185 — compatibility increment
 
+## 2026-12-12 native candidate update
+
+The advanced capture page now shows the continuous Windows clipboard listener while capture is enabled. Overwrite edits can retain their previous description. The 0–5000 ms delay applies to explicit buffer and group copies after observing a new clipboard generation. It does not delay normal clipboard history. Optional single-card drag out writes a local text, RTF, PNG or BMP copy to `%LOCALAPPDATA%\DasteNative\Exports`. These copies can remain even if a drop is cancelled. File lists are excluded. Clip properties list saved formats for incomplete captures when the archive has format names.
+
+Daste is distributed under GPL version 3. See LICENSE.txt. The project originated with [Ditto](https://github.com/sabrogden/Ditto/tree/a80fd3536bc407cac8cce43b5682022282ace983) by the Ditto authors and contributors. This modified Windows candidate uses a standalone native backend. The historical notes below describe the original Alpha 185 baseline.
+
+For the corresponding Daste source and build scripts, use the full revision from source-commit.txt at [Daste on GitHub](https://github.com/davidkane0526/Daste). The source URL is `https://github.com/davidkane0526/Daste/tree/<revision>`. Keep the license and notices with redistributed copies. Check third-party runtime redistribution terms separately.
+
 Baseline: verified Alpha 180 and pinned Ditto a80fd3536bc407cac8cce43b5682022282ace983. This is an independent Windows x64 candidate with the existing private Desktop Acrylic SDK.
 
 181 — local application glob rules (ASCII executable basenames, * and ?), independent of the exact-name network permissions; native direct clipboard fallback enumerates known byte-backed and registered formats with privacy/virtual-handle exclusions; real delayed-rendering test. Manual saves bind the request to a specific clipboard generation rather than accidentally saving a later copy. Rapid clipboard replacement before Windows supplies a readable snapshot is still unrecoverable; real Office and browser testing remains necessary.

@@ -114,6 +114,21 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
    PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());
+   if(r.partial){
+    auto formats=prepare(db(),"SELECT substr(format_name,1,80),length(bytes) FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
+    integer(formats.get(),1,r.id);
+    int status;
+    while((status=sqlite3_step(formats.get()))==SQLITE_ROW){
+     r.bytes+=sqlite3_column_int64(formats.get(),1);
+     if(r.savedFormats.size()>480)continue;
+     auto name=S::columnText(formats.get(),0);
+     for(auto& c:name)if(static_cast<unsigned char>(c)<32)c=' ';
+     if(!r.savedFormats.empty())r.savedFormats+=", ";
+     r.savedFormats+=name;
+     if(r.savedFormats.size()>480)r.savedFormats+=" ...";
+    }
+    require(status==SQLITE_DONE);
+   }
    constexpr std::size_t budget=8*1024*1024;
    if(r.kind==2&&thumbnailBytes<budget){
     // Prioritize visible cards. Reserve room for later thumbnails.
@@ -224,7 +239,7 @@ public:
    require(crc<INT32_MAX);auto oldBytes=sync::encodeClip(old.payload);require(oldBytes.has_value());
    auto backup=S::insertPayload(db(),old.payload,*oldBytes,1,"",now());
    auto protect=prepare(db(),"UPDATE clips SET favorite=1 WHERE id=?");integer(protect.get(),1,backup);changed(db(),protect.get(),1);
-   auto update=prepare(db(),"UPDATE clips SET origin=1,title=?,payload=?,kind=?,legacy_crc=? WHERE id=?");S::text16(update.get(),1,S::description(p));S::blob(update.get(),2,*encoded);integer(update.get(),3,S::kind(p));integer(update.get(),4,crc+1);integer(update.get(),5,edit.source);changed(db(),update.get(),1);tx.commit();return {edit.source,backup,false,crc+1};
+   auto update=prepare(db(),"UPDATE clips SET origin=1,title=CASE WHEN ?6 THEN ?1 ELSE title END,payload=?2,kind=?3,legacy_crc=?4 WHERE id=?5");S::text16(update.get(),1,S::description(p));S::blob(update.get(),2,*encoded);integer(update.get(),3,S::kind(p));integer(update.get(),4,crc+1);integer(update.get(),5,edit.source);integer(update.get(),6,edit.updateDescription);changed(db(),update.get(),1);tx.commit();return {edit.source,backup,false,crc+1};
   }catch(...){return {};}
  }
 };

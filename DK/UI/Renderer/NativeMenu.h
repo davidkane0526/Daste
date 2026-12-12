@@ -206,7 +206,7 @@ public:
      bool disabled=(d->itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
      bool selected=(d->itemState&ODS_SELECTED)!=0&&!disabled;
      if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
-     SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:item->id==5?0xb74646:theme_.ink));
+     SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:item->id==5?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink));
      RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};
      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
      if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){

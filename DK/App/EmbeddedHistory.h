@@ -28,7 +28,7 @@
 #include <richedit.h>
 #include "PanelHostServices.h"
 #ifdef DASTE_NATIVE_BACKEND_ONLY
-#include "../Adapters/Win32NativeTools.h"
+#include "../Adapters/Win32CardFileDrag.h"
 #endif
 #include <dwmapi.h>
 #pragma comment(lib,"dwmapi.lib")
@@ -191,7 +191,7 @@ float hoverStrength=1.f;
 const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
 bool boardsOpen=false;
 std::size_t boardSelection=0;
-struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; bool partial=false; };
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; bool partial=false; std::wstring savedFormats; };
 struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; std::uint64_t queryUs=0,thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailCacheBytes=0; };
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
@@ -227,7 +227,12 @@ bool nativeSettingSupported(int i){
  case systemPage:return i!=6||dk::panel::services().allowsPersistentNativeSync();
  case historyPage:return true;
  case capturePage:return (i!=4&&i!=5)||dk::panel::backend().applicationRules()!=nullptr;
- case enginePage:return i==0||i==1||i==4||i==7;
+ case enginePage:
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+  return true;
+#else
+  return i!=6;
+#endif
  case filtersPage:return i==0||i==1||i==7;
  case pastePage:return i==0||i==1||i==2||i==3||i==4||i==5||i==7;
  case shortcutsPage:return true;
@@ -240,7 +245,7 @@ bool nativeSettingSupported(int i){
  default:return i==7;
  }
 }
-bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==enginePage&&i==1)||(settingsPage==historyPage&&i==4));}
+bool nativeSettingReadOnly(int i){return dk::panel::nativeProfile()&&(!nativeSettingSupported(i)||(settingsPage==enginePage&&(i==1||i==2))||(settingsPage==historyPage&&i==4));}
 int settingBank(){return (settingsPage/4)*4;}
 int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
 dk::PanelTheme palette=dk::darkPanel;
@@ -262,7 +267,8 @@ std::int64_t aiSource=0;
 constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524,peerConnectionTimer=525;
 dk::BackgroundTaskGate databaseTaskGate;
 #ifdef DASTE_NATIVE_BACKEND_ONLY
-constexpr UINT_PTR toolTimer=529;
+constexpr UINT_PTR toolTimer=529,dragFileTimer=530;
+dk::BackgroundTaskSlot<std::filesystem::path> dragFileJob{databaseTaskGate};
 dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
 #endif
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
@@ -530,7 +536,7 @@ std::unique_ptr<Worker> makePanelWorker(HWND hwnd,std::shared_ptr<dk::IHistoryRe
        if(q.detailId){out.detail=repository->detail(q.detailId,cancelled);finish();return out;}
        auto layers=repository->queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites,cancelled);auto& pins=layers.first;auto& result=layers.second;
        out.pinned=pins.rows.size();out.pinsMore=pins.more;out.more=result.more;out.boards=std::move(result.boards);
-       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars,row.crc,row.partial});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
+       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars,row.crc,row.partial,wide(row.savedFormats)});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
        finish();return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
 }
@@ -787,7 +793,10 @@ void showProperties(HWND hwnd){
  if(busy||loading||settingsOpen||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected))return;
  const auto& row=page.rows[layout.selected];
  std::wstring value=tr(L"Type: ");value+=tr(kinds[row.kind]);value+=L"\r\n";value+=tr(L"Copied: ");value+=row.time;value+=L"\r\n";value+=tr(L"Clipboard owner: ");value+=row.ownerExe.empty()?tr(L"Unknown"):row.ownerExe.c_str();value+=L"\r\n";value+=tr(L"Stored payload: ");value+=std::to_wstring(row.bytes)+L" bytes\r\n";value+=tr(L"Stored summary: ");value+=std::to_wstring(row.summaryChars)+tr(L" characters");value+=L"\r\n";value+=tr(L"Device: Local history");value+=L"\r\n";value+=tr(L"Synchronization: Not connected");
- if(row.partial)value+=language?L"\r\n仅保存了部分格式。粘贴时可能缺少内容，不能同步。":L"\r\nPartial capture. Some formats may be missing on paste. Sync unavailable.";
+ if(row.partial){
+  value+=language?L"\r\n部分剪贴板格式未能保存，粘贴效果可能不同。此条目不参与同步。":L"\r\nSome clipboard formats could not be saved. Paste may differ. Sync disabled.";
+  if(!row.savedFormats.empty()){value+=language?L"\r\n已保存的格式：":L"\r\nSaved formats: ";value+=row.savedFormats;}
+ }
  if(row.preview.width)value+=L"\r\n"+std::wstring(tr(L"Image dimensions: "))+std::to_wstring(row.preview.originalWidth)+L" x "+std::to_wstring(row.preview.originalHeight);
  busy=true;prompt(hwnd,value.c_str(),tr(L"Daste - Clip properties"),MB_OK|MB_ICONINFORMATION);busy=false;
 }
@@ -1357,6 +1366,7 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::panel::prepareHistoryEdit(source,value,rtf,revision);
   if(!prepared)return false;
   auto request=std::move(*prepared);
+  if(dk::panel::nativeProfile())request.updateDescription=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateDescription",1)!=0;
   previewSavePath=path;previewSaveSource=source;
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
@@ -1732,6 +1742,10 @@ const wchar_t* settingName(int i){
  {L"Manage sync devices",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Device transfer",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"Experimental HDR (Alpha / Live Glass)",L"Back to basic settings"}};
  if(dk::panel::nativeProfile()){
+  if(settingsPage==enginePage&&i==2)return language?L"捕获期间持续监听剪贴板":L"Listen while capture is enabled";
+  if(settingsPage==enginePage&&i==3)return language?L"覆盖编辑后更新条目描述":L"Update description on overwrite";
+  if(settingsPage==enginePage&&i==5)return language?L"缓冲区及分组复制延迟（毫秒）":L"Buffer / group copy delay (ms)";
+  if(settingsPage==enginePage&&i==6)return language?L"拖出单条内容时导出为文件":L"Export single card as file on drag out";
   if(settingsPage==capturePage&&i==4)return language?L"内容排除规则":L"Content exclusions";
   if(settingsPage==capturePage&&i==5)return language?L"按应用设置复制、剪切和粘贴":L"Copy, cut and paste by app";
   if(settingsPage==capturePage&&i==0)return language?L"剪贴板格式":L"Clipboard formats";
@@ -2552,8 +2566,21 @@ void advancedSetting(HWND hwnd,int choice){
    if(choice==2)key=L"DasteNativeAllowConsecutiveDuplicates";
    if(choice==3){auto v=editCoreNumber(hwnd,L"Maximum clip size (bytes)",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeMaxClipBytes",268435456),268435456);if(v>0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeMaxClipBytes",v);return;}
   }
-  if(settingsPage==enginePage){if(choice==0)key=L"DasteNativeCaptureAllFormats";if(choice==4)key=L"DasteNativeUpdateOrderOnCopy";}
-  if(key){const long fallback=settingsPage==enginePage&&choice==0?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
+  if(settingsPage==enginePage){
+   if(choice==0)key=L"DasteNativeCaptureAllFormats";
+   if(choice==3)key=L"DasteNativeUpdateDescription";
+   if(choice==4)key=L"DasteNativeUpdateOrderOnCopy";
+   if(choice==5){
+    auto v=editCoreNumber(hwnd,settingName(choice),dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCopySaveDelay",0),5000);
+    if(v>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeCopySaveDelay",v);
+    return;
+   }
+   if(choice==6){
+    key=L"DasteNativeDragExport";
+    if(!dk::panel::PanelProfile::GetProfileLong(key,0)&&!confirmOption(hwnd,language?L"拖出时会在 %LOCALAPPDATA%\\DasteNative\\Exports 保留文件副本。是否启用？":L"Keep exported copies in %LOCALAPPDATA%\\DasteNative\\Exports on drag out?"))return;
+   }
+  }
+  if(key){const long fallback=settingsPage==enginePage&&(choice==0||choice==3)?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
  }
  if(settingsPage>=enginePage){extraSetting(hwnd,choice);return;}
  if(choice==7){goSettingsPage(hwnd,systemPage);return;}
@@ -2598,7 +2625,7 @@ bool advancedToggle(int i,bool& on){
   if(settingsPage==pastePage){if(i==0)key=L"DasteNativeSaveMultiPaste";if(i==1)key=L"DasteNativeReverseMultiPaste";if(i==5)key=L"DasteNativeUpdateOrderOnPaste";}
   if(settingsPage==behaviorPage&&i==3)key=L"DasteNativeUpdateOrderOnPaste";
   if(settingsPage==capturePage){if(i==1)key=L"DasteNativeAllowDuplicates";if(i==2)key=L"DasteNativeAllowConsecutiveDuplicates";}
-  if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){on=true;return true;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";}
+  if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){on=true;return true;}if(i==3){key=L"DasteNativeUpdateDescription";fallback=1;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";if(i==6)key=L"DasteNativeDragExport";}
   if(key){on=dk::panel::PanelProfile::GetProfileLong(key,fallback)!=0;return true;}
   if(settingsPage==capturePage||settingsPage==filtersPage||settingsPage==enginePage)return false;
  }
@@ -2624,7 +2651,8 @@ std::wstring advancedValue(int i){
   if(settingsPage==capturePage&&i==0)return dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCaptureAllFormats",1)?(language?L"所有格式":L"All formats"):std::to_wstring(captureFormats().size());
   if(settingsPage==filtersPage&&(i==0||i==1))return dk::panel::services().localCaptureSummary();
   if(settingsPage==capturePage&&i==3)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeMaxClipBytes",268435456));
-  if(settingsPage==enginePage&&i==1)return language?L"始终开启":L"Always on";
+  if(settingsPage==enginePage&&i==5)return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCopySaveDelay",0));
+  if(settingsPage==enginePage&&(i==1||i==2))return language?L"始终开启":L"Always on";
   if(settingsPage==enginePage){bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");}
   if(settingsPage==capturePage&&(i==4||i==5)){
    const auto* book=dk::panel::backend().applicationRules();
@@ -3994,7 +4022,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
      const float exposedWidth=i<page.pinned?exposed.right-exposed.left:layout.cardWidth;
      LONG state=STATE_SYSTEM_SELECTABLE|STATE_SYSTEM_FOCUSABLE;if(selection.contains(i))state|=STATE_SYSTEM_SELECTED;
      if((i<page.pinned&&i>=layout.fixedVisible(w))||(i>=page.pinned&&x+layout.cardWidth<=layout.ordinaryLeft(w))||x>=w-layout.outerInset)state|=STATE_SYSTEM_OFFSCREEN;
-     std::wstring name=std::wstring(row.partial?(language?L"部分格式 / ":L"Partial capture / "):L"")+(i<page.pinned?std::wstring(tr(L"Pinned"))+L" / ":L"")+std::wstring(tr(kinds[row.kind]))+L": "+row.summary.substr(0,100);
+     std::wstring name=std::wstring(row.partial?(language?L"部分格式未保存 / ":L"Some formats not saved / "):L"")+(i<page.pinned?std::wstring(tr(L"Pinned"))+L" / ":L"")+std::wstring(tr(kinds[row.kind]))+L": "+row.summary.substr(0,100);
      add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,i<page.pinned?layout.outerInset:layout.ordinaryLeft(w)),i<page.pinned?exposed.top:g.cardTop,(std::min)(x+exposedWidth,w-layout.outerInset),i<page.pinned?exposed.bottom:g.cardBottom},std::move(name));
      if(i==layout.selected)result.focused=static_cast<LONG>(result.items.size());
    }
@@ -4171,6 +4199,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
  case WM_TIMER:
 #ifdef DASTE_NATIVE_BACKEND_ONLY
+   if(wp==dragFileTimer){
+    if(dragFileJob.valid()&&dragFileJob.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+     KillTimer(hwnd,dragFileTimer);
+     auto file=dragFileJob.get();
+     const bool held=drag.active()&&GetCapture()==hwnd&&(GetAsyncKeyState(VK_LBUTTON)&0x8000);
+     cancelDrag(hwnd);
+     if(file.empty())status=language?L"此条目没有可导出的文本或图片":L"No exportable text or image";
+     else if(held&&sameDatabase()&&!transition.closing())dk::win32::tools::dragCardFile(hwnd,file);
+     busy=false;InvalidateRect(hwnd,nullptr,FALSE);
+    }
+    return 0;
+   }
    if(wp==toolTimer){
     if(toolJob.valid()&&toolJob.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
      KillTimer(hwnd,toolTimer);busy=false;
@@ -4383,6 +4423,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
      drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+     if(dragFileJob.valid())return 0;
+     if(drag.active()&&!busy&&selection.size()==1&&layout.selected<page.rows.size()&&selection.contains(layout.selected)){
+      RECT bounds{};GetClientRect(hwnd,&bounds);
+      if(!PtInRect(&bounds,POINT{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)})&&dk::panel::PanelProfile::GetProfileLong(L"DasteNativeDragExport",0)&&sameDatabase()){
+       const auto& row=page.rows[layout.selected];
+       if(SetTimer(hwnd,dragFileTimer,20,nullptr)){
+        if(dragFileJob.start([db=path,id=row.id,kind=row.kind]{return dk::win32::tools::prepareCardFile(db,id,kind);})){busy=true;return 0;}
+        KillTimer(hwnd,dragFileTimer);
+       }
+      }
+     }
+#endif
      auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
      if(reorderTarget<page.rows.size())reorderBefore=x<(i<page.pinned?layout.fixedX(i):motion.x(i,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
      if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
@@ -4548,7 +4601,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        const float titleRight=right-(showActions||row.favorite?67.f:pinned?37.f:10.f);
        renderer.cardHeaderText(row.ownerExe.empty()?std::wstring(tr(kinds[k])):dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,iconRect.top,titleRight,iconRect.bottom),palette.ink,false);
        const auto timestamp=tr(row.time.c_str());
-       const auto metadata=row.partial?std::wstring(language?L"部分格式":L"Partial capture")+L" · "+timestamp:row.ownerExe.empty()?std::wstring(timestamp):std::wstring(tr(kinds[k]))+L" \u00b7 "+timestamp;
+       const auto metadata=row.partial?std::wstring(language?L"部分格式未保存":L"Incomplete formats")+L" · "+timestamp:row.ownerExe.empty()?std::wstring(timestamp):std::wstring(tr(kinds[k]))+L" \u00b7 "+timestamp;
        renderer.cardHeaderText(metadata,D2D1::RectF(x+53,iconRect.top,right-10,iconRect.bottom),palette.cardMuted,true);
        if(showActions||row.favorite||pinned){
          auto drawQuick=[&](int button,bool on,int glyph,float left,UINT32 active){
@@ -4686,6 +4739,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};
 #ifdef DASTE_NATIVE_BACKEND_ONLY
+   KillTimer(hwnd,dragFileTimer);dragFileJob.drain();
    KillTimer(hwnd,toolTimer);toolJob.drain();
 #endif
    nativeTrialTask.drain();clipMutation.drain();previewSave.drain();protectedImport.drain();syncSettingsTask.drain();syncSettingsLoading=false;

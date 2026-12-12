@@ -52,6 +52,7 @@ if(source_sha STREQUAL "")
 endif()
 if(source_sha MATCHES "^[0-9a-fA-F]+$")
   file(WRITE "${PACKAGE_DIR}/source-commit.txt" "${source_sha}\n")
+  file(APPEND "${PACKAGE_DIR}/READ-FIRST.md" "\n[Source for this build](https://github.com/davidkane0526/Daste/tree/${source_sha})\n")
 endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip -- .
   WORKING_DIRECTORY "${PACKAGE_DIR}" RESULT_VARIABLE packed)

@@ -135,6 +135,7 @@ int main(int argc,char** argv){
    assert(store.saveLocal(rec).status==LocalSaveStatus::duplicate);
    NativeHistoryRepository repo(path,true);auto rows=repo.queryLayers("",0,10,0).second.rows;
    assert(rows.size()==2&&rows.front().partial&&!rows.back().partial);
+   assert(rows.front().savedFormats=="CF_UNICODETEXT"&&rows.front().bytes==4);
    Protector protector;NativeSyncHistoryStore syncStore(path,protector);
    assert(!syncStore.select(partial.id,1,sync::HistorySelection::automatic));
    assert(!syncStore.select(partial.id,1,sync::HistorySelection::text));
@@ -376,7 +377,13 @@ int main(int argc,char** argv){
   auto newRich=repo.saveEdit(rich,false);assert(newRich.saved>0);
   auto detail=repo.detail(newRich.saved);assert(detail.text==u"Bold"&&detail.revision.complete);
   rich.source=newRich.saved;rich.revision=detail.revision;rich.text=u"New";rich.rtf="{\\rtf1 New}";
+  rich.updateDescription=false;
   assert(repo.saveEdit(rich,true).saved==newRich.saved);
+  auto updated=repo.detail(newRich.saved);
+  assert(updated.text==u"New"&&updated.summary==detail.summary);
+  rich.updateDescription=true;rich.revision=updated.revision;
+  assert(repo.saveEdit(rich,true).saved==newRich.saved);
+  assert(repo.detail(newRich.saved).summary=="New");
  }
  const auto original=bytes(legacy);
  bool refused=false;try{NativeHistoryStore foreign(legacy);}catch(...){refused=true;}assert(refused&&bytes(legacy)==original);

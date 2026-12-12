@@ -95,6 +95,19 @@ inline Export exportCopy(NativeHistoryStore& store,ClipId id,Action action,bool 
  }
  return {};
 }
+inline std::filesystem::path writeExport(const Export& item){
+ if(item.bytes.empty())return {};
+  auto dir=folder()/L"Exports";std::filesystem::create_directories(dir);
+  if(GetFileAttributesW(dir.c_str())&FILE_ATTRIBUTE_REPARSE_POINT)return {};
+   GUID guid{};wchar_t name[40]{};
+   if(FAILED(CoCreateGuid(&guid))||!StringFromGUID2(guid,name,40))return {};
+   auto path=dir/(std::wstring(name)+item.extension);
+   auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(file==INVALID_HANDLE_VALUE)return {};
+   DWORD n=0;bool ok=WriteFile(file,item.bytes.data(),DWORD(item.bytes.size()),&n,nullptr)&&n==item.bytes.size();
+   CloseHandle(file);if(!ok){DeleteFileW(path.c_str());return {};}
+   return path;
+}
 // Explicit context-menu action. Exported copies belong to the user.
 // The selected executable receives only generated, quoted local paths.
 inline bool launch(std::string db,std::vector<ClipId> ids,Action action,std::wstring exe,bool utf8)noexcept{
@@ -107,17 +120,10 @@ inline bool launch(std::string db,std::vector<ClipId> ids,Action action,std::wst
    if(item.bytes.empty())return false;
    exports.push_back(std::move(item));
   }
-  auto dir=folder()/L"Exports";std::filesystem::create_directories(dir);
-  if(GetFileAttributesW(dir.c_str())&FILE_ATTRIBUTE_REPARSE_POINT)return false;
   std::wstring cmd=L"\""+exe+L"\"";
   for(const auto& item:exports){
-   GUID guid{};wchar_t name[40]{};
-   if(FAILED(CoCreateGuid(&guid))||!StringFromGUID2(guid,name,40))return false;
-   auto path=dir/(std::wstring(name)+item.extension);
-   auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-   if(file==INVALID_HANDLE_VALUE)return false;
-   DWORD n=0;bool ok=WriteFile(file,item.bytes.data(),DWORD(item.bytes.size()),&n,nullptr)&&n==item.bytes.size();
-   CloseHandle(file);if(!ok){DeleteFileW(path.c_str());return false;}
+   auto path=writeExport(item);
+   if(path.empty())return false;
    cmd+=L" \""+path.wstring()+L"\"";
   }
   STARTUPINFOW si{sizeof(si)};PROCESS_INFORMATION pi{};

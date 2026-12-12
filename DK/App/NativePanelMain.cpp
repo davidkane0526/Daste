@@ -32,7 +32,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  dk::app::Win32NativeRuntime* bufferCapture_=nullptr;
  enum class BufferCopyPhase{idle,releaseKeys,awaitClipboard,awaitCommit};
  BufferCopyPhase bufferCopy_=BufferCopyPhase::idle;
- unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false;ULONGLONG copyDeadline_=0;
+ unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false;ULONGLONG copyDeadline_=0,copyReadyAt_=0;DWORD delayedGeneration_=0;
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
@@ -100,7 +100,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
    if((copyGroup_?GetClipboardSequenceNumber()!=groupSequence_:!bufferClipboard_.originalIntact())||!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
    if(dk::win32::modifiersDown())return;
    if(!quickTarget_.sendBoundCopy(copyGroup_?groupSequence_:bufferClipboard_.originalSequence(),cut_)){finishBufferRestore(true);return;}
-   bufferCopy_=BufferCopyPhase::awaitClipboard;copyDeadline_=GetTickCount64()+1500;return;
+   bufferCopy_=BufferCopyPhase::awaitClipboard;copyDeadline_=GetTickCount64()+1500;
+   copyReadyAt_=0;delayedGeneration_=0;return;
   }
   if(bufferCopy_==BufferCopyPhase::awaitClipboard){
    if(!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
@@ -108,6 +109,13 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
    if(!observed.ready()||observed.token.generation==(copyGroup_?groupSequence_:bufferClipboard_.originalSequence()))return;
    DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(observed.token.owner)),&pid);
    if(!pid||(pid!=quickTarget_.pid&&pid!=quickTarget_.focusProcess)){finishBufferRestore(true);return;}
+   if(!copyReadyAt_){
+    const auto delay=std::clamp(backend_->settings().integer(u"DasteNativeCopySaveDelay",0),0,5000);
+    copyReadyAt_=GetTickCount64()+delay;copyDeadline_+=delay;
+    delayedGeneration_=static_cast<DWORD>(observed.token.generation);
+   }
+   if(delayedGeneration_!=observed.token.generation){finishBufferRestore(true);return;}
+   if(GetTickCount64()<copyReadyAt_)return;
    if(!copyGroup_&&!bufferClipboard_.markExternalReplacement(observed.token))return;
    if(!bufferCapture_||!(copyGroup_?bufferCapture_->requestGroupCapture(observed.token,copyGroup_):bufferCapture_->requestBufferCapture(observed.token,copySlot_))){finishBufferRestore(true);return;}
    dk::win32::traceClipboardRestore("buffer-copy-request",static_cast<DWORD>(observed.token.generation),static_cast<long>(copySlot_));
