@@ -1,5 +1,6 @@
 """Hosted Windows application round trip; no synthetic Office success claims."""
 import argparse
+from contextlib import closing
 import ctypes as C
 from ctypes import wintypes as W
 import hashlib
@@ -191,7 +192,7 @@ def set_sentinel():
         destroy_window(owner)
 
 def stored_clip(marker, source):
-    with sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=3) as db:
+    with closing(sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
         rows = db.execute("SELECT id,source FROM clips WHERE is_group=0 ORDER BY id").fetchall()
         for clip_id, actual_source in reversed(rows):
             if actual_source != "win32:" + source:
@@ -229,7 +230,13 @@ def capture_and_reload(hwnd, source, marker, before, evidence):
     before_load = seq()
     chord(hwnd, 0x11, 0x12, 0x77)  # Ctrl+Alt+F8
     wait(lambda: seq() != before_load, "normal Daste history hotkey")
-    replayed, replay_inventory = wait(expected_clip, "history replay text and HTML")
+    try:
+        replayed, replay_inventory = wait(expected_clip, "history replay text and HTML")
+    except RuntimeError:
+        observed, inventory = read_clip()
+        evidence["replay_inventory"] = inventory
+        evidence["replay_observed"] = {n: digest(b) for n, b in observed.items()}
+        raise
     evidence["replayed"] = {n: digest(b) for n, b in replayed.items()}
     evidence["replayed_formats"] = replay_inventory
     for name, data in original.items():
@@ -426,7 +433,14 @@ def main():
                 if app is not None and app.poll() is None:
                     app.terminate();app.wait(timeout=15)
             if PROFILE.exists():
-                PROFILE.rename(archive/name)
+                for attempt in range(10):
+                    try:
+                        PROFILE.rename(archive/name)
+                        break
+                    except PermissionError:
+                        if attempt==9:
+                            raise
+                        time.sleep(.25)
             for log in work.glob("*.log"):
                 (output/(name+"-"+log.name)).write_bytes(log.read_bytes())
     save_report()

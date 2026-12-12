@@ -113,7 +113,7 @@ public:
   if(item->index>=0)return restoreVirtualStream(item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(gdiStoredName(item->format))return restoreGdiBytes(item->format,item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(!(f->tymed&TYMED_HGLOBAL)&&(f->tymed&TYMED_ISTREAM))return restoreNamedStream(item->bytes,*medium,false)?S_OK:DV_E_FORMATETC;
-  HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,item->bytes.size());if(!h)return E_OUTOFMEMORY;
+  HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,item->bytes.size());if(!h)return E_OUTOFMEMORY;
   auto* bytes=GlobalLock(h);if(!bytes){GlobalFree(h);return E_OUTOFMEMORY;}
   std::memcpy(bytes,item->bytes.data(),item->bytes.size());GlobalUnlock(h);
   medium->tymed=TYMED_HGLOBAL;medium->hGlobal=h;return S_OK;
@@ -123,7 +123,14 @@ public:
  HRESULT STDMETHODCALLTYPE SetData(FORMATETC*,STGMEDIUM*,BOOL)override{return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** out)override{
   if(!out)return E_POINTER;*out=nullptr;if(direction!=DATADIR_GET)return E_NOTIMPL;
-  try{std::vector<FORMATETC> entries;for(const auto& item:formats_)entries.push_back({item.format,nullptr,DVASPECT_CONTENT,item.index,item.medium()});
+  try{std::vector<FORMATETC> entries;
+   for(const auto& item:formats_){
+    // Advertise the preferred byte medium explicitly for Win32 delayed
+    // rendering. OLE clients can still request IStream via QueryGetData.
+    const DWORD offered=item.medium();
+    const DWORD preferred=(offered&TYMED_HGLOBAL)?static_cast<DWORD>(TYMED_HGLOBAL):offered;
+    entries.push_back({item.format,nullptr,DVASPECT_CONTENT,item.index,preferred});
+   }
    return SHCreateStdEnumFmtEtc(static_cast<UINT>(entries.size()),entries.data(),out);
   }catch(...){return E_OUTOFMEMORY;}
  }

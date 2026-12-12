@@ -662,6 +662,20 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"Structured IStorage: real OLE storage read passed; native partial capture and strict snapshot rejection verified (known unsupported medium)\n");
      }
      Win32ClipboardPayloadWriter actual;
+     // Browser consumers use GetClipboardData, not only IDataObject::GetData.
+     {
+      LocalNamedFormats browser{{"CF_UNICODETEXT",{65,0,0,0}},{"HTML Format",{60,98,62,65,60,47,98,62,0}}};
+      assert(actual.writeLocalNamed(browser).written());
+      assert(OpenClipboard(nullptr));
+      for(const auto& f:browser){
+       const auto id=localNamedWriteFormat(f.name);
+       assert(IsClipboardFormatAvailable(id));
+       auto h=GetClipboardData(id);assert(h&&GlobalSize(h)>=f.bytes.size());
+       const auto* data=GlobalLock(h);assert(data&&std::memcmp(data,f.bytes.data(),f.bytes.size())==0);
+       GlobalUnlock(h);
+      }
+      CloseClipboard();
+     }
      LocalNamedFormats fixture{{"CF_UNICODETEXT",{65,0,0,0}},{"Daste.CI.NativeFormat",{0,255,34,12}}};
      assert(actual.writeLocalNamed(fixture).written());
      IDataObject* received=nullptr;assert(SUCCEEDED(OleGetClipboard(&received))&&received);
