@@ -273,7 +273,7 @@ public:
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
    }
-   const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。\n旧内容过滤规则和按应用设置的按键不会导入，请在启用捕获前重新配置。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.\nRecreate content exclusions and per-app keys before enabling capture. They are not imported.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(choice!=IDYES&&choice!=IDNO)return false;
    dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
    dk::NativeSettingsStore prefs(target.path());dk::NativeSettingsStore::PreferencesReport report;

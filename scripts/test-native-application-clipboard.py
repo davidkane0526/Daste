@@ -203,7 +203,7 @@ def stored_clip(marker, source):
                 return clip_id, formats
     return None
 
-def capture_and_reload(hwnd, source, marker, before, evidence, prepare_target=None):
+def capture_and_reload(hwnd, source, marker, before, evidence, prepare_target=None, await_paste=None):
     wait(lambda: seq() != before, "application clipboard generation")
     def expected_clip():
         formats, inventory = read_clip()
@@ -233,6 +233,10 @@ def capture_and_reload(hwnd, source, marker, before, evidence, prepare_target=No
     before_load = seq()
     chord(hwnd, 0x11, 0x12, 0x77)  # Ctrl+Alt+F8
     wait(lambda: seq() != before_load, "normal Daste history hotkey")
+    # OpenClipboard is exclusive. Never compete with a real paste consumer
+    # for the clipboard, including when delayed formats first render.
+    if await_paste:
+        await_paste()
     try:
         replayed, replay_inventory = wait(expected_clip, "history replay text and HTML")
     except RuntimeError:
@@ -315,7 +319,11 @@ def browser_test(edge, work, evidence, automatic=False):
             wait(lambda: marker in state["events"].get("selected",""), "browser rich selection")
             before = seq()
             chord(hwnd, 0x11, 0x43)
-            original = capture_and_reload(hwnd, source, marker, before, evidence, prepare_target if automatic else None)
+            def await_paste():
+                return wait(lambda: state["events"].get("paste"), "real browser paste event")
+            original = capture_and_reload(hwnd, source, marker, before, evidence,
+                                          prepare_target if automatic else None,
+                                          await_paste if automatic else None)
             if "HTML Format" not in original:
                 raise RuntimeError("Browser did not publish CF_HTML")
             if automatic:
@@ -328,8 +336,11 @@ def browser_test(edge, work, evidence, automatic=False):
             else:
                 prepare_target()
                 chord(hwnd, 0x11, 0x56)
-            result = wait(lambda: state["events"].get("paste"), "real browser paste event")
-            evidence["target"] = result
+            result = await_paste()
+            evidence["target"] = {
+                name: digest(value.encode("utf-8")) if isinstance(value, str) else value
+                for name, value in result.items()
+            }
             if (marker not in result["text"] or marker not in result["rendered"]
                     or not all(item in result["rendered"] for item in ("富文本 Ω", "Cell A", "Cell B", "List item"))
                     or not result["html"] or not result["table"] or not result["link"] or not result["list"]):
