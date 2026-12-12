@@ -2557,7 +2557,7 @@ void advancedSetting(HWND hwnd,int choice){
    std::wstring value;if(editOptionText(hwnd,L"Multi-paste separator",L"Use [LF] for a new line. Empty is allowed.",dk::panel::PanelProfile::GetProfileString(L"DasteNativeMultiPasteSeparator",L"[LF]"),value))dk::panel::PanelProfile::SetProfileString(L"DasteNativeMultiPasteSeparator",value);return;
   }
   if(settingsPage==statsPage&&choice==5){if(confirmOption(hwnd,L"Reset session counters? History will be kept.")){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSessionCopies",0);dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSessionPastes",0);}return;}
-  if(settingsPage==statsPage&&choice==6){auto value=L"Daste Native Alpha "+std::to_wstring(dk::programVersion)+L"\nIndependent Win32 / SQLite / OLE core\nhttps://github.com/davidkane0526/Daste";prompt(hwnd,value.c_str(),L"Daste",MB_OK);return;}
+  if(settingsPage==statsPage&&choice==6){auto value=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\nIndependent Win32 / SQLite / OLE core\nhttps://github.com/davidkane0526/Daste";prompt(hwnd,value.c_str(),L"Daste",MB_OK);return;}
   const wchar_t* key=nullptr;
   if(settingsPage==pastePage){if(choice==0)key=L"DasteNativeSaveMultiPaste";if(choice==1)key=L"DasteNativeReverseMultiPaste";if(choice==5)key=L"DasteNativeUpdateOrderOnPaste";}
   if(settingsPage==behaviorPage&&choice==3)key=L"DasteNativeUpdateOrderOnPaste";
@@ -2577,7 +2577,7 @@ void advancedSetting(HWND hwnd,int choice){
    }
    if(choice==6){
     key=L"DasteNativeDragExport";
-    if(!dk::panel::PanelProfile::GetProfileLong(key,0)&&!confirmOption(hwnd,language?L"拖出时会在 %LOCALAPPDATA%\\DasteNative\\Exports 保留文件副本。是否启用？":L"Keep exported copies in %LOCALAPPDATA%\\DasteNative\\Exports on drag out?"))return;
+    if(!dk::panel::PanelProfile::GetProfileLong(key,0)&&!confirmOption(hwnd,language?L"拖出时会在 %LOCALAPPDATA%\\Daste\\Exports 保留文件副本。是否启用？":L"Keep exported copies in %LOCALAPPDATA%\\Daste\\Exports on drag out?"))return;
    }
   }
   if(key){const long fallback=settingsPage==enginePage&&(choice==0||choice==3)?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
@@ -3962,7 +3962,7 @@ void cardMenu(HWND hwnd,POINT pt){
   const int i=selected-7300;
   auto exe=dk::panel::PanelProfile::GetProfileString(dk::win32::tools::keys[i],L"");
   auto ids=selectedIds();
-  auto question=(language?L"保存副本到 %LOCALAPPDATA%\\DasteNative\\Exports 并使用以下程序打开？修改不会写回历史。\n":L"Keep copies in %LOCALAPPDATA%\\DasteNative\\Exports and open with the following program? Edits do not change history.\n")+exe;
+  auto question=(language?L"保存副本到 %LOCALAPPDATA%\\Daste\\Exports 并使用以下程序打开？修改不会写回历史。\n":L"Keep copies in %LOCALAPPDATA%\\Daste\\Exports and open with the following program? Edits do not change history.\n")+exe;
   if(!confirmOption(hwnd,question.c_str())||!sameDatabase()||ids!=selectedIds())return;
   bool useUtf8=i!=3||dk::panel::PanelProfile::GetProfileLong(dk::win32::tools::keys[5],1)!=0;
   if(!SetTimer(hwnd,toolTimer,80,nullptr))return;

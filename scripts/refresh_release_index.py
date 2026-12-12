@@ -27,7 +27,10 @@ def classify(releases):
         b = UI.fullmatch(tag)
         assets = {x["name"] for x in item.get("assets", [])
                   if x.get("size", 0) > 0 and x.get("state") == "uploaded"}
-        if a and f"Daste-{tag}-win-x64.zip" in assets and "SHA256SUMS.txt" in assets:
+        if a and int(a[1]) >= 186 and {
+                f"Daste-alpha{a[1]}-{suffix}{checksum}"
+                for suffix in ("win-x64.zip", "setup-x64.exe")
+                for checksum in ("", ".sha256")} <= assets:
             native.append(int(a[1]))
         elif b and int(b[2]) > 0 and {"Daste-UI-bundle.json", "SHA256SUMS.txt"} <= assets:
             ui.append((int(b[1]), int(b[2])))
@@ -46,23 +49,17 @@ def listing(published_tag=None):
 
 def render(native, ui):
     root = f"https://github.com/{REPO}/releases"
-    lines = ["# Daste 版本下载", "", "按数字版本降序排列。以下仅列已发布且具有对应资产与校验清单的版本。", "",
-             "## 完整程序（Windows x64）", ""]
-    if native:
-        n = native[0]
-        tag = PREFIX + str(n)
-        lines += [f"**最新测试版：[Alpha {n}]({root}/tag/{tag})** · [直接下载]({root}/download/{tag}/Daste-{tag}-win-x64.zip)", ""]
-    lines += ["| 版本 | 下载 | 校验 |", "|---|---|---|"]
+    lines = ["# Daste 下载", "", "Windows x64 · [首次升级说明](RELEASE_ALPHA186.md)", ""]
+    if not native:
+        lines += [f"新通道尚未发布安装包。[查看已发布版本]({root})", ""]
     for n in native:
         tag = PREFIX + str(n)
-        lines.append(f"| [Alpha {n}]({root}/tag/{tag}) | [Windows x64 ZIP]({root}/download/{tag}/Daste-{tag}-win-x64.zip) | [SHA256]({root}/download/{tag}/SHA256SUMS.txt) |")
-    lines += ["", "## UI 热更新包（非完整安装包）", ""]
-    for n, rev in ui:
-        tag = f"{PREFIX}{n}-a{rev:04d}"
-        lines.append(f"- [Alpha {n} / a{rev:04d}]({root}/tag/{tag})")
-    if not ui:
-        lines.append("暂无已发布的 UI-only 资产。")
-    lines += ["", "旧版本保留原标签、源代码和下载资产。此索引不依赖 GitHub Releases 页面的显示排序。", ""]
+        lines += [f"## [Alpha {n}]({root}/tag/{tag})", ""]
+        for title, suffix in (("安装版", "setup-x64.exe"), ("便携版", "win-x64.zip")):
+            url = f"{root}/download/{tag}/Daste-alpha{n}-{suffix}"
+            lines.append(f"- [{title}]({url}) · [SHA256]({url}.sha256)")
+        lines.append("")
+    lines += ["[早期版本索引（冻结）](archive/RELEASES-before-186.md)", ""]
     return "\n".join(lines)
 
 def file_at(path):
@@ -89,13 +86,12 @@ def self_test():
     def item(n, *, draft=False, complete=True):
         tag = PREFIX + str(n)
         return {"tag_name": tag, "draft": draft, "published_at": "2026-12-01",
-                "assets": [{"name": f"Daste-{tag}-win-x64.zip", "size": 123, "state": "uploaded"},
-                           {"name": "SHA256SUMS.txt", "size": 5 if complete else 0, "state": "uploaded"}]}
+                "assets": [{"name": f"Daste-alpha{n}-{suffix}{ext}", "size": 5 if complete or not ext else 0, "state": "uploaded"} for suffix in ("win-x64.zip","setup-x64.exe") for ext in ("",".sha256")]}
     patch = {"tag_name": PREFIX+"17-a0010", "draft":False,"published_at":"2026-12-01",
              "assets":[{"name":name,"size":12,"state":"uploaded"} for name in ["Daste-UI-bundle.json","SHA256SUMS.txt"]]}
-    n, u = classify([item(8), item(17), item(11), item(18,draft=True), item(19,complete=False), patch])
-    assert n == [17,11,8] and u == [(17,10)]
-    assert render(n,u).index("Alpha 17") < render(n,u).index("Alpha 11") < render(n,u).index("Alpha 8")
+    n, u = classify([item(186), item(197), item(191), item(198,draft=True), item(199,complete=False), item(158), patch])
+    assert n == [197,191,186] and u == [(17,10)]
+    assert render(n,u).index("Alpha 197") < render(n,u).index("Alpha 191") < render(n,u).index("Alpha 186")
     # Regression: a realistic growing index must stay below the Windows
     # command-line limit regardless of the serialized request-body size.
     from unittest.mock import patch
@@ -140,14 +136,10 @@ def main():
             raise RuntimeError("Published binary asset or checksum missing")
     if not native:
         raise RuntimeError("No eligible published native releases")
-    pointer = file_at("ui/native-release.txt")
-    old = re.fullmatch(rb"DASTE-NATIVE 1 (0|[1-9][0-9]{0,3})\r?\n?", pointer[1])
-    if not old or int(old[1]) > native[0]:
-        raise RuntimeError("Refusing invalid or decreasing native pointer")
+    # Only the gated publication workflow writes the program channel.
     index = file_at("docs/RELEASES.md")
-    put("ui/native-release.txt", f"DASTE-NATIVE 1 {native[0]}\n".encode("ascii"), pointer)
     put("docs/RELEASES.md", render(native, ui).encode("utf-8"), index)
-    print(f"Verified native Alpha {native[0]}; indexed {len(native)} native and {len(ui)} UI releases")
+    print(f"Indexed {len(native)} Daste releases")
 
 if __name__ == "__main__":
     main()

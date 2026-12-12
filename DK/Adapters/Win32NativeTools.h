@@ -22,7 +22,7 @@ inline std::filesystem::path folder(){
  PWSTR path=nullptr;
  if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&path)))throw std::runtime_error("local profile");
  std::filesystem::path root(path);CoTaskMemFree(path);
- return root/L"DasteNative";
+ return root/L"Daste";
 }
 
 class CaptureFeedback {

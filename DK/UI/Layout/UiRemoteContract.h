@@ -27,7 +27,7 @@ inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
 // Separate signed-off publication channel for the independent distribution.
 // Zero means no independent release has been published. Do not interpret a
 // legacy program manifest as a standalone upgrade.
-inline constexpr wchar_t standaloneManifestPath[]=L"/davidkane0526/Daste/main/ui/standalone-release.txt";
+inline constexpr wchar_t standaloneManifestPath[]=L"/davidkane0526/Daste/main/ui/daste-release.txt";
 inline bool parseStandaloneVersion(std::string_view text,int& out)noexcept{
  constexpr std::string_view prefix="DASTE-STANDALONE 1 ";
  if(text.substr(0,prefix.size())!=prefix)return false;

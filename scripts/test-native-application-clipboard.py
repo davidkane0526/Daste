@@ -59,7 +59,7 @@ enum_windows = api(u, "EnumWindows", W.BOOL, CALLBACK, W.LPARAM)
 HTML = reg_format("HTML Format")
 IGNORE = reg_format("Clipboard Viewer Ignore")
 SENTINEL = "Daste application replay sentinel - not history content"
-PROFILE = Path(os.environ["LOCALAPPDATA"]) / "DasteNative"
+PROFILE = Path(os.environ["LOCALAPPDATA"]) / "Daste"
 DB = PROFILE / "History.db"
 
 def wait(fn, desc, timeout=20):
@@ -427,7 +427,7 @@ def main():
         z.extractall(package)
     if (package/"source-commit.txt").read_text(encoding="utf-8-sig").strip()!=os.environ["GITHUB_SHA"]:
         raise RuntimeError("Candidate source SHA mismatch")
-    exe=package/"DasteNativeCandidate.exe"
+    exe=package/"Daste.exe"
     browser_paths=[Path(os.environ.get("ProgramFiles(x86)",r"C:\Program Files (x86)"))/"Microsoft/Edge/Application/msedge.exe",
                    Path(os.environ.get("ProgramFiles",r"C:\Program Files"))/"Google/Chrome/Application/chrome.exe"]
     # LOCALAPPDATA and RUNNER_TEMP may be on different volumes. Rename
@@ -447,7 +447,7 @@ def main():
         if not available:
             evidence.update(status="blocked",reason="Application is not installed/registered on this runner")
             continue
-        if PROFILE.exists():
+        if PROFILE.exists() or (PROFILE.parent/"DasteNative").exists():
             raise RuntimeError("Existing profile; refusing to adopt it")
         work=root/name;work.mkdir()
         app=None

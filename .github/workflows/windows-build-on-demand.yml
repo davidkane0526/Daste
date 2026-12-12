@@ -1,5 +1,5 @@
 name: Windows build validation
-# Explicit Alpha 158 publication uses the tested current main commit.
+# The frozen historical build is comparison-only.
 on:
   workflow_dispatch:
     inputs:
@@ -7,12 +7,8 @@ on:
         description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
         type: boolean
         default: false
-      publish_alpha185:
-        description: 'Publish verified independent Alpha 185 prerelease with Acrylic'
-        type: boolean
-        default: false
-      publish_alpha158:
-        description: 'Publish v0.1.0-alpha.158 after successful build and tests (never overwrite)'
+      publish_alpha186:
+        description: 'Publish verified independent Alpha 186 prerelease with Acrylic'
         type: boolean
         default: false
   push:
@@ -24,8 +20,8 @@ on:
       - 'cmake/**'
       - 'scripts/build-native.ps1'
       - 'scripts/build-native-acrylic.ps1'
-      - 'scripts/DasteNativeUpdate.ps1'
-      - 'scripts/publish-native185.ps1'
+      - 'scripts/DittoReferenceUpdate.ps1'
+      - 'scripts/publish-daste.ps1'
       - 'scripts/compare-ditto-parity.py'
       - 'scripts/compare-ditto-parity.ps1'
       - 'scripts/compare-native-binaries.ps1'
@@ -136,9 +132,9 @@ jobs:
       - name: Configure tests
         shell: pwsh
         run: |
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -SelfTest
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DittoReferenceUpdate.ps1 -SelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Native updater self-test failed' }
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteNativeUpdate.ps1 -SelfTest
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -SelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Independent update/rollback self-test failed' }
           python scripts/refresh_release_index.py --self-test
           if ($LASTEXITCODE -ne 0) { throw 'Release index self-test failed' }
@@ -189,7 +185,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -222,21 +218,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 185 package
+      - name: Preserve verified standalone Alpha 186 package
         uses: actions/upload-artifact@v4
         with:
-          name: DasteNative-alpha185-win-x64
+          name: Daste-alpha186-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip
-            build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip.sha256
-            build/native-installer/DasteNative-alpha185-setup-x64.exe
-            build/native-installer/DasteNative-alpha185-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip.sha256
+            build/native-installer/Daste-alpha186-setup-x64.exe
+            build/native-installer/Daste-alpha186-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/DasteNative-alpha185-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -258,7 +254,7 @@ jobs:
   ditto-build:
     # Historical rollback/reference verification is explicit; native pushes
     # never initialize the vendor submodule or require a legacy build.
-    if: (github.event_name == 'workflow_dispatch' && (inputs.compare_legacy || inputs.publish_alpha158)) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha158]'))
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_legacy
     strategy:
       fail-fast: false
       matrix:
@@ -370,142 +366,8 @@ jobs:
           path: build/ui-evidence/
           if-no-files-found: warn
           retention-days: 1
-      - uses: actions/upload-artifact@v4
-        if: matrix.variant == 'daste' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha158]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha158))
-        with:
-          name: ${{ matrix.variant }}-release-x64-build-output
-          path: build/artifact/
-          if-no-files-found: error
-          retention-days: 1
-
-  publish-alpha158:
-    # Only a deliberately marked release commit or explicit manual request may publish.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha158]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha158))
-    needs: [portable-core, native-tests, ditto-build]
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    concurrency:
-      group: daste-alpha158-publication
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - uses: actions/download-artifact@v4
-        with:
-          name: daste-release-x64-build-output
-          path: build/release-payload
-      - name: Package verified integrated build and corresponding sources
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $payload = 'build/release-payload'
-          $exe = Join-Path $payload 'Daste.exe'
-          if (-not (Test-Path $exe -PathType Leaf)) { throw 'Missing integrated executable' }
-          if ((Get-Content (Join-Path $payload 'source-commit.txt') -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Artifact source SHA mismatch' }
-          if ((& git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Release source checkout mismatch' }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
-          if ((Get-Content (Join-Path $payload 'exe-sha256.txt') -Raw) -notmatch [regex]::Escape($hash)) { throw 'Artifact executable hash mismatch' }
-          if ((& git -C vendor/Ditto rev-parse HEAD).Trim() -ne 'a80fd3536bc407cac8cce43b5682022282ace983') { throw 'Unexpected upstream source' }
-          Copy-Item 'docs/RELEASE_ALPHA158.md' (Join-Path $payload 'READ-FIRST.md')
-          Copy-Item 'scripts/DasteUpdate.ps1' (Join-Path $payload 'DasteUpdate.ps1')
-          $programVersion = [regex]::Match((Get-Content 'DK/UI/Layout/UiRemoteContract.h' -Raw), 'constexpr int programVersion=(\d+);').Groups[1].Value
-          if ($programVersion -ne '158') { throw 'Program version does not match the release tag' }
-          Set-Content -LiteralPath (Join-Path $payload 'Daste-native-version.txt') -Value "DASTE-NATIVE $programVersion" -Encoding ascii
-          New-Item -ItemType File -Force (Join-Path $payload 'portable') | Out-Null
-          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION=1"','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste-preview.cmd') -Encoding ascii
-          @('@echo off','cd /d "%~dp0"','set "DASTE_NATIVE_PANEL=1"','set "DASTE_OPEN_ON_START=1"','set "DASTE_DEBUG_SESSION="','start "" "%~dp0Daste.exe"') | Set-Content (Join-Path $payload 'Start-Daste.cmd') -Encoding ascii
-          New-Item -ItemType Directory -Force build/release | Out-Null
-          $out = (Resolve-Path 'build/release').Path
-          $zip = Join-Path $out 'Daste-v0.1.0-alpha.158-win-x64.zip'
-          # Alpha 49 shipped 677 files / 539908825 expanded bytes. Guard the actual payload, not ZIP compression.
-          $portableFiles = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force)
-          $portableBytes = ($portableFiles | Measure-Object Length -Sum).Sum
-          Write-Host "Portable payload: $($portableFiles.Count) files, $portableBytes expanded bytes"
-          $installedFiles = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object Name -ne 'AcrylicRuntime' | ForEach-Object { if ($_.PSIsContainer) { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force } else { $_ } })
-          $installedBytes = ($installedFiles | Measure-Object Length -Sum).Sum
-          Write-Host "Installed update payload (plus one marker): $($installedFiles.Count + 1) files, $installedBytes expanded bytes before marker"
-          if ($portableFiles.Count -ge 677 -or $portableBytes -ge 539908825 -or ($installedFiles.Count + 1) -ge 396 -or ($installedBytes + 32) -ge 433369523) { throw 'Expanded release payload is not smaller than Alpha 49' }
-          # Archive the integrated build output rather than the separate upstream artifact.
-          & 7z a -tzip $zip "./build/release-payload/*"
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw 'Binary archive failed' }
-          & 7z t $zip
-          if ($LASTEXITCODE -ne 0) { throw 'Binary archive verification failed' }
-          .\scripts\package-daste.ps1 -Payload $payload -Output $out -Version 158
-          & git archive --format=zip "--output=$out/Daste-v0.1.0-alpha.158-source.zip" HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Daste source archive failed' }
-          & git -C vendor/Ditto archive --format=zip "--output=$out/Ditto-a80fd3536bc4-source.zip" HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Ditto source archive failed' }
-          Get-ChildItem $out -File | Where-Object { $_.Extension -in @('.zip','.exe') } | Sort-Object Name | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$h  $($_.Name)"
-          } | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
-      - name: Verify actual online setup and offline reinstall
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $out = (Resolve-Path 'build/release').Path
-          $dir = Join-Path $env:RUNNER_TEMP 'daste-install-smoke'
-          $online = Join-Path $out 'Daste-v0.1.0-alpha.158-setup-x64.exe'
-          $offline = Join-Path $out 'Daste-v0.1.0-alpha.158-setup-offline-x64.exe'
-          if ((Get-Item $online).Length -ge 12000000) { throw 'Online setup unexpectedly embeds a large runtime' }
-          foreach ($setup in @($online,$offline)) {
-            $log = Join-Path $env:RUNNER_TEMP ((Split-Path $setup -Leaf) + '.log')
-            $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"'),('/LOG="' + $log + '"'))
-            $proc = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
-            if ($proc.ExitCode -ne 0) { throw "Actual setup failed: $setup exit $($proc.ExitCode)" }
-            if (-not (Test-Path (Join-Path $dir 'Daste.exe')) -or -not (Test-Path (Join-Path $dir 'Daste-installed.txt')) -or (Test-Path (Join-Path $dir 'AcrylicRuntime'))) { throw 'Invalid installed payload' }
-            if ($setup -eq $offline -and (Get-Content -LiteralPath $log -Raw) -notmatch 'Compatible Windows App Runtime detected; skipping deployment') { throw 'Offline reinstall did not skip the available runtime' }
-          }
-          .\scripts\check-native-panel.ps1 -BuildOutput $dir -VerifyAcrylic -RuntimeKind Shared
-      - name: Verify real release packages with Windows PowerShell updater
-        shell: pwsh
-        run: |
-          $out=(Resolve-Path 'build/release').Path
-          foreach($kind in @('win-x64','installed-update-x64')){
-            $package=Join-Path $out "Daste-v0.1.0-alpha.158-$kind.zip"
-            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -VerifyPackage -Target 158 -PackagePath $package -ChecksumPath (Join-Path $out 'SHA256SUMS.txt')
-            if($LASTEXITCODE -ne 0){throw "Real updater package check failed: $kind"}
-          }
-      - name: Preserve verified Alpha 158 acceptance packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: Daste-Alpha158-verified-release-packages
-          path: build/release/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Publish immutable GitHub prerelease
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = 'v0.1.0-alpha.158'
-          $expected = $env:GITHUB_SHA
-          if ((& git rev-parse HEAD).Trim() -ne $expected) { throw 'Release source mismatch' }
-          # Do not request historical tag creation with a workflow-scoped token.
-          $main = (& gh api "repos/$env:GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
-          if ($LASTEXITCODE -ne 0 -or $main.Trim() -ne $expected) { throw 'main advanced; verified packages retained. Re-run publication from the approved current main version.' }
-          $tagSha = (& gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>$null)
-          if ($LASTEXITCODE -eq 0 -and $tagSha.Trim() -ne $expected) { throw 'Existing tag points to the wrong source; refusing publication' }
-          python scripts/refresh_release_index.py --check-new $tag
-          if ($LASTEXITCODE -ne 0) { throw 'Native version must increase' }
-          & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) { throw 'Release already exists; never overwrite an issued version' }
-          $files = @(Get-ChildItem 'build/release' -File | ForEach-Object { $_.FullName })
-          if ($files.Count -ne 7) { throw 'Expected portable ZIP, installed update ZIP, online and offline setup EXEs, two source archives and checksum manifest' }
-          & gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 158 (Windows x64; native core trial and scoped sync)' --notes-file 'docs/RELEASE_ALPHA158.md'
-          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
-          python scripts/refresh_release_index.py --published-tag $tag
-          if ($LASTEXITCODE -ne 0) { throw 'Release published but index refresh failed; run Refresh release index workflow' }
-
   clipboard-parity:
-    if: always() && needs.native-tests.outputs.reference_ready == 'true' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha185]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
+    if: always() && needs.native-tests.outputs.reference_ready == 'true' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha186]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha186))
     needs: [native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
@@ -541,15 +403,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha185:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha185]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha185))
+  publish-alpha186:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha186]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha186))
     needs: [portable-core, native-tests, clipboard-parity]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha185-publication
+      group: daste-alpha186-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -558,10 +420,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: DasteNative-alpha185-win-x64
+          name: Daste-alpha186-win-x64
           path: build/verified
       - name: Publish verified independent prerelease
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\publish-native185.ps1 -VerifiedDirectory build/verified
+        run: .\scripts\publish-daste.ps1 -VerifiedDirectory build/verified

@@ -44,7 +44,7 @@ $runtimeHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToL
 foreach ($kind in @('online','offline')) {
     $defines = @("/DAppVersion=0.1.0-alpha.$Version","/DPayload=$staging","/DRuntimeInstaller=$installer","/DRuntimeHash=$runtimeHash","/DRuntimeProbe=$probe","/DOutput=$Output")
     if ($kind -eq 'offline') { $defines += '/DOfflineSetup=1' }
-    & $compiler @defines (Join-Path $root 'installer/Daste.iss')
+    & $compiler @defines (Join-Path $root 'installer/DittoReference.iss')
     $name = if ($kind -eq 'offline') { "Daste-$tag-setup-offline-x64.exe" } else { "Daste-$tag-setup-x64.exe" }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Output $name))) { throw "$kind setup compilation failed" }
 }

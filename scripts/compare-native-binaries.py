@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 def snapshot(db, output):
-    expected = Path(os.environ["LOCALAPPDATA"]) / "DasteNative" / "History.db"
+    expected = Path(os.environ["LOCALAPPDATA"]) / ("DasteNative" if os.getenv("DASTE_CI_OLD_PROFILE")=="1" else "Daste") / "History.db"
     if db.resolve() != expected.resolve() or not db.is_file():
         raise RuntimeError("Unexpected fixture path")
     with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as conn:

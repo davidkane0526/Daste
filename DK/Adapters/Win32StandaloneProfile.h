@@ -8,7 +8,14 @@ namespace dk::win32 {
 // read-only and must have been initialized as a standalone profile.
 inline std::wstring standalonePath(){
  PWSTR raw=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&raw)))return {};
- std::wstring root(raw);CoTaskMemFree(raw);return root+L"\\DasteNative\\History.db";
+ std::wstring root(raw);CoTaskMemFree(raw);
+ // Keep existing profile identities intact. Never copy a live database or
+ // silently fork the history when the former profile cannot be inspected.
+ const auto previous=root+L"\\DasteNative\\History.db";
+ if(GetFileAttributesW(previous.c_str())!=INVALID_FILE_ATTRIBUTES)return previous;
+ const auto error=GetLastError();
+ if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)return {};
+ return root+L"\\Daste\\History.db";
 }
 inline bool standaloneIdentity(const sync::win::HistoryFile& file){
  if(!file)return false;

@@ -399,7 +399,7 @@ public:
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
-   else if(cmd==10){auto about=L"Daste Native Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
+   else if(cmd==10){auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
  }
  // The installed self-test calls the exact same dispatch as the tracked
  // popup; no test-only command messages or access to the real profile.
@@ -474,7 +474,7 @@ std::wstring chooseSource(){
  ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste or Ditto history database";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
-int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste Native",MB_OK|MB_ICONWARNING);return 1;}
+int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
 int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
@@ -501,7 +501,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!dk::sync::standalonePolicyValid(raw)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(raw)))return warning(L"Invalid capture application list.");
  if(namedCapture&&!raw.images)return warning(L"Extended local formats require explicit image/rich data consent.");
  const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nLocal capture applications: "+(raw.allowed==L"*"?std::wstring(L"All ordinary applications / 所有普通应用"):raw.allowed)+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local formats enabled. Only eligible portable formats can sync; other data stays local.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember this capture policy, including the selected local format mode, for future launches?";
- if(MessageBoxW(nullptr,prompt.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
+ if(MessageBoxW(nullptr,prompt.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
@@ -551,12 +551,12 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return warning(L"Invalid capture application list.");
  const auto question=std::wstring(L"Import a read-only snapshot into a new independent Daste profile?\n\nSource: ")+source+L"\nDestination: "+destination+
   L"\n\nThe original database is retained. Existing destinations are never overwritten. Unknown formats are archived but may not paste. Legacy settings and pairing are not transferred. Record shortcuts are retained with their original scope; conflicts are shown in Global hotkeys. If import fails, an incomplete destination may remain for inspection.";
- if(MessageBoxW(nullptr,question.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
+ if(MessageBoxW(nullptr,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  const auto report=importStandalone(source,destination);
  if(!report.committed)return warning(L"Import failed or destination already exists. The original is unchanged; do not delete any existing native history without a backup.");
  auto summary=std::wstring(L"Imported records: ")+std::to_wstring(report.records)+L"\nRaw formats: "+std::to_wstring(report.formats)+L"\nFormats pending deletion in Ditto (excluded): "+std::to_wstring(report.pendingDeleteFormats)+L"\nUnknown format names: "+std::to_wstring(report.unsupported)+
   L"\n\nThe original history remains available. To return to it, close the native host and start the previous Daste. Native changes are not merged back. Use --fresh to reopen this profile if a previously remembered review takes precedence.";
- MessageBoxW(nullptr,summary.c_str(),L"Daste Native",MB_OK|MB_ICONINFORMATION);
+ MessageBoxW(nullptr,summary.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
  return launchStandalone(destination,policy,true,policy.images);
 }
 int selfTest(bool acrylic=false){
@@ -721,7 +721,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
    else if(arg==L"--local-formats"){namedCapture=true;explicitPolicy=true;standalone.images=true;}
    else if(arg==L"--basic-formats"){namedCapture=false;standalone.images=false;explicitPolicy=true;}
-   else return warning(L"Usage: DasteNativeCandidate [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
+   else return warning(L"Usage: Daste [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
   }
   if(!importSource.empty()){
    if(freshRequested||reviewRequested)return warning(L"Choose import, fresh profile or review separately. Enable extended local formats on the next launch.");
@@ -738,7 +738,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
     if(arg==L"--source"&&i+1<argc)launch.source=argv[++i];
     else if(arg==L"--allow"&&i+1<argc)launch.allowed=argv[++i];
     else if(arg==L"--images")launch.images=true;
-    else return warning(L"Usage: DasteNativeCandidate [--source <Daste.db>] [--allow <exe;exe>] [--images] or --forget.");
+    else return warning(L"Usage: Daste [--source <Daste.db>] [--allow <exe;exe>] [--images] or --forget.");
    }
    if(launch.source.empty())launch.source=chooseSource();
    if(launch.source.empty())return 0;

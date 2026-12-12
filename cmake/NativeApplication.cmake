@@ -1,36 +1,36 @@
 # Standalone target and install tree. No vendor checkout, MFC, staging or
 # legacy build script. The existing Windows CI also compiles this target.
-add_executable(DasteNativeCandidate WIN32
+add_executable(Daste WIN32
   DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp)
-target_compile_features(DasteNativeCandidate PRIVATE cxx_std_20)
-target_compile_definitions(DasteNativeCandidate PRIVATE
-  DASTE_STANDALONE_VERSION=185 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-target_link_libraries(DasteNativeCandidate PRIVATE SQLite::SQLite3 Threads::Threads
+target_compile_features(Daste PRIVATE cxx_std_20)
+target_compile_definitions(Daste PRIVATE
+  DASTE_STANDALONE_VERSION=186 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads
   d2d1 dwrite user32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 if(MSVC)
-  target_compile_options(DasteNativeCandidate PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+  target_compile_options(Daste PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_language(RC)
-set(native_icon "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.ico")
+set(native_icon "${CMAKE_CURRENT_BINARY_DIR}/Daste.ico")
 add_custom_command(OUTPUT "${native_icon}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" --standalone "${native_icon}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" VERBATIM)
 add_custom_target(native_icon_resource DEPENDS "${native_icon}")
-add_dependencies(DasteNativeCandidate native_icon_resource)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc" "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
-target_sources(DasteNativeCandidate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc")
+add_dependencies(Daste native_icon_resource)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
+target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
 if(TARGET windows_clipboard_data_object_test)
   add_dependencies(windows_clipboard_data_object_test native_icon_resource)
-  target_sources(windows_clipboard_data_object_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc")
+  target_sources(windows_clipboard_data_object_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
 endif()
-install(TARGETS DasteNativeCandidate RUNTIME DESTINATION . COMPONENT Native)
+install(TARGETS Daste RUNTIME DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/Daste.ui.json" DESTINATION ui COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/DasteNativeUpdate.ps1" DESTINATION . COMPONENT Native)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/DasteUpdate.ps1" DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA185_NATIVE.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA186.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
 # Optional SDK bridge, built independently by the packaging script. When
 # absent, the native panel retains its Direct2D/Win32 material fallback.
 set(DASTE_NATIVE_ACRYLIC_RUNTIME "" CACHE PATH "Optional private Windows App SDK runtime directory")

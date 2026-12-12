@@ -6,11 +6,7 @@ namespace dk::win32 {
 class StartupPort final:public IStartupPort{
  static constexpr const wchar_t* path=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
  static constexpr const wchar_t* entry(){
-#ifdef DASTE_NATIVE_BACKEND_ONLY
- return L"DasteNative";
-#else
  return L"Daste";
-#endif
  }
  static std::wstring command(){
   wchar_t exe[32768]{};DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(sizeof(exe)/sizeof(*exe)));

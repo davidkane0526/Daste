@@ -153,7 +153,10 @@ int main(int argc,char** argv) {
      if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return 91;
      if(FAILED(OleInitialize(nullptr)))return 92;
      struct OleGuard{~OleGuard(){OleUninitialize();}} ole;
-     const auto path=dk::win32::standalonePath();if(path.empty())return 93;
+     auto path=dk::win32::standalonePath();if(path.empty())return 93;
+     wchar_t old[4]{};
+     if(GetEnvironmentVariableW(L"DASTE_CI_OLD_PROFILE",old,4)==1&&old[0]==L'1')
+      path=(std::filesystem::path(path).parent_path().parent_path()/L"DasteNative"/L"History.db").wstring();
      const auto dir=std::filesystem::path(path).parent_path();
      if(!CreateDirectoryW(dir.c_str(),nullptr))return 94;
      if(!dk::win32::createStandaloneProfile(path))return 95;

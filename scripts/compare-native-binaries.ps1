@@ -11,8 +11,8 @@ $outputPath=[IO.Path]::GetFullPath($Output)
 New-Item -ItemType Directory -Force -Path $outputPath | Out-Null
 $root=Join-Path $env:RUNNER_TEMP ('daste-binary-parity-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
-$profile=Join-Path $env:LOCALAPPDATA 'DasteNative'
-if(Test-Path -LiteralPath $profile){throw 'Existing DasteNative profile; refusing binary replay'}
+$profile=Join-Path $env:LOCALAPPDATA 'Daste'
+if((Test-Path -LiteralPath $profile) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'DasteNative'))){throw 'Existing profile; refusing binary replay'}
 $tag='v0.1.0-alpha.185'
 $oldSha='542d34f8cc12b2f030c5ed9ce2017c9205eeca6a'
 $zipName='DasteNative-alpha185-win-x64.zip'
@@ -29,7 +29,7 @@ function Expand-Verified([string]$zip,[string]$sha,[string]$kind){
  $dir=Join-Path $root $kind
  Expand-Archive -LiteralPath $zip -DestinationPath $dir
  if((Get-Content -LiteralPath (Join-Path $dir 'source-commit.txt') -Raw).Trim() -ne $sha){throw "$kind embedded source mismatch"}
- $exe=Join-Path $dir 'DasteNativeCandidate.exe'
+ $exe=Join-Path $dir $(if($kind -eq 'old'){'DasteNativeCandidate.exe'}else{'Daste.exe'})
  if(-not(Test-Path -LiteralPath $exe -PathType Leaf)){throw "$kind exe missing"}
  [ordered]@{sha=$sha;zip_sha256=$actual;exe_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath "$kind-package.json") -Encoding utf8
  return $exe
@@ -107,6 +107,8 @@ function Test-ExplorerRestart($p,[string]$kind){
  if(-not $recovered){throw "$kind actual Explorer tray recovery failed"}
 }
 function Replay([string]$exe,[string]$kind){
+ $env:DASTE_CI_OLD_PROFILE=if($kind -eq 'old'){'1'}else{'0'}
+ $profile=Join-Path $env:LOCALAPPDATA $(if($kind -eq 'old'){'DasteNative'}else{'Daste'})
  if(Test-Path -LiteralPath $profile){throw 'Profile already exists; refusing replay'}
  $env:DASTE_CI_BINARY_PARITY='1'
  Invoke-Producer '--ci-prepare-binary-profile'

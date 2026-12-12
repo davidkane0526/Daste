@@ -12,7 +12,7 @@ if($Preflight){
  $log=Join-Path $env:RUNNER_TEMP 'daste-tray-picker-preflight.txt'
 }else{
  if($env:DASTE_CI_BINARY_PARITY -ne '1'){throw 'Binary replay must be enabled'}
- if([IO.Path]::GetFullPath($Database) -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DasteNative\History.db')) -or $App.HasExited -or $App.ProcessName -ne 'DasteNativeCandidate'){throw 'Not an isolated native replay process'}
+ if([IO.Path]::GetFullPath($Database) -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Daste\History.db')) -or $App.HasExited -or $App.ProcessName -ne 'Daste'){throw 'Not an isolated native replay process'}
  $log=Join-Path $Output 'candidate-tray-commands.txt'
 }
 Add-Type @'

@@ -4,20 +4,20 @@ $root=Split-Path -Parent $PSScriptRoot
 $Payload=(Resolve-Path -LiteralPath $Payload).Path
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Output=(Resolve-Path -LiteralPath $Output).Path
-$marker=(Get-Content (Join-Path $Payload 'DasteNative-version.txt') -Raw).Trim()
-if($marker -ne 'DASTE-STANDALONE 185'){throw 'Wrong native package version'}
+$marker=(Get-Content (Join-Path $Payload 'Daste-version.txt') -Raw).Trim()
+if($marker -ne 'DASTE-STANDALONE 186'){throw 'Wrong native package version'}
 $source=(Get-Content (Join-Path $Payload 'source-commit.txt') -Raw).Trim()
 if($source -ne (& git -C $root rev-parse HEAD).Trim()){throw 'Native package source mismatch'}
-$exe=Join-Path $Payload 'DasteNativeCandidate.exe'
+$exe=Join-Path $Payload 'Daste.exe'
 foreach($required in @('DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.dll')){if(-not(Test-Path (Join-Path $Payload "AcrylicRuntime/$required") -PathType Leaf)){throw "Missing $required"}}
 & python (Join-Path $root 'scripts/verify_native_pe_imports.py') $exe
 if($LASTEXITCODE){throw 'Independent PE check failed'}
 $compiler=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6/ISCC.exe'
 if(-not (Test-Path $compiler)){throw 'Install Inno Setup 6 before packaging'}
-$setup=Join-Path $Output 'DasteNative-alpha185-setup-x64.exe'
+$setup=Join-Path $Output 'Daste-alpha186-setup-x64.exe'
 if(Test-Path $setup){throw 'Refusing to overwrite installer'}
-Set-Content -LiteralPath (Join-Path $Payload "DasteNative-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
-& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=185' (Join-Path $root 'installer/DasteNative.iss')
+Set-Content -LiteralPath (Join-Path $Payload "Daste-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
+& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=186' (Join-Path $root 'installer/Daste.iss')
 if($LASTEXITCODE -or -not (Test-Path $setup)){throw 'Native setup failed'}
 if($Verify){
   if($env:GITHUB_ACTIONS -ne 'true'){throw 'Installer smoke is restricted to disposable CI'}
@@ -44,8 +44,8 @@ if($Verify){
     $oldUiHash=(Get-FileHash $oldUi).Hash
   }
   Run-Setup $setup $setupArgs
-  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '180 to 185 upgrade overwrote UI preferences'}
-  $installed=Join-Path $dir 'DasteNativeCandidate.exe'
+  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '180 to 186 upgrade overwrote UI preferences'}
+  $installed=Join-Path $dir 'Daste.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
   $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-acrylic' -PassThru
   if(-not $smoke.WaitForExit(90000)){Stop-Process -Id $smoke.Id -Force;throw 'Installed Acrylic smoke timeout'}
@@ -64,4 +64,4 @@ if($size -gt 536870912){throw 'Installer exceeds independent updater download li
 $expanded=(Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host "Native payload: $expanded expanded bytes; installer: $size bytes"
 $hash=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  DasteNative-alpha185-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii
+"$hash  Daste-alpha186-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii
