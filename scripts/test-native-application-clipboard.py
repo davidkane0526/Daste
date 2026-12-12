@@ -299,7 +299,9 @@ def browser_test(edge, work, evidence):
             chord(hwnd, 0x11, 0x56)
             result = wait(lambda: state["events"].get("paste"), "real browser paste event")
             evidence["target"] = result
-            if marker not in result["text"] or marker not in result["rendered"] or not result["html"] or not result["table"] or not result["link"] or not result["list"]:
+            if (marker not in result["text"] or marker not in result["rendered"]
+                    or not all(item in result["rendered"] for item in ("富文本 Ω", "Cell A", "Cell B", "List item"))
+                    or not result["html"] or not result["table"] or not result["link"] or not result["list"]):
                 raise RuntimeError("Rich browser DOM paste lost expected content/structure")
         finally:
             # Only stop this isolated browser instance and its descendants.
@@ -386,7 +388,13 @@ def main():
     exe=package/"DasteNativeCandidate.exe"
     browser_paths=[Path(os.environ.get("ProgramFiles(x86)",r"C:\Program Files (x86)"))/"Microsoft/Edge/Application/msedge.exe",
                    Path(os.environ.get("ProgramFiles",r"C:\Program Files"))/"Google/Chrome/Application/chrome.exe"]
+    # LOCALAPPDATA and RUNNER_TEMP may be on different volumes. Rename
+    # only fresh CI profiles into an exclusive sibling directory.
+    archive=PROFILE.parent/root.name
+    archive.mkdir()
     report={"source_sha":os.environ["GITHUB_SHA"],"cases":{}}
+    def save_report():
+        (output/"application-clipboard.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
     cases=[(edge.stem,edge.is_file(),lambda w,e,b=edge:browser_test(b,w,e)) for edge in browser_paths]
     cases += [("Word",office_installed("Word.Application"),lambda w,e:office_test("Word",w,e)),
               ("Excel",office_installed("Excel.Application"),lambda w,e:office_test("Excel",w,e))]
@@ -408,17 +416,20 @@ def main():
             run(work,evidence)
             evidence["status"]="passed"
         except Exception as exc:
+            print(f"{name} failed: {exc}",flush=True)
             evidence.update(status="failed",error=str(exc))
             failures.append(name)
         finally:
-            if app is not None and app.poll() is None:
-                app.terminate();app.wait(timeout=15)
+            try:
+                save_report()
+            finally:
+                if app is not None and app.poll() is None:
+                    app.terminate();app.wait(timeout=15)
             if PROFILE.exists():
-                PROFILE.rename(work/"DasteNative")
+                PROFILE.rename(archive/name)
             for log in work.glob("*.log"):
                 (output/(name+"-"+log.name)).write_bytes(log.read_bytes())
-            (output/"application-clipboard.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
-    (output/"application-clipboard.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
+    save_report()
     print(json.dumps(report,indent=2,ensure_ascii=True))
     if failures:
         raise RuntimeError("Application round trip failed: "+", ".join(failures))
