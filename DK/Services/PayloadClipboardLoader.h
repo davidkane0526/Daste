@@ -19,6 +19,8 @@ public:
  virtual HistoryPayloadResult readPayload(ClipId)=0;
  // nullopt means this record uses the portable payload; present empty means denied.
  virtual std::optional<LocalNamedFormats> readLocalNamed(ClipId){return std::nullopt;}
+ // A marked partial archive can contain legacy formats kept for inspection only.
+ virtual std::optional<LocalNamedFormats> readPasteFormats(ClipId id){return readLocalNamed(id);}
  // Explicit plain-text requests may select only the stored Unicode representation.
  virtual HistoryPayloadResult readPlainPayload(ClipId id){return readPayload(id);}
  virtual HistoryPayloadResult readCompositionPayload(ClipId id){return readPayload(id);}
@@ -80,7 +82,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
     auto result=translate(writer_.write(combined).status);if(result.loaded()&&save_)try{source_.saveCombined(combined);}catch(...){}return result;
    }
    if(request.mode==PasteMode::Original){
-    auto named=source_.readLocalNamed(request.ids.front());
+    auto named=source_.readPasteFormats(request.ids.front());
     if(named){if(!validLocalNamedFormats(*named))return {L::unsupported};return translate(writer_.writeLocalNamed(*named).status);}
    }
    auto read=request.mode==PasteMode::PlainText?source_.readPlainPayload(request.ids.front()):source_.readPayload(request.ids.front());

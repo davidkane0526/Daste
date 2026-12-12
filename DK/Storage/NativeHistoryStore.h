@@ -12,6 +12,7 @@
 #include <ctime>
 #include "HistoryUsage.h"
 #include "PartialCapture.h"
+#include "../Services/LocalPasteFormats.h"
 #include "../Services/ContentExclusions.h"
 #include <map>
 #include <set>
@@ -429,19 +430,28 @@ public:
    return {L::loaded,std::move(preview)};
   }catch(...){return {L::failed,{}};}
  }
- // Return exact archived format names and bytes for local original paste.
+ // Return exact archived format names and bytes for local inspection.
  // Do not expose these through readPayload or the network selection API.
  std::optional<LocalNamedFormats> readLocalNamed(ClipId id)override{
+  return readNamed(id,false);
+ }
+ std::optional<LocalNamedFormats> readPasteFormats(ClipId id)override{
+  return readNamed(id,true);
+ }
+private:
+ std::optional<LocalNamedFormats> readNamed(ClipId id,bool paste){
   using namespace sqlite_write;
   if(id<=0)return LocalNamedFormats{};
   try{
    auto* db=db_.get();Tx tx(db,"BEGIN");
-   auto q=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) FROM clips WHERE id=?");integer(q.get(),1,id);
+   auto q=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id),origin,source FROM clips WHERE id=?");integer(q.get(),1,id);
    const auto rc=sqlite3_step(q.get());
    if(rc==SQLITE_DONE)return std::nullopt;
    require(rc==SQLITE_ROW);
    if(sqlite3_column_int(q.get(),0))return LocalNamedFormats{};
    if(sqlite3_column_int(q.get(),1)&&!sqlite3_column_int(q.get(),2))return std::nullopt;
+   const bool imported=sqlite3_column_int(q.get(),3)==1;
+   const auto source=paste?columnText(q.get(),4):std::string{};
    q.reset();
    auto data=prepare(db,"SELECT format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
    LocalNamedFormats formats;std::size_t total=0;int step=0;
@@ -451,10 +461,18 @@ public:
     const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),2));if(!p||sqlite3_column_bytes(data.get(),2)!=n)return LocalNamedFormats{};
     formats.push_back({std::move(name),{p,p+static_cast<std::size_t>(n)}});total+=static_cast<std::size_t>(n);
    }
-   require(step==SQLITE_DONE);data.reset();tx.commit();
+   require(step==SQLITE_DONE);data.reset();
+   if(paste&&imported&&std::any_of(formats.begin(),formats.end(),[](const auto& f){return local_paste::requiresProjection(f.name);})&&partial_capture::available(db)){
+    auto marked=prepare(db,"SELECT 1 FROM native_partial_clips WHERE clip_id=?");
+    integer(marked.get(),1,id);
+    if(sqlite3_step(marked.get())==SQLITE_ROW)local_paste::selectReplayable(formats);
+   }
+   tx.commit();
+   if(paste)local_paste::preferRichText(source,formats);
    return validLocalNamedFormats(formats)?std::move(formats):LocalNamedFormats{};
   }catch(...){return LocalNamedFormats{};}
  }
+public:
  // Explicit plain text can recover Unicode from a mixed imported record
  // without dropping formats from the archive or broadening original/sync load.
  std::optional<std::u16string> decodeAnsiFileDropName(std::string_view name)override{
@@ -646,6 +664,7 @@ public:
     auto local=sqlite3_last_insert_rowid(dst);++report.records;ins.reset();
     require(ids.emplace(id,local).second);parents[id]=sqlite3_column_int64(rows.get(),4);if(sqlite3_column_int64(rows.get(),3))groups.insert(id);
     history_usage::importRow(dst,local,rows.get(),11,true);
+    bool partialReplay=false;
     auto data=prepare(raw,"SELECT lID,strClipBoardFormat,length(ooData),ooData FROM Data WHERE lParentID=? ORDER BY lID");integer(data.get(),1,id);int drc=0;
     while((drc=sqlite3_step(data.get()))==SQLITE_ROW){
      auto name=columnText(data.get(),1);auto n=sqlite3_column_int64(data.get(),2);
@@ -654,8 +673,10 @@ public:
      if(n==0)require(sqlite3_bind_zeroblob(save.get(),4,0)==SQLITE_OK);
      else{const auto* bytes=sqlite3_column_blob(data.get(),3);require(bytes&&sqlite3_column_bytes(data.get(),3)==n);require(sqlite3_bind_blob(save.get(),4,bytes,static_cast<int>(n),SQLITE_TRANSIENT)==SQLITE_OK);}
      changed(dst,save.get(),1);++report.formats;if(!legacyFormat(name))++report.unsupported;
+     partialReplay|=local_paste::requiresProjection(name);
     }
     require(drc==SQLITE_DONE);
+    if(partialReplay)partial_capture::mark(dst,local);
    }
    require(rc==SQLITE_DONE);rows.reset();
    // Ditto queues removed clips in MainDeletes before purging their Data.

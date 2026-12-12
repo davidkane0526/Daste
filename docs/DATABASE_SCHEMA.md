@@ -4,6 +4,16 @@
 
 首次导入与合并均以同一个只读事务内的 `Main` 为准。Ditto 删除条目后先把 ID 写入 `MainDeletes`，稍后才清理 `Data`。仅当父 ID 已不在 `Main` 且出现在删除队列中时，将相应的格式行计入 `pendingDeleteFormats`，不恢复其内容。队列重复项不重复计数。导入格式数与待清理格式数之和必须等于源库格式总数。无法解释的孤立格式仍会使整个导入回滚。源库和原生 v2 表结构均保持不变。
 
+### 归档与本地回填
+
+`readLocalNamed` 按原顺序返回归档格式，`readPasteFormats` 只调整本次粘贴使用的副本。规则集中在 `DK/Services/LocalPasteFormats.h`。Word 来源的记录若以 Unicode 开头且包含 RTF，回填优先提供 RTF。其他来源不调整顺序。
+
+导入时遇到旧式 `CF_BITMAP`、`CF_METAFILEPICT` 或 `FileGroupDescriptorW`，保留全部字节并在 `native_partial_clips` 中标记回填限制。只有已标记的导入记录才适用以下规则。
+
+- 同时保存 DIB、DIBV5、RTF 或 HTML 时，回填可略过旧式位图和图元文件句柄。原生序列化的 GDI 格式不受影响。
+- 有完整 Unicode 文件列表且没有 `FileContents` 时，回填可略过旧式虚拟文件描述符。检查不访问文件路径。
+- 其他情况继续由严格写入器判定，不自动降级为纯文本，不扩大同步范围。既有未标记的旧导入保持原行为，避免重复导入。
+
 保留 Ditto Main、Data、Types 及相关原有表结构。Daste 扩展采用 dk_ 命名空间，通过本地 Main.lID 映射全局 UUID，避免直接使用本地行号跨设备。以下为逻辑 schema，待原版 DB 实测后编写 SQL migration。
 
 | 表 | 建议核心列及约束 |

@@ -2,7 +2,29 @@
 
 功能对照固定在 Daste `27e85df` 和 Ditto `a80fd353`。历史范围见[两遍审计](DITTO_TWO_PASS_AUDIT.md)。下表追踪后续实现，发布版本单独查[发布记录](RELEASES.md)。验收结果只适用于对应提交。实际构建见 [GitHub Actions](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)。
 
-## 2026-12-12 本机验证（基于 f4fbca5 的工作区修改）
+## 2026-12-12 退出旧版后的复测
+
+[8febdee 的 GitHub 作业](https://github.com/davidkane0526/Daste/actions/runs/48966129897) 已成功，包含 Windows 原生测试及 Ubuntu、macOS 独立核心。发布及 Ditto 独立对照未运行。旧版退出后本机重跑 Windows 79/79，独立包启动自测通过。
+
+后续回填修改在本机使用三个静止数据库副本验证。每份副本单独首次导入并逐项核对，差异均为零。原件和旧库副本在测试前后校验值一致。样本可能重叠，不能将三行相加作为独立记录数。
+
+| 旧库副本 | 记录 | 归档格式行 | 可创建 OLE 对象的记录（修复前 → 后） | 回填格式行 |
+|---|---:|---:|---:|---:|
+| Ditto | 20 | 88 | 20 → 20 | 88 |
+| 早期导入库 | 182 | 781 | 176 → 182 | 775 |
+| 已关闭的旧版主库 | 477 | 1990 | 433 → 477 | 1942 |
+
+差额来自旧式图形句柄与虚拟文件描述符。回填使用同条记录中可用的原始表示，保留归档和部分格式提示。详见[回填规则](DATABASE_SCHEMA.md)。仅构造 OLE 对象，没有向系统剪贴板发布用户记录，也未验证旧版打开独立备份后的实际粘贴。
+
+### 桌面 Office 16.0 build 20625
+
+经用户授权，在当前桌面使用合成样本和临时本机探针。通过 `Win32LocalNamedClipboardReader` 读取系统剪贴板，写入内存版 `NativeHistoryStore` 并逐格式比较。写入无关文本后处理 OLE 消息，核对剪贴板所有者和序号，再由 `PayloadClipboardLoader` 以原格式回填。通过 COM 在另一空白文档内粘贴并运行 `NativeOfficeFixtures.ps1` 的检查。没有设置 CI 标志或启动日常应用。
+
+- Word 保存 15 份格式。Unicode 排首位时发生格式丢失。保留所有格式并优先提供 RTF 后，中文、粗体边界、链接、两级编号和缩进均通过。
+- Excel 保存 27 份格式。标记、粗体、乘法公式及结果 34 均通过。加法公式保留，修改输入后结果从 12 变为 13。
+- 两条记录均为部分捕获。Office 嵌入对象可编辑性、面板自动聚焦和快捷键派发仍为 NOT RUN。保留现有回退路径。
+
+## 2026-12-12 首次本机验证（基于 f4fbca5 的工作区修改）
 
 Windows 10.0.26300 x64，MSVC 19.52，SQLite 3.50.4，Release，未打包 Acrylic。以下结果不覆盖其他提交。
 

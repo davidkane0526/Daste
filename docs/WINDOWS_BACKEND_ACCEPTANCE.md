@@ -28,6 +28,8 @@ python scripts/verify_native_import.py "Ditto-copy.db" "Daste-first-import.db"
 
 Office 自动用例由 `scripts/NativeOfficeFixtures.ps1` 构造并核对样本。Word 检查中文、粗体边界、链接地址、两级编号和缩进。Excel 保留 A1 标记与 B2 乘法公式检查，在第三行增加下表的加法与重算检查。只在源文档检查样本不能证明历史回填成功。托管运行机脚本仍限隔离的 CI 环境使用。
 
+区分三种证据。离线核对确认归档字节，`prepareNamedClipboard` 成功确认可创建 OLE 对象，两者都不向系统剪贴板写入用户历史。只有目标文档实际读取后才能判定内容保真。使用 COM 直接粘贴的结果不能替代面板热键、焦点和权限测试。
+
 | 场景 | 操作 | 通过条件 | 结果 |
 |---|---|---|---|
 | 过滤与恢复 | 将记事本规则设为 `notepad.exe=Fixture[0-9]{6}`，分别复制匹配和不匹配的文本 | 前者历史无新增，后者能回填。重启后规则仍有效 | NOT RUN |

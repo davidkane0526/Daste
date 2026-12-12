@@ -358,6 +358,13 @@ int main(int argc,char** argv){
   NativeHistoryStore store(local);NativeHistoryRepository repo(local);
   std::vector<std::uint8_t> drop(20,0);drop[0]=20;drop[16]=1;
   for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
+  LocalNamedFormats legacyFiles{{"FileGroupDescriptorW",{1}},{"CF_HDROP",drop},{"FileContents",{2}}};
+  local_paste::selectReplayable(legacyFiles);assert(legacyFiles.size()==3);
+  legacyFiles.pop_back();
+  auto malformedDrop=legacyFiles;malformedDrop.back().bytes.resize(20);
+  local_paste::selectReplayable(malformedDrop);assert(malformedDrop.size()==2);
+  local_paste::selectReplayable(legacyFiles);
+  assert(legacyFiles.size()==1&&legacyFiles.front().name=="CF_HDROP"&&legacyFiles.front().bytes==drop);
   ClipboardPayload files;assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok);
   auto saved=store.saveLocal({files,"win32:explorer.exe",2000});assert(saved.status==LocalSaveStatus::inserted);
   assert(repo.detail(saved.id).files.names==std::vector<std::u16string>{u"C:\\sample.txt"});
@@ -523,6 +530,21 @@ int main(int argc,char** argv){
    assert(r.committed&&r.records==3&&r.formats==3&&r.pendingDeleteFormats==1);}
   assert(bytes(legacy)==queued);std::filesystem::remove(bad);
  }
+ // Old handle bytes stay archived. Only an original rich alternative
+ // allows replay, and only for a visibly marked partial import.
+ {auto src=open(legacy);exec(src.get(),
+   "INSERT INTO Data VALUES(6,8,'CF_BITMAP',X'0102'),(7,9,'CF_METAFILEPICT',X'0304'),"
+   "(8,9,'Rich Text Format',X'7B5C727466317D00');");}
+ {NativeHistoryStore target(bad);auto r=target.importDitto(legacy);
+  assert(r.committed&&r.formats==6);
+  assert(target.readLocalNamed(3)->size()==4&&target.readPasteFormats(3)->size()==3);
+  assert(target.readPasteFormats(3)->back().name=="Rich Text Format");
+  assert(target.readPasteFormats(2)->size()==2); // strict writer still rejects handle + text
+  NativeHistoryRepository repo(bad);
+  auto rows=repo.queryLayers("",0,48,0,1).second.rows;
+  assert(rows.size()==1&&rows.front().partial);
+ }
+ std::filesystem::remove(bad);
  // Unqueued orphan formats must still roll the entire transaction back.
  {auto src=open(legacy);exec(src.get(),"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000');");}
  const auto malformed=bytes(legacy);
@@ -566,6 +588,13 @@ int main(int argc,char** argv){
    auto preview=reopened.readLocalPreview(mixedSaved.id);assert(preview.status==ClipboardLoadStatus::loaded&&preview.payload.contains(ClipboardFormatId::html)&&preview.payload.contains(ClipboardFormatId::unicodeText));
    NativeHistoryRepository repo(namedPath);auto detail=repo.detail(mixedSaved.id);assert(detail.text==u"A"&&detail.htmlMarkup&&!detail.revision.complete);
    assert(!syncStore.select(mixedSaved.id,1,sync::HistorySelection::automatic,false));
+   LocalClipboardRecord word{text,"win32:winword.exe",10000,{{"CF_UNICODETEXT",{65,0,0,0}},{"Object Descriptor",{1}},{"Rich Text Format",{123,92,114,116,102,49,125,0}}}};
+   auto w=reopened.saveLocal(word);assert(w.status==LocalSaveStatus::inserted);
+   auto archive=reopened.readLocalNamed(w.id),paste=reopened.readPasteFormats(w.id);
+   assert(archive&&paste&&archive->size()==3&&paste->size()==3);
+   assert(archive->front().name=="CF_UNICODETEXT"&&paste->front().name=="Rich Text Format");
+   assert(paste->front().bytes==archive->back().bytes&&paste->at(1).name=="CF_UNICODETEXT"&&paste->back().name=="Object Descriptor");
+   auto excel=*archive;local_paste::preferRichText("win32:excel.exe",excel);assert(excel.front().name=="CF_UNICODETEXT");
   }
   std::filesystem::remove(namedPath);
  }
