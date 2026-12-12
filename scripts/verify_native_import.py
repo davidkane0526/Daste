@@ -19,74 +19,86 @@ def verify(source, target):
     old, new = offline_uri(source), offline_uri(target)
     if Path(source).samefile(target):
         raise ValueError("Source and destination are the same file")
-    with closing(sqlite3.connect(old, uri=True)) as db:
-        db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("PRAGMA temp_store=MEMORY")
-        db.execute("ATTACH DATABASE ? AS dest", (new,))
-        db.execute("PRAGMA query_only=ON")
-
-        def count(sql):
-            return db.execute(sql).fetchone()[0]
-
-        if count("PRAGMA dest.application_id") != 0x44415354 or count("PRAGMA dest.user_version") != 2:
-            raise ValueError("Expected a native v2 destination")
-        for schema in ("main", "dest"):
-            if count(f"PRAGMA {schema}.quick_check") != "ok":
+    # ATTACH requires identical database encodings. Ditto commonly uses
+    # UTF-16LE while the native store uses UTF-8. Compare decoded text and
+    # original BLOBs across two independent read-only connections.
+    with closing(sqlite3.connect(old, uri=True)) as db, closing(sqlite3.connect(new, uri=True)) as dest:
+        for connection in (db, dest):
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA temp_store=MEMORY")
+            connection.execute("PRAGMA query_only=ON")
+            if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
                 raise ValueError("Database integrity check failed")
-        if count("SELECT count(*) FROM dest.clips WHERE legacy_id IS NULL"):
+
+        def count(sql, connection=db):
+            return connection.execute(sql).fetchone()[0]
+
+        if count("PRAGMA application_id", dest) != 0x44415354 or count("PRAGMA user_version", dest) != 2:
+            raise ValueError("Expected a native v2 destination")
+        if count("SELECT count(*) FROM clips WHERE legacy_id IS NULL", dest):
             raise ValueError("Use a fresh direct import before merging or capturing")
-        columns = {row[1].lower() for row in db.execute("PRAGMA main.table_info(Main)")}
-        pasted = "coalesce(m.lastPasteDate,0)*1000" if "lastpastedate" in columns else "0"
-        alias = "coalesce(m.QuickPasteText,'')" if "quickpastetext" in columns else "''"
-        records = count("SELECT count(*) FROM main.Main")
-        formats = count("SELECT count(*) FROM main.Data")
+        columns = {row[1].lower() for row in db.execute("PRAGMA table_info(Main)")}
+        pasted = "coalesce(lastPasteDate,0)*1000" if "lastpastedate" in columns else "0"
+        alias = "coalesce(QuickPasteText,'')" if "quickpastetext" in columns else "''"
+        records = count("SELECT count(*) FROM Main")
+        pending = 0
+        where = ""
+        if count("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='MainDeletes' COLLATE NOCASE"):
+            queued = """coalesce(d.lParentID IN (SELECT clipID FROM MainDeletes),0)
+                        AND NOT EXISTS(SELECT 1 FROM Main m WHERE m.lID=d.lParentID)"""
+            pending = count(f"SELECT count(*) FROM Data d WHERE {queued}")
+            where = f"WHERE NOT ({queued})"
+        formats = count("SELECT count(*) FROM Data") - pending
         differences = {
-            "record_count_delta": count("SELECT count(*) FROM dest.clips") - records,
-            "format_count_delta": count("SELECT count(*) FROM dest.imported_formats") - formats,
-            "foreign_key_errors": sum(1 for _ in db.execute("PRAGMA dest.foreign_key_check")),
-            "missing_or_changed_records": count(f"""
-                SELECT count(*) FROM main.Main m
-                LEFT JOIN dest.clips c ON c.legacy_id=m.lID
-                LEFT JOIN dest.clips p ON p.legacy_id=m.lParentID AND p.is_group=1
-                LEFT JOIN dest.native_clip_usage u ON u.clip_id=c.id
-                WHERE c.id IS NULL OR c.origin IS NOT 1
-                   OR c.title COLLATE BINARY IS NOT coalesce(m.mText,'')
-                   OR c.captured_ms IS NOT coalesce(m.lDate,0)*1000
-                   OR c.is_group IS NOT coalesce(m.bIsGroup,0)
-                   OR c.parent_legacy IS NOT coalesce(m.lParentID,0)
-                   OR (m.lParentID>0 AND p.id IS NULL)
-                   OR c.parent_id IS NOT coalesce(p.id,0)
-                   OR c.favorite IS NOT coalesce(m.lDontAutoDelete,0)
-                   OR c.rank IS NOT coalesce(m.clipOrder,0)
-                   OR c.group_rank IS NOT coalesce(m.clipGroupOrder,0)
-                   OR c.pin IS NOT coalesce(m.stickyClipOrder,-2147483647)
-                   OR c.group_pin IS NOT coalesce(m.stickyClipGroupOrder,-2147483647)
-                   OR c.legacy_crc IS NOT coalesce(m.CRC,0)
-                   OR coalesce(u.last_paste_ms,0) IS NOT {pasted}
-                   OR coalesce(u.quick_paste,'') COLLATE BINARY IS NOT {alias}
-            """),
-            "missing_or_changed_formats": count("""
-                SELECT count(*) FROM main.Data d
-                LEFT JOIN dest.clips c ON c.legacy_id=d.lParentID
-                LEFT JOIN dest.imported_formats f ON f.clip_id=c.id AND f.ordinal=d.lID
-                WHERE f.clip_id IS NULL OR f.format_name COLLATE BINARY IS NOT d.strClipBoardFormat
-                   OR typeof(d.ooData)!='blob' OR f.bytes IS NOT d.ooData
-            """),
+            "record_count_delta": count("SELECT count(*) FROM clips", dest) - records,
+            "format_count_delta": count("SELECT count(*) FROM imported_formats", dest) - formats,
+            "foreign_key_errors": sum(1 for _ in dest.execute("PRAGMA foreign_key_check")),
         }
+
+        def mismatches(source_sql, lookup):
+            changed = 0
+            for key, *values in db.execute(source_sql):
+                if dest.execute(lookup, (key,)).fetchone() != tuple(values):
+                    changed += 1
+            return changed
+
+        differences["missing_or_changed_records"] = mismatches(f"""
+            SELECT lID,1,coalesce(mText,''),coalesce(lDate,0)*1000,coalesce(bIsGroup,0),
+                   coalesce(lParentID,0),max(coalesce(lParentID,0),0),coalesce(lDontAutoDelete,0),
+                   coalesce(clipOrder,0),coalesce(clipGroupOrder,0),coalesce(stickyClipOrder,-2147483647),
+                   coalesce(stickyClipGroupOrder,-2147483647),coalesce(CRC,0),{pasted},{alias}
+            FROM Main
+        """, """
+            SELECT c.origin,c.title,c.captured_ms,c.is_group,c.parent_legacy,
+                   CASE WHEN c.parent_id=0 THEN 0 ELSE p.legacy_id END,
+                   c.favorite,c.rank,c.group_rank,c.pin,c.group_pin,c.legacy_crc,
+                   coalesce(u.last_paste_ms,0),coalesce(u.quick_paste,'')
+            FROM clips c LEFT JOIN clips p ON p.id=c.parent_id AND p.is_group=1
+            LEFT JOIN native_clip_usage u ON u.clip_id=c.id WHERE c.legacy_id=?
+        """)
+        changed = 0
+        for parent, ordinal, name, data in db.execute(f"""
+            SELECT lParentID,lID,strClipBoardFormat,ooData FROM Data d {where}
+        """):
+            row = dest.execute("""
+                SELECT f.format_name,f.bytes FROM clips c JOIN imported_formats f ON f.clip_id=c.id
+                WHERE c.legacy_id=? AND f.ordinal=?
+            """, (parent, ordinal)).fetchone()
+            if not isinstance(data, bytes) or row != (name, data):
+                changed += 1
+        differences["missing_or_changed_formats"] = changed
         expected = 0
         for action, key, scope in ((0, "lShortCut", "globalShortCut"),
                                    (1, "MoveToGroupShortCut", "GlobalMoveToGroupShortCut")):
             if key.lower() not in columns:
                 continue
-            expected += count(f"SELECT count(*) FROM main.Main WHERE {key}>0")
-            globally = f"coalesce(m.{scope}=1,0)" if scope.lower() in columns else "0"
-            differences["missing_or_changed_" + key] = count(f"""
-                SELECT count(*) FROM main.Main m
-                LEFT JOIN dest.clips c ON c.legacy_id=m.lID
-                LEFT JOIN dest.native_history_shortcuts s ON s.clip_id=c.id AND s.action={action}
-                WHERE m.{key}>0 AND (s.code IS NOT m.{key} OR s.global_scope IS NOT {globally})
-            """)
-        differences["shortcut_count_delta"] = count("SELECT count(*) FROM dest.native_history_shortcuts") - expected
+            expected += count(f"SELECT count(*) FROM Main WHERE {key}>0")
+            globally = f"coalesce({scope}=1,0)" if scope.lower() in columns else "0"
+            differences["missing_or_changed_" + key] = mismatches(
+                f"SELECT lID,{key},{globally} FROM Main WHERE {key}>0",
+                f"""SELECT s.code,s.global_scope FROM clips c JOIN native_history_shortcuts s
+                    ON s.clip_id=c.id WHERE c.legacy_id=? AND s.action={action}""")
+        differences["shortcut_count_delta"] = count("SELECT count(*) FROM native_history_shortcuts", dest) - expected
         buffers = {}
         if count("SELECT count(*) FROM main.sqlite_master WHERE type='table' AND name='CopyBuffers'"):
             for slot, old_id in db.execute("""
@@ -95,15 +107,15 @@ def verify(source, target):
                 WHERE b.lCopyBuffer BETWEEN 0 AND 4 ORDER BY b.lID DESC
             """):
                 buffers.setdefault(slot, old_id)
-        stored = dict(db.execute("""
-            SELECT b.slot,c.legacy_id FROM dest.native_copy_buffers b
-            LEFT JOIN dest.clips c ON c.id=b.clip_id
+        stored = dict(dest.execute("""
+            SELECT b.slot,c.legacy_id FROM native_copy_buffers b
+            LEFT JOIN clips c ON c.id=b.clip_id
         """))
         differences["changed_buffer_slots"] = sum(
             slot not in buffers or slot not in stored or buffers[slot] != stored[slot]
             for slot in buffers.keys() | stored.keys()
         )
-        return {"records": records, "formats": formats, "shortcuts": expected,
+        return {"records": records, "formats": formats, "shortcuts": expected, "pending_delete_formats": pending,
                 "differences": differences, "matched": not any(differences.values())}
 
 

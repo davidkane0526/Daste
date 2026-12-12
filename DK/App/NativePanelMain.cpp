@@ -65,7 +65,8 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   dk::NativeHistoryStore::ImportReport report;try{report=importTask_.get();}catch(...){}
   if(backend_)backend_->captureControl().setRequested(resumeCapture_);
   dk_native::busy=false;if(backend_)backend_->shortcuts().refreshHistory();dk::historyCommitted();
-  const auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
+  auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
+  if(report.pendingDeleteFormats)message+=L"\nFormats pending deletion in Ditto (excluded): "+std::to_wstring(report.pendingDeleteFormats);
   MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
@@ -542,7 +543,7 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  if(MessageBoxW(nullptr,question.c_str(),L"Daste Native",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  const auto report=importStandalone(source,destination);
  if(!report.committed)return warning(L"Import failed or destination already exists. The original is unchanged; do not delete any existing native history without a backup.");
- auto summary=std::wstring(L"Imported records: ")+std::to_wstring(report.records)+L"\nRaw formats: "+std::to_wstring(report.formats)+L"\nUnknown format names: "+std::to_wstring(report.unsupported)+
+ auto summary=std::wstring(L"Imported records: ")+std::to_wstring(report.records)+L"\nRaw formats: "+std::to_wstring(report.formats)+L"\nFormats pending deletion in Ditto (excluded): "+std::to_wstring(report.pendingDeleteFormats)+L"\nUnknown format names: "+std::to_wstring(report.unsupported)+
   L"\n\nThe original history remains available. To return to it, close the native host and start the previous Daste. Native changes are not merged back. Use --fresh to reopen this profile if a previously remembered review takes precedence.";
  MessageBoxW(nullptr,summary.c_str(),L"Daste Native",MB_OK|MB_ICONINFORMATION);
  return launchStandalone(destination,policy,true,policy.images);

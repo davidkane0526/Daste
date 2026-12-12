@@ -2,7 +2,20 @@
 
 功能对照固定在 Daste `27e85df` 和 Ditto `a80fd353`。历史范围见[两遍审计](DITTO_TWO_PASS_AUDIT.md)。下表追踪后续实现，发布版本单独查[发布记录](RELEASES.md)。验收结果只适用于对应提交。实际构建见 [GitHub Actions](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)。
 
-## 2026-12-12 当前验收
+## 2026-12-12 本机验证（基于 f4fbca5 的工作区修改）
+
+Windows 10.0.26300 x64，MSVC 19.52，SQLite 3.50.4，Release，未打包 Acrylic。以下结果不覆盖其他提交。
+
+| 项目 | 结果与范围 |
+|---|---|
+| Windows | 78/79。真实 TLS 回环、离线同步和 GPU 读回通过。独立包自测返回 20，同一会话已有 Daste 运行，未绕过互斥保护。独立核心 33/33，与完整测试有重叠 |
+| 真实旧库 | 两份静止 UTF-16LE 副本分别通过 C++ 首次导入和 Python 只读核对。第一份 20 条、88 份有效格式，另有 117 份待删除格式。第二份 182 条、781 份格式。两份均无字段或格式字节差异，源文件及副本校验值未变化 |
+| 覆盖边界 | 两份样本均无分组、快捷键和非空别名，相关字段另有合成回归。分别有 36 和 338 份格式未被标准映射识别，原始字节已保存。旧版打开副本实际粘贴、在用主库迁移和回退未验收 |
+| Office 16.0 build 20625 | Word、Excel 真实 COM 源文档样本通过，去掉粗体或把公式改成静态值后检查能检出差异。未使用个人桌面的系统剪贴板，历史回填及嵌入对象编辑为 NOT RUN |
+
+暂不切换日常后端。旧库延迟删除处理见[数据库与迁移](DATABASE_SCHEMA.md)，Office 与回退步骤见[Windows 验收单](WINDOWS_BACKEND_ACCEPTANCE.md)。
+
+## 2026-12-12 CI 验收
 
 代码 [20577cf](https://github.com/davidkane0526/Daste/commit/20577cf70aaeb589beab20a62431374039d15b5f) 的 [Windows 原生作业](https://github.com/davidkane0526/Daste/actions/runs/48957416015/job/150578545749) 已通过。[Windows x64 测试包](https://github.com/davidkane0526/Daste/actions/runs/48957416015/artifacts/16610042186) 是该次运行的临时产物，未发布版本。
 

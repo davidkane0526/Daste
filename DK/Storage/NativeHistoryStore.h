@@ -214,7 +214,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   }catch(...){return {R::failed};}
  }
 public:
- struct ImportReport{bool committed=false;std::uint64_t records=0,formats=0,unsupported=0;};
+ struct ImportReport{bool committed=false;std::uint64_t records=0,formats=0,unsupported=0,pendingDeleteFormats=0;};
  explicit NativeHistoryStore(const std::string& path,bool allowCreate=true,bool readOnly=false):readOnly_(readOnly){
   if(path.empty()||path.find('\0')!=path.npos)throw std::invalid_argument("history path");
   sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,(readOnly?SQLITE_OPEN_READONLY:(SQLITE_OPEN_READWRITE|(allowCreate?SQLITE_OPEN_CREATE:0)))|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
@@ -658,7 +658,15 @@ public:
     require(drc==SQLITE_DONE);
    }
    require(rc==SQLITE_DONE);rows.reset();
-   require(report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Main"))&&report.formats==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Data")));
+   // Ditto queues removed clips in MainDeletes before purging their Data.
+   // Account for each pending format once, never resurrect it or excuse an unrelated orphan.
+   const auto totalFormats=static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Data"));
+   if(report.formats!=totalFormats&&scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='MainDeletes' COLLATE NOCASE")){
+    report.pendingDeleteFormats=scalar(raw,
+     "SELECT count(*) FROM Data d WHERE d.lParentID IN (SELECT clipID FROM MainDeletes)"
+     " AND NOT EXISTS(SELECT 1 FROM Main m WHERE m.lID=d.lParentID)");
+   }
+   require(report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Main"))&&report.formats+report.pendingDeleteFormats==totalFormats);
    if(merging){
     // Remap only the newly imported rows; existing native hierarchy is untouched.
     for(const auto& [sourceId,local]:ids){

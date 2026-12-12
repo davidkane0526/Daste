@@ -512,7 +512,18 @@ int main(int argc,char** argv){
    "ALTER TABLE Main RENAME COLUMN QuickPasteText TO ignoredAlias;");}
  {NativeHistoryStore target(bad);assert(target.importDitto(legacy).committed&&target.count()==3);}
  std::filesystem::remove(bad);
- // Orphan formats must roll the entire destination transaction back.
+ // Pending deletes may repeat. A stale queue entry must not hide live data.
+ {auto src=open(legacy);exec(src.get(),
+   "CREATE TABLE MainDeletes(clipID INTEGER,modifiedDate);"
+   "INSERT INTO MainDeletes(clipID) VALUES(8),(42),(42);"
+   "INSERT INTO Data VALUES(5,42,'CF_UNICODETEXT',X'42000000');");}
+ const auto queued=bytes(legacy);
+ for(const auto identity:{"","queued-source"}){
+  {NativeHistoryStore target(bad);auto r=target.importDitto(legacy,identity);
+   assert(r.committed&&r.records==3&&r.formats==3&&r.pendingDeleteFormats==1);}
+  assert(bytes(legacy)==queued);std::filesystem::remove(bad);
+ }
+ // Unqueued orphan formats must still roll the entire transaction back.
  {auto src=open(legacy);exec(src.get(),"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000');");}
  const auto malformed=bytes(legacy);
  {NativeHistoryStore store(bad);assert(!store.importDitto(legacy).committed&&store.count()==0);}

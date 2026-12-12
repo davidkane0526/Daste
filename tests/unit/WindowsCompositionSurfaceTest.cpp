@@ -84,7 +84,10 @@ int main(){
  };
  auto srgb=[](float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);};
  checkColor("200 nit opaque white",D2D1::ColorF(1.f,1.f,1.f,1.f),2.5f,2.5f,2.5f,1.f);
- checkColor("half-alpha midtone",D2D1::ColorF(.5f,.25f,1.f,.5f),srgb(.5f)*2.5f*(128.f/255),srgb(.25f)*2.5f*(128.f/255),2.5f*(128.f/255),128.f/255);
+ // BGRA8 drivers can quantize the exact .5 tie to 127 or 128.
+ // Feed the precise alpha byte used by the reference, keeping the FP16 tolerance.
+ constexpr float alpha=128.f/255;
+ checkColor("half-alpha midtone",D2D1::ColorF(.5f,.25f,1.f,alpha),srgb(.5f)*2.5f*alpha,srgb(.25f)*2.5f*alpha,2.5f*alpha,alpha);
  checkColor("sRGB near-black branch",D2D1::ColorF(5.f/255,10.f/255,11.f/255,1.f),srgb(5.f/255)*2.5f,srgb(10.f/255)*2.5f,srgb(11.f/255)*2.5f,1.f);
  checkColor("transparent black",D2D1::ColorF(0,0.f),0,0,0,0);
  ctx->SetTarget(nullptr);pass.reset();

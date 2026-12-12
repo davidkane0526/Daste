@@ -20,7 +20,7 @@ add_custom_command(OUTPUT "${native_icon}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" VERBATIM)
 add_custom_target(native_icon_resource DEPENDS "${native_icon}")
 add_dependencies(DasteNativeCandidate native_icon_resource)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc" "101 ICON \"${native_icon}\"\n")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc" "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
 target_sources(DasteNativeCandidate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/DasteNative.rc")
 if(TARGET windows_clipboard_data_object_test)
   add_dependencies(windows_clipboard_data_object_test native_icon_resource)

@@ -1,5 +1,9 @@
 # 数据库与迁移
 
+### Ditto 延迟删除与迁移
+
+首次导入与合并均以同一个只读事务内的 `Main` 为准。Ditto 删除条目后先把 ID 写入 `MainDeletes`，稍后才清理 `Data`。仅当父 ID 已不在 `Main` 且出现在删除队列中时，将相应的格式行计入 `pendingDeleteFormats`，不恢复其内容。队列重复项不重复计数。导入格式数与待清理格式数之和必须等于源库格式总数。无法解释的孤立格式仍会使整个导入回滚。源库和原生 v2 表结构均保持不变。
+
 保留 Ditto Main、Data、Types 及相关原有表结构。Daste 扩展采用 dk_ 命名空间，通过本地 Main.lID 映射全局 UUID，避免直接使用本地行号跨设备。以下为逻辑 schema，待原版 DB 实测后编写 SQL migration。
 
 | 表 | 建议核心列及约束 |

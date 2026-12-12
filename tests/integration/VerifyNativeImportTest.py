@@ -56,6 +56,23 @@ class ImportCheck(unittest.TestCase):
         self.assertNotIn("alias", str(result))
         self.assertEqual(original, (self.old.read_bytes(), self.new.read_bytes()))
 
+    def test_utf16_and_pending_deletes(self):
+        source = self.old.with_name("旧库.db")
+        with closing(sqlite3.connect(self.old)) as db:
+            execute(source, "PRAGMA encoding='UTF-16le';" + "\n".join(db.iterdump()))
+        execute(source, """
+            CREATE TABLE MainDeletes(clipID INTEGER, modifiedDate);
+            INSERT INTO MainDeletes(clipID) VALUES(30),(40),(40),(NULL);
+            INSERT INTO Data VALUES(51,40,'deleted',X'01');
+        """)
+        result = verify(source, self.new)
+        self.assertTrue(result["matched"], result)
+        self.assertEqual((result["formats"], result["pending_delete_formats"]), (1, 1))
+        execute(self.new, "UPDATE imported_formats SET bytes=X'00FE'")
+        self.assertEqual(verify(source, self.new)["differences"]["missing_or_changed_formats"], 1)
+        execute(source, "INSERT INTO Data VALUES(52,999,'orphan',X'FF')")
+        self.assertEqual(verify(source, self.new)["differences"]["missing_or_changed_formats"], 2)
+
     def test_same_size_corruption(self):
         execute(self.new, """
             UPDATE imported_formats SET bytes=X'00FE';
