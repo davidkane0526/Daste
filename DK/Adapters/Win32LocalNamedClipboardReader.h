@@ -229,7 +229,7 @@ inline ClipboardPayloadReadResult readDirectLocalClipboard(IClipboardCapturePort
   // Prefer Unicode and file paths before optional rich companions.
   std::vector<UINT> formats{CF_UNICODETEXT,CF_HDROP,RegisterClipboardFormatW(L"PNG"),CF_DIB,CF_DIBV5,CF_TEXT,RegisterClipboardFormatW(L"Rich Text Format"),RegisterClipboardFormatW(L"HTML Format"),CF_OEMTEXT,CF_LOCALE};
   UINT id=0;while((id=EnumClipboardFormats(id))!=0&&formats.size()<localNamedFormatLimit){
-   if(id>0xffff||gdiStoredName(static_cast<CLIPFORMAT>(id))||id==virtualW()||id==virtualA()||id==virtualContent()||clipboardPrivacyMetadata(id))continue;
+   if(id>0xffff||clipboardInfrastructureFormat(id)||gdiStoredName(static_cast<CLIPFORMAT>(id))||id==virtualW()||id==virtualA()||id==virtualContent()||clipboardPrivacyMetadata(id))continue;
    if(localClipboardName(static_cast<CLIPFORMAT>(id)).empty())continue;
    if(std::find(formats.begin(),formats.end(),id)==formats.end())formats.push_back(id);
   }

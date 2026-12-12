@@ -1,8 +1,7 @@
 #pragma once
 #include "DibThumbnail.h"
+#include "../../Core/OwnerIconPixels.h"
 namespace dk {
-inline constexpr unsigned ownerIconEdge=64;
-inline constexpr std::size_t ownerIconBytes=ownerIconEdge*ownerIconEdge*4;
 inline Thumbnail ownerIcon(const std::uint8_t* bytes,std::size_t n){
  if(!bytes||(n!=ownerIconBytes&&n!=4096))return {};
  unsigned edge=n==4096?32u:ownerIconEdge;
@@ -11,8 +10,7 @@ inline Thumbnail ownerIcon(const std::uint8_t* bytes,std::size_t n){
 }
 // Shared icons accept opaque legacy pixels or proper premultiplied alpha.
 inline Thumbnail sharedOwnerIcon(const std::uint8_t* bytes,std::size_t n){
- if(!bytes||n!=ownerIconBytes)return {};
- for(std::size_t i=0;i<n;i+=4)if(bytes[i]>bytes[i+3]||bytes[i+1]>bytes[i+3]||bytes[i+2]>bytes[i+3])return {};
+ if(!validOwnerIconPixels(bytes,n))return {};
  return {ownerIconEdge,ownerIconEdge,std::vector<std::uint8_t>(bytes,bytes+n),ownerIconEdge,ownerIconEdge,true};
 }
 // Reconstruct alpha from two GDI composites, with opaque fallback for

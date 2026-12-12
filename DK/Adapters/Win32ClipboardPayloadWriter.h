@@ -3,7 +3,7 @@
 #include "Win32ClipboardGdiMedia.h"
 #include "Win32VirtualFileMedia.h"
 #include "Win32LegacyEmbeddedFile.h"
-#include "../UI/Renderer/PreviewContent.h"
+#include "../Core/FileDrop.h"
 #include "../Services/ClipboardPayloadWriter.h"
 #include <shlobj.h>
 #include <cstring>

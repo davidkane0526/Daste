@@ -1,3 +1,5 @@
+#include "FileDrop.h"
+#include "OwnerIconPixels.h"
 #include "ClipboardPayload.h"
 #include "DeviceIdentity.h"
 #include "PairingSession.h"

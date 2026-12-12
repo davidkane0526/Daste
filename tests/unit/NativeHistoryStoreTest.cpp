@@ -67,6 +67,8 @@ int main(int argc,char** argv){
   }
   {auto old=open(fixture);exec(old.get(),"DROP TABLE native_clip_usage");}
   {NativeHistoryRepository ro(fixture,true);assert(ro.query({"A",0,10}).records.size()==1);}
+  {NativeHistoryStore target(bad);assert(target.mergeNativeSnapshot(fixture,"v2-before-usage").committed&&target.count()==1);}
+  std::filesystem::remove(bad);
   {NativeHistoryStore upgraded(fixture,false);assert(upgraded.count()==1);}
   std::filesystem::remove(fixture);
  }
@@ -382,6 +384,15 @@ int main(int argc,char** argv){
    assert(target.copyBuffer(0)==1&&target.copyBuffer(1)==4&&target.copyBuffer(2)==3&&target.copyBuffer(3)==4&&target.copyBuffer(4)==3);
   }assert(bytes(mergedPath)==before);std::filesystem::remove(recovered);
  }
+ // Legacy databases can lack both optional columns. Reject seconds that
+ // would overflow in milliseconds without keeping any partial import.
+ {auto src=open(legacy);exec(src.get(),"UPDATE Main SET lastPasteDate=9223372036854775807 WHERE lID=9");}
+ {NativeHistoryStore target(bad);assert(!target.importDitto(legacy).committed&&target.count()==0);}
+ {auto src=open(legacy);exec(src.get(),
+   "ALTER TABLE Main RENAME COLUMN lastPasteDate TO ignoredDate;"
+   "ALTER TABLE Main RENAME COLUMN QuickPasteText TO ignoredAlias;");}
+ {NativeHistoryStore target(bad);assert(target.importDitto(legacy).committed&&target.count()==3);}
+ std::filesystem::remove(bad);
  // Orphan formats must roll the entire destination transaction back.
  {auto src=open(legacy);exec(src.get(),"INSERT INTO Data VALUES(3,999,'CF_UNICODETEXT',X'41000000');");}
  const auto malformed=bytes(legacy);

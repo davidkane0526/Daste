@@ -17,6 +17,7 @@ Daste 最初参考 [Ditto](https://github.com/sabrogden/Ditto)，目前 Windows 
 
 ## 开发文档
 
+- [后端替换进度、代码入口和验收清单](docs/BACKEND_REPLACEMENT.md)
 - [总体架构](docs/ARCHITECTURE.md)
 - [UI 与交互规范](docs/UI_SPEC.md)
 - [多设备同步协议](docs/SYNC_PROTOCOL.md)

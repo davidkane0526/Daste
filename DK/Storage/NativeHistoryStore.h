@@ -4,7 +4,7 @@
 #include "../Services/ShortcutRegistry.h"
 #include "../Sync/ClipPayload.h"
 #include "../Adapters/SqliteWrite.h"
-#include "../UI/Renderer/PreviewContent.h"
+#include "../Core/FileDrop.h"
 #include <limits>
 #include <cmath>
 #include <stdexcept>
@@ -13,7 +13,7 @@
 #include "HistoryUsage.h"
 #include <map>
 #include <set>
-#include "../UI/Renderer/OwnerIcon.h"
+#include "../Core/OwnerIconPixels.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -134,7 +134,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   }
  }
  static void rememberSourceIcon(sqlite3* db,const LocalClipboardRecord& record){
-  if(record.sourceIcon.size()!=ownerIconBytes||sharedOwnerIcon(record.sourceIcon.data(),record.sourceIcon.size()).bgra.empty())return;
+  if(!validOwnerIconPixels(record.sourceIcon.data(),record.sourceIcon.size()))return;
   try{auto q=sqlite_write::prepare(db,"INSERT INTO native_source_icons(source,pixels) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET pixels=excluded.pixels");text(q.get(),1,record.source);blob(q.get(),2,record.sourceIcon);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}catch(...){}
  }
  static void captured(sqlite3* db,std::int64_t id,std::int64_t now){
@@ -549,8 +549,8 @@ public:
    auto ledger=prepare(dst,"INSERT INTO native_import_sources VALUES(?,?,?)");text(ledger.get(),1,identity);integer(ledger.get(),2,report.records);integer(ledger.get(),3,report.formats);changed(dst,ledger.get(),1);ledger.reset();
    // Older snapshots may not contain the icon cache. Keep existing icons.
    if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_source_icons'")==1){
-    auto icons=prepare(raw,"SELECT source,pixels FROM native_source_icons WHERE length(pixels)=16384");
-    while((rc=sqlite3_step(icons.get()))==SQLITE_ROW){auto name=columnText(icons.get(),0);auto pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(icons.get(),1));if(!sync::sourceIdValid(name)||!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;auto ins=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");text(ins.get(),1,name);require(sqlite3_bind_value(ins.get(),2,sqlite3_column_value(icons.get(),1))==SQLITE_OK);require(sqlite3_step(ins.get())==SQLITE_DONE);}
+    auto icons=prepare(raw,"SELECT source,pixels FROM native_source_icons WHERE typeof(pixels)='blob' AND length(pixels)=16384");
+    while((rc=sqlite3_step(icons.get()))==SQLITE_ROW){auto name=columnText(icons.get(),0);auto pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(icons.get(),1));if(!sync::sourceIdValid(name)||!validOwnerIconPixels(pixels,ownerIconBytes))continue;auto ins=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");text(ins.get(),1,name);require(sqlite3_bind_value(ins.get(),2,sqlite3_column_value(icons.get(),1))==SQLITE_OK);require(sqlite3_step(ins.get())==SQLITE_DONE);}
     require(rc==SQLITE_DONE);
    }
    if(scalar(raw,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='native_history_shortcuts'")==1){
@@ -683,7 +683,7 @@ public:
     while((rc=sqlite3_step(iconRows.get()))==SQLITE_ROW){
      auto owner=legacyOwnerSource(columnText(iconRows.get(),0));if(!importedOwners.count(owner))continue;
      const auto* pixels=static_cast<const std::uint8_t*>(sqlite3_column_blob(iconRows.get(),1));
-     if(!pixels||sharedOwnerIcon(pixels,ownerIconBytes).bgra.empty())continue;
+     if(!validOwnerIconPixels(pixels,ownerIconBytes))continue;
      auto q=prepare(dst,"INSERT OR IGNORE INTO native_source_icons(source,pixels) VALUES(?,?)");
      text(q.get(),1,owner);require(sqlite3_bind_value(q.get(),2,sqlite3_column_value(iconRows.get(),1))==SQLITE_OK);require(sqlite3_step(q.get())==SQLITE_DONE);
     }
