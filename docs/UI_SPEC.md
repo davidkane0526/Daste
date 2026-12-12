@@ -168,3 +168,13 @@ Alpha 24: settings uses a bounded two-column grouped list and left sidebar for w
 
 
 Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI, fresh profile Glassmorphism/20% opacity, auto height one third of active monitor physical height clamped to work area and a 240-DIP usability minimum; explicit 360 DIP preset and drag resizing. Existing saved settings preserved; reset layout selects automatic height and 100% application scale. Search expands leftward from 92 DIP; ordinary history defaults to first nonpinned record. Ordinary dismiss/paste hides and retains native HWND/renderer/worker; reopen recaptures external target and reloads dirty data. Actual destruction still occurs on exit, DB changes or legacy modal operations. Main-window timer retries failed configured activation hotkey registration without overriding another app. DirectWrite and native custom UI use Microsoft YaHei at weight 600, with OS font fallback if unavailable. Legacy resource fonts requested at weight 600. Windows validation pending.
+
+## Native 应用规则
+
+在“历史 → 捕获设置”中选择“内容排除规则”或“按应用设置复制、剪切和粘贴”。每类最多 15 个槽位，清空单条文本后应用即可删除。规则存放在本地配置中，不要在表达式中填写真实凭据。
+
+- 每行使用 `应用=规则`。应用名用 ASCII 可执行文件名，大小写不敏感，可使用星号和问号。单独的星号匹配所有应用。
+- 例如 `*.exe=验证码\s*\d{6}` 会在 Unicode 正文包含匹配片段时忽略整次复制。区分大小写，支持字面字符、点、字符集合与范围、反向集合、开头和结尾锚点、`\d`、`\s`、`\w`、`*`、`+`、`?`、`{n}`。不支持分组、分支、回溯引用。点包含换行。按 UTF-16 代码单元匹配，数字、空白与单词类使用 ASCII。
+- 适用规则检查完整 Unicode 文本，超出 2 MiB、缺少可读 Unicode 的文本或计算超过预算时拒绝保存。不会解析图片、文件内容或 HTML 私有字段。规则只处理新捕获，不扫描既有历史。Ditto 规则不会自动执行。
+- 例如 `WindowsTerminal.exe=Ctrl+Shift+V` 或 `editor.exe=Shift+Insert`。复制、剪切、粘贴分别采用首个匹配槽位，支持 Ctrl+C/X/V、Ctrl+Shift+C/X/V 以及 Ctrl+Insert、Shift+Delete、Shift+Insert。未匹配时使用标准按键。按键以目标主窗口的进程为准，重新绑定目标后生效。
+- 卡片标注“部分格式”时可在属性中查看提示。已丢弃的格式无法恢复，记录不会进入同步。

@@ -159,15 +159,19 @@ int main(int argc,char** argv) {
      auto basename=std::filesystem::path(exe).filename().wstring();
      wchar_t appFixture[8]{};
      const bool appReplay=GetEnvironmentVariableW(L"DASTE_CI_APPLICATION_CLIPBOARD",appFixture,8)&&!wcscmp(appFixture,L"1");
+     wchar_t autoFixture[8]{};
+     const bool automatic=appReplay&&GetEnvironmentVariableW(L"DASTE_CI_APP_AUTO",autoFixture,8)&&!wcscmp(autoFixture,L"1");
      if(appReplay)basename+=L";msedge.exe;chrome.exe;winword.exe;excel.exe";
      dk::sync::AutoCapturePolicy policy{basename,{},true};
      dk::NativeSettingsStore settings(file.path());
+     if(automatic&&(!settings.setText(dk::rules::contentKey,u"msedge.exe=DasteExclude[0-9]{6}\nchrome.exe=DasteExclude[0-9]{6}")||
+        !settings.setText(dk::rules::shortcutKey,u"msedge.exe=Shift+Insert\nchrome.exe=Shift+Insert")))return 98;
      if(!dk::win32::saveStandalonePolicy(file,policy)||!dk::win32::saveStandaloneNamedConsent(file,policy,true)||
         !settings.setInteger(u"DasteUiAutoUpdate",0)||!settings.setInteger(u"DastePrimaryHotkey",0)||
         !settings.setInteger(u"DasteNativeCaptureAllFormats",1)||
         !settings.setInteger(u"DasteNativePosition1",MAKEWORD(VK_F8,HOTKEYF_CONTROL|HOTKEYF_ALT))||
         !settings.setInteger(u"DasteNativeBuffer1Paste",MAKEWORD(VK_F9,HOTKEYF_CONTROL|HOTKEYF_ALT))||
-        !settings.setInteger(u"DasteNativeFirstPosition",appReplay?1:4)||!settings.setInteger(u"DasteNativePasteOnPosition",appReplay?0:1)||
+        !settings.setInteger(u"DasteNativeFirstPosition",appReplay?1:4)||!settings.setInteger(u"DasteNativePasteOnPosition",appReplay&&!automatic?0:1)||
         !settings.setInteger(u"DasteNativePasteAfterSelection",1))return 98;
      for(unsigned slot=0;slot<5;++slot){
       const std::u16string prefix=u"DasteNativeBuffer"+std::u16string(1,static_cast<char16_t>(u'1'+slot));
@@ -506,7 +510,7 @@ int main(int argc,char** argv) {
                     {object.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE}};
     Win32LocalNamedClipboardReader partialReader(openMock,true),snapshotReader(openMock,false,true);
     auto mixed=ClipboardCaptureCoordinator::capture(port,partialReader);
-    assert(mixed.captured()&&mixed.localOnly&&!mixed.namedSyncEligible&&mixed.named.size()==1);
+    assert(mixed.captured()&&mixed.partial&&mixed.localOnly&&!mixed.namedSyncEligible&&mixed.named.size()==1);
     assert(mixed.payload.contains(ClipboardFormatId::unicodeText));
     assert(ClipboardCaptureCoordinator::capture(port,snapshotReader).outcome==ClipboardCaptureOutcome::unsupported);
     current = nullptr;
@@ -655,7 +659,7 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"Structured OLE capture outcome=%u localOnly=%d unicode=%d named=%zu syncEligible=%d\n",
        static_cast<unsigned>(partial.outcome),partial.localOnly,partial.payload.contains(ClipboardFormatId::unicodeText),
        partial.named.size(),partial.namedSyncEligible);
-      assert(!partial.namedSyncEligible);
+      assert(partial.partial&&!partial.namedSyncEligible);
       assert(partial.captured()&&partial.localOnly&&partial.payload.contains(ClipboardFormatId::unicodeText));
       ClipboardSnapshot snapshot;assert(!snapshot.capture());
       assert(SUCCEEDED(OleSetClipboard(nullptr)));

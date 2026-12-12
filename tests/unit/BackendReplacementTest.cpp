@@ -169,6 +169,21 @@ int main(int argc,char** argv){
   NativeHistoryStore capture(nativePath);ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
   const auto saved=capture.saveLocal({p,"win32:notepad.exe",1000});assert(saved.status==LocalSaveStatus::inserted);
   BackendOwner native(std::make_unique<app::NativeBackend>(nativePath,ports));PanelBackendAccess panel(native.backend());
+  auto* book=native.backend().applicationRules();
+  assert(book&&!a.backend().applicationRules());
+  using namespace dk::rules;
+  assert(book->replace(List::keys,0,u"Terminal.exe=Ctrl+Shift+V")==Update::saved);
+  assert(book->replace(List::keys,1,u"*.exe=Shift+Insert")==Update::saved);
+  assert(book->replace(List::keys,2,u"*.exe=Ctrl+Insert")==Update::saved);
+  assert(book->replace(List::keys,3,u"*.exe=Shift+Delete")==Update::saved);
+  assert(book->replace(List::keys,1,u"*.exe=Alt+F4")==Update::invalid);
+  const auto& bindings=*book->lines(List::keys);
+  assert(resolve(bindings,"terminal.exe",Action::paste)==Chord::ctrlShift);
+  assert(resolve(bindings,"editor.exe",Action::paste)==Chord::insertKey);
+  assert(resolve(bindings,"editor.exe",Action::copy)==Chord::insertKey);
+  assert(resolve(bindings,"editor.exe",Action::cut)==Chord::insertKey);
+  assert(book->replace(List::keys,1,u"")==Update::saved);
+  assert(resolve(*book->lines(List::keys),"editor.exe",Action::paste)==Chord::standard);
   assert(!native.backend().capabilities().pasteScripts);
   bool rejectedScript=false;
   try{native.backend().clipboardLoader(u"unsupported");}catch(const std::invalid_argument&){rejectedScript=true;}

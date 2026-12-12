@@ -46,6 +46,34 @@ int main(int argc,char** argv){
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
+  const auto path=base+"-partial.db",copy=base+"-partial-copy.db";
+  std::filesystem::remove(path);std::filesystem::remove(copy);
+  {
+   NativeHistoryStore store(path);
+   LocalClipboardRecord rec{text,"win32:notepad.exe",1000,{{"CF_UNICODETEXT",{65,0,0,0}}}};
+   rec.localOnly=true;
+   auto intact=store.saveLocal(rec);assert(intact.status==LocalSaveStatus::inserted);
+   rec.partial=true;rec.namedSyncEligible=true;rec.localOnly=false;
+   assert(store.prepareLocal(rec)&&!rec.namedSyncEligible&&rec.localOnly);
+   auto partial=store.saveLocal(rec);assert(partial.status==LocalSaveStatus::inserted&&partial.id!=intact.id);
+   assert(store.saveLocal(rec).status==LocalSaveStatus::duplicate);
+   NativeHistoryRepository repo(path,true);auto rows=repo.queryLayers("",0,10,0).second.rows;
+   assert(rows.size()==2&&rows.front().partial&&!rows.back().partial);
+   Protector protector;NativeSyncHistoryStore syncStore(path,protector);
+   assert(!syncStore.select(partial.id,1,sync::HistorySelection::automatic));
+   assert(!syncStore.select(partial.id,1,sync::HistorySelection::text));
+  }
+  {
+   NativeHistoryStore target(copy);
+   assert(target.saveLocal({text,"win32:other.exe",2000}).id==1);
+   assert(target.mergeNativeSnapshot(path,"some-formats").committed);
+   NativeHistoryRepository repo(copy,true);auto rows=repo.queryLayers("",0,10,0).second.rows;
+   assert(rows.size()==3);
+   for(const auto& row:rows)assert(row.partial==(row.id==3));
+  }
+  std::filesystem::remove(path);std::filesystem::remove(copy);
+ }
+ {
   const auto fixture=base+"-usage.db";std::filesystem::remove(fixture);
   {
    NativeHistoryStore store(fixture);NativeSettingsStore prefs(fixture);
@@ -65,7 +93,7 @@ int main(int argc,char** argv){
    assert(store.setHistoryShortcut(bound,HistoryShortcutAction::pasteOrOpen,0,true));
    assert(store.cleanupHistory(3*day)==1&&store.count()==1);
   }
-  {auto old=open(fixture);exec(old.get(),"DROP TABLE native_clip_usage");}
+  {auto old=open(fixture);exec(old.get(),"DROP TABLE native_clip_usage;DROP TABLE native_partial_clips");}
   {NativeHistoryRepository ro(fixture,true);assert(ro.query({"A",0,10}).records.size()==1);}
   {NativeHistoryStore target(bad);assert(target.mergeNativeSnapshot(fixture,"v2-before-usage").committed&&target.count()==1);}
   std::filesystem::remove(bad);
@@ -130,6 +158,19 @@ int main(int argc,char** argv){
   admission.value.privacyExcluded=true;assert(pipeline.capture(notify).status==LocalSaveStatus::rejected&&reader.calls==0);
   admission.value.privacyExcluded=false;admission.value.nativeFormatsKnown=false;assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);
   admission.value.nativeFormatsKnown=true;reader.mutate=&port;assert(pipeline.capture(notify).status==LocalSaveStatus::rejected&&store.count()==0);reader.mutate=nullptr;
+  NativeSettingsStore prefs(local);rules::Book book(prefs);
+  using List=rules::List;using Update=rules::Update;
+  assert(book.replace(List::exclusions,2,u"Note*.exe=^A$")==Update::saved);
+  assert(book.replace(List::exclusions,2,u"*=([a-z]+)+$")==Update::invalid);
+  assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);
+  assert(pipeline.capture(notify,nullptr,true).status==LocalSaveStatus::rejected);
+  assert(store.count()==0&&!notices&&!mailbox.take(lease));
+  assert(prefs.integer(u"DasteNativeTotalCopies",0)==0);
+  assert(book.replace(List::exclusions,2,u"")==Update::saved);
+  assert(prefs.setText(rules::contentKey,u"bad-rule"));
+  assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);
+  assert(!mailbox.take(lease)&&store.count()==0);
+  assert(book.replace(List::exclusions,0,u"other.exe=A")==Update::saved);
   auto result=pipeline.capture(notify);assert(result.status==LocalSaveStatus::inserted&&result.id==1&&notices==1);
   assert(pipeline.capture(notify).status==LocalSaveStatus::rejected);++port.token.generation;
   assert(pipeline.capture(notify).status==LocalSaveStatus::duplicate&&store.count()==1&&notices==1);

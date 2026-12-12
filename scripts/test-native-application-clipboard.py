@@ -203,7 +203,7 @@ def stored_clip(marker, source):
                 return clip_id, formats
     return None
 
-def capture_and_reload(hwnd, source, marker, before, evidence):
+def capture_and_reload(hwnd, source, marker, before, evidence, prepare_target=None):
     wait(lambda: seq() != before, "application clipboard generation")
     def expected_clip():
         formats, inventory = read_clip()
@@ -225,7 +225,10 @@ def capture_and_reload(hwnd, source, marker, before, evidence):
     sentinel, _ = read_clip()
     if semantic("CF_UNICODETEXT", sentinel["CF_UNICODETEXT"]) != SENTINEL:
         raise RuntimeError("Sentinel not installed")
-    # Position 1 is configured copy-only using normal persisted settings.
+    if prepare_target:
+        prepare_target()
+    # The original fixture uses copy-only. The second fixture lets Daste
+    # dispatch the configured key chord into the actual browser target.
     focus(hwnd, {source})
     before_load = seq()
     chord(hwnd, 0x11, 0x12, 0x77)  # Ctrl+Alt+F8
@@ -244,14 +247,15 @@ def capture_and_reload(hwnd, source, marker, before, evidence):
             raise RuntimeError("Database-to-clipboard mismatch: " + name)
     return original
 
-def browser_test(edge, work, evidence):
+def browser_test(edge, work, evidence, automatic=False):
     marker = "DasteBrowser-" + uuid.uuid4().hex[:10]
-    state = {"cmd": "select", "events": {}}
+    state = {"cmd": "excluded" if automatic else "select", "events": {}}
     title = "DasteApplicationFixture-" + marker
     # Real browser renders the local page. JavaScript only arranges selection
     # and observes paste; it never reads/writes the system clipboard itself.
     page = """<!doctype html><meta charset=utf-8><title>TITLE</title>
     <style>body{font:20px sans-serif;margin:40px}td{border:1px solid #555}#target{border:1px solid #777;min-height:180px}</style>
+    <div id=excluded>DasteExclude246810</div>
     <div id=source><p><b>MARKER</b> <i>富文本 Ω</i> <a href="https://example.invalid/fixture">link</a></p>
     <table><tr><td>Cell A</td><td>Cell B</td></tr></table><ul><li>List item</li></ul></div>
     <div id=target contenteditable=true></div>
@@ -261,9 +265,12 @@ def browser_test(edge, work, evidence):
     setInterval(async()=>{try{
       const cmd=await (await fetch('/command',{cache:'no-store'})).text();
       if(cmd===last||!document.hasFocus())return;
-      if(cmd==='select'){const r=document.createRange();r.selectNodeContents(document.getElementById('source'));const s=getSelection();s.removeAllRanges();s.addRange(r);last=cmd;report('selected',s.toString());}
+      if(cmd==='select'||cmd==='excluded'){const r=document.createRange();r.selectNodeContents(document.getElementById(cmd==='select'?'source':'excluded'));const s=getSelection();s.removeAllRanges();s.addRange(r);last=cmd;report('selected',s.toString());}
       if(cmd==='target'){getSelection().removeAllRanges();document.getElementById('target').focus();last=cmd;report('target',document.activeElement.id);}
     }catch(e){}},100);
+    document.getElementById('target').addEventListener('keydown',e=>{
+      if(e.isTrusted&&e.key==='Insert'&&e.shiftKey&&!e.ctrlKey&&!e.altKey)report('shiftInsert',true);
+    });
     document.getElementById('target').addEventListener('paste',e=>{
       const text=e.clipboardData.getData('text/plain'),html=e.clipboardData.getData('text/html');
       setTimeout(()=>{const t=document.getElementById('target');report('paste',{text,html,rendered:t.innerText,table:!!t.querySelector('table'),link:!!t.querySelector('a'),list:!!t.querySelector('li')})},300);
@@ -294,16 +301,33 @@ def browser_test(edge, work, evidence):
         try:
             hwnd = wait(lambda: window(lambda h,t,c: title in t and image(h)==source), "real browser fixture window", 45)
             focus(hwnd, {source})
+            def prepare_target():
+                state["cmd"] = "target"
+                wait(lambda: state["events"].get("target")=="target", "browser contenteditable target")
+                focus(hwnd, {source})
+            if automatic:
+                wait(lambda: "DasteExclude246810" in state["events"].get("selected",""), "excluded selection")
+                before = seq()
+                chord(hwnd, 0x11, 0x43)
+                wait(lambda: seq()!=before and "DasteExclude246810" in semantic("CF_UNICODETEXT",read_clip()[0].get("CF_UNICODETEXT",b"")), "excluded browser copy")
+                time.sleep(1)
+                state["cmd"] = "select"
             wait(lambda: marker in state["events"].get("selected",""), "browser rich selection")
             before = seq()
             chord(hwnd, 0x11, 0x43)
-            original = capture_and_reload(hwnd, source, marker, before, evidence)
+            original = capture_and_reload(hwnd, source, marker, before, evidence, prepare_target if automatic else None)
             if "HTML Format" not in original:
                 raise RuntimeError("Browser did not publish CF_HTML")
-            state["cmd"] = "target"
-            wait(lambda: state["events"].get("target")=="target", "browser contenteditable target")
-            focus(hwnd, {source})
-            chord(hwnd, 0x11, 0x56)
+            if automatic:
+                wait(lambda: state["events"].get("shiftInsert"), "Daste Shift+Insert dispatch")
+                evidence["shift_insert"] = True
+                with closing(sqlite3.connect(DB.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                    if db.execute("SELECT count(*) FROM clips WHERE is_group=0").fetchone()[0]!=1:
+                        raise RuntimeError("Unexpected history after excluded copy")
+                evidence["excluded_copy_absent"] = True
+            else:
+                prepare_target()
+                chord(hwnd, 0x11, 0x56)
             result = wait(lambda: state["events"].get("paste"), "real browser paste event")
             evidence["target"] = result
             if (marker not in result["text"] or marker not in result["rendered"]
@@ -403,6 +427,7 @@ def main():
     def save_report():
         (output/"application-clipboard.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
     cases=[(edge.stem,edge.is_file(),lambda w,e,b=edge:browser_test(b,w,e)) for edge in browser_paths]
+    cases += [(edge.stem+"-auto",edge.is_file(),lambda w,e,b=edge:browser_test(b,w,e,True)) for edge in browser_paths]
     cases += [("Word",office_installed("Word.Application"),lambda w,e:office_test("Word",w,e)),
               ("Excel",office_installed("Excel.Application"),lambda w,e:office_test("Excel",w,e))]
     failures=[] if any(edge.is_file() for edge in browser_paths) else ["no installed browser"]
@@ -416,7 +441,7 @@ def main():
         work=root/name;work.mkdir()
         app=None
         try:
-            env=dict(os.environ,DASTE_CI_BINARY_PARITY="1",DASTE_CI_APPLICATION_CLIPBOARD="1")
+            env=dict(os.environ,DASTE_CI_BINARY_PARITY="1",DASTE_CI_APPLICATION_CLIPBOARD="1",DASTE_CI_APP_AUTO="1" if name.endswith("-auto") else "0")
             subprocess.run([str(a.producer.resolve()),"--ci-prepare-binary-profile"],env=env,check=True,timeout=30)
             app=subprocess.Popen([str(exe),"--fresh"],cwd=package)
             wait(lambda: window(lambda h,t,c: pid(h)==app.pid and c=="DasteEmbeddedHistory"),"candidate panel",45)

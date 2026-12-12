@@ -12,7 +12,7 @@ struct NativeBackendPorts{
  IClipboardPayloadWriter& writer;
 };
 class NativeBackend final:public IApplicationBackend{
- std::string path_;NativeBackendPorts ports_;
+ std::string path_;NativeBackendPorts ports_;rules::Book rules_;
  void checkScope(const std::string& scope){if(scope!=path_)throw std::invalid_argument("native history scope mismatch");}
  class ReadSession final:public IHistoryReadSession{
   std::string path_;
@@ -34,10 +34,11 @@ class NativeBackend final:public IApplicationBackend{
   static std::u16string separator(ISettingsStore& settings){auto value=settings.text(u"DasteNativeMultiPasteSeparator",u"[LF]");std::size_t at=0;while((at=value.find(u"[LF]",at))!=value.npos){value.replace(at,4,u"\r\n");at+=2;}return value;}
  };
 public:
- NativeBackend(std::string path,NativeBackendPorts ports):path_(std::move(path)),ports_(ports){
+ NativeBackend(std::string path,NativeBackendPorts ports):path_(std::move(path)),ports_(ports),rules_(ports.settings){
   if(path_.empty()||path_==":memory:")throw std::invalid_argument("native backend needs persistent scope");
   NativeHistoryStore check(path_);
  }
+ rules::Book* applicationRules()noexcept override{return &rules_;}
  ISettingsStore& settings()noexcept override{return ports_.settings;}
  IHistoryLocation& historyLocation()noexcept override{return ports_.location;}
  IShortcutRegistry& shortcuts()noexcept override{return ports_.shortcuts;}

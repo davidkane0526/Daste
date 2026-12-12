@@ -71,7 +71,9 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  PanelPage page(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorite,bool pinned){
   using namespace sqlite_write;PanelPage p;
   const char* rank=board?"group_rank":"rank";const char* pin=board?"group_pin":"pin";
-  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+history_usage::searchPredicate(db())+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
+  const std::string partial=partial_capture::available(db())
+   ?"EXISTS(SELECT 1 FROM native_partial_clips p WHERE p.clip_id=clips.id)":"0";
+  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc,"+partial+" FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+history_usage::searchPredicate(db())+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
   if(!pinned)sql+=" AND (?5=0 OR ("+std::string(rank)+",id)<(SELECT "+rank+",id FROM clips WHERE id=?5))";
   sql+=" ORDER BY "+std::string(pin)+" DESC,"+rank+" DESC,id DESC LIMIT ?6";
   std::size_t thumbnailBytes=0;
@@ -79,7 +81,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());if(r.kind==2&&thumbnailBytes<8*1024*1024){auto data=store_.readLocalPreview(r.id);if(data.status==ClipboardLoadStatus::loaded){r.preview=thumbnail(data.payload,160);thumbnailBytes+=r.preview.bgra.size();}}p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;
  }
 public:

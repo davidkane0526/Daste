@@ -462,3 +462,8 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 - `native_history_store` 覆盖过期边界、绑定快捷键保护、旧 v2 只读、Ditto 使用记录与别名迁移、原生快照 ID 重映射。
 - `native_backend_composition` 验证 Native 脚本能力声明和拒绝行为。
 - `windows_clipboard_data_object` 必须验证混合 Unicode 与 IStorage 捕获只保存在本机、不能加入同步、严格快照拒绝。注入对象与 Windows 实际剪贴板分开验收。应用验收被跳过时记为 NOT RUN。
+
+## 应用规则验收
+
+- 独立核心测试覆盖表达式语法、预算耗尽、未知来源、缺失文本和默认行为。原生历史测试检查排除时没有入库、通知或同步，部分捕获去重与备份恢复保持标记。
+- 浏览器保留原始仅复制流程，新增独立配置的自动粘贴流程。真实复制命中排除项后，再捕获普通富文本。使用位置快捷键后，由 Daste 发送 Shift+Insert，目标页面必须收到真实组合键并保留表格、中文、链接、列表。历史库只应包含未被排除的一条。

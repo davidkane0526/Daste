@@ -1,5 +1,6 @@
 #pragma once
 #include "SettingsStore.h"
+#include "ApplicationRules.h"
 #include "ShortcutRegistry.h"
 #include "ApplicationHost.h"
 #include "EngineCompatibility.h"
@@ -31,6 +32,7 @@ class IApplicationBackend{
 public:
  virtual ~IApplicationBackend()=default;
  virtual BackendCapabilities capabilities()const noexcept{return {};}
+ virtual rules::Book* applicationRules()noexcept{return nullptr;}
  virtual ISettingsStore& settings()noexcept=0;
  virtual IHistoryLocation& historyLocation()noexcept=0;
  virtual IShortcutRegistry& shortcuts()noexcept=0;

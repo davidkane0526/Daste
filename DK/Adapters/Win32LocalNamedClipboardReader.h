@@ -90,7 +90,7 @@ public:
     }
    }
    if(snapshot_&&(truncated||unsupportedMedium))return {S::unsupported,{}}; // Never replace a clipboard whose snapshot is incomplete.
-   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,partial=truncated||unsupportedMedium;
+   LocalNamedFormats named;std::vector<CLIPFORMAT> ids;std::size_t total=0;bool complete=false,hasVirtualContents=false,metadataOnly=false,partial=truncated||unsupportedMedium;
    for(std::size_t i=0;i<=localNamedFormatLimit;++i){
     if(!current(port,token,cancel))return {S::stale,{}};
     Format entry;ULONG fetched=0;
@@ -106,7 +106,7 @@ public:
     // CF_OWNERDISPLAY is an owner-window rendering callback, not clipboard bytes.
     // Exclude the nonpersistent marker; never transfer its owner handle.
     if(f.cfFormat==CF_OWNERDISPLAY){if(snapshot_)return {S::unsupported,{}};continue;}
-    if(tolerant_&&clipboardPrivacyMetadata(f.cfFormat)){partial=true;continue;}
+    if(tolerant_&&clipboardPrivacyMetadata(f.cfFormat)){metadataOnly=true;continue;}
     if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL))){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
     auto name=localClipboardName(f.cfFormat);
@@ -201,7 +201,7 @@ public:
     }
     return {S::ok,{},std::move(named),false,true};
    }
-   ClipboardPayload preview;bool eligible=sizes.empty()&&!partial;DWORD cp=0;
+   ClipboardPayload preview;bool eligible=sizes.empty()&&!partial&&!metadataOnly;DWORD cp=0;
    for(std::size_t i=0;i<ids.size();++i)if(ids[i]==CF_LOCALE&&named[i].bytes.size()==sizeof(LCID)){LCID locale=0;std::memcpy(&locale,named[i].bytes.data(),sizeof(locale));GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,reinterpret_cast<LPWSTR>(&cp),sizeof(cp)/sizeof(wchar_t));}
    for(std::size_t i=0;i<ids.size();++i){
     if(ids[i]==CF_LOCALE)continue;
@@ -210,7 +210,7 @@ public:
     const auto& bytes=named[i].bytes;
     if(preview.addCopy(map->format,bytes.data(),bytes.size(),map->encoding,map->codePage)!=ClipboardPayloadStatus::ok)eligible=false;
    }
-   return {S::ok,std::move(preview),std::move(named),eligible,partial};
+   return {S::ok,std::move(preview),std::move(named),eligible,partial||metadataOnly,partial};
   }catch(...){return {S::failed,{}};}
  }
 };
@@ -249,7 +249,7 @@ inline ClipboardPayloadReadResult readDirectLocalClipboard(IClipboardCapturePort
   }
   if(port.validate(token)!=ClipboardCaptureStatus::observed)return {S::stale,{}};
   if(named.empty()||!validLocalNamedFormats(named))return {S::noFormats,{}};
-  return {S::ok,std::move(preview),std::move(named),false,true};
+  return {S::ok,std::move(preview),std::move(named),false,true,true};
  }catch(...){return {S::failed,{}};}
 }
 // Strict successful observations keep the old capture/sync semantics.
@@ -267,7 +267,7 @@ public:
    auto basic=fallback_.read(p,t,cancel);
    // A reduced representation must never enter automatic sync.
    if(basic.status==ClipboardPayloadReadStatus::ok){
-    basic.localOnly=true;
+    basic.localOnly=true;basic.partial=true;
     for(const auto& f:basic.payload.formats()){
      const char* name=nullptr;switch(f.format){
      case ClipboardFormatId::unicodeText:name="CF_UNICODETEXT";break;case ClipboardFormatId::ansiText:name="CF_TEXT";break;

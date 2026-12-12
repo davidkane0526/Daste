@@ -14,6 +14,7 @@ struct LocalClipboardRecord{
  bool namedSyncEligible=false;bool localOnly=false;
  std::vector<std::uint8_t> sourceIcon;
  std::int64_t destinationGroup=0; // Explicit copy-to-group; never deduplicate against existing clips.
+ bool partial=false,uncertainSource=false;
 };
 class ILocalClipboardStore{
 public:
@@ -57,7 +58,7 @@ public:
    auto finalSource=admission_.source(observed.token);
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
-   record.destinationGroup=group;
+   record.destinationGroup=group;record.partial=snapshot.partial;record.uncertainSource=source.uncertainOwner;
    if(source.uncertainOwner||!admission_.syncAllowed(observed.token)){record.localOnly=true;record.namedSyncEligible=false;}
    // Privacy and data must agree at the end of the snapshot. Later clipboard
    // changes do not invalidate bytes already copied into our own memory.

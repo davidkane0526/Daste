@@ -107,3 +107,9 @@ The Secure Sync settings page opens the sidecar only when the user navigates to 
 - `last_paste_ms` 为本地成功派发粘贴时的 Unix 毫秒数，未知为 0。Ditto 的 `lastPasteDate` 从秒转换。过期清理要求捕获时间和最近粘贴时间都早于截止时刻。按数量或按日期清理均保护绑定快捷键的条目。
 - `quick_paste` 保存原库 `QuickPasteText`，与标题一起做字面包含搜索。别名只在本地历史使用。旧库缺字段时保留默认值。
 - Ditto 导入和原生快照合并在目标事务内重新映射 ID。旧快照缺少此表时仍可查询和合并。已经导入且没有这些字段的历史不会自动回读旧库。
+
+## 部分捕获与按应用规则
+
+原生 v2 可写打开时创建可选表 `native_partial_clips(clip_id INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE)`。只记录是否缺少部分格式，不记录被丢弃的内容。标记与原始字节在同一事务提交，参与去重，恢复备份时映射新 ID。旧快照没有此表时无法推断历史缺失情况。部分记录按仅本地格式保存，无同步载荷。仅本地策略本身不表示格式缺失。
+
+`native_settings` 两个文本键 `DasteNativeContentExclusions` 和 `DasteNativeApplicationKeys` 分别保存排除规则和按键规则。每行一个槽位，最多 15 行。保存完整列表时使用单一事务。规则属于当前配置，不随历史快照合并或同步。

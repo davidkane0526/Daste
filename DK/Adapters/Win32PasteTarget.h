@@ -2,6 +2,7 @@
 // Native Windows focus/input adapter, independent of Ditto and MFC.
 #include <windows.h>
 #include <cwchar>
+#include "../Services/ApplicationRules.h"
 #include "../Services/PasteTargetPort.h"
 namespace dk::win32 {
 inline bool modifiersDown(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_SHIFT)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)||(GetAsyncKeyState(VK_LWIN)&0x8000)||(GetAsyncKeyState(VK_RWIN)&0x8000);}
@@ -10,12 +11,38 @@ struct PasteTarget final:public dk::IPasteTargetPort {
  DWORD pid=0,tid=0,focusProcess=0,focusThread=0;
  DWORD selectionStart=0,selectionEnd=0;
  bool hasSelection=false;
- void bind(HWND root,HWND child){
+ rules::Chord copy=rules::Chord::standard,cutKey=rules::Chord::standard,paste=rules::Chord::standard;
+ bool keysValid=true;
+ void configure(const rules::Book* book){
+  if(!book)return;
+  const auto& lines=book->lines(rules::List::keys);
+  if(!lines){keysValid=false;return;}
+  if(std::all_of(lines->begin(),lines->end(),[](const auto& line){return line.empty();}))return;
+  HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+  if(!process){keysValid=false;return;}
+  wchar_t path[32768]{};DWORD size=32768;
+  const auto ok=QueryFullProcessImageNameW(process,0,path,&size);
+  CloseHandle(process);
+  const auto* name=ok?wcsrchr(path,L'\\'):nullptr;
+  if(!name||!name[1]){keysValid=false;return;}
+  std::string app;
+  for(++name;*name;++name){
+   const auto c=*name;
+   app.push_back(c>127?'_':static_cast<char>(c>=L'A'&&c<=L'Z'?c+32:c));
+  }
+  const auto c=rules::resolve(*lines,app,rules::Action::copy);
+  const auto x=rules::resolve(*lines,app,rules::Action::cut);
+  const auto v=rules::resolve(*lines,app,rules::Action::paste);
+  keysValid=c&&x&&v;
+  if(keysValid){copy=*c;cutKey=*x;paste=*v;}
+ }
+ void bind(HWND root,HWND child,const rules::Book* book=nullptr){
    *this={};
    hwnd=root;focus=child;
    tid=GetWindowThreadProcessId(hwnd,&pid);
    focusThread=GetWindowThreadProcessId(focus,&focusProcess);
    if(!focusThread||focusProcess==GetCurrentProcessId()||!validTarget()){*this={};return;}
+   configure(book);
    wchar_t cls[128]{};
    GetClassNameW(focus,cls,128);
    if(!_wcsicmp(cls,L"Edit")||!_wcsnicmp(cls,L"WindowsForms10.EDIT.",20)||!_wcsnicmp(cls,L"RichEdit",8)){
@@ -56,23 +83,33 @@ bool activateBoundTarget() override{
  SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
  if(GetForegroundWindow()==hwnd){restoreFocus();return true;}return false;
 }
+bool dispatch(std::uint64_t sequence,rules::Chord chord,WORD letter){
+ if(!keysValid||modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
+ INPUT keys[6]{};UINT count=0;
+ auto add=[&](WORD vk,DWORD flags=0){
+  auto& event=keys[count++];event.type=INPUT_KEYBOARD;
+  event.ki.wVk=vk;event.ki.dwFlags=flags;
+ };
+ if(chord==rules::Chord::insertKey){
+  add(letter=='C'?VK_CONTROL:VK_SHIFT);
+  add(letter=='X'?VK_DELETE:VK_INSERT,KEYEVENTF_EXTENDEDKEY);
+ }else{
+  add(VK_CONTROL);
+  if(chord==rules::Chord::ctrlShift)add(VK_SHIFT);
+  add(letter);
+ }
+ for(UINT i=count;i>0;--i)add(keys[i-1].ki.wVk,keys[i-1].ki.dwFlags|KEYEVENTF_KEYUP);
+ return SendInput(count,keys,sizeof(INPUT))==count;
+}
 bool sendBoundCopy(std::uint64_t sequence,bool cut){
- if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
- // Respect the current selection; do not move the caret or select text.
- INPUT keys[4]{};for(auto& k:keys)k.type=INPUT_KEYBOARD;
- keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk=cut?'X':'C';keys[2].ki.wVk=keys[1].ki.wVk;keys[2].ki.dwFlags=KEYEVENTF_KEYUP;keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
- return SendInput(4,keys,sizeof(INPUT))==4;
+ return dispatch(sequence,cut?cutKey:copy,cut?'X':'C');
 }
 bool sendBoundPaste(std::uint64_t sequence) override{
  if(hasSelection && focusedTarget()){
    DWORD_PTR result=0;
    if(!SendMessageTimeoutW(focus,EM_SETSEL,selectionStart,selectionEnd,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return false;
  }
- if(modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
- // One input batch; do not use stale tracker state or release user modifiers.
- INPUT keys[4]{};for(auto& k:keys)k.type=INPUT_KEYBOARD;
- keys[0].ki.wVk=VK_CONTROL;keys[1].ki.wVk='V';keys[2].ki.wVk='V';keys[2].ki.dwFlags=KEYEVENTF_KEYUP;keys[3].ki.wVk=VK_CONTROL;keys[3].ki.dwFlags=KEYEVENTF_KEYUP;
- return SendInput(4,keys,sizeof(INPUT))==4;
+ return dispatch(sequence,paste,'V');
 }
 };
 }

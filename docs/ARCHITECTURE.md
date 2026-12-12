@@ -166,3 +166,9 @@ Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboa
 `IApplicationBackend::capabilities()` 声明可选能力，默认关闭。粘贴脚本菜单由 `pasteScripts` 控制，Ditto 提供实现，Native 继续拒绝脚本请求。试用会话使用独立加载器，保持脚本关闭。新增能力应同时验证声明、调用行为和拒绝路径。
 
 `DK/Storage/HistoryUsage.h` 集中管理本地使用记录的表定义、导入和查询条件。应用通过成功派发回调记录粘贴时间。前端无需读取表结构。Win32 本地捕获对照 OLE 提供者声明与原生格式列表，遇到不支持的独占存储媒介时只允许部分本地捕获，严格快照必须拒绝。未实现 IStorage 回填。
+
+## 应用规则与捕获完整性
+
+`IApplicationBackend::applicationRules()` 返回可选的 `rules::Book`，由 UI 线程在配置和绑定目标时使用。原生捕获线程通过自身 SQLite 连接读取已提交的规则，先检查排除项，再筛选格式、保存和交付同步。未经识别的来源保守应用全部内容规则。正则编译为最多 128 个原子，迭代执行，单条捕获共享 16 Mi 次状态预算。每次绑定目标只选择固定按键组合，派发前再次确认目标、焦点、剪贴板代次和修饰键。
+
+`partial` 从读取器经协调器传到本地记录，强制禁用同步。快照或格式筛选发生损失时独立保存标记，面板仓库查询后交给 UI 展示。

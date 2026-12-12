@@ -164,7 +164,7 @@ public:
    if(!directId&&!group&&(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;
-   quickTarget_.bind(root,lastFocus_);if(!quickTarget_.focusedTarget())return;
+   quickTarget_.bind(root,lastFocus_,backend_->applicationRules());if(!quickTarget_.focusedTarget())return;
    if(group){
     groupSequence_=GetClipboardSequenceNumber();if(!groupSequence_||!bufferCapture_||!bufferCapture_->armGroupCapture(quickTarget_.pid,quickTarget_.focusProcess))return;
     copyGroup_=group;cut_=false;bufferCopy_=BufferCopyPhase::releaseKeys;copyDeadline_=GetTickCount64()+1500;
