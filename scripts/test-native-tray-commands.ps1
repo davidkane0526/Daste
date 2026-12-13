@@ -140,6 +140,14 @@ public static class DasteTrayFixture {
   var b=SingleAcknowledgeButton(dialog);
   return b!=IntPtr.Zero&&PostMessage(b,0xf5,IntPtr.Zero,IntPtr.Zero);
  }
+ // About is a choice, never an MB_OK acknowledgement. Require exactly
+ // the two enabled buttons and confirm IDNO is the default (DM_GETDEFID).
+ public static bool AboutChoices(IntPtr dialog){
+  int count=0;
+  EnumChildWindows(dialog,(h,l)=>{if(Class(h)=="Button"&&IsWindowVisible(h))++count;return true;},IntPtr.Zero);
+  if(count!=2||Button(dialog,6)==IntPtr.Zero||Button(dialog,7)==IntPtr.Zero)return false;
+  return SendMessage(dialog,0x0400,IntPtr.Zero,(string)null).ToInt64()==0x534b0007; // DC_HASDEFID | IDNO
+ }
  public static IntPtr FindDialog(uint pid,string title,int button,string contains){
   IntPtr found=IntPtr.Zero;
   EnumWindows((h,l)=>{
@@ -286,6 +294,16 @@ function Acknowledge-Dialog([string]$contains){
  if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
 }
+$aboutVersion='Daste Alpha 190'
+function Decline-About {
+ $h=Wait-For {
+  $d=[DasteTrayFixture]::FindDialog($pidUnderTest,'Daste',7,$aboutVersion)
+  if($d -ne [IntPtr]::Zero -and [DasteTrayFixture]::AboutChoices($d)){$d}
+ } "About [$aboutVersion] with Yes/No and default No"
+ if(-not [DasteTrayFixture]::DialogText($h).Contains('%LOCALAPPDATA%\Daste\Diagnostics')){throw 'About diagnostics location missing'}
+ Click-Dialog $h 7
+ Note "About [$aboutVersion] verified; declined opening diagnostics"
+}
 function Assert-TrayAction([string]$description){
  [void](Wait-For {
   $result=[DasteTrayFixture]::GetProp($trayOwner,'Daste.TrayActionResult').ToInt64()
@@ -390,6 +408,10 @@ if($Preflight){
   $probe=[DasteTrayFixture+MessageProbe]::new($message,'Daste',291)
   Click-Dialog (Dialog 7 $message) 7
   if(-not $probe.Join(5000) -or $probe.Result -ne 7){throw "NO probe failed: $($probe.Result)"}
+  $message="$aboutVersion`n`n%LOCALAPPDATA%\Daste\Diagnostics`n`nOpen the local diagnostics folder?"
+  $probe=[DasteTrayFixture+MessageProbe]::new($message,'Daste',0x144) # MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION
+  Decline-About
+  if(-not $probe.Join(5000) -or $probe.Result -ne 7){throw "About probe failed: $($probe.Result)"}
   Note 'PASS native single-button and explicit confirmation preflight'
  }catch{Trace-Windows;throw}
  finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
@@ -475,7 +497,7 @@ try{
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
  Note 'sync settings and manual update request reached; no server response asserted'
  Select-Tray 10
- Acknowledge-Dialog 'Daste Alpha 190'
+ Decline-About
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
  Note 'PASS all 13 tray commands via actual menu and dialogs'
