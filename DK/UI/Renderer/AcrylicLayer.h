@@ -11,6 +11,7 @@
 #include "NativeAcrylicBridge.h"
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
+#include "../../Models/HistoryPresentation.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,10 @@ class AcrylicLayer {
  Ptr<ID2D1DeviceContext> context_;
  Ptr<ID2D1Bitmap1> surface_;
  display::HdrFrame hdrFrame_;
+ Ptr<ID2D1Bitmap1> hdrImage_;
+ std::shared_ptr<const std::vector<std::uint16_t>> hdrImageSource_;
+ D2D1_RECT_F hdrImageRect_{};
+ bool hdrImagePending_=false,hdrImagePresented_=false;
  display::SurfaceEncoding encoding_=display::SurfaceEncoding::Bgra8;
  std::uint32_t whiteLevel_=0;
  Ptr<IDXGISwapChain1> swap_;
@@ -81,7 +86,7 @@ public:
   if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
-  hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
+  clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
   if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
   if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
@@ -97,6 +102,21 @@ public:
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
  std::uint32_t hdrWhiteLevel()const noexcept{return hdrActive()?whiteLevel_:0;}
+ void clearHdrImage()noexcept{hdrImage_.Reset();hdrImageSource_.reset();hdrImagePending_=hdrImagePresented_=false;}
+ void beginHdrImageFrame()noexcept{hdrImagePending_=false;hdrImagePresented_=false;}
+ bool hdrImagePresented()const noexcept{return hdrImagePresented_;}
+ bool queueHdrImage(const Thumbnail& image,const D2D1_RECT_F& rect){
+  if(!hdrActive()||!image.hdrPixels||!image.hdrWidth||!image.hdrHeight||image.hdrWidth>1024||image.hdrHeight>1024||
+    image.hdrPixels->size()!=std::size_t(image.hdrWidth)*image.hdrHeight*4||rect.right<=rect.left||rect.bottom<=rect.top)return false;
+  if(hdrImageSource_!=image.hdrPixels||!hdrImage_){
+   clearHdrImage();Ptr<ID2D1ColorContext> color;
+   if(FAILED(context_->CreateColorContext(D2D1_COLOR_SPACE_SCRGB,nullptr,0,color.GetAddressOf())))return false;
+   auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(DXGI_FORMAT_R16G16B16A16_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED),96,96,color.Get());
+   if(FAILED(context_->CreateBitmap(D2D1::SizeU(image.hdrWidth,image.hdrHeight),image.hdrPixels->data(),image.hdrWidth*8,&props,hdrImage_.GetAddressOf())))return false;
+   hdrImageSource_=image.hdrPixels;
+  }
+  hdrImageRect_=rect;hdrImagePending_=true;return true;
+ }
  void syncBackdrop(){lens_.sync();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
@@ -180,7 +200,7 @@ public:
  }
  bool resize(UINT width,UINT height,float dpi){
   if(!context_||!swap_||!width||!height)return false;
-  context_->SetTarget(nullptr);hdrFrame_.reset();
+  context_->SetTarget(nullptr);clearHdrImage();hdrFrame_.reset();
   if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,encoding_,dpi,surface_)))return false;
   if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return false;
   if(whiteLevel_)alphaProbeDone_=false;
@@ -245,6 +265,15 @@ public:
    SetPropW(hwnd_,L"Daste.LensBackbufferAlpha",reinterpret_cast<HANDLE>(UINT_PTR(alpha)));
   }
  }
- HRESULT present(){if(!swap_)return E_FAIL;if(whiteLevel_){auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;}probeGlassBackbufferAlpha();lens_.sync();return swap_->Present(1,0);}
+ HRESULT present(){
+  hdrImagePresented_=false;if(!swap_)return E_FAIL;
+  if(whiteLevel_){
+   auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;
+   if(hdrImagePending_&&hdrImage_){hr=hdrFrame_.overlayImage(context_.Get(),surface_.Get(),hdrImage_.Get(),hdrImageRect_);if(FAILED(hr))return hr;}
+   else clearHdrImage();
+  }
+  probeGlassBackbufferAlpha();lens_.sync();const auto hr=swap_->Present(1,0);
+  hdrImagePresented_=SUCCEEDED(hr)&&hdrImagePending_&&hdrActive();return hr;
+ }
 };
 }

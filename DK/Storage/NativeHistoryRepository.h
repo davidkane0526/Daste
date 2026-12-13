@@ -47,16 +47,16 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  static std::string_view revisionName(ClipboardFormatId f){
   switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";default:return {};}
  }
- Thumbnail thumbnail(const ClipboardPayload& p,unsigned edge)const{
+ Thumbnail thumbnail(const ClipboardPayload& p,unsigned edge,bool retainHdr=false)const{
 #ifdef _WIN32
-  if(auto* item=p.find(ClipboardFormatId::png)){auto image=pngThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_);if(image.width)return image;}
+  if(auto* item=p.find(ClipboardFormatId::png)){auto image=pngThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_,0,retainHdr);if(image.width)return image;}
 #endif
   for(auto f:{ClipboardFormatId::dib,ClipboardFormatId::dibV5})if(auto* item=p.find(f)){auto image=dibThumbnail(item->bytes.data(),item->bytes.size(),edge,cancelled_);if(image.width)return image;}
   return {};
  }
  // Fetch only presentation data on the repository worker. Large archive
  // images can exceed the portable clipboard payload budget.
- Thumbnail imagePreview(ClipId id,unsigned edge){
+ Thumbnail imagePreview(ClipId id,unsigned edge,bool retainHdr=false){
   using namespace sqlite_write;
   // Sort only ordinal keys. OFFSET 0 prevents subquery flattening, keeping
   // potentially large image blobs out of SQLite's temporary sort records.
@@ -73,7 +73,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
    Thumbnail image;
    if(name=="PNG"||name.ends_with("Metafile")){
 #ifdef _WIN32
-    image=name=="PNG"?pngThumbnail(bytes,n,edge,cancelled_):win32::metafileThumbnail(bytes,n,edge,cancelled_);
+    image=name=="PNG"?pngThumbnail(bytes,n,edge,cancelled_,0,retainHdr):win32::metafileThumbnail(bytes,n,edge,cancelled_);
 #endif
    }else image=dibThumbnail(bytes,n,edge,cancelled_);
    if(image.width)return image;
@@ -81,7 +81,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   q.reset();
   if(thumbnailCancelled(cancelled_))return {};
   auto data=store_.readPayload(id);
-  return data.status==ClipboardLoadStatus::loaded?thumbnail(data.payload,edge):Thumbnail{};
+  return data.status==ClipboardLoadStatus::loaded?thumbnail(data.payload,edge,retainHdr):Thumbnail{};
  }
  static bool editable(const ClipboardPayload& p){
   if(!p.contains(ClipboardFormatId::unicodeText))return false;if(p.formatCount()==1)return true;
@@ -177,8 +177,8 @@ public:
    if(auto* item=data.payload.find(ClipboardFormatId::richText);item&&item->bytes.size()<=65536)d.markup.assign(item->bytes.begin(),item->bytes.end());
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
   }
-  if(native&&data.status==ClipboardLoadStatus::loaded)d.image=thumbnail(data.payload,2048);
-  else d.image=imagePreview(id,2048);
+  if(native&&data.status==ClipboardLoadStatus::loaded)d.image=thumbnail(data.payload,2048,true);
+  else d.image=imagePreview(id,2048,true);
   if(!d.image.width&&d.text.empty()&&d.markup.empty()&&d.files.names.empty()){
    auto metadata=prepare(db(),"SELECT count(*),sum(format_name IN ('DataObject','Ole Private Data')) FROM imported_formats WHERE clip_id=?");
    integer(metadata.get(),1,id);

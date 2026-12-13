@@ -79,7 +79,7 @@ public:
         text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
-    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();}
+    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();acrylic_.clearHdrImage();}
     UINT_PTR headerCacheHits()const noexcept{return headerHits_;}
     UINT_PTR headerCacheMisses()const noexcept{return headerMisses_;}
     std::size_t headerCacheSize()const noexcept{return headerLayouts_.size();}
@@ -194,7 +194,7 @@ public:
         return acrylic_.panelRadiusPx()*96.f/(dx>0.f?dx:96.f);
     }
     void begin(UINT32 background=0x17191f) {
-        target_->BeginDraw();
+        acrylic_.beginHdrImageFrame();target_->BeginDraw();
         target_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         const float r=panelRadius();
         if(r>0.f){
@@ -288,6 +288,13 @@ public:
         target_->DrawBitmap(bmp.Get(),D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
     }
+    // Dedicated detail preview only: no card-stack transforms or clipped overlays.
+    bool hdrPreview(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key){
+      if(!thumbnail(image,rect,key))return false;
+      auto fit=aspectFit({rect.left,rect.top,rect.right,rect.bottom},image.width,image.height);
+      return acrylic_.queueHdrImage(image,D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom));
+    }
+    bool hdrImagePresented()const noexcept{return acrylic_.hdrImagePresented();}
     void gradient(D2D1_RECT_F rect,float radius,UINT32 top,UINT32 bottom){
       D2D1_GRADIENT_STOP stops[]={{0,D2D1::ColorF(top)},{1,D2D1::ColorF(bottom)}};
       Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> gradient;

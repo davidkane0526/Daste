@@ -90,6 +90,15 @@ int main(){
  checkColor("half-alpha midtone",D2D1::ColorF(.5f,.25f,1.f,alpha),srgb(.5f)*2.5f*alpha,srgb(.25f)*2.5f*alpha,2.5f*alpha,alpha);
  checkColor("sRGB near-black branch",D2D1::ColorF(5.f/255,10.f/255,11.f/255,1.f),srgb(5.f/255)*2.5f,srgb(10.f/255)*2.5f,srgb(11.f/255)*2.5f,1.f);
  checkColor("transparent black",D2D1::ColorF(0,0.f),0,0,0,0);
+ // Draw the native image after the SDR conversion. No SDR white multiplier
+ // may be applied to its absolute scRGB luminance.
+ const std::uint16_t nativePixels[]={0x4a40,0x4400,0x4000,0x3c00}; // 12.5,4,2,1
+ ComPtr<ID2D1Bitmap1> nativeImage;
+ auto imageProps=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(tex.Format,D2D1_ALPHA_MODE_PREMULTIPLIED),96,96,color.Get());
+ assert(SUCCEEDED(ctx->CreateBitmap(D2D1::SizeU(1,1),nativePixels,8,&imageProps,nativeImage.GetAddressOf())));
+ assert(SUCCEEDED(pass.overlayImage(ctx.Get(),target.Get(),nativeImage.Get(),D2D1::RectF(4,4,12,12))));
+ ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),12.5f,4.f,2.f,1.f,"native HDR image",8,8);sample(d3d.Get(),floatTexture.Get(),0,0,0,0,"outside HDR image",0,0);
+ nativeImage.Reset();
  ctx->SetTarget(nullptr);pass.reset();
  assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,3000)));
  ctx->BeginDraw();ctx->Clear(D2D1::ColorF(0,0.f));

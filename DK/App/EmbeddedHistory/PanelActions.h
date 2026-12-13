@@ -41,6 +41,7 @@ HRESULT presentPanel(HWND hwnd){
    SetPropW(hwnd,L"Daste.HdrRequested",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrRequested()?2:1)));
    SetPropW(hwnd,L"Daste.HdrOutput",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrActive()?2:1)));
    SetPropW(hwnd,L"Daste.HdrWhiteLevel",reinterpret_cast<HANDLE>(UINT_PTR(renderer.hdrWhiteLevel()+1)));
+   SetPropW(hwnd,L"Daste.HdrImageOutput",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrImagePresented()?2:1)));
    SetPropW(hwnd,L"Daste.BodyLayoutHits",reinterpret_cast<HANDLE>(renderer.bodyCacheHits()+1));
    SetPropW(hwnd,L"Daste.BodyLayoutMisses",reinterpret_cast<HANDLE>(renderer.bodyCacheMisses()+1));
    SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));
@@ -57,7 +58,7 @@ HRESULT presentPanel(HWND hwnd){
    SetPropW(hwnd,L"Daste.PresentedMaterial",reinterpret_cast<HANDLE>(INT_PTR(mode+1)));
    SetPropW(hwnd,L"Daste.PresentedOpacity",reinterpret_cast<HANDLE>(INT_PTR(renderer.acrylicActive()?acrylicTint+1:101)));
  }
- if(FAILED(hr)){dk::diagnostics::line("render_present_failed",static_cast<DWORD>(hr));RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");scheduleFrameRecovery(hwnd);}
+ if(FAILED(hr)){dk::diagnostics::line("render_present_failed",static_cast<DWORD>(hr));RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrImageOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");scheduleFrameRecovery(hwnd);}
  scheduleMaterialRetry(hwnd);
  return hr;
 }

@@ -112,6 +112,20 @@ public:
   scene_=std::move(scene);commands_=std::move(commands);immediate_=std::move(immediate);
   device_=device;output_=output;ctx->SetTarget(scene_.Get());stage_="ready";return S_OK;
  }
+ // The image is drawn only after the SDR scene has been converted. Its
+ // absolute luminance must not pass through the SDR reference-white shader.
+ HRESULT overlayImage(ID2D1DeviceContext* ctx,ID2D1Bitmap1* output,ID2D1Bitmap1* image,const D2D1_RECT_F& rect){
+  if(!ctx||!active()||output!=output_.Get()||!image||
+     image->GetPixelFormat().format!=DXGI_FORMAT_R16G16B16A16_FLOAT||rect.right<=rect.left||rect.bottom<=rect.top)return E_INVALIDARG;
+  D2D1_MATRIX_3X2_F transform{};ctx->GetTransform(&transform);
+  const auto blend=ctx->GetPrimitiveBlend();
+  ctx->SetTarget(output);ctx->BeginDraw();ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+  ctx->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+  ctx->DrawBitmap(image,&rect,1.f,D2D1_INTERPOLATION_MODE_LINEAR,nullptr,nullptr);
+  const auto hr=ctx->EndDraw();
+  ctx->SetPrimitiveBlend(blend);ctx->SetTransform(transform);ctx->SetTarget(scene_.Get());
+  return hr;
+ }
  HRESULT compose(ID2D1DeviceContext* ctx,ID2D1Bitmap1* output){
   if(!ctx||!active()||output!=output_.Get())return E_INVALIDARG;
   // Caller has already completed EndDraw; submit after D2D, not during it.

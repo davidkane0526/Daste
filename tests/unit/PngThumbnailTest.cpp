@@ -11,4 +11,16 @@ int main(){
  assert(dk::pngThumbnail(png,sizeof(png),1,nullptr,1).bgra.empty());
  assert(dk::pngThumbnail(png,sizeof(png),1,nullptr,2).bgra==t.bgra);
  auto reduced=dk::pngThumbnail(png,sizeof(png),1);assert(reduced.width==1&&reduced.height==1);
+ assert(!t.hdrPixels&&!dk::hdr_png::isPq2020(png,sizeof(png)));
+ const std::uint8_t pq[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,16,6,0,0,0,164,178,163,201,0,0,0,4,99,73,67,80,9,16,0,1,77,35,35,254,0,0,0,28,73,68,65,84,120,1,1,17,0,238,255,0,192,128,192,128,192,128,255,255,0,0,0,0,0,0,255,255,72,251,7,189,14,36,208,119,0,0,0,0,73,69,78,68,174,66,96,130};
+ assert(dk::hdr_png::isPq2020(pq,sizeof(pq)));
+ auto broken=std::vector<std::uint8_t>(pq,pq+sizeof(pq));broken[41]=1;assert(!dk::hdr_png::isPq2020(broken.data(),broken.size()));
+ auto native=dk::pngThumbnail(pq,sizeof(pq),160,nullptr,0,true);
+ assert(native.width==2&&native.height==1&&native.hdrWidth==2&&native.hdrHeight==1&&native.hdrPixels&&native.hdrPixels->size()==8);
+ const auto& fp=*native.hdrPixels;
+ assert(fp[0]>0x3c00&&fp[0]==fp[1]&&fp[1]==fp[2]&&fp[3]==0x3c00);
+ assert(fp[4]==0&&fp[5]==0&&fp[6]==0&&fp[7]==0x3c00);
+ assert(!dk::pngThumbnail(pq,sizeof(pq)).hdrPixels);
+ assert(std::abs(dk::hdr_png::pqToScRgb(.751827f)-12.5f)<.01f);
+ assert(dk::hdr_png::half(1.f)==0x3c00&&dk::hdr_png::half(-2.f)==0xc000);
 }

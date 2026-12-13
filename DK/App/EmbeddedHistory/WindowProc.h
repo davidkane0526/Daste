@@ -532,7 +532,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        
        if(detailLoading)renderer.text(tr(L"Loading preview..."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
-       else if(detail.image.width){renderer.thumbnail(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);renderer.label(std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px",D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);}
+       else if(detail.image.width){
+        const bool nativeHdr=renderer.hdrPreview(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);
+        auto info=std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px";
+        if(detail.image.hdrPixels)info+=nativeHdr?L" · HDR (PQ)":L" · HDR → SDR";
+        renderer.label(info,D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);
+       }
        else if(previewEdit){/* Native selectable editor paints its own text and selection. */}
        for(int action=0;action<5;++action){
         if(!toolbar.visible(action))continue;
