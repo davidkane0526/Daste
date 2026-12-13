@@ -77,6 +77,12 @@ void savePersistentGlassParameters(dk::PersistentGlassParameters p){
  dk::panel::PanelProfile::SetProfileLong(L"DasteLiveBrightness",p.brightness);
  dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",p.overlay);
 }
+UINT32 hoverHighlight(){
+ if(highContrast)return palette.muted;
+ if(hoverAccentIndex<=0)return darkAppearance?0xffffffu:palette.muted;
+ return accentColors[(std::min)(5,hoverAccentIndex-1)];
+}
+float glowScale(){return static_cast<float>((std::max)(0,(std::min)(200,glowPercent)))/100.f;}
 void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;

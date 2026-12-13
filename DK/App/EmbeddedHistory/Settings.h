@@ -208,14 +208,32 @@ void chooseOpacity(HWND hwnd){
  if(value<0){previewOpacity(hwnd,old);return;}
  previewOpacity(hwnd,value);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",value);
 }
+void previewGlow(HWND hwnd,int value){
+ if(glowPercent==value)return;
+ glowPercent=value;InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
+// One flat menu: the styled menu has no submenus. Grayed rows are headings.
 void chooseAccent(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
+ AppendMenuW(menu,MF_STRING|MF_GRAYED,5199,tr(L"Selection highlight"));
  for(int i=0;i<6;++i)AppendMenuW(menu,MF_STRING|(accentIndex==i?MF_CHECKED:0),5200+i,tr(accentNames[i]));
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING|MF_GRAYED,5209,tr(L"Hover highlight"));
+ for(int i=0;i<7;++i)AppendMenuW(menu,MF_STRING|(hoverAccentIndex==i?MF_CHECKED:0),5210+i,tr(hoverAccentNames[i]));
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ const auto glowLabel=std::wstring(tr(L"Glow strength"))+L"  "+std::to_wstring(glowPercent)+L"%";
+ AppendMenuW(menu,MF_STRING,5220,glowLabel.c_str());
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
  auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+190,0,hwnd,nullptr);
  busy=false;DestroyMenu(menu);
- if(id<5200||id>5205)return;
- accentIndex=static_cast<int>(id-5200);dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",accentIndex);applyTheme(hwnd);
+ if(id>=5200&&id<=5205){accentIndex=static_cast<int>(id-5200);dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",accentIndex);applyTheme(hwnd);return;}
+ if(id>=5210&&id<=5216){hoverAccentIndex=static_cast<int>(id-5210);dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",hoverAccentIndex);InvalidateRect(hwnd,nullptr,FALSE);return;}
+ if(id==5220){
+   const int old=glowPercent;
+   const int value=chooseRange(hwnd,tr(L"Glow strength"),old,0,200,L"%",previewGlow);
+   if(value<0){previewGlow(hwnd,old);return;}
+   previewGlow(hwnd,value);dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",value);
+ }
 }
 void animateSettings(HWND hwnd);
 void loadSyncSettings(HWND hwnd,const std::string& renameTo={},dk::sync::win::WindowsSyncSettingsRequest request={});

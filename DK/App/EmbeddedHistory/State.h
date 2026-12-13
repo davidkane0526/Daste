@@ -127,6 +127,10 @@ bool favorites=false;
 int themeMode=0,accentIndex=0;
 constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
 constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
+// Hover uses its own highlight: 0 is neutral white (gray on light themes),
+// 1..6 reuse accentColors. Glow strength scales both card halos.
+int hoverAccentIndex=0,glowPercent=100;
+constexpr const wchar_t* hoverAccentNames[]={L"White",L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
 int settingCount(){return settingsPage==layoutPage?6:8;}
 bool syncReadOnly(int i);
 bool nativeSettingSupported(int){return true;}

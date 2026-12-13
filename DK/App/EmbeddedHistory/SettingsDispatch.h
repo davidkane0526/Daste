@@ -36,7 +36,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)dk::panel::services().openLocalImport(hwnd);
    else if(choice==7)goSettingsPage(hwnd,shortcutsPage);
-   else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);hoverAccentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",0);glowPercent=100;dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",100);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",value);}
@@ -79,7 +79,7 @@ std::wstring settingValue(int i){
     case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
-    case 6:return tr(accentNames[(std::max)(0,(std::min)(5,accentIndex))]);
+    case 6:return std::wstring(tr(accentNames[(std::max)(0,(std::min)(5,accentIndex))]))+L" \u00b7 "+tr(hoverAccentNames[(std::max)(0,(std::min)(6,hoverAccentIndex))])+L" \u00b7 "+std::to_wstring(glowPercent)+L"%";
     case 7:return std::to_wstring(acrylicTint)+L"%";
    }
  }else if(settingsPage==historyPage){

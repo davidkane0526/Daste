@@ -40,7 +40,7 @@ public:
    {u"DasteAnimations",u"DasteAnimations",0,1},{u"DasteAcrylic",u"DasteAcrylic",0,1},
    {u"DasteMaterialMode",u"DasteMaterialMode",1,8},{u"DasteAcrylicTint",u"DasteAcrylicTint",0,100},
    {u"DasteSystemAcrylicTint",u"DasteSystemAcrylicTint",0,100},{u"DasteSystemAcrylicLuminosity",u"DasteSystemAcrylicLuminosity",0,100},
-   {u"DasteAccentColor",u"DasteAccentColor",0,5},{u"DastePanelWidth",u"DastePanelWidth",72,100},
+   {u"DasteAccentColor",u"DasteAccentColor",0,5},{u"DasteHoverAccent",u"DasteHoverAccent",0,6},{u"DasteGlowPercent",u"DasteGlowPercent",0,200},{u"DastePanelWidth",u"DastePanelWidth",72,100},
    {u"DastePanelHeight",u"DastePanelHeight",0,1200},{u"DasteCardWidth",u"DasteCardWidth",184,268},
    {u"DasteUiScale",u"DasteUiScale",80,125},{u"DastePinnedStack",u"DastePinnedStack",0,1},
    {u"DasteNativeRestoreClipboardDelay",u"DasteNativeRestoreClipboardDelay",0,600000},
