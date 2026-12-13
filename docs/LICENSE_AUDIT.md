@@ -25,7 +25,7 @@ Method: follow every quoted #include from the sources listed in CMakeLists.txt a
 
 DK/Services/IClipboardService.h is not included by any file.
 
-DK/Services/LegacyPanelOptions.h and the legacy branches in DK/App/EmbeddedHistory/ are compiled into the native build, but the native host returns no legacy port (NativePanelMain.cpp), so those branches never run there.
+The legacy option port (DK/Services/LegacyPanelOptions.h) and the legacy branches in DK/App/EmbeddedHistory/ were removed after the Ditto build was retired. The panel host interface now has no legacy capability, and every settings page reads and writes the native `DasteNative*` keys only.
 
 Kept on purpose: DittoHistoryRepository.h, DittoSyncHistoryStore.h, ExistingDittoDb.h and DatabaseMergeJob.h. They read and import databases in Ditto's file format. They contain no Ditto source.
 

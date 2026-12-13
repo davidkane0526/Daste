@@ -174,7 +174,7 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),1,tr(L"Paste"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,tr(L"Paste as plain text"));
  HMENU transformMenu=nullptr;
- if(!multiple&&dk::panel::nativeProfile()&&page.rows[layout.selected].kind!=2&&page.rows[layout.selected].kind!=4){
+ if(!multiple&&page.rows[layout.selected].kind!=2&&page.rows[layout.selected].kind!=4){
   transformMenu=CreatePopupMenu();
   if(transformMenu){
    AppendMenuW(transformMenu,MF_STRING,7401,tr(L"UPPERCASE"));
@@ -203,11 +203,9 @@ void cardMenu(HWND hwnd,POINT pt){
 #endif
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
  if(nativeScope())AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目快捷键…":L"Set clip shortcut...");
- if(dk::panel::nativeProfile()){
-  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),23,tr(L"Export clip file..."));
-  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),24,tr(L"Remove a stored format..."));
-  AppendMenuW(menu,MF_STRING,25,tr(L"New clip..."));
- }
+ AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),23,tr(L"Export clip file..."));
+ AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),24,tr(L"Remove a stored format..."));
+ AppendMenuW(menu,MF_STRING,25,tr(L"New clip..."));
  const auto kind=page.rows[layout.selected].kind;
  const bool textCandidate=kind==1||kind==3||kind==6;
  AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),10,tr(L"Send text to device"));

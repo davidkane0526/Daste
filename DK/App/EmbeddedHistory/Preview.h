@@ -337,7 +337,7 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::panel::prepareHistoryEdit(source,value,rtf,revision);
   if(!prepared)return false;
   auto request=std::move(*prepared);
-  if(dk::panel::nativeProfile())request.updateDescription=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateDescription",1)!=0;
+  request.updateDescription=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateDescription",1)!=0;
   previewSavePath=path;previewSaveSource=source;
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}

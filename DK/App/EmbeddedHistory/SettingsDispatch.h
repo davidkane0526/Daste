@@ -20,28 +20,23 @@ void changeSetting(HWND hwnd,int choice){
    case 7:chooseOpacity(hwnd);break;
    }
  }else if(settingsPage==historyPage){
-   if(dk::panel::nativeProfile()&&choice<4){
+   if(choice<4){
     const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};
     if(choice==0||choice==2){auto on=dk::panel::PanelProfile::GetProfileLong(keys[choice],0);if(on||confirmRetention(hwnd))dk::panel::PanelProfile::SetProfileLong(keys[choice],!on);}
     else {auto v=editCoreNumber(hwnd,settingName(choice),dk::panel::PanelProfile::GetProfileLong(keys[choice],choice==1?1000:30),choice==1?1000000:36500);if(v>0&&(!dk::panel::PanelProfile::GetProfileLong(keys[choice-1],0)||confirmRetention(hwnd)))dk::panel::PanelProfile::SetProfileLong(keys[choice],v);}
     InvalidateRect(hwnd,nullptr,FALSE);return;
    }
-   if(choice==0){auto enabled=dk::panel::legacyOptions().GetCheckForMaxEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForMaxEntries(!enabled);}
-   else if(choice==1)editRetentionNumber(hwnd,false);
-   else if(choice==2){auto enabled=dk::panel::legacyOptions().GetCheckForExpiredEntries();if(enabled||confirmRetention(hwnd))dk::panel::legacyOptions().SetCheckForExpiredEntries(!enabled);}
-   else if(choice==3)editRetentionNumber(hwnd,true);
-   else if(choice==5){if(dk::panel::nativeProfile())dk::panel::services().localCaptureSettings(hwnd);else captureRules(hwnd);if(!IsWindow(hwnd))return;}
+   if(choice==5){dk::panel::services().localCaptureSettings(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==6)goSettingsPage(hwnd,capturePage);
    else if(choice==7)goSettingsPage(hwnd,statsPage);
  }else if(settingsPage==systemPage){
    if(choice==0)toggleStartup(hwnd);
    else if(choice==1){changePrimaryHotkey(hwnd);if(!IsWindow(hwnd))return;}
    else if(choice==2)toggleCapture(hwnd);
-   else if(choice==3&&dk::panel::nativeProfile()){dk::panel::services().manageLocalHistory(hwnd);}
-   else if(choice==3){HMENU menu=CreatePopupMenu();if(menu){AppendMenuW(menu,MF_STRING,1,tr(L"View / switch / import database"));AppendMenuW(menu,MF_STRING,2,tr(L"Prepare native history archive..."));AppendMenuW(menu,MF_STRING,3,tr(L"Roll back native trial state..."));AppendMenuW(menu,MF_STRING,4,tr(L"Browse native archive (read only)..."));AppendMenuW(menu,MF_STRING,5,tr(L"Start native core trial..."));auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(selected==1)databaseInfo(hwnd);else if(selected==2||selected==3)nativeArchiveAction(hwnd,selected==3);else if(selected==4)switchArchiveReader(hwnd,true);else if(selected==5)switchArchiveReader(hwnd,true,true);}if(!IsWindow(hwnd))return;}
+   else if(choice==3){dk::panel::services().manageLocalHistory(hwnd);}
    else if(choice==5)updateCenter(hwnd);
-   else if(choice==6){if(dk::panel::nativeProfile())dk::panel::services().openLocalImport(hwnd);else importProtectedClips(hwnd);}
-   else if(choice==7)goSettingsPage(hwnd,dk::panel::nativeProfile()?shortcutsPage:capturePage);
+   else if(choice==6)dk::panel::services().openLocalImport(hwnd);
+   else if(choice==7)goSettingsPage(hwnd,shortcutsPage);
    else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
@@ -78,11 +73,11 @@ float settingInset(float w){return settingsGeometry(w).edge;}
 dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(i);}
 dk::PanelRect settingTab(float w,int i){return settingsGeometry(w).tab(i);}
 std::wstring settingValue(int i){
- if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i<4){const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};const auto v=dk::panel::PanelProfile::GetProfileLong(keys[i],i==1?1000:i==3?30:0);return i==0||i==2?std::wstring(tr(v?L"On":L"Off")):std::to_wstring(v);}
- if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==5)return dk::panel::services().localCaptureSummary();
- if(dk::panel::nativeProfile()&&settingsPage==historyPage&&i==4)return language?L"收藏及置顶保留":L"Favorites and pins retained";
- if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==6)return language?L"合并历史 / 恢复备份":L"Merge history / restore backup";
- if(dk::panel::nativeProfile()&&settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
+ if(settingsPage==historyPage&&i<4){const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};const auto v=dk::panel::PanelProfile::GetProfileLong(keys[i],i==1?1000:i==3?30:0);return i==0||i==2?std::wstring(tr(v?L"On":L"Off")):std::to_wstring(v);}
+ if(settingsPage==historyPage&&i==5)return dk::panel::services().localCaptureSummary();
+ if(settingsPage==historyPage&&i==4)return language?L"收藏及置顶保留":L"Favorites and pins retained";
+ if(settingsPage==systemPage&&i==6)return language?L"合并历史 / 恢复备份":L"Merge history / restore backup";
+ if(settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
@@ -98,12 +93,11 @@ std::wstring settingValue(int i){
     case 7:return std::to_wstring(acrylicTint)+L"%";
    }
  }else if(settingsPage==historyPage){
-   switch(i){case 0:return on(dk::panel::legacyOptions().GetCheckForMaxEntries()!=0);case 1:return std::to_wstring(dk::panel::legacyOptions().GetMaxEntries());case 2:return on(dk::panel::legacyOptions().GetCheckForExpiredEntries()!=0);case 3:return std::to_wstring(dk::panel::legacyOptions().GetExpiredEntries());case 4:return tr(L"Excluded from automatic cleanup");case 5:return tr(L"Include / exclude applications");case 6:return tr(L"Open");case 7:return tr(L"Open");}
+   switch(i){case 6:return tr(L"Open");case 7:return tr(L"Open");}
  }else if(settingsPage==systemPage){
    switch(i){case 0:{auto state=startupState();return state==2?tr(L"Other entry / unavailable"):on(state==1);}case 1:{const auto key=dk::panel::backend().shortcuts().binding({dk::ShortcutGroup::primary,0});if(!key.code)return tr(L"Not configured");std::wstring display=dk::panel::nativeText(key.display);display+=L" | ";if(key.report.bound()&&!(key.report.state==dk::ShortcutState::registered))display+=tr(L"Physical key priority");else if((key.report.state==dk::ShortcutState::registered))display+=language?L"\u5df2\u6ce8\u518c (Daste)":L"Registered (Daste)";else{display+=tr(L"Not registered");display+=L" ("+std::to_wstring(key.report.nativeError)+L")";}return display;}
    case 2:return dk::panel::backend().captureControl().requested()?tr(dk::panel::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
-   case 3:return protectedImport.valid()? (language==1?L"\u6b63\u5728\u5904\u7406\u6570\u636e\u5e93...":L"Working on database..."):tr(L"View / switch / import database");
-   case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 6:return tr(protectedImport.valid()?L"Reading Ditto database...":L"Preview and import");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
+   case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
    switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");}
  }

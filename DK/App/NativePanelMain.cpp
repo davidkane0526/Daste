@@ -522,7 +522,6 @@ public:
   if(owner_){DestroyWindow(owner_);owner_=nullptr;}backend_=nullptr;lastRoot_=lastFocus_=nullptr;
  }
  dk::IApplicationBackend& backend()noexcept override{return *backend_;}
- dk::app::ILegacyPanelOptions* legacy()noexcept override{return nullptr;}
  void resolvePasteTarget(HWND& root,HWND& child,DWORD)noexcept override{
   if(external(root)){remember(root);if(!child||GetAncestor(child,GA_ROOT)!=root)child=lastFocus_;return;}
   DWORD pid=0;
@@ -530,9 +529,6 @@ public:
   else root=child=nullptr;
  }
  void notifyHistoryDeleted(std::int64_t)noexcept override{if(backend_)backend_->shortcuts().refreshHistory();}
- void requestLegacyEdit(HWND,std::int64_t)noexcept override{}
- void openLegacySettings(HWND)noexcept override{}
- void reopenDatabase(HWND)noexcept override{}
  bool darkSystem()noexcept override{
   DWORD value=1,bytes=sizeof(value);return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&value,&bytes)==ERROR_SUCCESS&&value==0;
  }

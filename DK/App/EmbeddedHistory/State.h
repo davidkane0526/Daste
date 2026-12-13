@@ -28,7 +28,7 @@ bool reorderBefore=true;
 struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;bool pinned=false;};
 PendingOrder pickedOrder;
 std::wstring operationNotice;
-constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,protectedImportTimer=514,pinStackTimer=517;
+constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,pinStackTimer=517;
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
  constexpr UINT idleCacheDelayMs=10000;
  ULONGLONG idleCacheSince=0;
@@ -113,7 +113,7 @@ std::unique_ptr<Worker> worker;
 bool archivePreview=false;
 std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
 dk::app::NativeTrialController nativeTrialController;
-bool nativeScope(){return nativeTrial||dk::panel::nativeProfile();}
+bool nativeScope(){return true;} // The panel always runs the native profile now.
  bool persistSyncProfile(){return !nativeScope()||(!nativeTrial&&dk::panel::services().allowsPersistentNativeSync());}
 bool nativeCaptureActive(){return nativeTrial?nativeTrialController.active():dk::panel::backend().captureControl().connected();}
 constexpr UINT_PTR nativeCaptureMonitor=527;
@@ -137,7 +137,6 @@ bool syncReadOnly(int i);
 bool nativeSettingSupported(int){return true;}
 bool nativeSettingReadOnly(int i){
  if(syncReadOnly(i))return true;
- if(!dk::panel::nativeProfile())return false;
  return (settingsPage==enginePage&&(i==1||i==2))||
         (settingsPage==historyPage&&i==4)||
         (settingsPage==layoutPage&&i==4)||

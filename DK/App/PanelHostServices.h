@@ -3,9 +3,8 @@
 #include <cwchar>
 #include <stdexcept>
 #include "../Services/PanelBackendAccess.h"
-#include "../Services/LegacyPanelOptions.h"
 namespace dk::panel {
-// Host owns the backend and optional compatibility capabilities. The
+// Host owns the backend and the native shell capabilities. The
 // owner thread binds once, drains all panel work, then unbinds.
 class IPanelHostServices{
 public:
@@ -21,12 +20,8 @@ public:
  virtual bool setTrayIconVisible(bool)noexcept{return false;}
  virtual bool trayIconVisible()const noexcept{return true;}
  virtual void notifySyncClipReceived(std::int64_t)noexcept{}
- virtual app::ILegacyPanelOptions* legacy()noexcept=0;
  virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
  virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;
- virtual void requestLegacyEdit(HWND,std::int64_t)noexcept=0;
- virtual void openLegacySettings(HWND)noexcept=0;
- virtual void reopenDatabase(HWND)noexcept=0;
  virtual bool darkSystem()noexcept=0;
  virtual HICON windowIcon()noexcept=0; // shared, not destroyed
  virtual HICON ownedBrandIcon()noexcept=0; // caller destroys
@@ -41,17 +36,14 @@ inline bool bindHost(IPanelHostServices& host)noexcept{if(boundHost&&boundHost!=
 inline bool unbindHost(IPanelHostServices& host)noexcept{if(boundHost!=&host)return false;boundHost=nullptr;return true;}
 inline IPanelHostServices& services(){if(!boundHost)throw std::logic_error("panel host not bound");return *boundHost;}
 inline IApplicationBackend& backend(){return services().backend();}
-inline bool nativeProfile(){return services().legacy()==nullptr;}
-inline app::ILegacyPanelOptions& legacyOptions(){auto* port=services().legacy();if(!port)throw std::logic_error("legacy capability unavailable");return *port;}
 inline PanelBackendAccess panelBackend(){return PanelBackendAccess(backend());}
 inline std::wstring nativeText(std::u16string_view text){return {text.begin(),text.end()};}
 inline IEngineCompatibility& engineCompatibility(){return backend().engineCompatibility();}
 inline void resolvePasteTarget(HWND& root,HWND& child,DWORD pid){services().resolvePasteTarget(root,child,pid);}
 inline void notifyHistoryDeleted(std::int64_t id){services().notifyHistoryDeleted(id);}
-inline void requestLegacyEdit(HWND owner,std::int64_t id){services().requestLegacyEdit(owner,id);}
 inline void discardPanelException()noexcept{if(boundHost)boundHost->discardException();}
-inline bool hideOnActivation(){return nativeProfile()?backend().settings().integer(u"DasteNativeHideOnActivation",1)!=0:legacyOptions().GetHideDittoOnHotKeyIfAlreadyShown();}
-inline bool setHideOnActivation(bool value){if(nativeProfile())return backend().settings().setInteger(u"DasteNativeHideOnActivation",value?1:0);legacyOptions().SetHideDittoOnHotKeyIfAlreadyShown(value);return true;}
+inline bool hideOnActivation(){return backend().settings().integer(u"DasteNativeHideOnActivation",1)!=0;}
+inline bool setHideOnActivation(bool value){return backend().settings().setInteger(u"DasteNativeHideOnActivation",value?1:0);}
 struct PanelProfile{
  static std::u16string key(const wchar_t* value){return {value,value+wcslen(value)};}
  static long GetProfileLong(const wchar_t* name,long fallback){return backend().settings().integer(key(name),static_cast<std::int32_t>(fallback));}

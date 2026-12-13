@@ -109,7 +109,6 @@ bool showGlobalHotkeys(HWND owner){
  busy=true;const bool shown=d.run(owner);busy=false;return shown;
 }
 bool showSettings(HWND owner){
- if(legacySettingsRequested)return false;
  if(!show(owner,false))return false;
  if(archivePreview&&panel&&IsWindow(panel)){switchArchiveReader(panel,false);return true;}
  if(panel&&IsWindow(panel)&&!busy){if(previewEditing){previewAction(panel,0);if(previewEditing)return true;}closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}

@@ -5,13 +5,12 @@ namespace dk_native {
 // Native setup and encrypted sync options.
 bool syncReadOnly(int i){
  if(settingsPage==displayPage)return i<6;
- if(settingsPage==syncPage)return dk::panel::nativeProfile()?(i==5):(i==3||i==4||i==5);
+ if(settingsPage==syncPage)return i==5;
  if(settingsPage==syncDevicesPage)return false;
  if(settingsPage==syncDetailsPage)return i==5||i==6;
  return false;
 }
 bool syncToggle(int i,bool& on){
- if(!dk::panel::nativeProfile())return false;
  if(settingsPage==syncPage&&i==4){on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;return true;}
  if(settingsPage==syncDetailsPage){
   switch(i){
@@ -125,7 +124,6 @@ std::wstring captureDetails(){
 std::unordered_map<const void*,std::uint64_t> observedSyncSent;
 std::unordered_map<const void*,int> observedSyncIssues;
 void observeSyncPostActions(){
- if(!dk::panel::nativeProfile())return;
  const bool logErrors=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0;
  long sentTotal=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeTotalSyncSent",0);
  bool sentChanged=false;
@@ -242,8 +240,8 @@ std::wstring syncSettingValue(int i){
    case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?tr(L"Certificate ready / View fingerprint"):tr(L"Local storage unavailable");
    case 1:return syncLocalName.empty()?tr(L"Not configured"):syncLocalName;
    case 2:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
-   case 3:return dk::panel::nativeProfile()?(liveSync.active()?liveSyncStatus():std::wstring(tr(L"Off"))):std::wstring(tr(syncEnabled?L"Enabled / service unavailable":L"Off"));
-   case 4:return dk::panel::nativeProfile()?std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off")):std::wstring(tr(syncReceiveToClipboard?L"Enabled / service unavailable":L"Off"));
+   case 3:return liveSync.active()?liveSyncStatus():std::wstring(tr(L"Off"));
+   case 4:return std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off"));
    case 5:return syncDeviceId.empty()?tr(L"Not initialized"):wide(syncDeviceId);
    case 6:case 7:return tr(L"Open");
   }
@@ -360,15 +358,13 @@ void pollPeerConnection(HWND hwnd){
   catch(...){peerConnectionLast=dk::sync::PeerConnectionPhase::failed;}
   if(!dk::sameDatabasePath(current,peerConnectionHistoryPath))peerConnectionLast=dk::sync::PeerConnectionPhase::cancelled;
   peerConnectionControl.reset();
-  if(dk::panel::nativeProfile()){
-   if(peerConnectionLast==dk::sync::PeerConnectionPhase::applied&&(peerConnectionMode==dk::sync::PeerConnectionMode::sendText||peerConnectionMode==dk::sync::PeerConnectionMode::sendPayload))
-    dk::panel::PanelProfile::SetProfileLong(L"DasteNativeTotalSyncSent",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeTotalSyncSent",0)+1);
-   if(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0){
-    if(peerConnectionLast==dk::sync::PeerConnectionPhase::denied)dk::win32::tools::logSyncEvent(true,"manual_transfer_denied");
-    else if(peerConnectionLast==dk::sync::PeerConnectionPhase::failed)dk::win32::tools::logSyncEvent(true,"manual_transfer_failed");
-   }
-   observeSyncPostActions();
+  if(peerConnectionLast==dk::sync::PeerConnectionPhase::applied&&(peerConnectionMode==dk::sync::PeerConnectionMode::sendText||peerConnectionMode==dk::sync::PeerConnectionMode::sendPayload))
+   dk::panel::PanelProfile::SetProfileLong(L"DasteNativeTotalSyncSent",dk::panel::PanelProfile::GetProfileLong(L"DasteNativeTotalSyncSent",0)+1);
+  if(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0){
+   if(peerConnectionLast==dk::sync::PeerConnectionPhase::denied)dk::win32::tools::logSyncEvent(true,"manual_transfer_denied");
+   else if(peerConnectionLast==dk::sync::PeerConnectionPhase::failed)dk::win32::tools::logSyncEvent(true,"manual_transfer_failed");
   }
+  observeSyncPostActions();
   if((peerConnectionMode==dk::sync::PeerConnectionMode::receiveText||peerConnectionMode==dk::sync::PeerConnectionMode::receivePayload)&&dk::sameDatabasePath(current,peerConnectionHistoryPath)){
    // Even a lost ACK or late cancellation can follow a successful commit.
    historyDirty=true;scheduleHistoryRefresh(hwnd,90);
@@ -731,8 +727,8 @@ void syncSetupSetting(HWND hwnd,int choice){
     if(name!=syncLocalName)loadSyncSettings(hwnd,encoded);
    }
   }else if(choice==2)goSettingsPage(hwnd,syncDevicesPage);
-  else if(choice==3&&dk::panel::nativeProfile())chooseDeviceTransfer(hwnd);
-  else if(choice==4&&dk::panel::nativeProfile()){
+  else if(choice==3)chooseDeviceTransfer(hwnd);
+  else if(choice==4){
    const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;
    if(!on&&!confirmOption(hwnd,language?L"将接收到的可信设备同步条目自动写入本机系统剪贴板？":L"Automatically place incoming synchronized clips onto this computer's system clipboard?"))return;
    dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncReceiveToClipboard",!on);

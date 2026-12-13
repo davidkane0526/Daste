@@ -11,12 +11,7 @@ void resetTrialSyncView(HWND hwnd){
 void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
  if(!currentSearchForAction(hwnd))return;
- if(nativeScope()){requestPreview(hwnd);return;}
- auto id=page.rows[layout.selected].id;
- try{if(!dk::panel::engineCompatibility().historyContains(id))return;}catch(...){return;}
- auto owner=host;DestroyWindow(hwnd);
- // The existing Ditto editor handles original formats and persistence.
- dk::panel::requestLegacyEdit(owner,id);
+ requestPreview(hwnd);
 }
 std::uint64_t activeActivationDelayMs(){
  const auto v=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeWindowActivationDelay",static_cast<long>(dk::FocusPastePolicy::settleMs));
@@ -37,7 +32,7 @@ void showProperties(HWND hwnd){
   if(!row.savedFormats.empty()){value+=language?L"\r\n已保存的格式：":L"\r\nSaved formats: ";value+=row.savedFormats;}
  }
  if(row.preview.width)value+=L"\r\n"+std::wstring(tr(L"Image dimensions: "))+std::to_wstring(row.preview.originalWidth)+L" x "+std::to_wstring(row.preview.originalHeight);
- if(dk::panel::nativeProfile()&&!path.empty()){
+ if(!path.empty()){
   try{
    dk::NativeHistoryStore inspect(path,false,true);
    const auto formats=inspect.listClipFormats(row.id);
@@ -52,7 +47,7 @@ void showProperties(HWND hwnd){
  busy=true;prompt(hwnd,value.c_str(),tr(L"Daste - Clip properties"),MB_OK|MB_ICONINFORMATION);busy=false;
 }
 void removeStoredFormatMenu(HWND hwnd,std::int64_t clipId,POINT pt){
- if(!dk::panel::nativeProfile()||busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
+ if(busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
  std::vector<dk::NativeHistoryStore::StoredClipFormat> formats;
  try{dk::NativeHistoryStore inspect(path,false,true);formats=inspect.listClipFormats(clipId);}catch(...){return;}
  if(formats.size()<2){
@@ -76,7 +71,7 @@ void removeStoredFormatMenu(HWND hwnd,std::int64_t clipId,POINT pt){
  if(ok){cursors.assign(1,0);requestPage(hwnd);}else InvalidateRect(hwnd,nullptr,FALSE);
 }
 bool createNewClipDialog(HWND hwnd){
- if(!dk::panel::nativeProfile()||busy||archivePreview||databaseTaskGate.occupied())return false;
+ if(busy||archivePreview||databaseTaskGate.occupied())return false;
  const auto dbPath=dk::panel::PanelProfile::GetDBPath();
  const auto utf8Db=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
  if(utf8Db.empty())return false;
@@ -95,7 +90,7 @@ bool createNewClipDialog(HWND hwnd){
  return true;
 }
 bool exportClipFileDialog(HWND hwnd,std::int64_t clipId){
- if(!dk::panel::nativeProfile()||busy||loading||clipId<=0||path.empty())return false;
+ if(busy||loading||clipId<=0||path.empty())return false;
  wchar_t fileBuf[32768]{};
  swprintf_s(fileBuf,L"Daste-clip-%lld.daste",static_cast<long long>(clipId));
  OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=fileBuf;ofn.nMaxFile=32768;
@@ -146,7 +141,7 @@ bool exportClipFileDialog(HWND hwnd,std::int64_t clipId){
  return true;
 }
 bool importClipFileDialog(HWND hwnd){
- if(!dk::panel::nativeProfile()||busy||archivePreview||databaseTaskGate.occupied())return false;
+ if(busy||archivePreview||databaseTaskGate.occupied())return false;
  const auto dbPath=dk::panel::PanelProfile::GetDBPath();
  const auto utf8Db=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
  if(utf8Db.empty())return false;
@@ -231,7 +226,7 @@ bool importClipFileDialog(HWND hwnd){
  return true;
 }
 void pasteTransformedClip(HWND hwnd,std::int64_t clipId,int transformCommand){
- if(!dk::panel::nativeProfile()||busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
+ if(busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
  std::wstring text;
  try{
   dk::NativeHistoryStore store(path,false,true);
@@ -303,7 +298,7 @@ void finishFocusPaste(HWND hwnd){
    // Adapter revalidates sequence, focus and modifiers immediately before input.
    if(pasteTargetPort.sendBoundPaste(pasteSequence)){
      dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(Outcome::sent));
-     if(!nativePasteIds.empty()&&dk::panel::nativeProfile()){dk::panel::engineCompatibility().pasteDispatched(nativePasteIds);nativePasteIds.clear();}
+     if(!nativePasteIds.empty()){dk::panel::engineCompatibility().pasteDispatched(nativePasteIds);nativePasteIds.clear();}
      historyDirty=true;parkPanel(hwnd);return;
    }
    outcome=Outcome::sendFailed;
@@ -419,7 +414,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
  if(!currentSearchForAction(hwnd))return;
  if(selection.size()>1){
-   if(dk::panel::nativeProfile()&&command==0){
+   if(command==0){
     if(!sameDatabase()||!scriptGuid.empty())return;auto ids=selectedIds();
     busy=true;std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;return;}
     auto loaded=clipboard->load({ids,plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
@@ -429,7 +424,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
     if(!loaded.loaded()){busy=false;status=tr(L"Multi-copy failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
     dispatchMultiPaste(hwnd,std::move(ids));return;
    }
-   if(dk::panel::nativeProfile()&&command==2){if(!sameDatabase())return;auto ids=selectedIds();if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,language?L"删除选中的历史条目？":L"Delete the selected history entries?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)startClipMutation(hwnd,dk::ClipMutationKind::remove,std::move(ids));return;}
+   if(command==2){if(!sameDatabase())return;auto ids=selectedIds();if(!dk::panel::engineCompatibility().panelBehavior(dk::PanelBehavior::confirmDelete)||prompt(hwnd,language?L"删除选中的历史条目？":L"Delete the selected history entries?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)startClipMutation(hwnd,dk::ClipMutationKind::remove,std::move(ids));return;}
    if(command!=1){status=tr(L"Select a single card for paste or delete");InvalidateRect(hwnd,nullptr,FALSE);return;}
    if(!sameDatabase())return;
    busy=true;auto ids=selectedIds();std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -462,7 +457,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
    else if(!pasteTargetPort.validTarget()){
      dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",2);status=tr(L"Target focus not restored; clip copied only");
    }else{
-     if(dk::panel::nativeProfile())nativePasteIds={id};
+     nativePasteIds={id};
      pasteSequence=GetClipboardSequenceNumber();focusPastePolicy.begin(GetTickCount64(),activeActivationDelayMs());pastePending=true;
      if(!SetTimer(hwnd,pasteFocusTimer,25,nullptr)){
        pastePending=false;busy=false;status=tr(L"Target focus not restored; clip copied only");

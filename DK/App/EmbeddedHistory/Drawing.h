@@ -157,7 +157,7 @@ void drawSettings(float w,float h){
    bool on=false;
    if(toggle&&nativeSettingSupported(i)){
     if(settingsPage==appearancePage)on=animationPreference;
-    else if(settingsPage==historyPage)on=dk::panel::nativeProfile()?dk::panel::PanelProfile::GetProfileLong(i==0?L"DasteNativeLimitEnabled":L"DasteNativeExpireEnabled",0)!=0:(i==0?dk::panel::legacyOptions().GetCheckForMaxEntries():dk::panel::legacyOptions().GetCheckForExpiredEntries());
+    else if(settingsPage==historyPage)on=dk::panel::PanelProfile::GetProfileLong(i==0?L"DasteNativeLimitEnabled":L"DasteNativeExpireEnabled",0)!=0;
     else on=i==0?startupState()==1:dk::panel::backend().captureControl().requested();
    }
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}

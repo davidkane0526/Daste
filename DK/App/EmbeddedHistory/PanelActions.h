@@ -188,7 +188,7 @@ void updateAction(HWND hwnd,int i){
  if(i==0){updateView=false;refreshAccess(hwnd);}
  else if(i==1)requestRemoteUi(hwnd,true);
  else if(i==2&&nativeAvailable>dk::programVersion){
-   if(dk::panel::nativeProfile()&&!dk::panel::services().allowsPersistentNativeSync()){prompt(hwnd,L"Review profiles cannot update the installed application.",L"Daste",MB_OK);return;}
+   if(!dk::panel::services().allowsPersistentNativeSync()){prompt(hwnd,L"Review profiles cannot update the installed application.",L"Daste",MB_OK);return;}
    if(prompt(hwnd,tr(L"Download the new version and restart automatically after verification?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
    if(!SetTimer(hwnd,nativeUpdateTimer,33,nullptr))return;
    if(!nativeUpdate.start(nativeAvailable,host,language!=0)){KillTimer(hwnd,nativeUpdateTimer);prompt(hwnd,tr(L"Cannot start updater. Use the release page for manual installation."),L"Daste",MB_OK|MB_ICONWARNING);}
