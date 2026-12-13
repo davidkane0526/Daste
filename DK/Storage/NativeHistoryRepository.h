@@ -139,8 +139,9 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
     // Prioritize visible cards. Reserve room for later thumbnails.
     const auto remaining=budget-thumbnailBytes;
     const auto edge=remaining>=4*1024*1024?512u:remaining>=2*1024*1024?320u:160u;
-    auto image=imagePreview(r.id,edge);
-    if(image.bgra.size()<=remaining){thumbnailBytes+=image.bgra.size();r.preview=std::move(image);}
+    auto image=imagePreview(r.id,edge,true);
+    if(image.storageBytes()>remaining){image.hdrPixels.reset();image.hdrWidth=image.hdrHeight=0;} // retain tone-mapped SDR when budget is exhausted
+    if(image.storageBytes()<=remaining){thumbnailBytes+=image.storageBytes();r.preview=std::move(image);}
    }
    p.rows.push_back(std::move(r));
   }require(rc==SQLITE_DONE||p.more);return p;

@@ -21,6 +21,18 @@ int main(){
  assert(fp[0]>0x3c00&&fp[0]==fp[1]&&fp[1]==fp[2]&&fp[3]==0x3c00);
  assert(fp[4]==0&&fp[5]==0&&fp[6]==0&&fp[7]==0x3c00);
  assert(!dk::pngThumbnail(pq,sizeof(pq)).hdrPixels);
+ assert(native.hdrEncoding==dk::Thumbnail::HdrEncoding::pq&&native.storageBytes()==24);
+ auto small=dk::pngThumbnail(pq,sizeof(pq),1,nullptr,0,true);
+ assert(small.hdrWidth==1&&small.hdrHeight==1&&small.storageBytes()==12);
+ auto hlg=std::vector<std::uint8_t>(pq,pq+sizeof(pq));hlg[42]=18;
+ const auto checksum=dk::hdr_png::crc32(hlg.data()+37,8);
+ for(unsigned i=0;i<4;++i)hlg[45+i]=static_cast<std::uint8_t>(checksum>>(24-8*i));
+ assert(dk::hdr_png::transfer2020(hlg.data(),hlg.size())==dk::hdr_png::Transfer::hlg);
+ auto relative=dk::pngThumbnail(hlg.data(),hlg.size(),160,nullptr,0,true);
+ assert(relative.hdrPixels&&relative.hdrEncoding==dk::Thumbnail::HdrEncoding::hlg&&(*relative.hdrPixels)[0]>0x3c00);
+ auto white=dk::hdr_png::decode(65535,65535,65535,65535,dk::hdr_png::Transfer::hlg);
+ assert(std::abs(white.r-12.5f)<.01f&&std::abs(white.g-12.5f)<.01f);
+ assert(std::abs(dk::hdr_png::hlgScene(.5f)-1.f/12)<.00001f);
  assert(std::abs(dk::hdr_png::pqToScRgb(.751827f)-12.5f)<.01f);
  assert(dk::hdr_png::half(1.f)==0x3c00&&dk::hdr_png::half(-2.f)==0xc000);
 }

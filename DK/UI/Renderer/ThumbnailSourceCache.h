@@ -9,7 +9,7 @@ class ThumbnailSourceCache {
  struct Entry {
   std::int64_t id; unsigned edge; std::string format;
   std::vector<std::uint8_t> source; Thumbnail image;
-  std::size_t bytes()const{return source.size()+image.bgra.size();}
+  std::size_t bytes()const{return source.size()+image.storageBytes();}
  };
  std::deque<Entry> entries_;
  std::size_t bytes_=0,budget_;
@@ -27,8 +27,8 @@ public:
   ++misses_;return nullptr;
  }
  void store(std::int64_t id,unsigned edge,std::string_view format,const std::uint8_t* source,std::size_t size,const Thumbnail& image){
-  if(!source||!size||image.bgra.empty()||size>budget_||image.bgra.size()>budget_-size)return;
-  const auto bytes=size+image.bgra.size();
+  if(!source||!size||image.bgra.empty()||size>budget_||image.storageBytes()>budget_-size)return;
+  const auto bytes=size+image.storageBytes();
   if(bytes>budget_/2)return; // Large images still decode, without evicting the entire cache.
   try{
    for(auto it=entries_.begin();it!=entries_.end();++it)if(it->id==id&&it->edge==edge&&std::string_view(it->format)==format){bytes_-=it->bytes();entries_.erase(it);break;}

@@ -98,6 +98,8 @@ int main(){
  assert(SUCCEEDED(ctx->CreateBitmap(D2D1::SizeU(1,1),nativePixels,8,&imageProps,nativeImage.GetAddressOf())));
  assert(SUCCEEDED(pass.overlayImage(ctx.Get(),target.Get(),nativeImage.Get(),D2D1::RectF(4,4,12,12))));
  ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),12.5f,4.f,2.f,1.f,"native HDR image",8,8);sample(d3d.Get(),floatTexture.Get(),0,0,0,0,"outside HDR image",0,0);
+ assert(SUCCEEDED(pass.overlayImage(ctx.Get(),target.Get(),nativeImage.Get(),D2D1::RectF(0,0,2,2))));
+ ctx->SetTarget(nullptr);sample(d3d.Get(),floatTexture.Get(),12.5f,4.f,2.f,1.f,"second HDR overlay",1,1);sample(d3d.Get(),floatTexture.Get(),12.5f,4.f,2.f,1.f,"first HDR overlay remains",8,8);
  nativeImage.Reset();
  ctx->SetTarget(nullptr);pass.reset();
  assert(SUCCEEDED(pass.start(ctx.Get(),d3d.Get(),target.Get(),16,16,96,3000)));

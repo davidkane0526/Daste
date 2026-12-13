@@ -36,14 +36,16 @@ inline Thumbnail pngThumbnail(const std::uint8_t* data,std::size_t size,unsigned
  unsigned tw=w,th=h;if(w>edge||h>edge){if(w>=h){tw=edge;th=(std::max)(1u,unsigned(std::uint64_t(h)*edge/w));}else{th=edge;tw=(std::max)(1u,unsigned(std::uint64_t(w)*edge/h));}}
  // Retain native HDR only in the dedicated preview, bounded independently of
  // card thumbnails and image composition. WIC must expose a true 16-bit RGB source.
- if(retainHdr&&!fullPixelBudget&&hdr_png::isPq2020(data,size)){
+ const auto transfer=retainHdr&&!fullPixelBudget?hdr_png::transfer2020(data,size):hdr_png::Transfer::none;
+ if(transfer!=hdr_png::Transfer::none){
   try{
    WICPixelFormatGUID format{};
    if(SUCCEEDED(frame->GetPixelFormat(&format))&&(IsEqualGUID(format,GUID_WICPixelFormat48bppRGB)||IsEqualGUID(format,GUID_WICPixelFormat64bppRGBA))){
     // Sample original encoded 16-bit rows, without a WIC 8-bit conversion or
     // transfer-function-dependent scaler. Bounded nearest-neighbour preview.
-    const unsigned hw=w>=h?(std::min)(w,1024u):(std::max)(1u,unsigned(std::uint64_t(w)*(std::min)(h,1024u)/h));
-    const unsigned hh=h>=w?(std::min)(h,1024u):(std::max)(1u,unsigned(std::uint64_t(h)*(std::min)(w,1024u)/w));
+    const auto limit=(std::min)(edge,1024u);
+    const unsigned hw=w>=h?(std::min)(w,limit):(std::max)(1u,unsigned(std::uint64_t(w)*(std::min)(h,limit)/h));
+    const unsigned hh=h>=w?(std::min)(h,limit):(std::max)(1u,unsigned(std::uint64_t(h)*(std::min)(w,limit)/w));
     ComPtr<IWICFormatConverter> high;
     if(SUCCEEDED(factory->CreateFormatConverter(high.GetAddressOf()))&&SUCCEEDED(high->Initialize(frame.Get(),GUID_WICPixelFormat64bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))){
      auto pixels=std::make_shared<std::vector<std::uint16_t>>(std::size_t(hw)*hh*4);
@@ -56,13 +58,13 @@ inline Thumbnail pngThumbnail(const std::uint8_t* data,std::size_t size,unsigned
       if(FAILED(high->CopyPixels(&scan,w*8,w*8,reinterpret_cast<BYTE*>(row.data())))){ok=false;break;}
       for(unsigned x=0;x<hw;++x){
        const auto* p=row.data()+4*(std::uint64_t(x)*w/hw);
-       const auto linear=hdr_png::decode(p[0],p[1],p[2],p[3]);const auto i=(std::size_t(y)*hw+x)*4;
+       const auto linear=hdr_png::decode(p[0],p[1],p[2],p[3],transfer);const auto i=(std::size_t(y)*hw+x)*4;
        (*pixels)[i]=hdr_png::half(linear.r);(*pixels)[i+1]=hdr_png::half(linear.g);(*pixels)[i+2]=hdr_png::half(linear.b);(*pixels)[i+3]=0x3c00;
        const float peak=(std::max)({0.f,linear.r,linear.g,linear.b});
        hdr.bgra[i]=hdr_png::sdr(linear.b,peak);hdr.bgra[i+1]=hdr_png::sdr(linear.g,peak);hdr.bgra[i+2]=hdr_png::sdr(linear.r,peak);hdr.bgra[i+3]=255;
       }
      }
-     if(ok){hdr.hdrPixels=std::move(pixels);hdr.hdrWidth=hw;hdr.hdrHeight=hh;return hdr;}
+     if(ok){hdr.hdrPixels=std::move(pixels);hdr.hdrWidth=hw;hdr.hdrHeight=hh;hdr.hdrEncoding=transfer==hdr_png::Transfer::hlg?Thumbnail::HdrEncoding::hlg:Thumbnail::HdrEncoding::pq;return hdr;}
     }
    }
   }catch(...){/* Optional HDR allocation/decoder failure: preserve existing preview. */}

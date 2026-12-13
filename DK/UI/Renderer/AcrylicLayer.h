@@ -14,6 +14,7 @@
 #include "../../Models/HistoryPresentation.h"
 #include <wrl/client.h>
 #include <algorithm>
+#include <vector>
 #include <cmath>
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"d3d11.lib")
@@ -34,10 +35,14 @@ class AcrylicLayer {
  Ptr<ID2D1DeviceContext> context_;
  Ptr<ID2D1Bitmap1> surface_;
  display::HdrFrame hdrFrame_;
- Ptr<ID2D1Bitmap1> hdrImage_;
- std::shared_ptr<const std::vector<std::uint16_t>> hdrImageSource_;
- D2D1_RECT_F hdrImageRect_{};
- bool hdrImagePending_=false,hdrImagePresented_=false;
+ struct HdrImageEntry{
+  Ptr<ID2D1Bitmap1> bitmap;
+  std::shared_ptr<const std::vector<std::uint16_t>> source;
+  D2D1_RECT_F rect{};
+  bool pending=false;
+ };
+ std::vector<HdrImageEntry> hdrImages_;
+ bool hdrImagePresented_=false;
  display::SurfaceEncoding encoding_=display::SurfaceEncoding::Bgra8;
  std::uint32_t whiteLevel_=0;
  Ptr<IDXGISwapChain1> swap_;
@@ -102,20 +107,30 @@ public:
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
  std::uint32_t hdrWhiteLevel()const noexcept{return hdrActive()?whiteLevel_:0;}
- void clearHdrImage()noexcept{hdrImage_.Reset();hdrImageSource_.reset();hdrImagePending_=hdrImagePresented_=false;}
- void beginHdrImageFrame()noexcept{hdrImagePending_=false;hdrImagePresented_=false;}
+ void clearHdrImage()noexcept{hdrImages_.clear();hdrImagePresented_=false;}
+ void beginHdrImageFrame()noexcept{for(auto& entry:hdrImages_)entry.pending=false;hdrImagePresented_=false;}
  bool hdrImagePresented()const noexcept{return hdrImagePresented_;}
  bool queueHdrImage(const Thumbnail& image,const D2D1_RECT_F& rect){
   if(!hdrActive()||!image.hdrPixels||!image.hdrWidth||!image.hdrHeight||image.hdrWidth>1024||image.hdrHeight>1024||
     image.hdrPixels->size()!=std::size_t(image.hdrWidth)*image.hdrHeight*4||rect.right<=rect.left||rect.bottom<=rect.top)return false;
-  if(hdrImageSource_!=image.hdrPixels||!hdrImage_){
-   clearHdrImage();Ptr<ID2D1ColorContext> color;
+  auto overlaps=[](const D2D1_RECT_F& a,const D2D1_RECT_F& b){return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;};
+  for(const auto& entry:hdrImages_)if(entry.pending&&overlaps(entry.rect,rect))return false;
+  for(auto& entry:hdrImages_)if(!entry.pending&&entry.source==image.hdrPixels){entry.pending=true;entry.rect=rect;return true;}
+  // Hard cap for cached CPU + GPU HDR images; evict only unused entries.
+  constexpr std::size_t budget=12u*1024u*1024u;
+  const auto bytes=image.hdrPixels->size()*sizeof(std::uint16_t);
+  auto total=[&]{std::size_t n=0;for(const auto& entry:hdrImages_)n+=entry.source->size()*sizeof(std::uint16_t);return n;};
+  while(hdrImages_.size()>=16||total()+bytes>budget){
+   auto old=std::find_if(hdrImages_.begin(),hdrImages_.end(),[](const auto& v){return !v.pending;});
+   if(old==hdrImages_.end())return false;hdrImages_.erase(old);
+  }
+  try{
+   HdrImageEntry entry;Ptr<ID2D1ColorContext> color;
    if(FAILED(context_->CreateColorContext(D2D1_COLOR_SPACE_SCRGB,nullptr,0,color.GetAddressOf())))return false;
    auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,D2D1::PixelFormat(DXGI_FORMAT_R16G16B16A16_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED),96,96,color.Get());
-   if(FAILED(context_->CreateBitmap(D2D1::SizeU(image.hdrWidth,image.hdrHeight),image.hdrPixels->data(),image.hdrWidth*8,&props,hdrImage_.GetAddressOf())))return false;
-   hdrImageSource_=image.hdrPixels;
-  }
-  hdrImageRect_=rect;hdrImagePending_=true;return true;
+   if(FAILED(context_->CreateBitmap(D2D1::SizeU(image.hdrWidth,image.hdrHeight),image.hdrPixels->data(),image.hdrWidth*8,&props,entry.bitmap.GetAddressOf())))return false;
+   entry.source=image.hdrPixels;entry.rect=rect;entry.pending=true;hdrImages_.push_back(std::move(entry));return true;
+  }catch(...){return false;}
  }
  void syncBackdrop(){lens_.sync();}
  bool backdrop(bool dark,int mode){
@@ -269,11 +284,11 @@ public:
   hdrImagePresented_=false;if(!swap_)return E_FAIL;
   if(whiteLevel_){
    auto hr=hdrFrame_.compose(context_.Get(),surface_.Get());if(FAILED(hr))return hr;
-   if(hdrImagePending_&&hdrImage_){hr=hdrFrame_.overlayImage(context_.Get(),surface_.Get(),hdrImage_.Get(),hdrImageRect_);if(FAILED(hr))return hr;}
-   else clearHdrImage();
+   for(const auto& entry:hdrImages_)if(entry.pending){hr=hdrFrame_.overlayImage(context_.Get(),surface_.Get(),entry.bitmap.Get(),entry.rect);if(FAILED(hr))return hr;}
+   hdrImages_.erase(std::remove_if(hdrImages_.begin(),hdrImages_.end(),[](const auto& entry){return !entry.pending;}),hdrImages_.end());
   }
   probeGlassBackbufferAlpha();lens_.sync();const auto hr=swap_->Present(1,0);
-  hdrImagePresented_=SUCCEEDED(hr)&&hdrImagePending_&&hdrActive();return hr;
+  hdrImagePresented_=SUCCEEDED(hr)&&!hdrImages_.empty()&&hdrActive();return hr;
  }
 };
 }

@@ -48,3 +48,7 @@ Explicit Off/Auto/On selector and a separate surface diagnostics dialog replace 
 
 ## Native HDR PNG detail preview
 The independent history detail reader recognizes explicit full-range BT.2020/PQ cICP in 16-bit RGB/RGBA PNGs. WIC must expose a real 16-bit source; unknown/conflicting metadata or a failed decode uses the existing SDR preview. A bounded, at-most-1024px native detail image retains linear scRGB FP16 pixels separately from its tone-mapped 8-bit fallback. Alpha is composited over neutral 80-nit white. The image is drawn into the FP16 target after the UI white compensation pass, so absolute image luminance is not multiplied by the SDR reference-white setting. Card thumbnails, other HDR encodings (HLG, ICC, AVIF/JXR), clipboard bytes, and native GDI edit controls are unchanged. Tests use an actual 16-bit PQ PNG and FP16 GPU readback; physical HDR monitor validation is still required.
+
+
+## HLG and bounded HDR cards
+Explicit BT.2020 HLG cICP is now recognized alongside PQ. HLG uses a 1000-nit reference display, gamma 1.2 and zero reference black (BT.2100); it is not an absolute PQ signal. Native history card thumbnails retain FP16 pixels within the existing CPU page budget and a separately bounded GPU cache. Fully visible stable non-overlapping cards render in native HDR; clipped, scrolling, stacked and budget-limited cards show the tone-mapped SDR fallback. No post-composite drawing across the stack or viewport clip. Existing data and ordinary SDR formats are unchanged.

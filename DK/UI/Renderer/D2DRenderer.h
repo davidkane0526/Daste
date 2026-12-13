@@ -288,9 +288,9 @@ public:
         target_->DrawBitmap(bmp.Get(),D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
     }
-    // Dedicated detail preview only: no card-stack transforms or clipped overlays.
-    bool hdrPreview(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key){
-      if(!thumbnail(image,rect,key))return false;
+    // Fully visible non-overlapping card/detail images can be drawn after SDR conversion.
+    bool hdrPreview(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key,bool allowNative=true){
+      if(!thumbnail(image,rect,key)||!allowNative)return false;
       auto fit=aspectFit({rect.left,rect.top,rect.right,rect.bottom},image.width,image.height);
       return acrylic_.queueHdrImage(image,D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom));
     }
