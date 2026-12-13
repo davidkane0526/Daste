@@ -18,6 +18,7 @@ struct PairingInvite {
  std::int64_t expires=0;
  std::string secret;
  bool images=false;
+ bool richText=false;
 };
 // The pairing listener is distinct from the persistent sync port. This
 // avoids same-port TIME_WAIT and keeps invitation traffic out of sync.
@@ -37,14 +38,14 @@ inline std::uint16_t nextInvitationPort(unsigned preferred,const std::vector<Syn
  return 0;
 }
 inline bool inviteValid(const PairingInvite& i,std::int64_t now) noexcept{
- return core::validIdentity(i.inviter)&&privateIpv4(i.address)&&i.port&&invitePort(i)&&
+ return (!i.richText||i.images)&&core::validIdentity(i.inviter)&&privateIpv4(i.address)&&i.port&&invitePort(i)&&
   core::validPin(i.secret)&&i.secret!=i.inviter.pin&&now>0&&i.expires>now&&
   i.expires-now<=inviteLifetime;
 }
 inline std::wstring encodeInvite(const PairingInvite& i,std::int64_t now){
  if(!inviteValid(i,now))return {};
  return L"DASTE2|"+i.address+L"|"+std::to_wstring(i.port)+L"|"+std::to_wstring(i.expires)+
-  L"|"+startupWide(i.inviter.id)+L"|"+startupWide(i.inviter.pin)+L"|"+startupWide(i.secret)+L"|"+(i.images?L"1":L"0");
+  L"|"+startupWide(i.inviter.id)+L"|"+startupWide(i.inviter.pin)+L"|"+startupWide(i.secret)+L"|"+(i.richText?L"2":i.images?L"1":L"0");
 }
 inline std::optional<PairingInvite> decodeInvite(std::wstring_view code,std::int64_t now){
  if(code.size()>512)return {};
@@ -54,12 +55,12 @@ inline std::optional<PairingInvite> decodeInvite(std::wstring_view code,std::int
   if((n+1==f.size())!=(p==code.npos))return {};
   f[n]=code.substr(0,p);if(p!=code.npos)code.remove_prefix(p+1);
  }
- if(f[0]!=L"DASTE2"||f[2].empty()||f[2].size()>5||f[3].empty()||f[3].size()>12||(f[7]!=L"0"&&f[7]!=L"1"))return {};
+ if(f[0]!=L"DASTE2"||f[2].empty()||f[2].size()>5||f[3].empty()||f[3].size()>12||(f[7]!=L"0"&&f[7]!=L"1"&&f[7]!=L"2"))return {};
  std::uint32_t port=0;std::int64_t expiry=0;
  for(auto c:f[2]){if(c<L'0'||c>L'9')return {};port=port*10+static_cast<unsigned>(c-L'0');}
  for(auto c:f[3]){if(c<L'0'||c>L'9')return {};expiry=expiry*10+static_cast<unsigned>(c-L'0');}
  if(!port||port>65535)return {};
- PairingInvite i{{startupAscii(f[4]),startupAscii(f[5])},std::wstring(f[1]),static_cast<std::uint16_t>(port),expiry,startupAscii(f[6]),f[7]==L"1"};
+ PairingInvite i{{startupAscii(f[4]),startupAscii(f[5])},std::wstring(f[1]),static_cast<std::uint16_t>(port),expiry,startupAscii(f[6]),f[7]!=L"0",f[7]==L"2"};
  if(!inviteValid(i,now))return {};
  return i;
 }

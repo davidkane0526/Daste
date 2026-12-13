@@ -90,6 +90,7 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
   if(control->stop.load())p=P::cancelled;
   control->boundPort.store(0);control->phase.store(p);return InviteResult{p,std::move(peer)};
  };
+ const std::string invitePrefix=r.invitation.richText?"DASTE-INVITE/2|":"DASTE-INVITE/1|";
  const auto now=inviteNow();
  if(!r.confirmed||!core::validIdentity(r.local)||!inviteValid(r.invitation,now)||r.historyDatabasePath.empty()||
     (r.listen?r.local!=r.invitation.inviter:r.local.id==r.invitation.inviter.id||r.local.pin==r.invitation.inviter.pin))return finish(P::denied);
@@ -109,13 +110,13 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
    // Never transmit the bearer until the inviter's exact certificate is proven.
    InviteChannel channel(std::move(*socket),std::make_unique<SchannelHandshake>(false,cert.get(),r.invitation.inviter.pin),false,gate);
    if(!channel.start(end))return finish(P::failed);
-   const auto claim="DASTE-INVITE/1|"+r.invitation.secret+"|"+r.local.id+"|"+r.local.pin;
+   const auto claim=invitePrefix+r.invitation.secret+"|"+r.local.id+"|"+r.local.pin;
    if(!writeInviteMessage(channel,claim,end))return finish(P::failed);
    auto reply=readInviteMessage(channel,end);
-   if(!reply||*reply!="DASTE-INVITE/1|ACCEPTED"||!gate()||!approveInvitePeer(store.database(),r.local,r.invitation.inviter))return finish(P::denied);
-   if(!writeInviteMessage(channel,"DASTE-INVITE/1|COMMITTED",end))return finish(P::failed);
+   if(!reply||*reply!=(invitePrefix+"ACCEPTED")||!gate()||!approveInvitePeer(store.database(),r.local,r.invitation.inviter))return finish(P::denied);
+   if(!writeInviteMessage(channel,(invitePrefix+"COMMITTED"),end))return finish(P::failed);
    const auto ready=readInviteMessage(channel,end);
-   if(!ready||*ready!="DASTE-INVITE/1|READY"||!gate()||!currentProbeTrust(store.database(),r.local,r.invitation.inviter))return finish(P::failed);
+   if(!ready||*ready!=(invitePrefix+"READY")||!gate()||!currentProbeTrust(store.database(),r.local,r.invitation.inviter))return finish(P::failed);
    return finish(P::paired,r.invitation.inviter);
   }
   auto listener=TcpSocket::listenNumeric(r.invitation.address,invitePort(r.invitation),stop);if(!listener||listener->localPort()!=invitePort(r.invitation))return finish(P::failed);
@@ -132,7 +133,7 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
    InviteChannel channel(std::move(*socket),std::move(tls),true,gate);
    if(channel.start(end)){
     auto message=readInviteMessage(channel,end);
-    constexpr std::string_view prefix="DASTE-INVITE/1|";
+    const std::string_view prefix=invitePrefix;
     if(message&&message->rfind(prefix,0)==0){
      std::string_view fields(*message);fields.remove_prefix(prefix.size());
      const auto first=fields.find('|');
@@ -145,10 +146,10 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
         // Consume for this exact authenticated identity. Retries after lost
         // receipts may only be made by the same certificate, never a new PC.
         claimed=peer;
-        if(writeInviteMessage(channel,"DASTE-INVITE/1|ACCEPTED",end)){
+        if(writeInviteMessage(channel,(invitePrefix+"ACCEPTED"),end)){
          const auto commit=readInviteMessage(channel,end);
-         if(commit&&*commit=="DASTE-INVITE/1|COMMITTED"&&gate()&&currentProbeTrust(store.database(),r.local,peer)&&
-            writeInviteMessage(channel,"DASTE-INVITE/1|READY",end)){
+         if(commit&&*commit==(invitePrefix+"COMMITTED")&&gate()&&currentProbeTrust(store.database(),r.local,peer)&&
+            writeInviteMessage(channel,(invitePrefix+"READY"),end)){
           channel.close();listener->close();return finish(P::paired,peer);
          }
         }

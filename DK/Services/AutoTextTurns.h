@@ -37,7 +37,7 @@ public:
   return history_?history_->inspect(item.localClipId,payload,images):SourceSnapshotState::changedOrUnavailable;
  }
  std::optional<ClipboardPayload> committedSnapshot(const AutoCaptureItem& item)override{
-  return history_?history_->select(item.id,item.crc,HistorySelection::automatic,autoImagePayload(item.payload)):std::nullopt;
+  return history_?history_->select(item.id,item.crc,autoRichTextPayload(item.payload)?HistorySelection::automaticRich:HistorySelection::automatic,autoImagePayload(item.payload)||autoRichTextPayload(item.payload)):std::nullopt;
  }
  bool enqueueCaptured(const AutoCaptureItem& item,const ClipboardPayload& payload,const core::DeviceIdentity& local)override{
   if(control_.stop.load()||item.targets.empty())return false;

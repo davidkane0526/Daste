@@ -50,6 +50,12 @@ int main(){
  assert(office.add(ClipboardFormatId::html,{'<','b','>','A','<','/','b','>'})==ClipboardPayloadStatus::ok);
  assert(projectAutoPayload(office,false)==std::optional<ClipboardPayload>(p));
  assert(office.formatCount()==4); // retain the original local formats
+ ClipboardPayload safeRich=p;
+ std::string rtf="{\\rtf1\\ansi\\b A}";
+ assert(safeRich.addCopy(ClipboardFormatId::richText,reinterpret_cast<const std::uint8_t*>(rtf.data()),rtf.size())==ClipboardPayloadStatus::ok);
+ assert(projectAutoPayload(safeRich,true,true)==std::optional<ClipboardPayload>(safeRich));
+ assert(autoRichTextPayload(safeRich)&&projectAutoPayload(safeRich,true)==std::optional<ClipboardPayload>(p));
+ assert(projectAutoPayload(office,true,true)==std::optional<ClipboardPayload>(p));
  ClipboardPayload richOnly;assert(richOnly.add(ClipboardFormatId::richText,{'{','r','t','f','}'})==ClipboardPayloadStatus::ok);
  assert(!projectAutoPayload(richOnly,true));
  auto secretWithRich=secret;assert(secretWithRich.add(ClipboardFormatId::richText,{'x'})==ClipboardPayloadStatus::ok);
@@ -65,10 +71,12 @@ int main(){
  dk::core::DeviceIdentity a{"a",std::string(64,'a')},b{"b",std::string(64,'b')};
  auto sa=std::make_shared<std::atomic_bool>(false),sb=std::make_shared<std::atomic_bool>(false);
  auto la=box.begin(L"db",sa,{L"notepad.exe",L"",false},a,"profile");
- auto lb=box.begin(L"db",sb,{L"notepad.exe;paint.exe",L"",true},b,"profile");
+ auto lb=box.begin(L"db",sb,{L"notepad.exe;paint.exe",L"",true,true},b,"profile");
  assert(la&&lb&&la!=lb&&!box.submit(la,L"db",1,3,L"notepad.exe",p));
  auto ticket=box.epoch();assert(box.submit(ticket,L"db",1,3,L"notepad.exe",p));
  auto fanout=box.take(la);assert(fanout&&fanout->targets.size()==2&&!box.take(lb));
+ assert(box.submit(ticket,L"db",4,4,L"notepad.exe",safeRich));
+ auto richFanout=box.take(lb);assert(richFanout&&richFanout->payload==safeRich&&richFanout->targets.size()==2&&!box.take(la));
  assert(box.submit(ticket,L"db",2,4,L"paint.exe",picture));
  auto image=box.take(la);assert(image&&image->targets.size()==1&&image->targets[0]==b);
  sb->store(true);assert(!box.submit(ticket,L"db",3,4,L"paint.exe",picture));

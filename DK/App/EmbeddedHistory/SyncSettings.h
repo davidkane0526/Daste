@@ -15,7 +15,7 @@ bool syncToggle(int i,bool& on){
  if(settingsPage==syncPage&&i==4){on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;return true;}
  if(settingsPage==syncDetailsPage){
   switch(i){
-  case 1:on=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0;return true;
+  case 1:return false;
   case 2:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncNotifyOnReceive",0)!=0;return true;
   case 3:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncAppendSender",1)!=0;return true;
   case 4:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0;return true;
@@ -285,7 +285,8 @@ std::wstring syncSettingValue(int i){
  }else if(settingsPage==syncDetailsPage){
   switch(i){
    case 0:return defaultSyncPortText();
-   case 1:case 2:case 3:case 4:{bool on=false;syncToggle(i,on);return tr(on?L"On":L"Off");}
+   case 1:{const auto mode=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1);return mode==2?(language?L"文本、图片及安全富文本":L"Text, images and passive rich text"):tr(mode?L"Text and images":L"Text only");}
+   case 2:case 3:case 4:{bool on=false;syncToggle(i,on);return tr(on?L"On":L"Off");}
    case 5:{auto v=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");return v==L"@all-known"?(language?L"所有可识别应用":L"All identified apps"):std::wstring(v.c_str());}
    case 6:{auto v=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");return v.empty()?(language?L"无":L"None"):std::wstring(v.c_str());}
    case 7:return tr(L"Open");
@@ -611,7 +612,7 @@ void manageSyncDevices(HWND hwnd){
  else if(action==7113&&configured){
   auto updated=*at;updated.capturePolicy.allowed=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known").c_str();updated.capturePolicy.excluded=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"").c_str();
   if(!autoPolicyValid(updated.capturePolicy))return;
-  std::wstring question=language?L"应用新的发送范围并保留已授权图片模式？此前排队的条目可能被发送。\n":L"Apply the new send scope while retaining the negotiated image mode? Previously queued clips may be sent.\n";
+  std::wstring question=language?L"应用新的发送范围并保留已授权格式模式？此前排队的条目可能被发送。\n":L"Apply the new send scope while retaining the negotiated format mode? Previously queued clips may be sent.\n";
   question+=updated.capturePolicy.allowed==allKnownSyncApps?(language?L"所有可识别应用":L"All identified applications"):updated.capturePolicy.allowed;
   question+=L"\n"+std::wstring(tr(L"Automatic sync excluded apps"))+L": "+updated.capturePolicy.excluded;
   if(!confirmOption(hwnd,question.c_str()))return;
@@ -683,8 +684,9 @@ void startInvitation(HWND hwnd,bool listen){
   const unsigned port=nextInvitationPort(defaultSyncPort(),reserved);
   if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
   auto secret=randomInviteSecret();if(!secret){prompt(hwnd,tr(L"Could not generate secure invitation."),L"Daste",MB_OK);return;}
-  const bool images=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0; // shown explicitly in the combined authorization below
-  r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images};
+  const auto mode=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1);
+  const bool images=mode!=0;
+  r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images,mode==2};
   code=encodeInvite(r.invitation,inviteNow());if(code.empty())return;
  }else{
   if(!syncInput(hwnd,L"Join invitation",L"Paste the secret invitation from your other computer.",L"",code,512))return;
@@ -696,10 +698,10 @@ void startInvitation(HWND hwnd,bool listen){
  const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");
  const auto savedExclude=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
  AutoCapturePolicy policy;policy.allowed=savedAllow.c_str();policy.excluded=savedExclude.c_str();
- policy.images=r.invitation.images;
+ policy.images=r.invitation.images;policy.richText=r.invitation.richText;
  if(!autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
  std::wstring consent=tr(L"Authorize one trusted device and automatic bidirectional sync to history?")+
-  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+(policy.allowed==allKnownSyncApps?(language?L"所有可识别的应用（隐私与排除规则仍有效）":L"All identified applications (privacy and exclusion rules still apply)"):policy.allowed)+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+tr(policy.images?L"Text and images":L"Text only");
+  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+(policy.allowed==allKnownSyncApps?(language?L"所有可识别的应用（隐私与排除规则仍有效）":L"All identified applications (privacy and exclusion rules still apply)"):policy.allowed)+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+(policy.richText?(language?L"文本、图片及安全富文本（双方须使用新版本）":L"Text, images and passive rich text (both devices require the new version)"):tr(policy.images?L"Text and images":L"Text only"));
  const bool resume=persistSyncProfile();
  if(resume)consent+=language?L"\n启动 Daste 时自动恢复此设备的同步，可能发送先前排队的条目。":L"\nResume sync for this device at Daste startup; previously queued clips may be sent.";
  if(prompt(hwnd,consent.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
@@ -822,7 +824,14 @@ void syncSetupSetting(HWND hwnd,int choice){
  }
  if(settingsPage==syncDetailsPage){
   if(choice==0){auto v=editCoreNumber(hwnd,L"Default sync port",defaultSyncPort(),65534);if(v>=1)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeDefaultSyncPort",v);return;}
-  if(choice==1){const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0;dk::panel::PanelProfile::SetProfileLong(L"DasteSyncInviteImages",!on);return;}
+  if(choice==1){
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   const auto mode=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1);
+   const wchar_t* names[]={language?L"仅文本":L"Text only",language?L"文本和图片":L"Text and images",language?L"文本、图片及安全富文本":L"Text, images and passive rich text"};
+   for(int i=0;i<3;++i)AppendMenuW(menu,MF_STRING|(mode==i?MF_CHECKED:0),7290+i,names[i]);
+   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+   if(selected>=7290&&selected<=7292)dk::panel::PanelProfile::SetProfileLong(L"DasteSyncInviteImages",selected-7290);return;
+  }
   if(choice==2){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncNotifyOnReceive",!dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncNotifyOnReceive",0));return;}
   if(choice==3){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncAppendSender",!dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncAppendSender",1));return;}
   if(choice==4){

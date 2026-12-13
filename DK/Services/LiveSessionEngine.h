@@ -9,7 +9,7 @@ inline std::string liveContext(LiveProtocol protocol,bool server,const core::Dev
  if(!core::validIdentity(local)||!core::validIdentity(peer)||local.id==peer.id||local.pin==peer.pin)return {};
  const auto& initiator=server?peer:local;
  const auto& responder=server?local:peer;
- return std::string(protocol==LiveProtocol::connectivity?"DASTE-LIVE/1 ":protocol==LiveProtocol::text?"DASTE-LIVE/2 ":"DASTE-LIVE/3 ")+initiator.id+" "+responder.id+" ";
+ return std::string(protocol==LiveProtocol::connectivity?"DASTE-LIVE/1 ":protocol==LiveProtocol::text?"DASTE-LIVE/2 ":protocol==LiveProtocol::textAndImage?"DASTE-LIVE/3 ":"DASTE-LIVE/4 ")+initiator.id+" "+responder.id+" ";
 }
 // The three records are deliberately unchanged from Alpha 127–129.
 template<class Channel> bool liveHeartbeat(Channel& channel,bool server,const std::string& context,std::uint64_t seq,typename Channel::Deadline end){
@@ -41,7 +41,7 @@ void runLiveSession(Channel& channel,Turns& turns,SyncAuthorityPort& authority,S
   if(!verified){verified=true;control.authenticatedSessions.fetch_add(1);}
   control.heartbeats.fetch_add(1);control.phase.store(SyncServicePhase::online);
   if(protocol!=LiveProtocol::connectivity){
-   const auto end=Clock::now()+(protocol==LiveProtocol::textAndImage?30s:10s);
+   const auto end=Clock::now()+((protocol==LiveProtocol::textAndImage||protocol==LiveProtocol::textImageRich)?30s:10s);
    const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
    auto send=[&]{return allowed()&&turns.sendTurn(end,now);};
    auto receive=[&]{return allowed()&&turns.receiveTurn(end);};

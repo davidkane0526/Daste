@@ -39,9 +39,9 @@ struct Queue:AutomaticQueuePort{
 struct History:AutomaticHistoryPort{
  SourceSnapshotState state=SourceSnapshotState::exact;
  ReceiveCommit result=ReceiveCommit::applied;
- bool fail=false;int writes=0;
+ bool fail=false,admit=false;int writes=0;
  SourceSnapshotState inspect(const AutomaticQueueItem&,const ClipboardPayload&,bool)override{return state;}
- bool admitImage(const ClipboardPayload&)override{return false;}
+ bool admitImage(const ClipboardPayload&)override{return admit;}
  ReceiveCommit receive(const wire::Message&,wire::Protocol)override{
   if(fail)throw std::runtime_error("disk full");
   if(result==ReceiveCommit::applied)++writes;return result;
@@ -77,6 +77,18 @@ int main(){
  {Channel c;c.frame(*wire::encode(inbound));history.result=ReceiveCommit::quarantined;AutomaticSyncEngine e(c,auth,queue,history,control,false);assert(e.receiveTurn(end)&&!wire::finalAck(*wire::decode(c.outgoing.back()),inbound));}
  {Channel c;c.frame(*wire::encode(inbound));c.failSend=true;history.result=ReceiveCommit::applied;AutomaticSyncEngine e(c,auth,queue,history,control,false);assert(!e.receiveTurn(end)&&history.writes==1);}
  {Channel c;c.frame(*wire::encode(inbound));history.result=ReceiveCommit::replay;AutomaticSyncEngine e(c,auth,queue,history,control,false);assert(e.receiveTurn(end)&&wire::finalAck(*wire::decode(c.outgoing.back()),inbound)&&history.writes==1);}
+ ClipboardPayload rich=p;std::string rtf="{\\rtf1\\ansi\\b A}";
+ assert(rich.addCopy(ClipboardFormatId::richText,reinterpret_cast<const std::uint8_t*>(rtf.data()),rtf.size())==ClipboardPayloadStatus::ok);
+ auto envelope=*encodeClip(rich);
+ auto richInbound=wire::Message{wire::Kind::PayloadCreate,"rich","B","obj",3,envelope};
+ history.admit=true;history.result=ReceiveCommit::applied;
+ {Channel c;c.frame(*wire::encode(richInbound,wire::Protocol::PayloadV2));AutomaticSyncEngine e(c,auth,queue,history,control,true);assert(!e.receiveTurn(end));}
+ {Channel c;c.frame(*wire::encode(richInbound,wire::Protocol::PayloadV2));AutomaticSyncEngine e(c,auth,queue,history,control,true,true);assert(e.receiveTurn(end)&&wire::finalAck(*wire::decode(c.outgoing.back(),wire::Protocol::PayloadV2),richInbound,wire::Protocol::PayloadV2));}
+ auto richItem=item;richItem.envelope=envelope;queue.item=richItem;
+ {Channel c;c.frame(*wire::encode(ack));AutomaticSyncEngine e(c,auth,queue,history,control,false);assert(e.sendTurn(end,9)&&queue.pending()==0);auto sent=wire::decode(c.outgoing.back());assert(sent&&sent->kind==wire::Kind::Create&&sent->data==p.find(ClipboardFormatId::unicodeText)->bytes);}
+ queue.item=richItem;
+ {Channel c;auto a=ack;a.kind=wire::Kind::PayloadAck;c.frame(*wire::encode(a,wire::Protocol::PayloadV2));AutomaticSyncEngine e(c,auth,queue,history,control,true,true);assert(e.sendTurn(end,10)&&queue.pending()==0);auto sent=wire::decode(c.outgoing.back(),wire::Protocol::PayloadV2);assert(sent&&sent->data==envelope);}
+ assert(liveContext(LiveProtocol::textImageRich,false,auth.a,auth.b)=="DASTE-LIVE/4 A B ");
  const auto ctx=liveContext(LiveProtocol::text,false,auth.a,auth.b);
  assert(ctx=="DASTE-LIVE/2 A B "&&ctx==liveContext(LiveProtocol::text,true,auth.b,auth.a));
  {Channel c;c.raw(ctx+"PONG 1");assert(liveHeartbeat(c,false,ctx,1,end)&&c.outgoing.size()==2);}

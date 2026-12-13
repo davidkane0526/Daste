@@ -8,3 +8,7 @@ Automatic transfer supports text and negotiated supported PNG/DIB images; existi
 
 
 Follow-up: new invitation allocation reserves adjacent port pairs for remembered/active listeners. Successful enrollment saves the peer configuration before the runtime worker starts so a temporary failure can be retried. Closing the invitation display keeps the invitation active; the separate Cancel invitation command revokes it. Browser/Office text containing HTML or RTF companions now projects only Unicode into the automatic text channel, preserving all local formats and the existing wire protocol. Automatic rich formatting itself remains unsupported; use manual rich transfer when necessary.
+
+
+## Opt-in passive rich text mode
+Advanced settings offers Text only, Text and images, and Text, images and passive rich text for new invitations. Existing devices keep their old consent and LIVE/2 or LIVE/3 protocol. The new mode uses LIVE/4 and an enrollment prefix that binds the rich capability; both devices must use a compatible version and pair in this mode. Captures project safe HTML/RTF companions with Unicode, retaining plain text for old peers or unsafe/unsupported companions. File drops, embedded objects, active markup, unknown formats and privacy-excluded sources remain disallowed. The full original local clipboard is never changed. No promise of arbitrary Office rich formatting or old-client compatibility in LIVE/4.

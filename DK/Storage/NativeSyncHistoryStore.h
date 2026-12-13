@@ -17,7 +17,7 @@ class NativeSyncHistoryStore final:public sync::ISyncHistoryStore{
   using namespace sqlite_write;
   auto q=prepare(db(),"SELECT origin,legacy_crc FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);if(sqlite3_step(q.get())!=SQLITE_ROW||sqlite3_column_int(q.get(),0)!=0||(rev&&sqlite3_column_int64(q.get(),1)!=*rev))return {};
   q.reset();auto p=store_.readPayload(id);if(p.status!=ClipboardLoadStatus::loaded)return {};
-  if(mode==sync::HistorySelection::automatic){auto out=sync::projectAutoPayload(p.payload,images);if(!out||!admit(*out))return {};return out;}
+  if(mode==sync::HistorySelection::automatic||mode==sync::HistorySelection::automaticRich){auto out=sync::projectAutoPayload(p.payload,images,mode==sync::HistorySelection::automaticRich);if(!out||!admit(*out))return {};return out;}
   if(mode==sync::HistorySelection::text){
    const auto* item=p.payload.find(ClipboardFormatId::unicodeText);if(p.payload.formatCount()!=1||!item||!core::validText(item->bytes))return {};
   }else if(!admit(p.payload)||(p.payload.formatCount()==1&&p.payload.contains(ClipboardFormatId::unicodeText)))return {};
@@ -33,7 +33,7 @@ public:
   using R=sync::SourceSnapshotState;using namespace sqlite_write;
   try{
    S::Tx tx(db(),"BEGIN");auto q=prepare(db(),"SELECT 1 FROM clips WHERE id=?");integer(q.get(),1,id);int rc=sqlite3_step(q.get());q.reset();if(rc==SQLITE_DONE){tx.commit();return R::missing;}require(rc==SQLITE_ROW);
-   auto p=selectLocal(id,{},sync::HistorySelection::automatic,images);tx.commit();return p&&*p==payload?R::exact:R::changedOrUnavailable;
+   auto p=selectLocal(id,{},sync::autoRichTextPayload(payload)?sync::HistorySelection::automaticRich:sync::HistorySelection::automatic,images);tx.commit();return p&&*p==payload?R::exact:R::changedOrUnavailable;
   }catch(...){return R::changedOrUnavailable;}
  }
  bool admit(const ClipboardPayload& p)override{return sync::safeHistoryPayload(p,png_);}

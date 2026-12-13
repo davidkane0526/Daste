@@ -130,7 +130,7 @@ inline bool decodeHistoryPng(const wire::Bytes& b){
 // Explicitly selected single-format snapshot. Refuse imported IDs, changed CRC,
 // groups, mixed formats, invalid UTF-16 and unknown provenance from this importer.
  #ifndef DASTE_NATIVE_BACKEND_ONLY
-inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false,bool automatic=false,bool images=false){
+inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_t id,std::int64_t expectedCrc,bool rich=false,bool automatic=false,bool images=false,bool automaticRich=false){
  using namespace dk::sqlite_write;
  if(!history||id<=0||id>INT_MAX||!sqlite3_get_autocommit(history))return {};
  if(sqlite3_exec(history,"BEGIN",nullptr,nullptr,nullptr)!=SQLITE_OK)return {};
@@ -166,7 +166,7 @@ inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_
    }
    if(automatic){
     if(rc!=SQLITE_DONE)return {};
-    auto projected=projectAutoPayload(payload,images);
+    auto projected=projectAutoPayload(payload,images,automaticRich);
     if(!projected||!safeHistoryPayload(*projected,decodeHistoryPng))return {};
     return projected;
    }

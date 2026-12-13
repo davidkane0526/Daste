@@ -29,7 +29,7 @@ inline std::wstring encodeStartupSync(const std::vector<SyncServiceRequest>& req
  std::wstring result=backend==HistoryBackendKind::native?L"2":L"1";
  for(const auto& r:requests){
   if(!startupValid(r)||r.historyBackend!=backend)return {};
-  for(const auto& field:std::vector<std::wstring>{r.historyDatabasePath,r.address,std::to_wstring(r.port),r.role==PeerConnectionRole::listen?L"L":L"C",startupWide(r.local.id),startupWide(r.local.pin),startupWide(r.peer.id),startupWide(r.peer.pin),r.capturePolicy.allowed,r.capturePolicy.excluded,r.capturePolicy.images?L"1":L"0"})result+=L"|"+field;
+  for(const auto& field:std::vector<std::wstring>{r.historyDatabasePath,r.address,std::to_wstring(r.port),r.role==PeerConnectionRole::listen?L"L":L"C",startupWide(r.local.id),startupWide(r.local.pin),startupWide(r.peer.id),startupWide(r.peer.pin),r.capturePolicy.allowed,r.capturePolicy.excluded,r.capturePolicy.richText?L"2":r.capturePolicy.images?L"1":L"0"})result+=L"|"+field;
  }
  return result;
 }
@@ -50,8 +50,8 @@ inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s,boo
   else if(fields[i+3]==L"C")r.role=PeerConnectionRole::connect;else return {};
   r.local={startupAscii(fields[i+4]),startupAscii(fields[i+5])};r.peer={startupAscii(fields[i+6]),startupAscii(fields[i+7])};
   r.capturePolicy.allowed=fields[i+8];r.capturePolicy.excluded=fields[i+9];
-  if(fields[i+10]!=L"0"&&fields[i+10]!=L"1")return {};
-  r.capturePolicy.images=fields[i+10]==L"1";
+  if(fields[i+10]!=L"0"&&fields[i+10]!=L"1"&&fields[i+10]!=L"2")return {};
+  r.capturePolicy.images=fields[i+10]!=L"0";r.capturePolicy.richText=fields[i+10]==L"2";
   r.explicitlyConfirmed=r.queueNewNotepadText=r.automaticTextTransfer=r.startupRestore=true;
   if(!startupValid(r))return {};
   for(const auto& x:out){

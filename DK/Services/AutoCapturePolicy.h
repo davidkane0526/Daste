@@ -11,6 +11,7 @@ struct AutoCapturePolicy {
  std::wstring allowed=L"notepad.exe";
  std::wstring excluded;
  bool images=false;
+ bool richText=false; // explicitly authorized together with images
 };
 inline wchar_t autoLower(wchar_t c)noexcept{return c>=L'A'&&c<=L'Z'?c+32:c;}
 inline bool autoNameValid(std::wstring_view name)noexcept{
@@ -40,7 +41,7 @@ inline bool autoListContains(std::wstring_view list,std::wstring_view name)noexc
 }
 inline constexpr std::wstring_view allKnownSyncApps=L"@all-known";
 inline constexpr const wchar_t* blockedSyncOwners[]={L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"};
-inline bool autoPolicyValid(const AutoCapturePolicy& p)noexcept{return (p.allowed==allKnownSyncApps||autoListValid(p.allowed,false))&&autoListValid(p.excluded,true);}
+inline bool autoPolicyValid(const AutoCapturePolicy& p)noexcept{return (!p.richText||p.images)&&(p.allowed==allKnownSyncApps||autoListValid(p.allowed,false))&&autoListValid(p.excluded,true);}
 inline bool autoOwnerAllowed(const AutoCapturePolicy& p,std::wstring_view owner)noexcept{
  if(!autoPolicyValid(p)||!autoNameValid(owner)||(p.allowed!=allKnownSyncApps&&!autoListContains(p.allowed,owner))||autoListContains(p.excluded,owner))return false;
  // Daste/Ditto and common password manager owners are always excluded.
@@ -54,7 +55,7 @@ inline CaptureSource windowsCaptureSource(std::wstring_view name,bool privacy=fa
  s.id="win32:";for(auto c:name)s.id.push_back(static_cast<char>(autoLower(c)));return s;
 }
 inline CapturePolicy windowsCapturePolicy(const AutoCapturePolicy& p){
- CapturePolicy result;result.images=p.images;
+ CapturePolicy result;result.images=p.images;result.richText=p.richText;
  if(!autoPolicyValid(p))return result;
  if(p.allowed==allKnownSyncApps){
   result.allKnownApplications=true;

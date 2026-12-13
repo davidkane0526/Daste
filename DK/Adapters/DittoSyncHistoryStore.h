@@ -17,7 +17,7 @@ public:
  bool bind(sqlite3* sidecar,bool restored){return ready()&&(restored?matchesTextHistoryBinding(sidecar,file_):bindTextHistory(sidecar,file_));}
  std::string scope()const{return file_.identity()+":"+sidecarFile_.identity();}
  std::optional<ClipboardPayload> select(std::int64_t id,std::int64_t revision,HistorySelection mode,bool images=false)override{
-  return db_?selectedText(db_.get(),id,revision,mode==HistorySelection::rich,mode==HistorySelection::automatic,images):std::nullopt;
+  return db_?selectedText(db_.get(),id,revision,mode==HistorySelection::rich,mode==HistorySelection::automatic||mode==HistorySelection::automaticRich,images,mode==HistorySelection::automaticRich):std::nullopt;
  }
  SourceSnapshotState inspect(std::int64_t id,const ClipboardPayload& payload,bool images)override{
   using S=SourceSnapshotState;if(!db_||id<=0)return S::changedOrUnavailable;
@@ -26,7 +26,7 @@ public:
   if(rc==SQLITE_DONE)return S::missing;
   if(rc!=SQLITE_ROW||sqlite3_column_int(q.get(),1)!=0)return S::changedOrUnavailable;
   const auto crc=sqlite3_column_int64(q.get(),0);q.reset();
-  const auto current=select(id,crc,HistorySelection::automatic,images);
+  const auto current=select(id,crc,autoRichTextPayload(payload)?HistorySelection::automaticRich:HistorySelection::automatic,images);
   return current&&*current==payload?S::exact:S::changedOrUnavailable;
  }
  bool admit(const ClipboardPayload& p)override{return safeHistoryPayload(p,decodeHistoryPng);}

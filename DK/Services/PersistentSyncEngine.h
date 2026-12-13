@@ -43,7 +43,7 @@ SyncServiceResult runPersistentSync(const RuntimeSyncPlan& plan,SyncConnectionPo
    if(!allowed())break;
    if(channel){
     control.phase.store(Phase::authenticating);
-    AutomaticSyncEngine<AuthenticatedChannelPort> turns(*channel,authority,queue,history,control,plan.protocol==LiveProtocol::textAndImage);
+    AutomaticSyncEngine<AuthenticatedChannelPort> turns(*channel,authority,queue,history,control,plan.protocol==LiveProtocol::textAndImage||plan.protocol==LiveProtocol::textImageRich,plan.protocol==LiveProtocol::textImageRich);
     try{runLiveSession(*channel,turns,authority,control,retry,plan.protocol,server,pump,pause);}
     catch(...){control.issue.store(SyncIssue::storageError);}
     channel->close();

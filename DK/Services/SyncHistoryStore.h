@@ -2,7 +2,7 @@
 #include "SyncWorkerPorts.h"
 namespace dk::sync {
 enum class HistoryApplyResult { rejected, applied, duplicate };
-enum class HistorySelection { text, rich, automatic };
+enum class HistorySelection { text, rich, automatic, automaticRich };
 // Scoped worker-owned history provider. Never pass SQL handles to protocol
 // or capture orchestration. Receipt and history insertion are one durable
 // transaction; callers retain trust/revocation serialization.

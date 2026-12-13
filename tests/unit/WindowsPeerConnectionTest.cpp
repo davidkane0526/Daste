@@ -566,6 +566,8 @@ int main(){
   SyncServiceRequest listen{destination,bs,L"127.0.0.1",0,PeerConnectionRole::listen,nb,na,true,false,true};
   SyncServiceRequest connect{source,as,L"127.0.0.1",1,PeerConnectionRole::connect,na,nb,true,true,true};
   listen.historyBackend=connect.historyBackend=HistoryBackendKind::native;
+  listen.capturePolicy.images=listen.capturePolicy.richText=true;
+  connect.capturePolicy.images=connect.capturePolicy.richText=true;
   auto x=std::make_shared<SyncServiceControl>(),y=std::make_shared<SyncServiceControl>();
   auto f1=std::async(std::launch::async,[&]{return runSyncService(listen,x);});
   auto waitFor=[&](auto condition){auto end=std::chrono::steady_clock::now()+15s;while(!condition()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(20ms);assert(condition());};
@@ -576,8 +578,15 @@ int main(){
   const auto ticket=autoCaptureMailbox.epoch();auto next=local.saveLocal({fresh,"win32:notepad.exe",2000});assert(next.status==dk::LocalSaveStatus::inserted);
   assert(autoCaptureMailbox.submit(ticket,source,next.id,next.revision,L"notepad.exe",fresh));
   waitFor([&]{return x->receivedClips.load()==1&&y->sentClips.load()==1;});
+  dk::ClipboardPayload rich;assert(rich.add(dk::ClipboardFormatId::unicodeText,{82,0,0,0})==dk::ClipboardPayloadStatus::ok);
+  const std::string formatted="{\\rtf1\\ansi\\b R}";
+  assert(rich.addCopy(dk::ClipboardFormatId::richText,reinterpret_cast<const std::uint8_t*>(formatted.data()),formatted.size())==dk::ClipboardPayloadStatus::ok);
+  auto richSaved=local.saveLocal({rich,"win32:notepad.exe",3000});assert(richSaved.status==dk::LocalSaveStatus::inserted);
+  assert(autoCaptureMailbox.submit(autoCaptureMailbox.epoch(),source,richSaved.id,richSaved.revision,L"notepad.exe",rich));
+  waitFor([&]{return x->receivedClips.load()==2&&y->sentClips.load()==2;});
   x->cancel();y->cancel();assert(f1.wait_for(5s)==std::future_status::ready&&f1.get().phase==S::stopped);assert(f2.wait_for(5s)==std::future_status::ready&&f2.get().phase==S::stopped);
-  assert(remote.count()==2&&remote.readPayload(2).payload==fresh&&!receiveStore.select(2,1,HistorySelection::text));
+  assert(remote.count()==3&&remote.readPayload(2).payload==fresh&&!receiveStore.select(2,1,HistorySelection::text));
+  assert(remote.readPayload(3).payload==rich&&!receiveStore.select(3,1,HistorySelection::automaticRich,true));
   cleanup(as,na);cleanup(bs,nb);
   // RemoveFixtures deletes after the file handles and stores are destroyed.
  }

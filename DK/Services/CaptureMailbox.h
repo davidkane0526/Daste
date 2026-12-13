@@ -111,17 +111,22 @@ public:
    if(items_.size()>=32)return reject(CaptureIssue::mailboxFull);
    auto projected=projectAutoPayload(payload,true);
    if(!projected)return reject(CaptureIssue::formatOrSize);
-   if(projected->totalBytes()>32u*1024u*1024u-bytes_)return reject(CaptureIssue::mailboxFull);
    const bool image=autoImagePayload(*projected);
    std::vector<core::DeviceIdentity> targets;
-   bool permitted=false;
+   bool permitted=false,richPermitted=false;
    for(const auto& l:leases_){
     if(!active(l)||(image&&!l.policy.images)||!sourceAllowed(l.policy,source))continue;
-    permitted=true;if(core::validIdentity(l.peer))targets.push_back(l.peer);
+    permitted=true;richPermitted=richPermitted||(!image&&l.policy.richText&&core::validIdentity(l.peer));
+    if(core::validIdentity(l.peer))targets.push_back(l.peer);
    }
    if(!permitted)return reject(CaptureIssue::appExcluded);
+   // Outbox maps one local clip to one event, regardless of peer count.
+   // Keep one envelope and project it per recipient at send time.
+   if(richPermitted){auto rich=projectAutoPayload(payload,true,true);if(rich&&autoRichTextPayload(*rich))projected=std::move(rich);}
    const auto n=projected->totalBytes();
-   items_.push_back({id,crc,std::move(*projected),std::move(targets),ticket});bytes_+=n;accepted_.fetch_add(1);issue_.store(CaptureIssue::queued);return true;
+   if(n>32u*1024u*1024u-bytes_)return reject(CaptureIssue::mailboxFull);
+   items_.push_back({id,crc,std::move(*projected),std::move(targets),ticket});
+   bytes_+=n;accepted_.fetch_add(1);issue_.store(CaptureIssue::queued);return true;
   }catch(...){return false;}
  }
  std::optional<AutoCaptureItem> take(std::uint64_t lease){

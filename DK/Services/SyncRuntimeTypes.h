@@ -5,7 +5,7 @@
 #include <string>
 namespace dk::sync {
 enum class PeerConnectionRole { connect, listen };
-enum class LiveProtocol { connectivity, text, textAndImage };
+enum class LiveProtocol { connectivity, text, textAndImage, textImageRich };
 enum class SyncServicePhase { idle, starting, listening, connecting, authenticating, online, backoff, stopping, stopped, denied, failed };
 enum class SyncIssue { none, sourceChanged, queueRejected, unsupportedFormat, quarantined, storageError, transport };
 struct SyncServiceControl {

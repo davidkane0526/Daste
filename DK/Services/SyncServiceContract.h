@@ -22,7 +22,7 @@ struct SyncServiceRequest {
  HistoryBackendKind historyBackend=HistoryBackendKind::ditto;
 
 };
-inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;}
+inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.richText?LiveProtocol::textImageRich:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;}
 // Same standalone C++20 implementation unit as the one-shot connection.
 // Caller owns the joinable worker and cancels before draining it.
 SyncServiceResult runSyncService(const SyncServiceRequest&,const std::shared_ptr<SyncServiceControl>&) noexcept;

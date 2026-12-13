@@ -53,6 +53,8 @@ int main(){
  PairingInvite invite{r.local,L"100.64.1.2",42620,now+inviteLifetime,std::string(64,'f'),true};
  const auto code=encodeInvite(invite,now);const auto parsed=decodeInvite(code,now+2*24*60*60);
  assert(parsed&&parsed->inviter==invite.inviter&&parsed->address==invite.address&&parsed->secret==invite.secret&&parsed->images&&invitePort(*parsed)==42621);
+ auto richInvite=invite;richInvite.richText=true;auto richCode=encodeInvite(richInvite,now);assert(decodeInvite(richCode,now)->richText);
+ auto richPeer=r;richPeer.capturePolicy.images=richPeer.capturePolicy.richText=true;auto richRestore=decodeStartupSync(encodeStartupSync({richPeer}));assert(richRestore.size()==1&&richRestore[0].capturePolicy.richText&&liveProtocol(richRestore[0])==LiveProtocol::textImageRich);
  auto invalidPort=invite;invalidPort.port=65535;assert(encodeInvite(invalidPort,now).empty());
  assert(nextInvitationPort(42620,{})==42620);
  assert(nextInvitationPort(42620,{r})==42622);
