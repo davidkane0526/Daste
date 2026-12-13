@@ -1,12 +1,12 @@
 param([Parameter(Mandatory=$true)][string]$VerifiedDirectory)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REPOSITORY -ne 'davidkane0526/Daste' -or $env:GITHUB_REF -ne 'refs/heads/main'){throw 'Only fixed main CI may publish'}
-$tag='v0.1.0-alpha.187'
+$tag='v0.1.0-alpha.188'
 $expected=$env:GITHUB_SHA
 $main=(& gh api "repos/$env:GITHUB_REPOSITORY/branches/main" --jq .commit.sha).Trim()
 if($LASTEXITCODE -or $main -ne $expected -or (& git rev-parse HEAD).Trim() -ne $expected){throw 'main advanced, rerun from verified current source'}
 $out=New-Item -ItemType Directory -Path build/native-release
-foreach($name in @('Daste-alpha187-win-x64.zip','Daste-alpha187-setup-x64.exe')){
+foreach($name in @('Daste-alpha188-win-x64.zip','Daste-alpha188-setup-x64.exe')){
  $files=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter $name)
  $sums=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter "$name.sha256")
  if($files.Count -ne 1 -or $sums.Count -ne 1){throw 'Missing or ambiguous verified files'}
@@ -17,7 +17,7 @@ foreach($name in @('Daste-alpha187-win-x64.zip','Daste-alpha187-setup-x64.exe'))
 & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
 if($LASTEXITCODE -eq 0){throw 'Release already exists; never overwrite'}
 $assets=@(Get-ChildItem $out.FullName -File | ForEach-Object FullName)
-& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 187 (Windows x64, Desktop Acrylic)' --notes-file docs/RELEASE_ALPHA187.md
+& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 188 (Windows x64, Desktop Acrylic)' --notes-file docs/RELEASE_ALPHA188.md
 if($LASTEXITCODE){throw 'Independent release publication failed'}
 # Advertise only an actually published verified release.
 $actual=(& gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json)
@@ -27,8 +27,8 @@ $path='ui/daste-release.txt'
 $old=(& gh api "repos/$env:GITHUB_REPOSITORY/contents/$($path)?ref=main" | ConvertFrom-Json)
 if($LASTEXITCODE){throw 'Release published; channel read failed'}
 $prior=[Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($old.content)).Trim()
-if($prior -ne 'DASTE-STANDALONE 1 186'){throw 'Refusing to replace an existing standalone channel pointer'}
-$body=@{message='Advertise verified Daste Alpha 187';content=[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("DASTE-STANDALONE 1 187"+[char]10));sha=$old.sha;branch='main'} | ConvertTo-Json -Compress
+if($prior -ne 'DASTE-STANDALONE 1 187'){throw 'Refusing to replace an existing standalone channel pointer'}
+$body=@{message='Advertise verified Daste Alpha 188';content=[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("DASTE-STANDALONE 1 188"+[char]10));sha=$old.sha;branch='main'} | ConvertTo-Json -Compress
 $body | gh api --method PUT "repos/$env:GITHUB_REPOSITORY/contents/$path" --input -
 if($LASTEXITCODE){throw 'Release published; independent channel update failed'}
 python scripts/refresh_release_index.py --published-tag $tag
