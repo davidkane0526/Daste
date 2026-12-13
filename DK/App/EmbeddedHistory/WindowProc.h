@@ -561,9 +561,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!highContrast&&uiStyle.cardShadow)renderer.shadow(rect,static_cast<float>(uiStyle.cardRadius),darkAppearance);
         // Selected cards glow in the selection color, hovered cards in the hover color.
         if(!highContrast&&glowPercent>0){if(selection.contains(i))renderer.hoverGlow(rect,float(uiStyle.cardRadius),palette.selection,glowScale(),darkAppearance);else if(i==hovered)renderer.hoverGlow(rect,float(uiStyle.cardRadius),hoverHighlight(),hoverStrength*glowScale(),darkAppearance);}
-       renderer.rounded(rect,static_cast<float>(uiStyle.cardRadius),highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,pinned?1.f:.84f+.16f*reveal));
+       const auto cardBg=highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,pinned?1.f:.84f+.16f*reveal);
        auto accent=highContrast?palette.ink:accents[k];
-       if(!highContrast){auto header=D2D1::RectF(x,cardTop,right,cardTop+55);renderer.topRounded(header,float(uiStyle.cardRadius),dk::blendRgb(palette.card,accent,darkAppearance?.10f:.045f));}
+       if(highContrast)renderer.rounded(rect,static_cast<float>(uiStyle.cardRadius),cardBg);
+       else{
+         renderer.bottomRounded(D2D1::RectF(x,cardTop+54.f,right,cardBottom),static_cast<float>(uiStyle.cardRadius),cardBg);
+         renderer.topRounded(D2D1::RectF(x,cardTop,right,cardTop+55.f),static_cast<float>(uiStyle.cardRadius),dk::blendRgb(palette.card,accent,darkAppearance?.10f:.045f));
+       }
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        const auto iconRect=D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44);
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(iconRect,8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
@@ -630,11 +634,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      };
      // Draw ordinary history only inside its own scrolling viewport. Fixed cards
      // are drawn separately and never receive the scroll offset.
-     renderer.pushClip(D2D1::RectF(normalLeft-(fixed?0.f:5.f),cardTop-5,w-layout.outerInset+5,cardBottom+7));
+     renderer.pushClip(D2D1::RectF(normalLeft-(fixed?0.f:8.f),cardTop-8,w-layout.outerInset+8,cardBottom+8));
      for(auto i=(std::max)(page.pinned,motion.firstDraw());i<page.rows.size()&&motion.x(i,normalLeft,layout.stride())<w;i++)drawCard(i,motion.x(i,normalLeft,layout.stride()));
      renderer.popClip();
      if(fixed){
-       renderer.pushClip(D2D1::RectF(layout.outerInset-5,cardTop-5,(std::min)(normalLeft-2,w-layout.outerInset+5),cardBottom+7));
+       renderer.pushClip(D2D1::RectF(layout.outerInset-8,cardTop-8,(std::min)(normalLeft-2,w-layout.outerInset+8),cardBottom+8));
        if(!layout.stackPins){for(std::size_t i=0;i<fixed&&i<page.rows.size();++i)drawCard(i,layout.fixedX(i));}
        else {
        const auto order=pinStack.order();
@@ -653,9 +657,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            }
            drawCard(i,0.f,depth<.45f);
            if(depth<.999f&&!highContrast)renderer.rounded(D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom),float(uiStyle.cardRadius),palette.bg,(1.f-depth)*.10f);
-           if(fixed>1&&!highContrast){
-             const auto r=D2D1::RectF(.5f,cardTop+.5f,layout.cardWidth-.5f,cardBottom-.5f);
-             renderer.insetOutline(r,float(uiStyle.cardRadius),dk::blendRgb(palette.line,palette.card,.42f+.25f*depth),.7f);
+           if(fixed>1&&!highContrast&&!selection.contains(i)&&i!=hovered){
+             const auto r=D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom);
+             renderer.insetOutline(r,float(uiStyle.cardRadius),dk::blendRgb(palette.line,palette.card,.42f+.25f*depth),.75f);
            }
          });
        }
