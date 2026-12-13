@@ -110,6 +110,7 @@ public:
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
     bool hdrActive()const noexcept{return acrylic_.hdrActive();}
     bool hdrRequested()const noexcept{return hdrPolicy_.requested();}
+    bool hdrBlocked()const noexcept{return hdrPolicy_.blocked();}
     std::uint32_t hdrWhiteLevel()const noexcept{return acrylic_.hdrWhiteLevel();}
     void invalidateHdrDisplay()noexcept{hdrDirty_=true;}
     void syncBackdrop(){acrylic_.syncBackdrop();}

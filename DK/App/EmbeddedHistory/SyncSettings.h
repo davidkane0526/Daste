@@ -7,7 +7,7 @@ bool syncReadOnly(int i){
  if(settingsPage==displayPage)return i<6;
  if(settingsPage==syncPage)return i==5;
  if(settingsPage==syncDevicesPage)return false;
- if(settingsPage==syncDetailsPage)return i==5||i==6;
+ if(settingsPage==syncDetailsPage)return false;
  return false;
 }
 bool syncToggle(int i,bool& on){
@@ -231,15 +231,21 @@ std::wstring syncSettingValue(int i){
    case 3:return d.color==dk::display::OutputColor::HDR10?L"HDR10 / PQ":d.color==dk::display::OutputColor::SDR?L"SDR / Rec.709":tr(d.color==dk::display::OutputColor::Other?L"Other color space":L"Unknown");
    case 4:return d.bitsPerColor?std::to_wstring(d.bitsPerColor)+L" bit":tr(L"Unknown");
    case 5:return d.whiteKnown?std::to_wstring(static_cast<unsigned long long>(d.whiteNits()+.5f))+L" nit":tr(L"Unknown");
-   case 6:return tr(renderer.hdrActive()?L"FP16 scRGB active":renderer.hdrRequested()?L"Requested / SDR fallback":L"Off / SDR BGRA8");
+   case 6:{
+    std::wstring mode=language?(hdrPreference==0?L"关闭":hdrPreference==1?L"自动":L"开启"):(hdrPreference==0?L"Off":hdrPreference==1?L"Auto":L"On");
+    if(hdrPreference==0)return mode+L" · SDR";
+    if(renderer.hdrActive())return mode+L" · FP16 scRGB";
+    const wchar_t* reason=highContrast?(language?L"高对比度":L"High contrast"):!materialPreference?(language?L"材质已关闭":L"Material off"):!dk::display::hdrMaterial(materialMode)?(language?L"材质不支持":L"Material unsupported"):!d.advancedKnown||!d.topologyKnown?(language?L"显示器状态未知":L"Display unknown"):!d.advancedSupported?(language?L"显示器不支持":L"Display unsupported"):!d.advancedEnabled?(language?L"Windows HDR 未开启":L"Windows HDR off"):!d.hdrOutput()?(language?L"非 HDR10 输出":L"Not HDR10"):!dk::display::calibratedWhite(d)?(language?L"参考白或色深不符合条件":L"White/depth unavailable"):renderer.hdrBlocked()?(language?L"渲染失败，已回退":L"Renderer failed"):!dk::AcrylicLayer::allowed()?(language?L"系统透明效果不可用":L"Transparency unavailable"):(language?L"等待渲染":L"Pending");
+    return mode+L" · SDR · "+reason;
+   }
    case 7:return tr(L"Open");
   }
  }
  if(settingsPage==syncPage){
   switch(i){
-   case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?tr(L"Certificate ready / View fingerprint"):tr(L"Local storage unavailable");
+   case 0:return syncSettingsLoading?tr(L"Preparing local identity..."):syncSettingsReady?(language?L"创建或加入邀请":L"Create or join invitation"):tr(L"Local storage unavailable");
    case 1:return syncLocalName.empty()?tr(L"Not configured"):syncLocalName;
-   case 2:return std::to_wstring(syncSetup.drafts().size())+L" / "+std::to_wstring(dk::core::SyncSetup::limit);
+   case 2:return std::to_wstring(syncTrustedPeers.size())+L" · "+liveSyncStatus();
    case 3:return liveSync.active()?liveSyncStatus():std::wstring(tr(L"Off"));
    case 4:return std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off"));
    case 5:return syncDeviceId.empty()?tr(L"Not initialized"):wide(syncDeviceId);
@@ -259,8 +265,8 @@ std::wstring syncSettingValue(int i){
   switch(i){
    case 0:return defaultSyncPortText();
    case 1:case 2:case 3:case 4:{bool on=false;syncToggle(i,on);return tr(on?L"On":L"Off");}
-   case 5:return std::to_wstring(dk::panel::engineCompatibility().nativeSyncReceivedCount());
-   case 6:return std::to_wstring(dk::panel::engineCompatibility().nativeSyncSentCount());
+   case 5:{auto v=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");return v==L"@all-known"?(language?L"所有可识别应用":L"All identified apps"):std::wstring(v.c_str());}
+   case 6:return dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
    case 7:return tr(L"Open");
   }
  }
@@ -603,13 +609,12 @@ void startInvitation(HWND hwnd,bool listen){
  InviteRequest r;r.historyDatabasePath.assign(db.c_str(),db.size());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;r.sidecarDatabasePath=nativeSidecar();
  std::wstring code;
  if(listen){
-  std::wstring address,portText;
-  if(!syncInput(hwnd,L"Local IPv4 address",L"Use this computer's Tailscale or LAN IPv4 address. Do not use 0.0.0.0.",suggestedSyncAddress(),address,15)||
-     !syncInput(hwnd,L"Connection port",L"Enter an unused sync port; the invitation uses the next port.",defaultSyncPortText(),portText,5))return;
-  unsigned port=0;for(auto c:portText){if(c<L'0'||c>L'9')return;port=port*10+static_cast<unsigned>(c-L'0');}
+  std::wstring address=suggestedSyncAddress();
+  if(!privateIpv4(address)&&!syncInput(hwnd,L"Local IPv4 address",L"Use this computer's Tailscale or LAN IPv4 address. Do not use 0.0.0.0.",address, address,15))return;
+  unsigned port=defaultSyncPort();
   if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
   auto secret=randomInviteSecret();if(!secret){prompt(hwnd,tr(L"Could not generate secure invitation."),L"Daste",MB_OK);return;}
-  const bool images=prompt(hwnd,tr(L"Also allow supported image synchronization?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+  const bool images=true; // shown explicitly in the combined authorization below
   r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images};
   code=encodeInvite(r.invitation,inviteNow());if(code.empty())return;
  }else{
@@ -618,17 +623,18 @@ void startInvitation(HWND hwnd,bool listen){
   r.invitation=std::move(*decoded);
   if(r.invitation.inviter.id==r.local.id||r.invitation.inviter.pin==r.local.pin){prompt(hwnd,tr(L"Cannot pair this device with itself."),L"Daste",MB_OK);return;}
  }
- const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"notepad.exe");
+ // Keep strict per-app authorization. New invitations cover common apps rather than Notepad alone.
+ const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");
  const auto savedExclude=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
- AutoCapturePolicy policy;
- if(!syncInput(hwnd,L"Automatic sync allowed apps",L"Exact executable names separated by semicolons, e.g. notepad.exe;wordpad.exe",savedAllow.c_str(),policy.allowed)||
-    !syncInput(hwnd,L"Automatic sync excluded apps",L"Excluded executable names separated by semicolons. Exclusions override allowed apps.",savedExclude.c_str(),policy.excluded))return;
+ AutoCapturePolicy policy;policy.allowed=savedAllow.c_str();policy.excluded=savedExclude.c_str();
+ if(!autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
  policy.images=r.invitation.images;
  if(!autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
  std::wstring consent=tr(L"Authorize one trusted device and automatic bidirectional sync to history?")+
-  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+policy.allowed+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+tr(policy.images?L"Text and images":L"Text only");
+  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+(policy.allowed==allKnownSyncApps?(language?L"所有可识别的应用（隐私与排除规则仍有效）":L"All identified applications (privacy and exclusion rules still apply)"):policy.allowed)+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+tr(policy.images?L"Text and images":L"Text only");
+ const bool resume=persistSyncProfile();
+ if(resume)consent+=language?L"\n启动 Daste 时自动恢复此设备的同步，可能发送先前排队的条目。":L"\nResume sync for this device at Daste startup; previously queued clips may be sent.";
  if(prompt(hwnd,consent.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
- const bool resume=persistSyncProfile()&&prompt(hwnd,tr(L"Allow this exact device and application policy to resume automatic sync whenever Daste starts? Previously queued automatic clips may be sent."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
  const auto active=syncHistoryPath();
  if(!IsWindow(host)||!dk::sameDatabasePath(r.historyDatabasePath,std::wstring(active.c_str(),active.size()))||
     r.local!=dk::core::DeviceIdentity{syncDeviceId,syncCertificatePin})return;
@@ -705,11 +711,14 @@ void syncSetupSetting(HWND hwnd,int choice){
  if(syncReadOnly(choice))return;
  if(settingsPage==syncPage){
   if(choice==0){
-   if(!syncSettingsReady||syncSettingsLoading||!dk::core::validPin(syncCertificatePin)){prompt(hwnd,tr(L"Local certificate unavailable."),L"Daste",MB_OK);return;}
-   std::wstring info=std::wstring(tr(L"Local device ID"))+L": "+wide(syncDeviceId)+L"\n"+tr(L"Certificate fingerprint")+L":\n";
-   for(std::size_t n=0;n<syncCertificatePin.size();n+=16)info+=wide(syncCertificatePin.substr(n,16))+L"\n";
-   info+=tr(L"Verify the full fingerprint on both devices.");prompt(hwnd,info.c_str(),L"Daste",MB_OK);
-   std::wstring ignored;syncInput(hwnd,L"Public pairing code",L"Copy this code to the other device. It is not a secret and does not grant trust.",dk::sync::pairingCode({syncDeviceId,syncCertificatePin}),ignored,210);return;
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6983,tr(L"Create invitation"));
+   AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6984,tr(L"Join invitation"));
+   AppendMenuW(menu,MF_STRING,6985,tr(L"Invitation status"));
+   AppendMenuW(menu,MF_STRING|(inviteTask.valid()?0:MF_GRAYED),6986,tr(L"Cancel invitation"));
+   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+   if(selected==6983)startInvitation(hwnd,true);else if(selected==6984)startInvitation(hwnd,false);else if(selected==6985)invitationStatus(hwnd);else if(selected==6986&&inviteControl&&confirmOption(hwnd,L"Cancel this invitation?"))inviteControl->cancel();
+   return;
   }
   if(choice==1){
    std::wstring name;
@@ -719,14 +728,26 @@ void syncSetupSetting(HWND hwnd,int choice){
     if(syncSettingsLoading){prompt(hwnd,tr(L"Sync storage is busy. Try again shortly."),L"Daste",MB_OK);return;}
     if(name!=syncLocalName)loadSyncSettings(hwnd,encoded);
    }
-  }else if(choice==2)goSettingsPage(hwnd,syncDevicesPage);
+  }else if(choice==2)manageSyncDevices(hwnd);
   else if(choice==3)chooseDeviceTransfer(hwnd);
   else if(choice==4){
    const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;
    if(!on&&!confirmOption(hwnd,language?L"将接收到的可信设备同步条目自动写入本机系统剪贴板？":L"Automatically place incoming synchronized clips onto this computer's system clipboard?"))return;
    dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncReceiveToClipboard",!on);
   }
-  else if(choice==6)goSettingsPage(hwnd,syncDetailsPage);
+  else if(choice==6){
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   AppendMenuW(menu,MF_STRING,6987,tr(L"Sync details"));AppendMenuW(menu,MF_STRING,6988,tr(L"Pairing preparation"));AppendMenuW(menu,MF_STRING,6989,tr(L"Local device ID"));
+   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+   if(selected==6987)goSettingsPage(hwnd,syncDetailsPage);else if(selected==6988)goSettingsPage(hwnd,syncDevicesPage);else if(selected==6989){
+
+   if(!syncSettingsReady||syncSettingsLoading||!dk::core::validPin(syncCertificatePin)){prompt(hwnd,tr(L"Local certificate unavailable."),L"Daste",MB_OK);return;}
+   std::wstring info=std::wstring(tr(L"Local device ID"))+L": "+wide(syncDeviceId)+L"\n"+tr(L"Certificate fingerprint")+L":\n";
+   for(std::size_t n=0;n<syncCertificatePin.size();n+=16)info+=wide(syncCertificatePin.substr(n,16))+L"\n";
+   info+=tr(L"Verify the full fingerprint on both devices.");prompt(hwnd,info.c_str(),L"Daste",MB_OK);
+   std::wstring ignored;syncInput(hwnd,L"Public pairing code",L"Copy this code to the other device. It is not a secret and does not grant trust.",dk::sync::pairingCode({syncDeviceId,syncCertificatePin}),ignored,210);return;
+   }
+  }
   else if(choice==7)goSettingsPage(hwnd,systemPage);
   return;
  }
@@ -743,6 +764,19 @@ void syncSetupSetting(HWND hwnd,int choice){
    const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0;
    if(!on&&!confirmOption(hwnd,language?L"将同步错误码和时间戳记录到本机 sync.log？不包含任何剪贴板内容或密钥。":L"Log sync error codes and timestamps locally to sync.log? Clipboard content and keys are excluded."))return;
    dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncErrorLog",!on);return;
+  }
+  if(choice==5||choice==6){
+   const auto key=choice==5?L"DasteAutoAllowedApps":L"DasteAutoExcludedApps";
+   auto initial=dk::panel::PanelProfile::GetProfileString(key,choice==5?L"@all-known":L"");
+   std::wstring value;
+   if(!syncInput(hwnd,choice==5?L"Automatic sync allowed apps":L"Automatic sync excluded apps",
+     choice==5?(language?L"@all-known 表示所有可识别应用，也可以输入以分号分隔的 exe 名称。仅用于新邀请。":L"@all-known means all identified apps, or use semicolon-separated exe names. Applies to new invitations."):
+     (language?L"输入以分号分隔的 exe 名称。仅用于新邀请。":L"Semicolon-separated exe names. Applies to new invitations."),initial.c_str(),value))return;
+   dk::sync::AutoCapturePolicy policy;
+   policy.allowed=choice==5?value:std::wstring(dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known").c_str());
+   policy.excluded=choice==6?value:std::wstring(dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"").c_str());
+   if(!dk::sync::autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
+   dk::panel::PanelProfile::SetProfileString(key,value);return;
   }
   if(choice==7){goSettingsPage(hwnd,syncPage);return;}
   return;

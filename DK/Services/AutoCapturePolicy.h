@@ -38,11 +38,13 @@ inline bool autoListContains(std::wstring_view list,std::wstring_view name)noexc
  }
  return false;
 }
-inline bool autoPolicyValid(const AutoCapturePolicy& p)noexcept{return autoListValid(p.allowed,false)&&autoListValid(p.excluded,true);}
+inline constexpr std::wstring_view allKnownSyncApps=L"@all-known";
+inline constexpr const wchar_t* blockedSyncOwners[]={L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"};
+inline bool autoPolicyValid(const AutoCapturePolicy& p)noexcept{return (p.allowed==allKnownSyncApps||autoListValid(p.allowed,false))&&autoListValid(p.excluded,true);}
 inline bool autoOwnerAllowed(const AutoCapturePolicy& p,std::wstring_view owner)noexcept{
- if(!autoPolicyValid(p)||!autoNameValid(owner)||!autoListContains(p.allowed,owner)||autoListContains(p.excluded,owner))return false;
+ if(!autoPolicyValid(p)||!autoNameValid(owner)||(p.allowed!=allKnownSyncApps&&!autoListContains(p.allowed,owner))||autoListContains(p.excluded,owner))return false;
  // Daste/Ditto and common password manager owners are always excluded.
- for(auto blocked:{L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
+ for(auto blocked:blockedSyncOwners)
   if(autoNameEqual(owner,blocked))return false;
  return true;
 }
@@ -54,6 +56,12 @@ inline CaptureSource windowsCaptureSource(std::wstring_view name,bool privacy=fa
 inline CapturePolicy windowsCapturePolicy(const AutoCapturePolicy& p){
  CapturePolicy result;result.images=p.images;
  if(!autoPolicyValid(p))return result;
+ if(p.allowed==allKnownSyncApps){
+  result.allKnownApplications=true;
+  for(auto blocked:blockedSyncOwners)result.excluded.push_back(windowsCaptureSource(blocked).id);
+  std::wstring_view list=p.excluded;while(!list.empty()){auto pos=list.find(L';');result.excluded.push_back(windowsCaptureSource(list.substr(0,pos)).id);if(pos==list.npos)break;list.remove_prefix(pos+1);}
+  return result;
+ }
  std::wstring_view list=p.allowed;
  while(!list.empty()){
   auto pos=list.find(L';');auto name=list.substr(0,pos);

@@ -80,11 +80,15 @@ constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage };
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Secure sync",L"Pairing preparation",L"Sync details",L"Display and HDR"};
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR"};
+constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage};
+constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));
+int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
 dk::core::SyncSetup syncSetup;
 std::wstring syncLocalName;
 int settingsSelection=0,settingsPage=appearancePage;
 dk::display::Snapshot displayInfo;
+int hdrPreference=1; // 0 off, 1 automatic, 2 explicitly requested; no unsafe forced output.
 void refreshDisplayInfo(HWND hwnd,bool force){
  if(!settingsOpen||settingsPage!=displayPage)return;
  auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
@@ -142,8 +146,11 @@ bool nativeSettingReadOnly(int i){
         (settingsPage==statsPage&&i<5)||
         (settingsPage==systemPage&&i==6&&!dk::panel::services().allowsPersistentNativeSync());
 }
-int settingBank(){return (settingsPage/4)*4;}
-int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
+int settingBank(){return (settingsCategoryIndex(settingsPage)/4)*4;}
+bool privateSyncPage(){return settingsPage==syncDevicesPage||settingsPage==syncDetailsPage;}
+int settingTabCount(){return privateSyncPage()?1:(std::min)(4,publicSettingsCount-settingBank());}
+int settingTabPage(int i){return privateSyncPage()?settingsPage:publicSettingsPages[settingBank()+i];}
+int activeSettingTab(){return privateSyncPage()?0:settingsCategoryIndex(settingsPage)-settingBank();}
 dk::PanelTheme palette=dk::darkPanel;
 HWND host=nullptr;
 std::size_t hovered=static_cast<std::size_t>(-1);

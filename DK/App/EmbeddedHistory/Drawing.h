@@ -122,12 +122,12 @@ void drawSettings(float w,float h){
  if(panel)SetPropW(panel,L"Daste.SettingsPage",reinterpret_cast<HANDLE>(INT_PTR(settingsPage+1)));
  drawNavigation(w,h);if(updateView){drawUpdate(w,h);return;}
  if(settingsIndexOpen){
-   for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i){
+   for(int i=0;i<publicSettingsCount;++i){
      auto r=categoryRect(w,h,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
-     const bool selected=i==settingsIndexSelection,hot=i==settingHover,active=i==settingsPage;
+     const bool selected=i==settingsIndexSelection,hot=i==settingHover,active=publicSettingsPages[i]==settingsPage;
      renderer.rounded(rect,10,selected||hot?palette.active:palette.card);
      if(selected||active)renderer.insetOutline(rect,10,palette.selection,selected?1.5f:1.f);
-     renderer.centered(tr(settingsTabs[i]),rect,active?palette.selection:palette.ink);
+     renderer.centered(tr(settingsTabs[publicSettingsPages[i]]),rect,active?palette.selection:palette.ink);
    }
    if(panel)SetPropW(panel,L"Daste.SettingsIndexPainted",reinterpret_cast<HANDLE>(INT_PTR(1)));
    return;
@@ -137,11 +137,11 @@ void drawSettings(float w,float h){
  const int icons[]={4,1,0,4};
  auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
  for(int i=0;i<settingTabCount();++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
-   bool active=i==settingsPage%4,hot=i==settingTabHover;
+   bool active=i==activeSettingTab(),hot=i==settingTabHover;
    if(active||hot){renderer.rounded(rect,8,active?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,8,palette.line,.75f);}
    if(active){renderer.rounded(D2D1::RectF(r.left+3,r.top+9,r.left+6,r.bottom-9),1.5f,palette.selection);}
-   if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(settingsTabs[settingBank()+i]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
-   else renderer.centered(tr(settingsTabs[settingBank()+i]),rect,palette.foreground);
+   if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(settingsTabs[settingTabPage(i)]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
+   else renderer.centered(tr(settingsTabs[settingTabPage(i)]),rect,palette.foreground);
  }
  for(int col=0;col<2;++col){auto r=sg.group(col);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);renderer.rounded(rect,12,highContrast?palette.card:dk::blendRgb(palette.bg,palette.card,.75f+.25f*reveal));if(highContrast)renderer.insetOutline(rect,12,palette.line,1);}
  auto drawSettingLabel=[&](std::wstring_view text,const dk::PanelRect& row,float left,float right,UINT32 color){

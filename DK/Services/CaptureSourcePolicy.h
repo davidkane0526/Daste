@@ -5,7 +5,7 @@
 #include <vector>
 namespace dk::sync {
 struct CaptureSource {std::string id;bool privacyExcluded=false,nativeFormatsKnown=true;bool uncertainOwner=false;};
-struct CapturePolicy {std::vector<std::string> allowed,excluded;bool images=false;bool allLocalApplications=false;bool localPatterns=false;};
+struct CapturePolicy {std::vector<std::string> allowed,excluded;bool images=false;bool allLocalApplications=false;bool localPatterns=false;bool allKnownApplications=false;};
 inline bool sourceIdValid(std::string_view id)noexcept{
  const auto split=id.find(':');
  if(id.empty()||id.size()>512||split==id.npos||!split||split+1==id.size())return false;
@@ -36,6 +36,6 @@ inline bool policyMatch(const std::vector<std::string>& list,std::string_view id
 inline bool sourceAllowed(const CapturePolicy& p,const CaptureSource& s)noexcept{
  return !s.privacyExcluded&&s.nativeFormatsKnown&&sourceIdValid(s.id)&&capturePolicyValid(p)&&
  (!s.uncertainOwner||p.allLocalApplications)&&
- (p.allLocalApplications||policyMatch(p.allowed,s.id,p.localPatterns))&&!policyMatch(p.excluded,s.id,p.localPatterns);
+ (p.allLocalApplications||p.allKnownApplications||policyMatch(p.allowed,s.id,p.localPatterns))&&!policyMatch(p.excluded,s.id,p.localPatterns);
 }
 }

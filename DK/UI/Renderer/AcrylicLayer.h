@@ -152,7 +152,7 @@ public:
   reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
   hwnd_=hwnd;mainPanel_=mainPanel;
   // Opt-in only for alpha transparency or persistent live glass main panel.
-  if(hdrWhiteLevel){if(!mainPanel||!display::hdrMaterial(mode)||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
+  if(hdrWhiteLevel){if(!display::hdrMaterial(mode)||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
    encoding_=display::SurfaceEncoding::ScRgbFloat16;whiteLevel_=hdrWhiteLevel;
   }
   // Desktop Acrylic extends the DWM frame into the redirection surface.

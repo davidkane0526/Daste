@@ -11,12 +11,15 @@
 #include "PopupMaterialPolicy.h"
 #include "../Localization.h"
 #include "AcrylicLayer.h"
+#include "WindowsDisplayCapability.h"
 namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
 class NativeMenu {
- struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false;};
+ struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false,back=false;std::vector<Entry> children;};
  std::vector<Entry> entries_;
+ std::vector<std::vector<Entry>> parents_;
+ HMENU original_=nullptr;bool nested_=false,hdrRequested_=false;int first_=0;
  HFONT font_=nullptr;HBRUSH background_=nullptr;HMENU menu_=nullptr;
  UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
@@ -34,10 +37,57 @@ class NativeMenu {
    for(int i=0;i<static_cast<int>(rows_.size());++i){auto r=rows_[i];if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom&&enabled(i))return i;}return -1;
  }
  void setHover(int i){if(i!=hover_){hover_=i;if(popup_)InvalidateRect(popup_,nullptr,FALSE);}}
+ void layoutRows(){
+   rows_.assign(entries_.size(),RECT{});int top=px(6);
+   for(int i=first_;i<static_cast<int>(entries_.size());++i){
+     int h=px(entries_[i].separator?9:rowHeight_);if(top+h>popupHeight_-px(6))break;
+     rows_[i]={px(6),top,popupWidth_-px(6),top+h};top+=h;
+   }
+ }
+ void scroll(int delta){
+   int n=static_cast<int>(entries_.size());if(!n)return;
+   int next=(std::max)(0,(std::min)(n-1,first_+delta));
+   if(next>first_&&rows_.size()==entries_.size()&&rows_.back().bottom>rows_.back().top)return;
+   if(next!=first_){first_=next;hover_=pressed_=-1;layoutRows();InvalidateRect(popup_,nullptr,FALSE);}
+ }
+ void ensureVisible(int i){
+   if(i<0||i>=static_cast<int>(entries_.size()))return;
+   if(i<first_){first_=i;layoutRows();}
+   while(rows_[i].bottom<=rows_[i].top&&first_<i){++first_;layoutRows();}
+ }
+ void startMaterial(){
+   acrylic_.reset();if(!wantsMaterial_||!popup_)return;
+   acrylic_.nativeParameters(theme_.bg,12,65);
+   auto white=hdrRequested_?display::calibratedWhite(display::query(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST)).capability):0u;
+   if(white&&acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_,true,false,white))return;
+   acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
+ }
+ void resizePage(){
+   RECT r{};GetWindowRect(popup_,&r);MONITORINFO mi{};mi.cbSize=sizeof(mi);
+   if(!GetMonitorInfoW(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST),&mi))return;
+   int height=px(12),width=px(240);
+   for(auto& e:entries_){MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(measure(owner_,&a)){height+=a.itemHeight;width=(std::max)(width,static_cast<int>(a.itemWidth)+px(12));}}
+   popupHeight_=(std::min)(height,int(mi.rcWork.bottom-mi.rcWork.top));popupWidth_=(std::min)(width,int(mi.rcWork.right-mi.rcWork.left));
+   first_=0;hover_=pressed_=-1;layoutRows();
+   acrylic_.reset();SetWindowPos(popup_,nullptr,(std::max)(int(mi.rcWork.left),(std::min)(int(r.left),int(mi.rcWork.right)-popupWidth_)),(std::max)(int(mi.rcWork.top),(std::min)(int(r.top),int(mi.rcWork.bottom)-popupHeight_)),popupWidth_,popupHeight_,SWP_NOACTIVATE|SWP_NOZORDER);
+   HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
+   SetPropW(popup_,L"Daste.MenuRowCount",reinterpret_cast<HANDLE>(INT_PTR(entries_.size())));startMaterial();InvalidateRect(popup_,nullptr,FALSE);
+ }
+ void backPage(){if(parents_.empty())return;entries_=std::move(parents_.back());parents_.pop_back();resizePage();}
+ void activate(int i){
+   if(!enabled(i))return;
+   if(entries_[i].back){backPage();return;}
+   if(entries_[i].children.empty()){finish(entries_[i].id);return;}
+   auto children=std::move(entries_[i].children);
+   // Keep the parent's tree intact for subsequent visits.
+   entries_[i].children=children;
+   parents_.push_back(std::move(entries_));entries_=std::move(children);
+   Entry back;back.label=L"‹ "+parents_.back()[i].label;back.back=true;entries_.insert(entries_.begin(),std::move(back));resizePage();
+ }
  void step(int delta){
    if(entries_.empty())return;int n=static_cast<int>(entries_.size()),i=hover_;
    if(i<0)i=delta>0?-1:0;
-   for(int k=0;k<n;++k){i=(i+delta+n)%n;if(enabled(i)){setHover(i);return;}}
+   for(int k=0;k<n;++k){i=(i+delta+n)%n;if(enabled(i)){ensureVisible(i);setHover(i);return;}}
  }
  void finish(UINT result=0){if(finished_)return;finished_=true;chosen_=result;if(popup_&&GetCapture()==popup_)ReleaseCapture();}
  // One paint implementation for live display and Win32 window capture.
@@ -45,7 +95,7 @@ class NativeMenu {
    if(!dc)return;
    RECT bounds{};GetClientRect(hwnd,&bounds);fill(dc,bounds,theme_.card);
    for(int i=0;i<static_cast<int>(entries_.size())&&i<static_cast<int>(rows_.size());++i){
-     auto& e=entries_[i];DRAWITEMSTRUCT d{};d.CtlType=ODT_MENU;d.itemID=e.id;d.hDC=dc;d.rcItem=rows_[i];d.itemData=reinterpret_cast<ULONG_PTR>(&e);
+     if(rows_[i].bottom<=rows_[i].top)continue;auto& e=entries_[i];DRAWITEMSTRUCT d{};d.CtlType=ODT_MENU;d.itemID=e.id;d.hDC=dc;d.rcItem=rows_[i];d.itemData=reinterpret_cast<ULONG_PTR>(&e);
      if(i==hover_)d.itemState|=ODS_SELECTED;if(e.state&(MFS_DISABLED|MFS_GRAYED))d.itemState|=ODS_DISABLED;if(e.state&MFS_CHECKED)d.itemState|=ODS_CHECKED;
      draw(&d);
    }
@@ -82,24 +132,27 @@ class NativeMenu {
      if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){RECT r{};GetClientRect(hwnd,&r);PatBlt(reinterpret_cast<HDC>(wp),0,0,r.right,r.bottom,BLACKNESS);}
      return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(material&&self->acrylic_.hdrActive()?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
    case WM_PRINT:case WM_PRINTCLIENT:
      self->paintPopup(hwnd,reinterpret_cast<HDC>(wp));return 0;
    case WM_MOUSEMOVE:self->setHover(self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;
+   case WM_MOUSEWHEEL:self->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;
    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:
      self->pressed_=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
      {RECT r{};GetClientRect(hwnd,&r);POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(!PtInRect(&r,pt))self->finish();}
      return 0;
    case WM_LBUTTONUP:case WM_RBUTTONUP:{
-     int i=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));if(i>=0&&i==self->pressed_)self->finish(self->entries_[i].id);self->pressed_=-1;return 0;
+     int i=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));if(i>=0&&i==self->pressed_)self->activate(i);self->pressed_=-1;return 0;
    }
    case WM_KEYDOWN:
-     if(wp==VK_ESCAPE){self->finish();return 0;}
+     if(wp==VK_ESCAPE){if(self->parents_.empty())self->finish();else self->backPage();return 0;}
+     if(wp==VK_LEFT){self->backPage();return 0;}
+     if(wp==VK_RIGHT){if(self->enabled(self->hover_)&&!self->entries_[self->hover_].children.empty())self->activate(self->hover_);return 0;}
      if(wp==VK_DOWN||wp==VK_UP){self->step(wp==VK_DOWN?1:-1);return 0;}
      if(wp==VK_HOME||wp==VK_END){self->hover_=-1;self->step(wp==VK_HOME?1:-1);return 0;}
-     if(wp==VK_RETURN||wp==VK_SPACE){if(self->enabled(self->hover_))self->finish(self->entries_[self->hover_].id);return 0;}break;
+     if(wp==VK_RETURN||wp==VK_SPACE){if(self->enabled(self->hover_))self->activate(self->hover_);return 0;}break;
    case WM_ACTIVATE:if(LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
    case WM_CANCELMODE:case WM_CAPTURECHANGED:case WM_CLOSE:self->finish();return 0;
    }
@@ -119,8 +172,8 @@ class NativeMenu {
      MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return fallback(3);
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
    }
-   if(popupHeight_>mi.rcWork.bottom-mi.rcWork.top||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
-   int top=px(6);for(auto& e:entries_){int height=px(e.separator?9:rowHeight_);rows_.push_back(RECT{px(6),top,popupWidth_-px(6),top+height});top+=height;}
+   if(mi.rcWork.bottom-mi.rcWork.top<px(rowHeight_+12)||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
+   popupHeight_=(std::min)(popupHeight_,int(mi.rcWork.bottom-mi.rcWork.top));first_=0;layoutRows();
    WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DROPSHADOW;
    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return fallback(5);
    if(y+popupHeight_>mi.rcWork.bottom)y-=popupHeight_;
@@ -132,10 +185,7 @@ class NativeMenu {
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
-   if(wantsMaterial_){
-     acrylic_.nativeParameters(theme_.bg,12,65);
-     acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
-   }
+   startMaterial();
    finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;
@@ -144,25 +194,33 @@ public:
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77){
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
+   original_=original;hdrRequested_=hdrRequested;
    materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity);
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
    theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))
      maxWidth_=(std::max)(px(160),(std::min)(px(410),int(mi.rcWork.right-mi.rcWork.left)-px(16)));
    else maxWidth_=px(320);
-   int count=GetMenuItemCount(original);if(count<=0||count>128)return false;
-   entries_.reserve(count);
-   for(int i=0;i<count;++i){
-     MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_ID|MIIM_STATE|MIIM_FTYPE|MIIM_SUBMENU;
-     if(!GetMenuItemInfoW(original,i,TRUE,&info)||info.hSubMenu||(info.fType&MFT_OWNERDRAW))return false;
-     Entry item;item.id=info.wID;item.state=info.fState;item.separator=(info.fType&MFT_SEPARATOR)!=0;
-     if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(original,i,label,512,MF_BYPOSITION))return false;item.label=chinese?dk::translate(label,true):label;}
-     entries_.push_back(std::move(item));
-   }
+   int total=0;
+   auto read=[&](auto&& self,HMENU source,std::vector<Entry>& out,int depth)->bool{
+     int count=GetMenuItemCount(source);if(count<=0||count>128||depth>8||total+count>512)return false;
+     total+=count;out.reserve(count);
+     for(int i=0;i<count;++i){
+       MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_ID|MIIM_STATE|MIIM_FTYPE|MIIM_SUBMENU;
+       if(!GetMenuItemInfoW(source,i,TRUE,&info)||(info.fType&MFT_OWNERDRAW))return false;
+       Entry item;item.id=info.wID;item.state=info.fState;item.separator=(info.fType&MFT_SEPARATOR)!=0;
+       if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(source,i,label,512,MF_BYPOSITION))return false;item.label=chinese?dk::translate(label,true):label;}
+       if(info.hSubMenu){nested_=true;if(!self(self,info.hSubMenu,item.children,depth+1))return false;}
+       out.push_back(std::move(item));
+     }
+     return true;
+   };
+   if(!read(read,original,entries_,0))return false;
    font_=CreateFontW(-px(fontSize_),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
    background_=CreateSolidBrush(rgb(theme_.card));menu_=CreatePopupMenu();
    if(!font_||!background_||!menu_)return false;
+   if(nested_)return true; // original hierarchy is retained for accessibility fallback.
    MENUINFO mi2{};mi2.cbSize=sizeof(mi2);mi2.fMask=MIM_BACKGROUND;mi2.hbrBack=background_;SetMenuInfo(menu_,&mi2);
    for(UINT i=0;i<entries_.size();++i){
      auto& item=entries_[i];MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_FTYPE|MIIM_STATE|MIIM_ID|MIIM_DATA;
@@ -178,7 +236,7 @@ public:
    result=runPopup(owner,false);return true;
  }
  UINT track(HWND owner,UINT flags,int x,int y){
-   if(!openPopup(owner,x,y))return TrackPopupMenu(menu_,flags,x,y,0,owner,nullptr);
+   if(!openPopup(owner,x,y))return TrackPopupMenu(nested_?original_:menu_,flags,x,y,0,owner,nullptr);
    return runPopup(owner,true);
  }
 private:
@@ -208,7 +266,9 @@ public:
      if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
      SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:item->id==5?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink));
      RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};
+     if(!item->children.empty())label.right-=px(16);
      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+     if(!item->children.empty()){RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
      if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));
      }else if(item->id<1000||item->id>=1007){

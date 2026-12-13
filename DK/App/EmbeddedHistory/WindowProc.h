@@ -12,7 +12,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp!=accessSerial||busy||transition.closing()||drag.armed())return 0;
    LONG id=static_cast<LONG>(lp);
    if(boardsOpen){if(id<=-201&&id>=-205)boardCommand(hwnd,-201-id);else if(id==-206||id==-207){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));moveBoardSelection(hwnd,(id==-206?-1:1)*static_cast<int>(grid.capacity()));}else if(id<=-1000&&id>=-1100){auto i=static_cast<std::size_t>(-1000-id);if(i<=page.boards.size()){boardSelection=i;openSelectedBoard(hwnd);}}return 0;}
-   if(settingsOpen){if(nativeUpdate.installing())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(settingsIndexOpen){if(id==-305)selectSettingsCategory(hwnd);else if(id<=-700&&id>-700-static_cast<int>(std::size(settingsTabs)))goSettingsPage(hwnd,-700-id);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>-301-settingTabCount()){settingsPage=settingBank()-301-id;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;}
+   if(settingsOpen){if(nativeUpdate.installing())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(settingsIndexOpen){if(id==-305)selectSettingsCategory(hwnd);else if(id<=-700&&id>-700-publicSettingsCount)goSettingsPage(hwnd,publicSettingsPages[-700-id]);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>-301-settingTabCount()){goSettingsPage(hwnd,settingTabPage(-301-id));}return 0;}
    if(previewing){if(id<=-110&&id>=-114)previewAction(hwnd,-110-id);return 0;}
    if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;case -6:showHiddenPins(hwnd);break;}return 0;}
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
@@ -65,6 +65,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicLuminosity",65))));
      layout.stackPins=dk::panel::PanelProfile::GetProfileLong(L"DastePinnedStack",1)!=0;
      themeMode=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAnimations",1)!=0;materialPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0;materialMode=(std::max)(1,(std::min)(8,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12)));accentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0));if(accentIndex<0||accentIndex>5)accentIndex=0;hoverAccentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteHoverAccent",0));if(hoverAccentIndex<0||hoverAccentIndex>6)hoverAccentIndex=0;glowPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteGlowPercent",100));if(glowPercent<0||glowPercent>200)glowPercent=100;language=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1?1:0;panelWidthPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelWidth",100));if(panelWidthPercent<72||panelWidthPercent>100)panelWidthPercent=100;panelHeightDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelHeight",0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100))));cardWidthDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCardWidth",220));if(cardWidthDip<184||cardWidthDip>268)cardWidthDip=220;layout.cardWidth=static_cast<float>(cardWidthDip);cacheMiB=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCacheMiB",4));if(cacheMiB!=2&&cacheMiB!=4&&cacheMiB!=8&&cacheMiB!=16)cacheMiB=4;renderer.cacheBudget(cacheMiB);uiStyle=dk::UiStyle{};uiRevision=0;uiLastText.clear();updateLanguage(hwnd);applyTheme(hwnd);
+     hdrPreference=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1));if(hdrPreference<0||hdrPreference>2)hdrPreference=1;renderer.requestHdr(hdrPreference!=0);
      uiWatch.start(hwnd,uiReload);reloadUiStyle(hwnd,true);
      remoteAuto=dk::panel::PanelProfile::GetProfileLong(L"DasteUiAutoUpdate",1)!=0;remoteManual=false;remoteHighwater=(std::max)(0,(std::min)(9999,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiRemoteRevision31",0))));remoteStatus=remoteAuto?dk::UiRemoteStatus::idle:dk::UiRemoteStatus::paused;
      if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}if(remoteUi.pending())SetTimer(hwnd,remoteResultTimer,250,nullptr);
@@ -268,7 +269,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));switch(wp){case VK_ESCAPE:closeBoards(hwnd);return 0;case VK_LEFT:moveBoardSelection(hwnd,-1);break;case VK_RIGHT:moveBoardSelection(hwnd,1);break;case VK_UP:moveBoardSelection(hwnd,-static_cast<int>(grid.columns));break;case VK_DOWN:moveBoardSelection(hwnd,static_cast<int>(grid.columns));break;case VK_PRIOR:moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));break;case VK_NEXT:moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));break;case VK_HOME:moveBoardSelection(hwnd,-101);break;case VK_END:moveBoardSelection(hwnd,101);break;case VK_RETURN:case VK_SPACE:openSelectedBoard(hwnd);break;case VK_F2:boardCommand(hwnd,3);break;case VK_F3:if(boardSelection&&boardSelection<=page.boards.size())editHistoryKey(hwnd,page.boards[boardSelection-1].id,(GetKeyState(VK_SHIFT)&0x8000)?dk::HistoryShortcutAction::copyToGroup:dk::HistoryShortcutAction::pasteOrOpen);break;case VK_DELETE:boardCommand(hwnd,4);break;default:break;}return 0;}
    if(settingsOpen&&updateView){switch(wp){case VK_ESCAPE:updateAction(hwnd,0);break;case VK_TAB:case VK_RIGHT:case VK_DOWN:updateSelection=(updateSelection+1)%6;break;case VK_LEFT:case VK_UP:updateSelection=(updateSelection+5)%6;break;case VK_RETURN:case VK_SPACE:updateAction(hwnd,updateSelection);break;}InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(settingsOpen&&settingsIndexOpen){
-     int count=static_cast<int>(std::size(settingsTabs));
+     int count=publicSettingsCount;
      switch(wp){
        case VK_ESCAPE:case VK_F6:selectSettingsCategory(hwnd);return 0;
        case VK_LEFT:settingsIndexSelection=(settingsIndexSelection+count-1)%count;break;
@@ -278,7 +279,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        case VK_HOME:settingsIndexSelection=0;break;
        case VK_END:settingsIndexSelection=count-1;break;
        case VK_TAB:settingsIndexSelection=(settingsIndexSelection+count+((GetKeyState(VK_SHIFT)&0x8000)?-1:1))%count;break;
-       case VK_RETURN:case VK_SPACE:goSettingsPage(hwnd,settingsIndexSelection);return 0;
+       case VK_RETURN:case VK_SPACE:goSettingsPage(hwnd,publicSettingsPages[settingsIndexSelection]);return 0;
        default:return 0;
      }
      refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
@@ -286,7 +287,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(settingsOpen){switch(wp){
     case VK_ESCAPE:closeSettings(hwnd);return 0;
     case VK_F6:SetPropW(hwnd,L"Daste.SettingsF6Dispatched",reinterpret_cast<HANDLE>(INT_PTR(1)));selectSettingsCategory(hwnd);return 0;
-    case VK_TAB:{int count=settingTabCount();settingsPage=settingBank()+(settingsPage-settingBank()+((GetKeyState(VK_SHIFT)&0x8000)?count-1:1))%count;settingsSelection=0;animateSettings(hwnd);break;}
+    case VK_TAB:{int count=settingTabCount();goSettingsPage(hwnd,settingTabPage((activeSettingTab()+((GetKeyState(VK_SHIFT)&0x8000)?count-1:1))%count));break;}
     case VK_UP:{int col=settingsSelection%2,row=settingsSelection/2;int candidate=(settingsGeometry(clientWidth(hwnd)).rows-1)*2+col;if(row>0)settingsSelection-=2;else settingsSelection=candidate<settingCount()?candidate:settingCount()-1;break;}
     case VK_DOWN:if(settingsSelection+2<settingCount())settingsSelection+=2;else settingsSelection%=2;break;
     case VK_LEFT:settingsSelection=(settingsSelection+settingCount()-1)%settingCount();break;
@@ -384,7 +385,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    if(settingsOpen&&updateView){return 0;}
    if(settingsOpen&&settingsIndexOpen){
-     int tile=-1;for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i)if(categoryRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){tile=i;break;}
+     int tile=-1;for(int i=0;i<publicSettingsCount;++i)if(categoryRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){tile=i;break;}
      if(tile!=settingHover){settingHover=tile;InvalidateRect(hwnd,nullptr,FALSE);}
      TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;
    }
@@ -458,10 +459,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(boardsOpen){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));if(msg==WM_LBUTTONDOWN){for(int i=0;i<5;++i)if(grid.toolbar(i).contains(x,y)){boardCommand(hwnd,i);return 0;}if(grid.prev().contains(x,y)){moveBoardSelection(hwnd,-static_cast<int>(grid.capacity()));return 0;}if(grid.next().contains(x,y)){moveBoardSelection(hwnd,static_cast<int>(grid.capacity()));return 0;}}auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot)if(grid.tile(slot).contains(x,y)){boardSelection=first+slot;if(msg==WM_LBUTTONDBLCLK)openSelectedBoard(hwnd);else{refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}break;}return 0;}
    if(settingsOpen&&updateView){if(msg==WM_LBUTTONDOWN)for(int i=0;i<6;++i)if(updateActionRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){updateSelection=i;updateAction(hwnd,i);break;}return 0;}
    if(settingsOpen&&settingsIndexOpen){
-     if(msg==WM_LBUTTONDOWN)for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i)if(categoryRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){goSettingsPage(hwnd,i);break;}
+     if(msg==WM_LBUTTONDOWN)for(int i=0;i<publicSettingsCount;++i)if(categoryRect(clientWidth(hwnd),clientHeight(hwnd),i).contains(x,y)){goSettingsPage(hwnd,publicSettingsPages[i]);break;}
      return 0;
    }
-   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<settingTabCount();++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){settingsPage=settingBank()+i;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
+   if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<settingTabCount();++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){goSettingsPage(hwnd,settingTabPage(i));return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;changeSetting(hwnd,i);break;}}return 0;}
    if(previewing){
      const auto toolbar=dk::PreviewToolbar(clientWidth(hwnd),previewEditing,previewEdit!=nullptr);
      const int command=toolbar.at(x,y);

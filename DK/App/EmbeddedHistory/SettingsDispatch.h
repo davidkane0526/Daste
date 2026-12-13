@@ -4,7 +4,7 @@
 namespace dk_native {
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
- if(settingsPage==displayPage){if(choice==6){renderer.requestHdr(!renderer.hdrRequested());refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}else if(choice==7)goSettingsPage(hwnd,systemPage);}
+ if(settingsPage==displayPage){if(choice==6){hdrPreference=(hdrPreference+1)%3;dk::panel::PanelProfile::SetProfileLong(L"DasteHdrPreference",hdrPreference);if(hdrPreference==2)renderer.requestHdr(false);renderer.requestHdr(hdrPreference!=0);refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}else if(choice==7)goSettingsPage(hwnd,systemPage);}
  else if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
  else if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
  else if(settingsPage==appearancePage){

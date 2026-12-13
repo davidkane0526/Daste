@@ -280,11 +280,11 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  }else if(settingsOpen){
    if(updateView){for(int i=0;i<6;++i)add(-401-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeUpdate.installing()||(nativeUpdate.running()&&i!=0&&i!=5)||(i==2&&nativeAvailable<=dk::programVersion))?STATE_SYSTEM_UNAVAILABLE:0),updateActionRect(w,clientHeight(hwnd),i),updateActionName(i));result.focused=updateSelection+1;return result;}
    if(settingsIndexOpen){
-     for(int i=0;i<static_cast<int>(std::size(settingsTabs));++i)add(-700-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==settingsIndexSelection?STATE_SYSTEM_SELECTED:0),categoryRect(w,clientHeight(hwnd),i),tr(settingsTabs[i]));
+     for(int i=0;i<publicSettingsCount;++i)add(-700-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==settingsIndexSelection?STATE_SYSTEM_SELECTED:0),categoryRect(w,clientHeight(hwnd),i),tr(settingsTabs[publicSettingsPages[i]]));
      add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"Settings"));
      result.focused=settingsIndexSelection+1;return result;
    }
-   for(int i=0;i<settingTabCount();++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingBank()+i]));
+   for(int i=0;i<settingTabCount();++i)add(-301-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,settingTab(w,i),tr(settingsTabs[settingTabPage(i)]));
    for(int i=0;i<settingCount();++i)add(-101-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeSettingReadOnly(i)||syncReadOnly(i))?STATE_SYSTEM_READONLY:0),settingRect(w,i),std::wstring(settingName(i))+L": "+settingValue(i));
    add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"All settings categories"));
    result.focused=settingsSelection+settingTabCount()+1;

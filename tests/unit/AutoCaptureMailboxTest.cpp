@@ -35,6 +35,13 @@ int main(){
  AutoCapturePolicy policy{L"notepad.exe;paint.exe",L"notepad.exe",true};
  assert(autoPolicyValid(policy)&&autoOwnerAllowed(policy,L"PAINT.EXE")&&!autoOwnerAllowed(policy,L"notepad.exe"));
  assert(!autoPolicyValid({L"*.exe",L"",false}));
+ AutoCapturePolicy allKnown{L"@all-known",L"excel.exe",true};assert(autoPolicyValid(allKnown));
+ auto broad=windowsCapturePolicy(allKnown);assert(broad.allKnownApplications&&!broad.allLocalApplications);
+ assert(sourceAllowed(broad,windowsCaptureSource(L"chrome.exe")));
+ assert(!sourceAllowed(broad,windowsCaptureSource(L"excel.exe")));
+ assert(!sourceAllowed(broad,windowsCaptureSource(L"keepass.exe")));
+ auto uncertain=windowsCaptureSource(L"chrome.exe");uncertain.uncertainOwner=true;assert(!sourceAllowed(broad,uncertain));
+ assert(!sourceAllowed(broad,windowsCaptureSource(L"chrome.exe",true)));
  ClipboardPayload mixed=p;
  assert(mixed.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
  assert(projectAutoPayload(mixed,false)==std::optional<ClipboardPayload>(p));
