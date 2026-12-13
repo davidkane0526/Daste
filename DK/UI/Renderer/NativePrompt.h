@@ -105,7 +105,7 @@ struct Modal {
   RECT r{};if(!white||!GetClientRect(hwnd,&r)||r.right<=0||r.bottom<=0)return false;
   hdrTransition=true;dialogChrome::clearKeyed(hwnd);
   bool ok=hdrSurface.start(hwnd,r.right,r.bottom,float(GetDpiForWindow(hwnd)),dark,8,true,false,white);
-  ok=ok&&paintHdr(hwnd);
+  ok=ok&&hdrSurface.hdrActive()&&paintHdr(hwnd);
   if(ok)hdrMonitor=monitor;
   hdrTransition=false;
   if(!ok)stopHdr(hwnd,true);return ok;

@@ -708,9 +708,13 @@ int selfTest(bool acrylic=false){
    // Real native message dialog and control dispatch; HDR is attempted only
    // if the actual monitor allows it. The timer closes the isolated fixture.
    auto timer=SetTimer(nullptr,0,250,[](HWND,UINT,UINT_PTR, DWORD){
-    HWND dialog=GetActiveWindow();if(!dialog||dialog==dk_native::panel)return;
-    wchar_t cls[32]{};GetClassNameW(dialog,cls,32);if(lstrcmpiW(cls,L"#32770")!=0)return;
-    if(auto button=GetDlgItem(dialog,IDYES))SendMessageW(button,BM_CLICK,0,0);else PostMessageW(dialog,WM_CLOSE,0,0);
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND dialog,LPARAM)->BOOL{
+     wchar_t cls[32]{},title[64]{};GetClassNameW(dialog,cls,32);GetWindowTextW(dialog,title,64);
+     if(lstrcmpiW(cls,L"#32770")!=0||lstrcmpW(title,L"Daste self-test")!=0)return TRUE;
+     if(auto button=GetDlgItem(dialog,IDYES)){SendMessageW(button,BM_CLICK,0,0);}
+     else PostMessageW(dialog,WM_CLOSE,0,0);
+     return FALSE;
+    },0);
    });
    if(!timer)return 54;
    dk_native::busy=true;

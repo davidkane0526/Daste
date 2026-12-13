@@ -23,8 +23,8 @@ int main(){
  assert(fp[4]==0&&fp[5]==0&&fp[6]==0&&fp[7]==0x3c00);
  assert(!dk::pngThumbnail(pq,sizeof(pq)).hdrPixels);
  assert(native.hdrEncoding==dk::Thumbnail::HdrEncoding::pq&&native.storageBytes()==24);
- auto small=dk::pngThumbnail(pq,sizeof(pq),1,nullptr,0,true);
- assert(small.hdrWidth==1&&small.hdrHeight==1&&small.storageBytes()==12);
+ auto reducedHdr=dk::pngThumbnail(pq,sizeof(pq),1,nullptr,0,true);
+ assert(reducedHdr.hdrWidth==1&&reducedHdr.hdrHeight==1&&reducedHdr.storageBytes()==12);
  auto hlg=std::vector<std::uint8_t>(pq,pq+sizeof(pq));hlg[42]=18;
  const auto checksum=dk::hdr_png::crc32(hlg.data()+37,8);
  for(unsigned i=0;i<4;++i)hlg[45+i]=static_cast<std::uint8_t>(checksum>>(24-8*i));
