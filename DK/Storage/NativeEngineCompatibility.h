@@ -32,11 +32,32 @@ public:
  void stopLegacyNetwork()override{}
  bool protectedBoard(std::int64_t id)override{return id<=0;}
  void pasteDispatched(const std::vector<std::int64_t>& ids)override{try{S store(path_,false);store.recordPaste(ids);}catch(...){}}
+ void pasteDispatchedWithOrder(const std::vector<std::int64_t>& ids,int updateOrderOverride)override{
+  try{S store(path_,false);store.recordPaste(ids,static_cast<std::int64_t>(std::time(nullptr))*1000,updateOrderOverride);}catch(...){}
+ }
  std::int64_t copyBuffer(unsigned slot)override{try{S store(path_,false);return store.copyBuffer(slot);}catch(...){return 0;}}
  std::size_t cleanupNativeHistory()override{S store(path_,false);return store.cleanupHistory(static_cast<std::int64_t>(std::time(nullptr))*1000);}
- std::int64_t historyPosition(unsigned offset)override{
+ std::size_t deleteUnprotectedNativeHistory()override{S store(path_,false);return store.deleteUnprotectedClips();}
+ std::int64_t historyPosition(unsigned offset)override{return historyPositionInGroup(offset,0);}
+ std::int64_t historyPositionInGroup(unsigned offset,std::int64_t group)override{
   if(offset>1000009)return 0;
-  try{S store(path_,false);auto q=sqlite_write::prepare(store.db_.get(),"SELECT id FROM clips WHERE is_group=0 ORDER BY pin DESC,rank DESC,id DESC LIMIT 1 OFFSET ?");sqlite_write::integer(q.get(),1,offset);return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):0;}catch(...){return 0;}
+  try{
+   S store(path_,false);
+   if(group>0){
+    auto q=sqlite_write::prepare(store.db_.get(),"SELECT id FROM clips WHERE is_group=0 AND parent_id=? ORDER BY group_pin DESC,group_rank DESC,id DESC LIMIT 1 OFFSET ?");
+    sqlite_write::integer(q.get(),1,group);sqlite_write::integer(q.get(),2,offset);
+    return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):0;
+   }
+   auto q=sqlite_write::prepare(store.db_.get(),"SELECT id FROM clips WHERE is_group=0 ORDER BY pin DESC,rank DESC,id DESC LIMIT 1 OFFSET ?");
+   sqlite_write::integer(q.get(),1,offset);
+   return sqlite3_step(q.get())==SQLITE_ROW?sqlite3_column_int64(q.get(),0):0;
+  }catch(...){return 0;}
+ }
+ std::int64_t nativeSyncReceivedCount()override{
+  try{S store(path_,false);return S::scalar(store.db_.get(),"SELECT count(*) FROM native_receipts");}catch(...){return 0;}
+ }
+ std::int64_t nativeSyncSentCount()override{
+  return settings_.integer(u"DasteNativeTotalSyncSent",0);
  }
  bool backupNativeHistory(const std::string& destination)override{
   if(destination.empty()||destination==path_)return false;

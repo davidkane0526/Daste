@@ -30,9 +30,11 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  dk::win32::ClipboardSnapshot bufferClipboard_;
  dk::win32::Win32ClipboardPayloadWriter* bufferWriter_=nullptr;
  dk::app::Win32NativeRuntime* bufferCapture_=nullptr;
+ dk::win32::NativeShell* shell_=nullptr;
  enum class BufferCopyPhase{idle,releaseKeys,awaitClipboard,awaitCommit};
  BufferCopyPhase bufferCopy_=BufferCopyPhase::idle;
- unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false;ULONGLONG copyDeadline_=0,copyReadyAt_=0;DWORD delayedGeneration_=0;
+ unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false,copySaveOnly_=false,quickUpdateOrder_=false;ULONGLONG copyDeadline_=0,copyReadyAt_=0;DWORD delayedGeneration_=0;
+ dk::ShortcutSlot lastPositionSlot_{};ULONGLONG lastPositionTick_=0;
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
  static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
@@ -70,7 +72,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
-  if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;if(copyGroup_&&bufferCapture_)bufferCapture_->disarmGroupCapture();copyGroup_=0;groupSequence_=0;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
+  if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;copySaveOnly_=false;if(copyGroup_&&bufferCapture_)bufferCapture_->disarmGroupCapture();copyGroup_=0;groupSequence_=0;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
  }
  void completeBufferRestore()noexcept{
   if(!bufferClipboard_.ready()||!restoreAt_)return;
@@ -96,17 +98,18 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   // Never restore after timeout or failed capture: a cut selection may
   // exist only on the current clipboard. Keep it accessible to the user.
   if(GetTickCount64()>=copyDeadline_){finishBufferRestore(true);return;}
+  const bool directAction=copyGroup_!=0||copySaveOnly_;
   if(bufferCopy_==BufferCopyPhase::releaseKeys){
-   if((copyGroup_?GetClipboardSequenceNumber()!=groupSequence_:!bufferClipboard_.originalIntact())||!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
+   if((directAction?GetClipboardSequenceNumber()!=groupSequence_:!bufferClipboard_.originalIntact())||!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
    if(dk::win32::modifiersDown())return;
-   if(!quickTarget_.sendBoundCopy(copyGroup_?groupSequence_:bufferClipboard_.originalSequence(),cut_)){finishBufferRestore(true);return;}
+   if(!quickTarget_.sendBoundCopy(directAction?groupSequence_:bufferClipboard_.originalSequence(),cut_)){finishBufferRestore(true);return;}
    bufferCopy_=BufferCopyPhase::awaitClipboard;copyDeadline_=GetTickCount64()+1500;
    copyReadyAt_=0;delayedGeneration_=0;return;
   }
   if(bufferCopy_==BufferCopyPhase::awaitClipboard){
    if(!quickTarget_.focusedTarget()){finishBufferRestore(true);return;}
    dk::win32::Win32ClipboardCapturePort port;auto observed=port.observe();
-   if(!observed.ready()||observed.token.generation==(copyGroup_?groupSequence_:bufferClipboard_.originalSequence()))return;
+   if(!observed.ready()||observed.token.generation==(directAction?groupSequence_:bufferClipboard_.originalSequence()))return;
    DWORD pid=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(static_cast<UINT_PTR>(observed.token.owner)),&pid);
    if(!pid||(pid!=quickTarget_.pid&&pid!=quickTarget_.focusProcess)){finishBufferRestore(true);return;}
    if(!copyReadyAt_){
@@ -116,6 +119,11 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
    }
    if(delayedGeneration_!=observed.token.generation){finishBufferRestore(true);return;}
    if(GetTickCount64()<copyReadyAt_)return;
+   if(copySaveOnly_){
+    const bool saved=manualSave_&&manualSave_(manualSaveContext_);
+    finishBufferRestore(!saved);
+    return;
+   }
    if(!copyGroup_&&!bufferClipboard_.markExternalReplacement(observed.token))return;
    if(!bufferCapture_||!(copyGroup_?bufferCapture_->requestGroupCapture(observed.token,copyGroup_):bufferCapture_->requestBufferCapture(observed.token,copySlot_))){finishBufferRestore(true);return;}
    dk::win32::traceClipboardRestore("buffer-copy-request",static_cast<DWORD>(observed.token.generation),static_cast<long>(copySlot_));
@@ -126,16 +134,23 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   dk::win32::traceClipboardRestore("buffer-copy-commit",0,result);
   if(result<0){finishBufferRestore(true);return;}
   if(copyGroup_){finishBufferRestore();dk::historyCommitted();return;} // Group copy leaves the selected data on the clipboard.
+  if(copySlot_<5&&backend_){
+   static constexpr const char16_t* soundKeys[]={u"DasteNativeBuffer1Sound",u"DasteNativeBuffer2Sound",u"DasteNativeBuffer3Sound",u"DasteNativeBuffer4Sound",u"DasteNativeBuffer5Sound"};
+   if(backend_->settings().integer(soundKeys[copySlot_],0)!=0){
+    const auto wav=backend_->settings().text(u"DasteToolCopySound",u"");
+    dk::win32::tools::playBufferSound(std::wstring(reinterpret_cast<const wchar_t*>(wav.data()),wav.size()));
+   }
+  }
   KillTimer(owner_,copyTimer);bufferCopy_=BufferCopyPhase::idle;copyRestore_=true;scheduleBufferRestore(false);
  }
  void completeQuickPaste()noexcept{
   if(!quickId_)return;
-  if(GetTickCount64()>=quickDeadline_||!quickTarget_.focusedTarget()||GetClipboardSequenceNumber()!=quickSequence_){KillTimer(owner_,quickTimer);quickId_=0;scheduleBufferRestore(false);return;}
+  if(GetTickCount64()>=quickDeadline_||!quickTarget_.focusedTarget()||GetClipboardSequenceNumber()!=quickSequence_){KillTimer(owner_,quickTimer);quickId_=0;quickUpdateOrder_=false;scheduleBufferRestore(false);return;}
   if(dk::win32::modifiersDown())return;
   KillTimer(owner_,quickTimer);
-  const auto id=quickId_;quickId_=0;
+  const auto id=quickId_;const bool updateOrder=quickUpdateOrder_;quickId_=0;quickUpdateOrder_=false;
   const bool sent=quickTarget_.sendBoundPaste(quickSequence_);
-  if(sent)try{backend_->engineCompatibility().pasteDispatched({id});dk::historyCommitted();}catch(...){}
+  if(sent)try{backend_->engineCompatibility().pasteDispatchedWithOrder({id},updateOrder);dk::historyCommitted();}catch(...){}
   scheduleBufferRestore(sent);
  }
 public:
@@ -144,6 +159,29 @@ public:
  void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
  void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void bindBufferCapture(dk::app::Win32NativeRuntime* runtime)noexcept override{bufferCapture_=runtime;}
+ void bindNativeShell(dk::win32::NativeShell* shell)noexcept override{shell_=shell;}
+ bool setTrayIconVisible(bool visible)noexcept override{return shell_&&shell_->setTrayVisible(visible);}
+ bool trayIconVisible()const noexcept override{return shell_&&shell_->trayVisible();}
+ void notifySyncClipReceived(std::int64_t)noexcept override{
+  if(!shell_||!backend_)return;
+  const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
+  shell_->showNotification(L"Daste",zh?L"已收到可信设备同步的剪贴板条目":L"Received a synchronized clip from a trusted device");
+ }
+ bool resetLocalCaptureFilters(HWND hwnd)noexcept override{
+  try{
+   if(!persistentSync_||!backend_)return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   if(MessageBoxW(hwnd,chinese?L"重置应用白名单、黑名单及内容排除规则为默认值？":L"Reset application allowlist, exclusion list, and content exclusions to defaults?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   dk::sync::win::HistoryFile file(dk::win32::standalonePath());
+   const dk::sync::AutoCapturePolicy defaults{L"*",{},true};
+   if(!dk::win32::saveStandaloneNamedConsent(file,defaults,true)||!dk::win32::saveStandalonePolicy(file,defaults))return false;
+   if(auto* book=backend_->applicationRules()){
+    for(std::size_t i=0;i<dk::rules::slots;++i)book->replace(dk::rules::List::exclusions,i,u"");
+   }
+   MessageBoxW(hwnd,chinese?L"过滤规则已重置。应用列表更改将在重启 Daste 后生效。":L"Filters reset. Application allowlist changes apply on next Daste restart.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   return true;
+  }catch(...){return false;}
+ }
  bool copySelectionToGroup(HWND panel,std::int64_t group)noexcept override{
   if(group<=0||!panel||!dk_native::pasteTargetPort.validTarget()||!dk_native::foregroundBelongsToPanel(panel))return false;
   auto target=dk_native::pasteTarget;
@@ -170,10 +208,17 @@ public:
  void runShortcut(dk::ShortcutSlot slot,std::int64_t directId,std::int64_t group=0)noexcept{
   try{
    if(!backend_||!owner_||quickId_||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle||dk_native::busy||dk_native::previewEditing||importTask_.valid())return;
-   if(!directId&&!group&&(!dk::validShortcutSlot(slot)||(slot.group!=dk::ShortcutGroup::position&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
+   const bool copyAndSave=!directId&&!group&&slot.group==dk::ShortcutGroup::save&&slot.index==1;
+   const bool positionSlot=slot.group==dk::ShortcutGroup::position||slot.group==dk::ShortcutGroup::positionPlain;
+   if(!directId&&!group&&!copyAndSave&&(!dk::validShortcutSlot(slot)||(!positionSlot&&slot.group!=dk::ShortcutGroup::textOnly&&slot.group!=dk::ShortcutGroup::buffer)))return;
    auto root=GetForegroundWindow();if(!external(root))return;
    remember(root);if(root!=lastRoot_)return;
-   quickTarget_.bind(root,lastFocus_,backend_->applicationRules());if(!quickTarget_.focusedTarget())return;
+   quickTarget_.bind(root,lastFocus_,backend_->applicationRules(),&backend_->settings());if(!quickTarget_.focusedTarget())return;
+   if(copyAndSave){
+    groupSequence_=GetClipboardSequenceNumber();if(!groupSequence_||!manualSave_)return;
+    copySaveOnly_=true;copyGroup_=0;cut_=false;bufferCopy_=BufferCopyPhase::releaseKeys;copyDeadline_=GetTickCount64()+1500;
+    if(!SetTimer(owner_,copyTimer,25,nullptr)){finishBufferRestore(true);return;}completeBufferCopy();return;
+   }
    if(group){
     groupSequence_=GetClipboardSequenceNumber();if(!groupSequence_||!bufferCapture_||!bufferCapture_->armGroupCapture(quickTarget_.pid,quickTarget_.focusProcess))return;
     copyGroup_=group;cut_=false;bufferCopy_=BufferCopyPhase::releaseKeys;copyDeadline_=GetTickCount64()+1500;
@@ -185,21 +230,33 @@ public:
     if(!SetTimer(owner_,copyTimer,25,nullptr)){finishBufferRestore(true);return;}completeBufferCopy();return;
    }
    const auto start=std::clamp<int>(backend_->settings().integer(u"DasteNativeFirstPosition",1),1,1000000);
-   const auto id=directId?directId:slot.group==dk::ShortcutGroup::buffer?backend_->engineCompatibility().copyBuffer(slot.index/3):backend_->engineCompatibility().historyPosition(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index);
+   const bool useSelectedGroup=positionSlot&&backend_->settings().integer(u"DasteNativePositionUseSelectedGroup",0)!=0&&dk_native::board>0;
+   const auto posGroup=useSelectedGroup?dk_native::board:0;
+   const auto id=directId?directId:slot.group==dk::ShortcutGroup::buffer?backend_->engineCompatibility().copyBuffer(slot.index/3):backend_->engineCompatibility().historyPositionInGroup(slot.group==dk::ShortcutGroup::textOnly?0:static_cast<unsigned>(start-1)+slot.index,posGroup);
    if(id<=0)return;
+   bool plainPaste=slot.group==dk::ShortcutGroup::textOnly||slot.group==dk::ShortcutGroup::positionPlain;
+   if(!directId&&slot.group==dk::ShortcutGroup::position){
+    const auto now=GetTickCount64();
+    const auto dblMs=std::clamp<int>(backend_->settings().integer(u"DasteNativeDoubleShortcutTimeout",350),0,5000);
+    if(dblMs>0&&lastPositionSlot_.group==slot.group&&lastPositionSlot_.index==slot.index&&lastPositionTick_>0&&now>=lastPositionTick_&&now-lastPositionTick_<=static_cast<ULONGLONG>(dblMs))
+     plainPaste=true;
+    lastPositionSlot_=slot;lastPositionTick_=now;
+   }
    const bool buffer=slot.group==dk::ShortcutGroup::buffer;
    // Buffer paste always sends paste, independent of the history-panel
    // "copy only" setting. Never replace an original we cannot preserve.
    if(buffer&&(!bufferWriter_||!bufferClipboard_.capture()||!quickTarget_.focusedTarget()||!bufferClipboard_.originalIntact())){finishBufferRestore(true);return;}
    auto loader=backend_->clipboardLoader(u"");
    if(buffer){bufferWriter_->watchPublication();dk::win32::traceClipboardRestore("snapshot-ready",bufferClipboard_.originalSequence());}
-   if(!loader->load({{id},slot.group==dk::ShortcutGroup::textOnly?dk::PasteMode::PlainText:dk::PasteMode::Original}).loaded()){finishBufferRestore(buffer);return;}
+   if(!loader->load({{id},plainPaste?dk::PasteMode::PlainText:dk::PasteMode::Original}).loaded()){finishBufferRestore(buffer);return;}
    if(buffer&&!bufferClipboard_.markReplacement(bufferWriter_->takePublication())){finishBufferRestore(true);return;}
-   if(slot.group==dk::ShortcutGroup::position&&!backend_->settings().integer(u"DasteNativePasteOnPosition",1))return;
+   if(positionSlot&&!backend_->settings().integer(u"DasteNativePasteOnPosition",1))return;
    if(!buffer&&!backend_->engineCompatibility().panelBehavior(dk::PanelBehavior::pasteAfterSelection))return;
-   quickId_=id;quickSequence_=GetClipboardSequenceNumber();quickDeadline_=GetTickCount64()+1800;
-   if(!SetTimer(owner_,quickTimer,25,nullptr)){quickId_=0;scheduleBufferRestore(false);}else completeQuickPaste();
-  }catch(...){if(owner_)KillTimer(owner_,quickTimer);if(bufferWriter_)bufferWriter_->cancelPublication();quickId_=0;scheduleBufferRestore(false);}
+   quickId_=id;
+   quickUpdateOrder_=(!directId&&positionSlot)?(backend_->settings().integer(u"DasteNativeMoveClipsOnPosition",0)!=0):(backend_->settings().integer(u"DasteNativeUpdateOrderOnPaste",0)!=0);
+   quickSequence_=GetClipboardSequenceNumber();quickDeadline_=GetTickCount64()+1800;
+   if(!SetTimer(owner_,quickTimer,25,nullptr)){quickId_=0;quickUpdateOrder_=false;scheduleBufferRestore(false);}else completeQuickPaste();
+  }catch(...){if(owner_)KillTimer(owner_,quickTimer);if(bufferWriter_)bufferWriter_->cancelPublication();quickId_=0;quickUpdateOrder_=false;scheduleBufferRestore(false);}
  }
  std::wstring localCaptureSummary()noexcept override{
   try{if(!persistentSync_)return L"Review only";dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return L"Not configured";const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;return (saved->allowed==L"*"?(chinese?std::wstring(L"所有普通应用"):std::wstring(L"All ordinary apps")):saved->allowed)+(saved->images?(chinese?L" · 多格式":L" · rich formats"):(chinese?L" · 文本":L" · text"));}catch(...){return L"Unavailable";}
@@ -338,6 +395,18 @@ public:
   foreground_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,foregroundEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
   return true;
  }
+ bool deleteAllUnprotectedHistory(HWND hwnd)noexcept{
+  try{
+   if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   if(MessageBoxW(hwnd,chinese?L"永久删除全部未收藏且未置顶的历史条目？收藏、置顶及看板分组将保留。":L"Permanently delete all non-favorite, unpinned clipboard entries? Favorites, pinned clips, and pinboards are retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   const auto removed=backend_->engineCompatibility().deleteUnprotectedNativeHistory();
+   dk::historyCommitted();
+   const auto msg=(chinese?std::wstring(L"已删除未保护条目："):std::wstring(L"Unprotected entries removed: "))+std::to_wstring(removed);
+   MessageBoxW(hwnd,msg.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
+   return true;
+  }catch(...){return false;}
+ }
  HMENU buildTrayMenu(bool chinese,bool capturing){
    HMENU popup=CreatePopupMenu();if(!popup)return nullptr;
    AppendMenuW(popup,MF_STRING,1,chinese?L"打开剪贴板历史":L"Open clipboard history");
@@ -347,9 +416,12 @@ public:
    AppendMenuW(popup,MF_STRING|(capturing?MF_CHECKED:0),5,chinese?L"剪贴板捕获":L"Clipboard capture");
    AppendMenuW(popup,MF_STRING,11,chinese?L"保存当前剪贴板":L"Save current clipboard");
    if(persistentSync_){
+    AppendMenuW(popup,MF_STRING,14,chinese?L"新建条目…":L"New clip...");
+    AppendMenuW(popup,MF_STRING,15,chinese?L"导入条目文件…":L"Import clip file...");
     AppendMenuW(popup,MF_STRING,6,chinese?L"备份数据库":L"Back up database");
     AppendMenuW(popup,MF_STRING,7,chinese?L"合并历史 / 恢复备份":L"Merge history / restore backup");
     AppendMenuW(popup,MF_STRING,13,chinese?L"清理过期及超量条目":L"Run retention cleanup");
+    AppendMenuW(popup,MF_STRING,16,chinese?L"清空未保护条目":L"Delete unprotected clips");
     AppendMenuW(popup,MF_STRING,12,chinese?L"导入旧版设置":L"Import legacy preferences");
     AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");
    }
@@ -363,12 +435,12 @@ public:
  HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
    for(const auto& item:expected){
-    if(!persistentSync_&&((item.id>=6&&item.id<=8)||item.id==12||item.id==13))continue;
+    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=16)))continue;
     MENUITEMINFOW info{sizeof(info)};wchar_t label[128]{};
     info.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING;info.dwTypeData=label;info.cch=128;
     if(!GetMenuItemInfoW(menu,position++,TRUE,&info)){good=false;break;}
@@ -388,14 +460,17 @@ public:
   SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||cmd==12||cmd==13))return;
+  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=16)))return;
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
    else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
+   else if(cmd==14)actionResult(dk_native::createNewClipDialog(owner_));
+   else if(cmd==15)actionResult(dk_native::importClipFileDialog(owner_));
    else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
    else if(cmd==7)actionResult(openLocalImport(owner_));
    else if(cmd==13)actionResult(manageLocalHistoryAction(owner_,2));
+   else if(cmd==16)actionResult(deleteAllUnprotectedHistory(owner_));
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
@@ -409,7 +484,7 @@ public:
   dispatchTrayCommand(2);if(!dk_native::settingsOpen)return false;
   // Persistent-only actions must be no-ops in the disposable review host.
   const auto page=dk_native::settingsPage;
-  for(UINT cmd:{6u,7u,8u,12u,13u})dispatchTrayCommand(cmd);
+  for(UINT cmd:{6u,7u,8u,12u,13u,14u,15u,16u})dispatchTrayCommand(cmd);
   return dk_native::settingsOpen&&dk_native::settingsPage==page&&!importTask_.valid();
  }
  void activate(bool menu)noexcept override{
@@ -475,7 +550,7 @@ std::wstring chooseSource(){
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
 int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false){
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
  const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
@@ -501,7 +576,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!dk::sync::standalonePolicyValid(raw)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(raw)))return warning(L"Invalid capture application list.");
  if(namedCapture&&!raw.images)return warning(L"Extended local formats require explicit image/rich data consent.");
  const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nLocal capture applications: "+(raw.allowed==L"*"?std::wstring(L"All ordinary applications / 所有普通应用"):raw.allowed)+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local formats enabled. Only eligible portable formats can sync; other data stays local.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember this capture policy, including the selected local format mode, for future launches?";
- if(MessageBoxW(nullptr,prompt.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
+ if(!skipConsentPrompt&&MessageBoxW(nullptr,prompt.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
@@ -621,12 +696,29 @@ int selfTest(bool acrylic=false){
    {NativePanelFrontend standaloneMenu(true);if(!standaloneMenu.trayMenuSelfTest())return 44;}
   // Real Explorer restart remains a separate desktop acceptance gate.
   wchar_t ci[16]{};if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&!host.trayRecoverySelfTest())return 43;
-  // Exercise every supported native settings value and toggle without
+  // Exercise every supported native settings value and toggle in both languages without
   // calling the compatibility option facade or changing the real profile.
   {
    const auto previous=dk_native::settingsPage;
-   try{for(int page=0;page<static_cast<int>(std::size(dk_native::settingsTabs));++page){dk_native::settingsPage=page;for(int i=0;i<dk_native::settingCount();++i){if(!dk_native::settingName(i))return 40;(void)dk_native::settingValue(i);if(dk_native::nativeSettingSupported(i)&&!dk_native::nativeSettingReadOnly(i)&&page>=dk_native::capturePage&&page<dk_native::syncPage){bool on=false;(void)dk_native::advancedToggle(i,on);}}}}catch(...){dk_native::settingsPage=previous;return 41;}
-   dk_native::settingsPage=previous;
+   const auto previousLang=dk_native::language;
+   try{
+    for(int lang:{0,1}){
+     dk_native::language=lang;
+     for(int page=0;page<static_cast<int>(std::size(dk_native::settingsTabs));++page){
+      dk_native::settingsPage=page;
+      for(int i=0;i<dk_native::settingCount();++i){
+       const auto* name=dk_native::settingName(i);
+       if(!name||!name[0])return 40;
+       const auto val=dk_native::settingValue(i);
+       if(val.empty()||val==L"尚未移植"||val==L"Not yet ported")return 40;
+       bool on=false;
+       if(page>=dk_native::syncPage)(void)dk_native::syncToggle(i,on);
+       else if(page>=dk_native::capturePage)(void)dk_native::advancedToggle(i,on);
+      }
+     }
+    }
+   }catch(...){dk_native::settingsPage=previous;dk_native::language=previousLang;return 41;}
+   dk_native::settingsPage=previous;dk_native::language=previousLang;
   }
   if(!host.stop()||dk_native::panel||dk::win32::nativeHostPresent())return 23;
  }
@@ -704,7 +796,26 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    }
    MessageBoxW(nullptr,L"Native startup selection cleared. History is retained.",L"Daste",MB_OK);return 0;
   }
-  if(dk::win32::nativeHostPresent()||dk::win32::otherClipboardHostRunning())return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
+  bool isolatedPeer=false,noConsentPrompt=false;
+  for(int i=1;i<argc;++i){
+   std::wstring_view arg(argv[i]);
+   if(arg==L"--profile-dir"){
+    if(i+1>=argc||!dk::win32::setCustomProfileDirectory(argv[++i]))
+     return warning(L"Invalid --profile-dir: provide an absolute non-reparse directory on a local fixed drive.");
+   }else if(arg==L"--isolated-peer"){
+    isolatedPeer=true;
+   }else if(arg==L"--no-consent-prompt"){
+    noConsentPrompt=true;
+   }
+  }
+  if(isolatedPeer){
+   if(dk::win32::customProfileDirectory().empty())
+    return warning(L"--isolated-peer requires an explicit --profile-dir.");
+   dk::win32::setIsolatedHostScope(true);
+  }
+  if(noConsentPrompt&&dk::win32::customProfileDirectory().empty())
+   return warning(L"--no-consent-prompt requires an explicit --profile-dir.");
+  if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
   bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true;
   if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){
    const auto source=chooseSource();if(source.empty())return 0;
@@ -714,14 +825,16 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   dk::sync::AutoCapturePolicy standalone{L"*",{},true};
   for(int i=1;i<argc;++i){
    std::wstring_view arg(argv[i]);
-   if(arg==L"--source"&&i+1<argc){reviewRequested=true;++i;}
+   if(arg==L"--profile-dir"&&i+1<argc){++i;}
+   else if(arg==L"--isolated-peer"||arg==L"--no-consent-prompt"){}
+   else if(arg==L"--source"&&i+1<argc){reviewRequested=true;++i;}
    else if(arg==L"--import"&&i+1<argc){if(!importSource.empty())return warning(L"Choose one import source.");importSource=argv[++i];if(importSource.empty())return warning(L"Import source is empty.");}
    else if(arg==L"--fresh"){freshRequested=true;}
    else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
    else if(arg==L"--local-formats"){namedCapture=true;explicitPolicy=true;standalone.images=true;}
    else if(arg==L"--basic-formats"){namedCapture=false;standalone.images=false;explicitPolicy=true;}
-   else return warning(L"Usage: Daste [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
+   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
   }
   if(!importSource.empty()){
    if(freshRequested||reviewRequested)return warning(L"Choose import, fresh profile or review separately. Enable extended local formats on the next launch.");
@@ -729,8 +842,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   }
   if(freshRequested&&reviewRequested)return warning(L"Choose fresh native history or an imported review, not both.");
   dk::win32::NativeReviewLaunch launch;bool restored=false;
-  if(argc==1){if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}}
-  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture);
+  if(argc==1&&dk::win32::customProfileDirectory().empty()){if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}}
+  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt);
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";
    for(int i=1;i<argc;++i){

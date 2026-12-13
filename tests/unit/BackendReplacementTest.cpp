@@ -3,6 +3,7 @@
 #include "PayloadClipboardLoader.h"
 #include "../../DK/App/NativeBackend.h"
 #include "../../DK/Services/PanelBackendAccess.h"
+#include "../../DK/Services/FocusPastePolicy.h"
 #include <filesystem>
 #include <fstream>
 #ifdef _WIN32
@@ -184,6 +185,17 @@ int main(int argc,char** argv){
   assert(resolve(bindings,"editor.exe",Action::cut)==Chord::insertKey);
   assert(book->replace(List::keys,1,u"")==Update::saved);
   assert(resolve(*book->lines(List::keys),"editor.exe",Action::paste)==Chord::standard);
+  assert(resolve(*book->lines(List::keys),"editor.exe",Action::paste,Chord::ctrlShift)==Chord::ctrlShift);
+  assert(parseActionChord(Action::copy,u"^{INS}")==Chord::insertKey&&describeActionChord(Action::copy,Chord::insertKey)==u"Ctrl+Insert");
+  assert(parseActionChord(Action::cut,u"+{DEL}")==Chord::insertKey&&describeActionChord(Action::cut,Chord::insertKey)==u"Shift+Delete");
+  assert(parseActionChord(Action::paste,u"^+v")==Chord::ctrlShift&&describeActionChord(Action::paste,Chord::ctrlShift)==u"Ctrl+Shift+V");
+  {
+   FocusPastePolicy customSettle;
+   customSettle.begin(100,200);
+   assert(customSettle.observe({true,true,true,true,250})==PasteDecision::wait);
+   assert(customSettle.observe({true,true,true,true,440})==PasteDecision::wait);
+   assert(customSettle.observe({true,true,true,true,450})==PasteDecision::send);
+  }
   assert(!native.backend().capabilities().pasteScripts);
   bool rejectedScript=false;
   try{native.backend().clipboardLoader(u"unsupported");}catch(const std::invalid_argument&){rejectedScript=true;}
@@ -316,7 +328,10 @@ int main(int argc,char** argv){
   // every logical action, plus the out-of-range boundary, not just slot 1.
   for(unsigned slot=0;slot<15;++slot)assert(nativePorts.shortcuts.binding({ShortcutGroup::buffer,slot}).available);
   assert(!nativePorts.shortcuts.binding({ShortcutGroup::buffer,15}).available);
-  assert(nativePorts.shortcuts.diagnostics(false).size()==30);
+  assert(nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available);
+  for(unsigned slot=0;slot<10;++slot)assert(nativePorts.shortcuts.binding({ShortcutGroup::positionPlain,slot}).available);
+  assert(!nativePorts.shortcuts.binding({ShortcutGroup::positionPlain,10}).available);
+  assert(nativePorts.shortcuts.diagnostics(false).size()==41);
   // Validate persisted chord mapping and dispatch for all fifteen actions
   // on a disposable host, without installing any clipboard listener.
   {
@@ -333,7 +348,13 @@ int main(int argc,char** argv){
     const auto key=u"DasteNativeBuffer"+std::u16string(1,static_cast<char16_t>(u'1'+slot/3))+(slot%3==0?u"Store":slot%3==1?u"Paste":u"Cut");
     assert(nativePorts.settings.integer(key,0)==chord);
    }
-   assert(!registry.command(0x5b10+30));
+   assert(!registry.command(0x5b10+41));
+   assert(registry.change({ShortcutGroup::save,1},MAKEWORD(VK_F16,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT)).status==ShortcutEditStatus::applied);
+   auto saveAndCopyCmd=registry.command(0x5b10+30);assert(saveAndCopyCmd&&saveAndCopyCmd->group==ShortcutGroup::save&&saveAndCopyCmd->index==1);
+   assert(registry.change({ShortcutGroup::save,1},0).status==ShortcutEditStatus::applied);
+   assert(registry.change({ShortcutGroup::positionPlain,0},MAKEWORD(VK_F17,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT)).status==ShortcutEditStatus::applied);
+   auto plainPosCmd=registry.command(0x5b10+31);assert(plainPosCmd&&plainPosCmd->group==ShortcutGroup::positionPlain&&plainPosCmd->index==0);
+   assert(registry.change({ShortcutGroup::positionPlain,0},0).status==ShortcutEditStatus::applied);
    auto clipKey=MAKEWORD(VK_F20,HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT);
    assert(registry.changeHistory(saved.id,HistoryShortcutAction::pasteOrOpen,clipKey).status==ShortcutEditStatus::applied);
    assert(registry.historyBinding(saved.id,HistoryShortcutAction::pasteOrOpen).report.bound());
@@ -362,7 +383,7 @@ int main(int argc,char** argv){
    assert(!registry.panelHistoryCommand(localKey));
    assert(registry.stop()&&host.stop());
   }
-  assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,0}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available);
+  assert(nativePorts.shortcuts.binding({ShortcutGroup::position,9}).available&&nativePorts.shortcuts.binding({ShortcutGroup::textOnly,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,0}).available&&nativePorts.shortcuts.binding({ShortcutGroup::save,1}).available&&!nativePorts.shortcuts.binding({ShortcutGroup::save,2}).available);
   assert(nativePorts.engine.historyPosition(0)==second.id&&nativePorts.engine.historyPosition(1)==saved.id);
   auto backupPath=nativePath+".backup";std::filesystem::remove(backupPath);{std::ofstream empty(backupPath,std::ios::binary);}assert(nativePorts.engine.backupNativeHistory(backupPath));assert(!nativePorts.engine.backupNativeHistory(backupPath));{NativeHistoryStore backup(backupPath,false,true);assert(backup.count()==2&&backup.readPayload(saved.id).payload==p);}std::filesystem::remove(backupPath);
   assert(nativePorts.shortcuts.change({},42).status==ShortcutEditStatus::unavailable);

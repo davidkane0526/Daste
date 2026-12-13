@@ -8,9 +8,23 @@ namespace dk::local_paste {
 // Capture prefers Unicode for descriptions. Word can choose that first
 // representation on paste and lose list levels, links and emphasis.
 inline void preferRichText(std::string_view source,LocalNamedFormats& formats){
- if(source!="win32:winword.exe"||formats.empty()||formats.front().name!="CF_UNICODETEXT")return;
- const auto rtf=std::find_if(formats.begin(),formats.end(),[](const auto& f){return f.name=="Rich Text Format";});
- if(rtf!=formats.end())std::rotate(formats.begin(),rtf,rtf+1);
+ if(formats.empty()||formats.front().name!="CF_UNICODETEXT")return;
+ if(source=="win32:winword.exe"){
+  const auto rtf=std::find_if(formats.begin(),formats.end(),[](const auto& f){return f.name=="Rich Text Format";});
+  if(rtf!=formats.end()){std::rotate(formats.begin(),rtf,rtf+1);return;}
+ }
+ // When a clip carries OLE compound storage (e.g. OriginLab Copy Page or
+ // Excel/Word embedded object), capture rotated CF_UNICODETEXT to ordinal 0
+ // for summary extraction; restore OLE compound formats ahead of CF_UNICODETEXT
+ // on paste so OLE containers paste the editable object rather than a caption.
+ const bool hasStorage=std::any_of(formats.begin(),formats.end(),[](const auto& f){
+  return f.name.rfind("Daste.Media.V1/Storage/",0)==0;
+ });
+ if(hasStorage&&source!="win32:excel.exe"){
+  std::stable_partition(formats.begin(),formats.end(),[](const auto& f){
+   return f.name.rfind("Daste.Media.V1/Storage/",0)==0||f.name=="Object Descriptor"||f.name=="Link Source Descriptor"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="Rich Text Format";
+  });
+ }
 }
 
 // Ditto's symbolic GDI names do not describe the serialized native media

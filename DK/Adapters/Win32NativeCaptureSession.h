@@ -18,6 +18,16 @@ class NativeCaptureSession{
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
  const std::atomic<DWORD>* selectionPid_=nullptr;const std::atomic<DWORD>* selectionFocusPid_=nullptr;
+ ISettingsStore* settings_=nullptr;
+ ULONGLONG lastAutoAcceptedTick_=0;
+ DWORD configuredSaveDelayMs()noexcept{
+  if(!settings_)return 0;
+  try{const auto v=settings_->integer(u"DasteNativeClipboardSaveDelayMs",0);return v<=0?0u:v>5000?5000u:static_cast<DWORD>(v);}catch(...){return 0;}
+ }
+ DWORD configuredIgnoreRapidMs()noexcept{
+  if(!settings_)return 0;
+  try{const auto v=settings_->integer(u"DasteNativeIgnoreRapidCopiesMs",0);return v<=0?0u:v>5000?5000u:static_cast<DWORD>(v);}catch(...){return 0;}
+ }
  bool selectionDeferred()noexcept{
   if(!selectionPid_||!selectionFocusPid_)return false;const auto pid=selectionPid_->load();if(!pid)return false;
   DWORD owner=0;GetWindowThreadProcessId(GetClipboardOwner(),&owner);return owner&&(owner==pid||owner==selectionFocusPid_->load());
@@ -50,8 +60,8 @@ class NativeCaptureSession{
     if(pass+1<3)continue;
     break;
    }
-   if(result.status==LocalSaveStatus::queued){retryAt_=0;break;}
-   if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){retries_=0;retryAt_=0;break;}
+   if(result.status==LocalSaveStatus::queued){lastAutoAcceptedTick_=GetTickCount64();retryAt_=0;break;}
+   if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){lastAutoAcceptedTick_=GetTickCount64();retries_=0;retryAt_=0;break;}
    if(retries_){--retries_;retrySequence_=after;retryAt_=GetTickCount64()+60;}else retryAt_=0;
    break;
   }
@@ -61,12 +71,23 @@ class NativeCaptureSession{
   auto& self=*static_cast<NativeCaptureSession*>(context);
   if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
    if(self.active_){self.pending_=true;return;}
-   self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();self.attempt();
+   const auto now=GetTickCount64();
+   const DWORD rapidMs=self.configuredIgnoreRapidMs();
+   if(rapidMs>0&&self.lastAutoAcceptedTick_>0&&now>=self.lastAutoAcceptedTick_&&now-self.lastAutoAcceptedTick_<rapidMs&&!self.selectionDeferred()){
+    return;
+   }
+   self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();
+   const DWORD saveDelayMs=self.configuredSaveDelayMs();
+   if(saveDelayMs>0&&!self.selectionDeferred()){
+    self.retryAt_=now+saveDelayMs;
+    return;
+   }
+   self.attempt();
   }
  }
 public:
- NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr,const std::atomic<DWORD>* selectionPid=nullptr,const std::atomic<DWORD>* selectionFocusPid=nullptr)
- :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled),selectionPid_(selectionPid),selectionFocusPid_(selectionFocusPid){}
+ NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr,const std::atomic<DWORD>* selectionPid=nullptr,const std::atomic<DWORD>* selectionFocusPid=nullptr,ISettingsStore* settings=nullptr)
+ :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled),selectionPid_(selectionPid),selectionFocusPid_(selectionFocusPid),settings_(settings){}
  void startWriter(CaptureWriter::Factory factory){pipeline_.startWriter(std::move(factory));}
  void flush()noexcept{pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},true);}
  ~NativeCaptureSession(){flush();}

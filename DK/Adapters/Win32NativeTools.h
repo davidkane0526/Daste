@@ -7,6 +7,7 @@
 #include <cstdio>
 #include "../Core/DibPixels.h"
 #include "../Storage/NativeHistoryStore.h"
+#include "Win32NativeHostGuard.h"
 #pragma comment(lib,"winmm.lib")
 
 namespace dk::win32::tools {
@@ -19,10 +20,40 @@ inline bool localFile(const std::wstring& path,bool sound){
  return attr!=INVALID_FILE_ATTRIBUTES&&!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
 }
 inline std::filesystem::path folder(){
+ if(!customProfileDirectory().empty())return std::filesystem::path(customProfileDirectory());
  PWSTR path=nullptr;
  if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&path)))throw std::runtime_error("local profile");
  std::filesystem::path root(path);CoTaskMemFree(path);
  return root/L"Daste";
+}
+inline void playBufferSound(const std::wstring& configuredWave)noexcept{
+ try{
+  if(!configuredWave.empty()&&localFile(configuredWave,true))
+   PlaySoundW(configuredWave.c_str(),nullptr,SND_FILENAME|SND_ASYNC|SND_NODEFAULT);
+  else
+   PlaySoundW(reinterpret_cast<LPCWSTR>(SND_ALIAS_SYSTEMASTERISK),nullptr,SND_ALIAS_ID|SND_ASYNC|SND_NODEFAULT);
+ }catch(...){}
+}
+inline void logSyncEvent(bool enabled,const char* code)noexcept{
+ if(!enabled||!code||!*code)return;
+ try{
+  std::string token;
+  for(const char* p=code;*p&&token.size()<40;++p){
+   const char c=*p;
+   if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c==':')token.push_back(c);
+  }
+  if(token.empty())return;
+  auto path=folder()/L"sync.log";
+  HANDLE file=CreateFileW(path.c_str(),FILE_APPEND_DATA|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return;
+  BY_HANDLE_FILE_INFORMATION info{};
+  if(GetFileInformationByHandle(file,&info)&&info.nNumberOfLinks==1&&!(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&!info.nFileSizeHigh&&info.nFileSizeLow<1048500){
+   SYSTEMTIME t;GetSystemTime(&t);char line[112]{};
+   int n=snprintf(line,sizeof(line),"%04u-%02u-%02uT%02u:%02u:%02uZ sync:%s\r\n",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,token.c_str());
+   DWORD done=0;if(n>0&&n<int(sizeof(line)))WriteFile(file,line,n,&done,nullptr);
+  }
+  CloseHandle(file);
+ }catch(...){}
 }
 
 class CaptureFeedback {

@@ -66,9 +66,10 @@ public:
    IEnumFORMATETC* e=nullptr;if(!nativeList)hr=object->EnumFormatEtc(DATADIR_GET,&e);std::unique_ptr<IEnumFORMATETC,Release<IEnumFORMATETC>> enumeration(e);
    if(!nativeList&&(FAILED(hr)||!enumeration))return {S::failed,{}};
    // EnumClipboardFormats can omit OLE-only formats and carries no
-   // TYMED information. Check the provider's declarations as well, without
-   // retrieving an IStorage or mistaking its handle for clipboard bytes.
+   // TYMED information. Inspect the provider's declarations so TYMED_ISTORAGE
+   // compound objects are captured losslessly while unsupported TYMED_FILE fails closed.
    bool unsupportedMedium=false;
+   std::vector<CLIPFORMAT> storageFormats,byteFormats;
    if(nativeList){
     IEnumFORMATETC* advertised=nullptr;
     const auto status=object->EnumFormatEtc(DATADIR_GET,&advertised);
@@ -81,11 +82,26 @@ public:
       if(next==S_FALSE&&!count)break;
       if(next!=S_OK||count!=1||i==localNamedFormatLimit){truncated=true;break;}
       const auto& f=item.value;
-      if(!(f.tymed&(TYMED_ISTORAGE|TYMED_FILE)))continue;
-      if((f.tymed&(TYMED_HGLOBAL|TYMED_ISTREAM))&&
-         std::find(nativeTypes.begin(),nativeTypes.end(),f.cfFormat)!=nativeTypes.end())continue;
-      unsupportedMedium=true;
-      break;
+      if(clipboardInfrastructureFormat(f.cfFormat))continue;
+      if((f.tymed&(TYMED_HGLOBAL|TYMED_ISTREAM))&&f.dwAspect==DVASPECT_CONTENT&&f.lindex==-1&&!f.ptd){
+       if(std::find(byteFormats.begin(),byteFormats.end(),f.cfFormat)==byteFormats.end())byteFormats.push_back(f.cfFormat);
+      }
+      if(f.tymed&TYMED_ISTORAGE){
+       if(f.cfFormat>=0xc000&&!clipboardPrivacyMetadata(f.cfFormat)&&f.dwAspect==DVASPECT_CONTENT&&f.lindex==-1&&!f.ptd&&!storageStoredName(localClipboardName(f.cfFormat)).empty()){
+        if(std::find(storageFormats.begin(),storageFormats.end(),f.cfFormat)==storageFormats.end())storageFormats.push_back(f.cfFormat);
+        if(std::find(nativeTypes.begin(),nativeTypes.end(),f.cfFormat)==nativeTypes.end()){
+         if(nativeTypes.size()>=localNamedFormatLimit){truncated=true;break;}
+         nativeTypes.push_back(f.cfFormat);
+        }
+       }else if(!(f.tymed&(TYMED_HGLOBAL|TYMED_ISTREAM))||std::find(nativeTypes.begin(),nativeTypes.end(),f.cfFormat)==nativeTypes.end()){
+        unsupportedMedium=true;break;
+       }
+      }
+      if(f.tymed&TYMED_FILE){
+       const bool covered=((f.tymed&(TYMED_HGLOBAL|TYMED_ISTREAM))&&std::find(nativeTypes.begin(),nativeTypes.end(),f.cfFormat)!=nativeTypes.end())||
+                          std::find(storageFormats.begin(),storageFormats.end(),f.cfFormat)!=storageFormats.end();
+       if(!covered){unsupportedMedium=true;break;}
+      }
      }
     }
    }
@@ -97,7 +113,10 @@ public:
     if(nativeList){
      if(i>=nativeTypes.size()){complete=true;break;}
      const auto id=nativeTypes[i];
-     entry.value={id,nullptr,DVASPECT_CONTENT,-1,gdiStoredName(id)?namedGdiMedium(id):static_cast<DWORD>(TYMED_HGLOBAL|TYMED_ISTREAM)};
+     const bool hasStorage=std::find(storageFormats.begin(),storageFormats.end(),id)!=storageFormats.end();
+     const bool hasByte=std::find(byteFormats.begin(),byteFormats.end(),id)!=byteFormats.end();
+     const DWORD wanted=gdiStoredName(id)?namedGdiMedium(id):(hasStorage&&!hasByte?static_cast<DWORD>(TYMED_ISTORAGE):static_cast<DWORD>(TYMED_HGLOBAL|TYMED_ISTREAM|(hasStorage?TYMED_ISTORAGE:0)));
+     entry.value={id,nullptr,DVASPECT_CONTENT,-1,wanted};
      hr=S_OK;fetched=1;
     }else hr=enumeration->Next(1,&entry.value,&fetched);
     if(hr==S_FALSE&&!fetched){complete=true;break;}
@@ -109,45 +128,68 @@ public:
     if(tolerant_&&clipboardPrivacyMetadata(f.cfFormat)){metadataOnly=true;continue;}
     if(f.cfFormat==virtualContent()){if(f.ptd||f.dwAspect!=DVASPECT_CONTENT||!(f.tymed&(TYMED_ISTREAM|TYMED_HGLOBAL))){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}hasVirtualContents=true;continue;}
     if(std::find(ids.begin(),ids.end(),f.cfFormat)!=ids.end())continue;
-    auto name=localClipboardName(f.cfFormat);
+    auto rawName=localClipboardName(f.cfFormat);
+    auto name=rawName;
     if(auto typed=gdiStoredName(f.cfFormat))name=typed;
     if(f.cfFormat==virtualW())name=virtualDescriptorW;else if(f.cfFormat==virtualA())name=virtualDescriptorA;
+    const bool allowStorage=!gdiStoredName(f.cfFormat)&&f.cfFormat!=virtualW()&&f.cfFormat!=virtualA()&&(f.tymed&TYMED_ISTORAGE)&&!storageStoredName(rawName).empty();
+    const DWORD byteMask=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):static_cast<DWORD>(TYMED_HGLOBAL|TYMED_ISTREAM);
+    const DWORD effectiveMask=(f.tymed&byteMask)|(allowStorage?static_cast<DWORD>(TYMED_ISTORAGE):0u);
+    if(effectiveMask==TYMED_ISTORAGE)name=storageStoredName(rawName);
     // Fail closed rather than claim a partial original-format snapshot.
-    f.tymed&=gdiStoredName(f.cfFormat)?namedGdiMedium(f.cfFormat):(TYMED_HGLOBAL|TYMED_ISTREAM);
-    if(name.empty()||(snapshot_?snapshotWriteFormat(name):localNamedWriteFormat(name))!=f.cfFormat||!f.tymed||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
-    Medium medium;
-    if(nativeList&&!gdiStoredName(f.cfFormat)){
-     // Match Ditto's HGLOBAL-first, IStream fallback and bounded retry.
-     const auto attempts=f.cfFormat==CF_UNICODETEXT||f.cfFormat==CF_TEXT?10u:2u;
-     for(unsigned attempt=0;attempt<attempts;++attempt){
-      FORMATETC request=f;request.tymed=TYMED_HGLOBAL;
-      hr=object->GetData(&request,&medium.value);
-      if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
-      medium.value={};request.tymed=TYMED_ISTREAM;hr=object->GetData(&request,&medium.value);
-      if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
-      medium.value={};if(!current(port,token,cancel))return {S::stale,{}};
-      if(attempt+1<attempts)Sleep(attempts==10?10:5);
-     }
-    }else hr=object->GetData(&f,&medium.value);
-    if(FAILED(hr)){if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}return {hr==E_ACCESSDENIED?S::permissionDenied:S::failed,{}};}medium.owns=true;
-    if(!current(port,token,cancel))return {S::stale,{}};
+    if(name.empty()||(snapshot_?snapshotWriteFormat(name):localNamedWriteFormat(name))!=f.cfFormat||!effectiveMask||f.dwAspect!=DVASPECT_CONTENT||f.lindex!=-1||f.ptd){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
     const auto budget=localNamedByteLimit-total;std::vector<std::uint8_t> bytes;
-    if(gdiStoredName(f.cfFormat)){
-     if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes)){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
-    }else if(medium.value.tymed==TYMED_HGLOBAL){
-     const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size||size>budget){if(tolerant_){partial=true;continue;}return {size>budget?S::tooLarge:S::failed,{}};}
-     const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
-     struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
-    }else if(medium.value.tymed==TYMED_ISTREAM){
-     auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
-     std::array<std::uint8_t,65536> buffer{};
-     for(;;){
-      if(!current(port,token,cancel))return {S::stale,{}};
-      const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
-      ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted||got>remaining){if(tolerant_){partial=true;bytes.clear();break;}return {got>remaining?S::tooLarge:S::failed,{}};}
-      bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
+    if(effectiveMask==TYMED_ISTORAGE){
+     hr=captureStorageFromObject(object.get(),f.cfFormat,budget,bytes);
+     if(FAILED(hr)){
+      if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}
+      return {hr==E_ACCESSDENIED?S::permissionDenied:hr==STG_E_MEDIUMFULL?S::tooLarge:S::failed,{}};
      }
-    }else{if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
+     if(!current(port,token,cancel))return {S::stale,{}};
+    }else{
+     f.tymed&=byteMask;
+     Medium medium;
+     if(nativeList&&!gdiStoredName(f.cfFormat)){
+      // Match Ditto's HGLOBAL-first, IStream fallback and bounded retry.
+      const auto attempts=f.cfFormat==CF_UNICODETEXT||f.cfFormat==CF_TEXT?10u:2u;
+      for(unsigned attempt=0;attempt<attempts;++attempt){
+       FORMATETC request=f;request.tymed=TYMED_HGLOBAL;
+       hr=object->GetData(&request,&medium.value);
+       if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
+       medium.value={};request.tymed=TYMED_ISTREAM;hr=object->GetData(&request,&medium.value);
+       if(SUCCEEDED(hr)||hr==E_ACCESSDENIED)break;
+       medium.value={};if(!current(port,token,cancel))return {S::stale,{}};
+       if(attempt+1<attempts)Sleep(attempts==10?10:5);
+      }
+     }else hr=object->GetData(&f,&medium.value);
+     if(FAILED(hr)&&allowStorage&&hr!=E_ACCESSDENIED){
+      const auto storageName=storageStoredName(rawName);
+      if(!storageName.empty()&&(snapshot_?snapshotWriteFormat(storageName):localNamedWriteFormat(storageName))==f.cfFormat){
+       hr=captureStorageFromObject(object.get(),f.cfFormat,budget,bytes);
+       if(SUCCEEDED(hr))name=storageName;
+      }
+     }
+     if(FAILED(hr)){if(tolerant_&&hr!=E_ACCESSDENIED){partial=true;continue;}return {hr==E_ACCESSDENIED?S::permissionDenied:hr==STG_E_MEDIUMFULL?S::tooLarge:S::failed,{}};}
+     if(bytes.empty())medium.owns=true;
+     if(!current(port,token,cancel))return {S::stale,{}};
+     if(!bytes.empty()){/* Structured storage fallback succeeded. */}
+     else if(gdiStoredName(f.cfFormat)){
+      if(!captureGdiBytes(f.cfFormat,medium.value,budget,bytes)){if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
+     }else if(medium.value.tymed==TYMED_HGLOBAL){
+      const auto h=medium.value.hGlobal;const auto size=GlobalSize(h);if(!h||!size||size>budget){if(tolerant_){partial=true;continue;}return {size>budget?S::tooLarge:S::failed,{}};}
+      const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
+      struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
+     }else if(medium.value.tymed==TYMED_ISTREAM){
+      auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
+      std::array<std::uint8_t,65536> buffer{};
+      for(;;){
+       if(!current(port,token,cancel))return {S::stale,{}};
+       const auto remaining=budget-bytes.size();const auto wanted=static_cast<ULONG>(std::min<std::size_t>(remaining+1,buffer.size()));
+       ULONG got=0;hr=stream->Read(buffer.data(),wanted,&got);if(FAILED(hr)||got>wanted||got>remaining){if(tolerant_){partial=true;bytes.clear();break;}return {got>remaining?S::tooLarge:S::failed,{}};}
+       bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+got);if(hr==S_FALSE||!got)break;
+      }
+     }else{if(tolerant_){partial=true;continue;}return {S::unsupported,{}};}
+    }
     if(bytes.empty()){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
     total+=bytes.size();ids.push_back(f.cfFormat);named.push_back({std::move(name),std::move(bytes)});
    }

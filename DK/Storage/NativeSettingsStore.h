@@ -62,7 +62,25 @@ public:
    {u"DasteNativeAllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
    {u"AllowDuplicates",u"DasteNativeAllowDuplicates",0,1},
    {u"DasteNativePasteOnPosition",u"DasteNativePasteOnPosition",0,1},
-   {u"SendPasteOnFirstTenHotKeys",u"DasteNativePasteOnPosition",0,1}
+   {u"SendPasteOnFirstTenHotKeys",u"DasteNativePasteOnPosition",0,1},
+   {u"DasteNativeSendPasteKeyDelay",u"DasteNativeSendPasteKeyDelay",0,5000},
+   {u"RealSendKeysDelay",u"DasteNativeSendPasteKeyDelay",0,5000},
+   {u"DasteNativeWindowActivationDelay",u"DasteNativeWindowActivationDelay",0,5000},
+   {u"SendKeysDelay",u"DasteNativeWindowActivationDelay",0,5000},
+   {u"DasteNativeIgnoreRapidCopiesMs",u"DasteNativeIgnoreRapidCopiesMs",0,5000},
+   {u"SaveClipDelay",u"DasteNativeIgnoreRapidCopiesMs",0,5000},
+   {u"DasteNativeClipboardSaveDelayMs",u"DasteNativeClipboardSaveDelayMs",0,5000},
+   {u"ProcessDrawClipboardDelay",u"DasteNativeClipboardSaveDelayMs",0,5000},
+   {u"DasteNativeMoveClipsOnPosition",u"DasteNativeMoveClipsOnPosition",0,1},
+   {u"MoveClipsOnGlobal10",u"DasteNativeMoveClipsOnPosition",0,1},
+   {u"DasteNativePositionUseSelectedGroup",u"DasteNativePositionUseSelectedGroup",0,1},
+   {u"UseUISelectedGroupForLastTenCopies",u"DasteNativePositionUseSelectedGroup",0,1},
+   {u"DasteNativeDoubleShortcutTimeout",u"DasteNativeDoubleShortcutTimeout",50,5000},
+   {u"DoubleKeyStrokeTimeout",u"DasteNativeDoubleShortcutTimeout",50,5000},
+   {u"DasteNativeShowTrayIcon",u"DasteNativeShowTrayIcon",0,1},
+   {u"ShowIconInSysTray",u"DasteNativeShowTrayIcon",0,1},
+   {u"DasteNativeStartupTooltip",u"DasteNativeStartupTooltip",0,1},
+   {u"ShowStartupMessage",u"DasteNativeStartupTooltip",0,1}
   };
   auto numeric=[](std::u16string_view value)->std::optional<int>{
    if(value.empty()||value.size()>10)return {};std::int64_t n=0;
@@ -98,11 +116,14 @@ public:
     std::vector<std::pair<std::u16string,std::u16string>> bindings{
      {u"DastePrimaryHotkey",u"DittoHotKey"},{u"DasteNativeActivation2",u"DittoHotKey2"},
      {u"DasteNativeActivation3",u"DittoHotKey3"},{u"DasteNativeTextOnly",u"TextOnlyPaste"},
-     {u"DasteNativeSaveClipboard",u"SaveClipboard"}
+     {u"DasteNativeSaveClipboard",u"SaveClipboard"},{u"DasteNativeCopyAndSaveClipboard",u"CopyAndSaveClipboard"}
     };
     // Activation1 has no separate legacy counterpart; reserve any native value.
     bindings.emplace_back(u"DasteNativeActivation1",u"");
-    for(unsigned i=1;i<=10;++i)bindings.emplace_back(u"DasteNativePosition"+number(i),u"Position"+number(i));
+    for(unsigned i=1;i<=10;++i){
+     bindings.emplace_back(u"DasteNativePosition"+number(i),u"Position"+number(i));
+     bindings.emplace_back(u"DasteNativePositionPlain"+number(i),u"");
+    }
     for(unsigned i=0;i<5;++i)for(unsigned action=0;action<3;++action){
      bindings.emplace_back(u"DasteNativeBuffer"+number(i+1)+(action==0?u"Store":action==1?u"Paste":u"Cut"),
       std::u16string(action==0?u"CopyBufferCopyHotKey_":action==1?u"CopyBufferPasteHotKey_":u"CopyBufferCutHotKey_")+number(i));

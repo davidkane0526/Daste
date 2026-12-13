@@ -155,6 +155,46 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   {auto q=sqlite_write::prepare(db,"INSERT INTO native_settings VALUES('DasteNativeLastCapturedId',0,?,NULL) ON CONFLICT(key) DO UPDATE SET number=excluded.number,kind=0,value=NULL");sqlite_write::integer(q.get(),1,id);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}
   countEvent(db,"DasteNativeTotalCopies");countEvent(db,"DasteNativeSessionCopies");prune(db,now,id);
  }
+ static std::u16string extractObjectDescriptorTitle(const std::vector<std::uint8_t>& bytes){
+  if(bytes.size()<52)return {};
+  std::uint32_t offset=0;
+  std::memcpy(&offset,bytes.data()+44,sizeof(offset));
+  if(offset<52||offset+2>bytes.size()||(offset%2)!=0)return {};
+  std::u16string out;
+  for(std::size_t i=offset;i+1<bytes.size()&&out.size()<128;i+=2){
+   const auto c=static_cast<char16_t>(bytes[i]|(unsigned(bytes[i+1])<<8));
+   if(!c)break;
+   if(c>=32&&c!=127)out.push_back(c);
+  }
+  return out;
+ }
+ static bool isCompanionBitmapName(std::string_view name)noexcept{
+  return name=="PNG"||name=="CF_DIB"||name=="CF_DIBV5"||name=="CF_TIFF"||
+         name=="Daste.Media.V1/Bitmap"||name=="Daste.Media.V1/DisplayBitmap"||
+         name=="Daste.Media.V1/EnhancedMetafile"||name=="Daste.Media.V1/DisplayEnhancedMetafile"||
+         name=="Daste.Media.V1/Metafile"||name=="Daste.Media.V1/DisplayMetafile"||
+         name=="Daste.Media.V1/Palette";
+ }
+ static bool sourceMatchesBitmapIgnore(std::string_view rawList,std::string_view source){
+  if(rawList.empty()||source.rfind("win32:",0)!=0)return false;
+  std::string app(source.substr(6));
+  if(app.empty())return false;
+  for(char& ch:app)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch+32);
+  while(!rawList.empty()){
+   const auto sep=rawList.find(';');
+   auto token=rawList.substr(0,sep);
+   while(!token.empty()&&(token.front()==' '||token.front()=='\t'))token.remove_prefix(1);
+   while(!token.empty()&&(token.back()==' '||token.back()=='\t'))token.remove_suffix(1);
+   if(!token.empty()){
+    std::string pattern(token);
+    for(char& ch:pattern)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch+32);
+    if(sync::localGlob(pattern,app))return true;
+   }
+   if(sep==rawList.npos)break;
+   rawList.remove_prefix(sep+1);
+  }
+  return false;
+ }
  static std::string_view formatName(ClipboardFormatId f){
   switch(f){case ClipboardFormatId::unicodeText:return "CF_UNICODETEXT";case ClipboardFormatId::ansiText:return "CF_TEXT";case ClipboardFormatId::richText:return "Rich Text Format";case ClipboardFormatId::html:return "HTML Format";case ClipboardFormatId::png:return "PNG";case ClipboardFormatId::dib:return "CF_DIB";case ClipboardFormatId::dibV5:return "CF_DIBV5";case ClipboardFormatId::fileDrop:return "CF_HDROP";}return {};
  }
@@ -204,9 +244,16 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
    integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);
    int displayKind=kind(record.payload);auto title=description(record.payload);
+   std::u16string oleDescriptorTitle;
+   bool hasOleStorage=false;
    for(const auto& f:record.named){
+    if(f.name=="Object Descriptor"&&oleDescriptorTitle.empty())oleDescriptorTitle=extractObjectDescriptorTitle(f.bytes);
+    if(f.name.rfind("Daste.Media.V1/Storage/",0)==0)hasOleStorage=true;
     if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
     else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="PNG"||f.name=="CF_TIFF")){displayKind=2;title=u"[Image]";}
+   }
+   if(hasOleStorage&&(title==u"[Clipboard data]"||title==u"[Image]")){
+    title=!oleDescriptorTitle.empty()?oleDescriptorTitle:u"[Embedded OLE object]";
    }
    text16(ins.get(),4,title);
    if(envelope)blob(ins.get(),5,*envelope);else require(sqlite3_bind_null(ins.get(),5)==SQLITE_OK);
@@ -275,7 +322,29 @@ public:
    if(bytes>static_cast<std::size_t>(limit)||!allowedByContent(db,record))return false;
    if(record.partial){record.localOnly=true;record.namedSyncEligible=false;}
    if(record.namedSyncEligible&&!record.payload.empty()&&!sync::encodeClip(record.payload)){record.namedSyncEligible=false;record.localOnly=true;}
-   if(nativeNumber(db,"DasteNativeCaptureAllFormats",1))return true;
+   const auto ignoreApps=nativeTextSetting(db,"DasteNativeIgnoreBitmapApps");
+   if(!ignoreApps.empty()&&sourceMatchesBitmapIgnore(ignoreApps,record.source)){
+    const bool hasNonBitmapPayload=std::any_of(record.payload.formats().begin(),record.payload.formats().end(),[](const auto& item){
+     return item.format!=ClipboardFormatId::png&&item.format!=ClipboardFormatId::dib&&item.format!=ClipboardFormatId::dibV5;
+    });
+    const bool hasNonBitmapNamed=std::any_of(record.named.begin(),record.named.end(),[](const auto& f){
+     return !isCompanionBitmapName(f.name)&&f.name!="CF_LOCALE";
+    });
+    if(hasNonBitmapPayload||hasNonBitmapNamed){
+     bool stripped=false;
+     for(auto imgFmt:{ClipboardFormatId::png,ClipboardFormatId::dib,ClipboardFormatId::dibV5}){
+      if(record.payload.contains(imgFmt)){record.payload.remove(imgFmt);stripped=true;}
+     }
+     const auto beforeNamed=record.named.size();
+     record.named.erase(std::remove_if(record.named.begin(),record.named.end(),[](const auto& f){
+      return isCompanionBitmapName(f.name);
+     }),record.named.end());
+     if(stripped||record.named.size()!=beforeNamed){
+      if(!record.named.empty()&&record.payload.empty()){record.localOnly=true;record.namedSyncEligible=false;}
+     }
+    }
+   }
+   if(nativeNumber(db,"DasteNativeCaptureAllFormats",1))return !record.payload.empty()||!record.named.empty();
    auto configured=nativeTextSetting(db,"DasteNativeCaptureFormats");
    if(configured.empty())configured="CF_UNICODETEXT\nCF_TEXT\nRich Text Format\nHTML Format\nPNG\nCF_DIB\nCF_DIBV5\nCF_HDROP\n";
    auto selected=[&](std::string_view name){std::string needle="\n"+std::string(name)+"\n";return ("\n"+configured).find(needle)!=std::string::npos;};
@@ -301,6 +370,169 @@ public:
  }
  std::size_t cleanupHistory(std::int64_t now){
   if(readOnly_)return 0;auto* db=db_.get();Tx tx(db);auto before=count();prune(db,now,0);auto after=count();tx.commit();return static_cast<std::size_t>(before-after);
+ }
+ std::size_t deleteUnprotectedClips(){
+  if(readOnly_)return 0;
+  auto* db=db_.get();Tx tx(db);
+  const auto before=count();
+  exec(db,"DELETE FROM clips WHERE is_group=0 AND favorite=0 AND pin=-2147483647 AND group_pin=-2147483647 "
+          "AND NOT EXISTS(SELECT 1 FROM native_history_shortcuts s WHERE s.clip_id=clips.id) "
+          "AND NOT EXISTS(SELECT 1 FROM native_copy_buffers b WHERE b.clip_id=clips.id)");
+  const auto after=count();
+  tx.commit();
+  return static_cast<std::size_t>(before-after);
+ }
+ struct StoredClipFormat{std::string name;std::size_t bytes=0;};
+ std::vector<StoredClipFormat> listClipFormats(ClipId id){
+  using namespace sqlite_write;
+  std::vector<StoredClipFormat> result;
+  if(id<=0)return result;
+  try{
+   auto* db=db_.get();
+   auto q=prepare(db,"SELECT format_name,length(bytes) FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
+   integer(q.get(),1,id);int rc=0;
+   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
+    result.push_back({columnText(q.get(),0),static_cast<std::size_t>(std::max<std::int64_t>(0,sqlite3_column_int64(q.get(),1)))});
+   }
+   require(rc==SQLITE_DONE);q.reset();
+   if(!result.empty())return result;
+   auto loaded=readPayload(id);
+   if(loaded.status==ClipboardLoadStatus::loaded){
+    for(const auto& item:loaded.payload.formats())result.push_back({std::string(formatName(item.format)),item.bytes.size()});
+   }
+  }catch(...){result.clear();}
+  return result;
+ }
+ bool removeClipFormat(ClipId id,std::string_view targetName){
+  using namespace sqlite_write;
+  if(readOnly_||id<=0||targetName.empty())return false;
+  try{
+   auto* db=db_.get();Tx tx(db);
+   auto meta=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) FROM clips WHERE id=?");
+   integer(meta.get(),1,id);
+   if(sqlite3_step(meta.get())!=SQLITE_ROW||sqlite3_column_int(meta.get(),0)!=0)return false;
+   const bool hasPayload=sqlite3_column_int(meta.get(),1)!=0;
+   const bool hasImported=sqlite3_column_int(meta.get(),2)!=0;
+   meta.reset();
+   if(hasImported){
+    auto rows=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
+    integer(rows.get(),1,id);
+    LocalNamedFormats remaining;bool removed=false;int rc=0;
+    while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
+     auto name=columnText(rows.get(),0);
+     if(!removed&&name==targetName){removed=true;continue;}
+     const auto n=sqlite3_column_bytes(rows.get(),1);
+     const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),1));
+     std::vector<std::uint8_t> data;if(p&&n>0)data.assign(p,p+n);
+     remaining.push_back({std::move(name),std::move(data)});
+    }
+    require(rc==SQLITE_DONE);rows.reset();
+    if(!removed||remaining.empty())return false;
+    auto del=prepare(db,"DELETE FROM imported_formats WHERE clip_id=?");integer(del.get(),1,id);require(sqlite3_step(del.get())==SQLITE_DONE);del.reset();
+    ClipboardPayload preview;
+    for(std::size_t i=0;i<remaining.size();++i){
+     auto ins=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");
+     integer(ins.get(),1,id);integer(ins.get(),2,i);text(ins.get(),3,remaining[i].name);blob(ins.get(),4,remaining[i].bytes);changed(db,ins.get(),1);
+     if(auto f=legacyFormat(remaining[i].name);f&&!preview.contains(*f)&&!remaining[i].bytes.empty())
+      (void)preview.addCopy(*f,remaining[i].bytes.data(),remaining[i].bytes.size());
+    }
+    int displayKind=kind(preview);auto title=description(preview);
+    for(const auto& f:remaining){
+     if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
+     else if(displayKind==6&&isCompanionBitmapName(f.name)&&f.name!="Daste.Media.V1/Palette"){displayKind=2;title=u"[Image]";}
+    }
+    auto upd=prepare(db,"UPDATE clips SET origin=1,payload=NULL,title=?,kind=?,legacy_crc=legacy_crc+1 WHERE id=?");
+    text16(upd.get(),1,title);integer(upd.get(),2,displayKind);integer(upd.get(),3,id);changed(db,upd.get(),1);upd.reset();
+    partial_capture::mark(db,id);
+    tx.commit();return true;
+   }
+   if(!hasPayload)return false;
+   auto current=readPayload(id);
+   if(current.status!=ClipboardLoadStatus::loaded||current.payload.formatCount()<=1)return false;
+   auto fmt=legacyFormat(targetName);
+   if(!fmt||!current.payload.contains(*fmt))return false;
+   current.payload.remove(*fmt);
+   if(current.payload.empty())return false;
+   auto encoded=sync::encodeClip(current.payload);
+   if(!encoded)return false;
+   auto upd=prepare(db,"UPDATE clips SET title=?,kind=?,payload=?,legacy_crc=legacy_crc+1 WHERE id=?");
+   text16(upd.get(),1,description(current.payload));integer(upd.get(),2,kind(current.payload));blob(upd.get(),3,*encoded);integer(upd.get(),4,id);
+   changed(db,upd.get(),1);upd.reset();
+   tx.commit();return true;
+  }catch(...){return false;}
+ }
+ ClipId createTextClip(std::u16string_view content,std::int64_t destinationBoard=0){
+  if(readOnly_||content.empty()||content.size()>ClipboardPayload::maxBytes/2-1||content.find(u'\0')!=content.npos)return 0;
+  std::vector<std::uint8_t> bytes;
+  bytes.reserve((content.size()+1)*2);
+  for(char16_t ch:content){bytes.push_back(static_cast<std::uint8_t>(ch));bytes.push_back(static_cast<std::uint8_t>(ch>>8));}
+  bytes.insert(bytes.end(),{0,0});
+  ClipboardPayload payload;
+  if(payload.add(ClipboardFormatId::unicodeText,std::move(bytes))!=ClipboardPayloadStatus::ok)return 0;
+  LocalClipboardRecord rec{std::move(payload),"win32:daste.exe",static_cast<std::uint64_t>(std::time(nullptr))*1000};
+  rec.destinationGroup=destinationBoard>0?destinationBoard:0;
+  const auto saved=saveLocal(rec);
+  return (saved.status==LocalSaveStatus::inserted||saved.status==LocalSaveStatus::duplicate)?saved.id:0;
+ }
+ std::vector<std::uint8_t> exportClipContainer(ClipId id){
+  if(id<=0)return {};
+  try{
+   LocalNamedFormats formats;
+   if(auto named=readLocalNamed(id);named&&!named->empty())formats=std::move(*named);
+   else{
+    auto loaded=readPayload(id);
+    if(loaded.status!=ClipboardLoadStatus::loaded||loaded.payload.empty())return {};
+    for(const auto& item:loaded.payload.formats())formats.push_back({std::string(formatName(item.format)),item.bytes});
+   }
+   if(formats.empty()||formats.size()>localNamedFormatLimit)return {};
+   std::vector<std::uint8_t> out{'D','A','S','T','E','C','L','P'};
+   auto put32=[&](std::uint32_t v){
+    out.push_back(static_cast<std::uint8_t>(v&255));out.push_back(static_cast<std::uint8_t>((v>>8)&255));
+    out.push_back(static_cast<std::uint8_t>((v>>16)&255));out.push_back(static_cast<std::uint8_t>((v>>24)&255));
+   };
+   put32(1u);
+   put32(static_cast<std::uint32_t>(formats.size()));
+   std::size_t total=0;
+   for(const auto& f:formats){
+    if(f.name.empty()||f.name.size()>1024||f.bytes.empty()||f.bytes.size()>localNamedByteLimit-total)return {};
+    total+=f.bytes.size();
+    put32(static_cast<std::uint32_t>(f.name.size()));
+    out.insert(out.end(),f.name.begin(),f.name.end());
+    put32(static_cast<std::uint32_t>(f.bytes.size()));
+    out.insert(out.end(),f.bytes.begin(),f.bytes.end());
+   }
+   return out;
+  }catch(...){return {};}
+ }
+ ClipId importClipContainer(const std::vector<std::uint8_t>& container,std::int64_t destinationBoard=0){
+  if(readOnly_||container.size()<16||std::memcmp(container.data(),"DASTECLP",8)!=0)return 0;
+  auto read32=[&](std::size_t pos){
+   return static_cast<std::uint32_t>(container[pos])|(static_cast<std::uint32_t>(container[pos+1])<<8)|
+          (static_cast<std::uint32_t>(container[pos+2])<<16)|(static_cast<std::uint32_t>(container[pos+3])<<24);
+  };
+  const auto version=read32(8),formatCount=read32(12);
+  if(version!=1u||formatCount==0||formatCount>localNamedFormatLimit)return 0;
+  std::size_t pos=16,total=0;
+  LocalNamedFormats formats;
+  ClipboardPayload preview;
+  for(std::uint32_t i=0;i<formatCount;++i){
+   if(pos+4>container.size())return 0;
+   const auto nameLen=read32(pos);pos+=4;
+   if(nameLen==0||nameLen>1024||pos+nameLen+4>container.size())return 0;
+   std::string name(reinterpret_cast<const char*>(container.data()+pos),nameLen);pos+=nameLen;
+   const auto dataLen=read32(pos);pos+=4;
+   if(dataLen==0||dataLen>localNamedByteLimit-total||pos+dataLen>container.size())return 0;
+   std::vector<std::uint8_t> bytes(container.data()+pos,container.data()+pos+dataLen);pos+=dataLen;
+   total+=dataLen;
+   if(auto f=legacyFormat(name);f&&!preview.contains(*f))
+    (void)preview.addCopy(*f,bytes.data(),bytes.size());
+   formats.push_back({std::move(name),std::move(bytes)});
+  }
+  if(pos!=container.size()||!validLocalNamedFormats(formats))return 0;
+  LocalClipboardRecord rec{std::move(preview),"win32:daste.exe",static_cast<std::uint64_t>(std::time(nullptr))*1000,std::move(formats),false,true};
+  rec.destinationGroup=destinationBoard>0?destinationBoard:0;
+  const auto saved=saveLocal(rec);
+  return (saved.status==LocalSaveStatus::inserted||saved.status==LocalSaveStatus::duplicate)?saved.id:0;
  }
  // Preserve local/global scope and distinct group-copy actions.
  std::vector<HistoryShortcut> historyShortcuts(){
@@ -346,7 +578,7 @@ public:
   auto* db=db_.get();Tx tx(db);
   insertPayload(db,payload,*encoded,1,"",static_cast<std::int64_t>(std::time(nullptr))*1000);tx.commit();
  }
- void recordPaste(const std::vector<std::int64_t>& ids,std::int64_t now=static_cast<std::int64_t>(std::time(nullptr))*1000){
+ void recordPaste(const std::vector<std::int64_t>& ids,std::int64_t now=static_cast<std::int64_t>(std::time(nullptr))*1000,int updateOrderOverride=-1){
   if(readOnly_||ids.empty())return;auto* db=db_.get();Tx tx(db);
   auto usage=sqlite_write::prepare(db,
    "INSERT INTO native_clip_usage(clip_id,last_paste_ms) SELECT id,? FROM clips WHERE id=? AND is_group=0 "
@@ -357,7 +589,8 @@ public:
    sqlite_write::require(sqlite3_reset(usage.get())==SQLITE_OK);
   }
   countEvent(db,"DasteNativeTotalPastes");countEvent(db,"DasteNativeSessionPastes");
-  if(nativeNumber(db,"DasteNativeUpdateOrderOnPaste",0))for(auto it=ids.rbegin();it!=ids.rend();++it){
+  const bool bump=updateOrderOverride>=0?(updateOrderOverride!=0):(nativeNumber(db,"DasteNativeUpdateOrderOnPaste",0)!=0);
+  if(bump)for(auto it=ids.rbegin();it!=ids.rend();++it){
    auto q=sqlite_write::prepare(db,"UPDATE clips SET rank=? WHERE id=? AND is_group=0 AND pin=-2147483647");
    sqlite_write::require(sqlite3_bind_double(q.get(),1,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);sqlite_write::integer(q.get(),2,*it);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);
   }

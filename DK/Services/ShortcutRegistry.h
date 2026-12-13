@@ -6,12 +6,13 @@
 namespace dk {
 // Logical slots are stable; encoded chords are backend-specific. Never
 // persist a native handle or a list index into a vendor hotkey collection.
-enum class ShortcutGroup { primary, activation, position, save, buffer, textOnly };
+enum class ShortcutGroup { primary, activation, position, save, buffer, textOnly, positionPlain };
 struct ShortcutSlot{ShortcutGroup group=ShortcutGroup::primary;unsigned index=0;};
 inline unsigned shortcutSlotCount(ShortcutGroup g)noexcept{
  switch(g){case ShortcutGroup::primary:case ShortcutGroup::textOnly:return 1;
  case ShortcutGroup::activation:case ShortcutGroup::save:return 2;
- case ShortcutGroup::position:return 10;case ShortcutGroup::buffer:return 15;}return 0;
+ case ShortcutGroup::position:case ShortcutGroup::positionPlain:return 10;
+ case ShortcutGroup::buffer:return 15;}return 0;
 }
 inline bool validShortcutSlot(ShortcutSlot s)noexcept{return s.index<shortcutSlotCount(s.group);}
 enum class HistoryShortcutAction{pasteOrOpen,copyToGroup};

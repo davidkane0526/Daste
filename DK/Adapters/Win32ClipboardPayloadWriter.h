@@ -1,6 +1,7 @@
 #pragma once
 #include "Win32ClipboardFormatMap.h"
 #include "Win32ClipboardGdiMedia.h"
+#include "Win32StructuredStorageMedia.h"
 #include "Win32VirtualFileMedia.h"
 #include "Win32LegacyEmbeddedFile.h"
 #include "../Core/FileDrop.h"
@@ -43,6 +44,7 @@ inline bool nativeWritable(const ClipboardFormatData& item)noexcept{
 // not the session-specific registered numeric IDs. Resolve on paste.
 inline CLIPFORMAT localNamedWriteFormat(std::string_view name){
  if(auto typed=gdiStoredId(name))return typed;
+ if(auto storage=storageWriteFormat(name))return storage;
  if(name==virtualDescriptorW)return virtualW();if(name==virtualDescriptorA)return virtualA();if(virtualIndex(name))return virtualContent();
  if(name.rfind("Daste.Media.V1/",0)==0)return 0;
  if(name.empty()||name.size()>1024||name.find('\0')!=name.npos)return 0;
@@ -82,8 +84,9 @@ inline CLIPFORMAT snapshotWriteFormat(std::string_view name){auto f=restoreMetad
 inline bool clipboardInfrastructureFormat(UINT id)noexcept{
  return id==RegisterClipboardFormatW(L"DataObject")||id==RegisterClipboardFormatW(L"Ole Private Data");
 }
-struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;LONG index=-1;
+struct NativeLocalFormat{CLIPFORMAT format;std::vector<std::uint8_t> bytes;LONG index=-1;bool structuredStorage=false;
  DWORD medium()const noexcept{
+  if(structuredStorage)return TYMED_ISTORAGE;
   if(index>=0)return TYMED_ISTREAM;
   if(format>=0xc000&&format!=virtualW()&&format!=virtualA())return TYMED_HGLOBAL|TYMED_ISTREAM;
   return namedGdiMedium(format);
@@ -110,6 +113,7 @@ public:
  HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* f)override{return find(f)?S_OK:DV_E_FORMATETC;}
  HRESULT STDMETHODCALLTYPE GetData(FORMATETC* f,STGMEDIUM* medium)override{
   if(!medium)return E_POINTER;*medium={};auto* item=find(f);if(!item)return DV_E_FORMATETC;
+  if(item->structuredStorage)return restoreStorageBytes(item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(item->index>=0)return restoreVirtualStream(item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(gdiStoredName(item->format))return restoreGdiBytes(item->format,item->bytes,*medium)?S_OK:DV_E_FORMATETC;
   if(!(f->tymed&TYMED_HGLOBAL)&&(f->tymed&TYMED_ISTREAM))return restoreNamedStream(item->bytes,*medium,false)?S_OK:DV_E_FORMATETC;
@@ -118,7 +122,27 @@ public:
   std::memcpy(bytes,item->bytes.data(),item->bytes.size());GlobalUnlock(h);
   medium->tymed=TYMED_HGLOBAL;medium->hGlobal=h;return S_OK;
  }
- HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*,STGMEDIUM*)override{return E_NOTIMPL;}
+ HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC* f,STGMEDIUM* medium)override{
+  if(!medium)return E_POINTER;
+  auto* item=find(f);if(!item)return DV_E_FORMATETC;
+  if(item->structuredStorage){
+   if(medium->tymed!=TYMED_ISTORAGE||!medium->pstg)return DV_E_TYMED;
+   return copyStorageBytesTo(item->bytes,medium->pstg)?S_OK:E_FAIL;
+  }
+  if(item->index>=0||gdiStoredName(item->format))return DV_E_TYMED;
+  if(medium->tymed==TYMED_ISTREAM&&medium->pstm){
+   ULONG written=0;
+   const HRESULT hr=medium->pstm->Write(item->bytes.data(),static_cast<ULONG>(item->bytes.size()),&written);
+   return SUCCEEDED(hr)&&written==item->bytes.size()?S_OK:STG_E_MEDIUMFULL;
+  }
+  if(medium->tymed==TYMED_HGLOBAL&&medium->hGlobal){
+   if(GlobalSize(medium->hGlobal)<item->bytes.size())return STG_E_MEDIUMFULL;
+   auto* dst=GlobalLock(medium->hGlobal);if(!dst)return E_FAIL;
+   std::memcpy(dst,item->bytes.data(),item->bytes.size());GlobalUnlock(medium->hGlobal);
+   return S_OK;
+  }
+  return DV_E_TYMED;
+ }
  HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*,FORMATETC* out)override{if(out)out->ptd=nullptr;return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE SetData(FORMATETC*,STGMEDIUM*,BOOL)override{return E_NOTIMPL;}
  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** out)override{
@@ -149,14 +173,16 @@ inline IDataObject* prepareNamedClipboard(const LocalNamedFormats& formats,bool 
    for(const auto& item:selected){
     const auto id=snapshot?snapshotWriteFormat(item.name):localNamedWriteFormat(item.name);
     if(!id)return nullptr;
+    const bool isStorage=storageWriteFormat(item.name)!=0;
     const LONG index=virtualIndex(item.name).value_or(-1);
     for(const auto& previous:native)if(previous.format==id&&previous.index==index)return nullptr;
     const auto n=item.bytes.size();
+    if(isStorage){STGMEDIUM check{};if(!restoreStorageBytes(item.bytes,check))return nullptr;ReleaseStgMedium(&check);}
     if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return nullptr;ReleaseStgMedium(&check);}
     if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return nullptr;
     if(id==CF_LOCALE&&n!=sizeof(LCID))return nullptr;
     if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return nullptr;
-    native.push_back({id,item.bytes,index});
+    native.push_back({id,item.bytes,index,isStorage});
    }
  return new PayloadDataObject(std::move(native));
 }

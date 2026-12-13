@@ -38,6 +38,7 @@ public:
  // Worker prepares owned bytes. Only the clipboard owner may stage the result.
  virtual ClipboardPayload composeImages(const std::vector<ClipId>&,bool){return {};}
  virtual bool stageImage(const ClipboardPayload&)noexcept{return false;}
+ virtual bool stagePayload(const ClipboardPayload&)noexcept{return false;}
  virtual rules::Book* applicationRules()noexcept{return nullptr;}
  virtual ISettingsStore& settings()noexcept=0;
  virtual IHistoryLocation& historyLocation()noexcept=0;

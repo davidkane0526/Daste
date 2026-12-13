@@ -520,8 +520,40 @@ int main(int argc,char** argv) {
                     {object.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE}};
     Win32LocalNamedClipboardReader partialReader(openMock,true),snapshotReader(openMock,false,true);
     auto mixed=ClipboardCaptureCoordinator::capture(port,partialReader);
-    assert(mixed.captured()&&mixed.partial&&mixed.localOnly&&!mixed.namedSyncEligible&&mixed.named.size()==1);
+    assert(mixed.captured()&&!mixed.partial&&!mixed.localOnly&&!mixed.namedSyncEligible&&mixed.named.size()==2);
     assert(mixed.payload.contains(ClipboardFormatId::unicodeText));
+    assert(mixed.named[1].name=="Daste.Media.V1/Storage/Daste.CI.StructuredStorage"&&validCompoundDocumentBytes(mixed.named[1].bytes));
+    auto snappedStorage=ClipboardCaptureCoordinator::capture(port,snapshotReader);
+    assert(snappedStorage.captured()&&snappedStorage.named.size()==2);
+    {
+     Win32ClipboardPayloadWriter storageWriter(setMock);
+     assert(storageWriter.writeLocalNamed(mixed.named).written()&&writtenObject);
+     FORMATETC stgReq{object.storage,nullptr,DVASPECT_CONTENT,-1,TYMED_ISTORAGE};
+     assert(writtenObject->QueryGetData(&stgReq)==S_OK);
+     STGMEDIUM stgMed{};
+     assert(writtenObject->GetData(&stgReq,&stgMed)==S_OK&&stgMed.tymed==TYMED_ISTORAGE&&stgMed.pstg);
+     IStream* stgStream=nullptr;
+     assert(SUCCEEDED(stgMed.pstg->OpenStream(L"Payload",nullptr,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stgStream)));
+     unsigned char stgPayload[4]{};ULONG stgRead=0;
+     assert(SUCCEEDED(stgStream->Read(stgPayload,4,&stgRead))&&stgRead==4&&stgPayload[0]==0x44&&stgPayload[1]==0&&stgPayload[2]==0xA5&&stgPayload[3]==0xFF);
+     stgStream->Release();ReleaseStgMedium(&stgMed);
+     ILockBytes* destLb=nullptr;IStorage* destStg=nullptr;
+     assert(SUCCEEDED(CreateILockBytesOnHGlobal(nullptr,TRUE,&destLb))&&destLb);
+     assert(SUCCEEDED(StgCreateDocfileOnILockBytes(destLb,STGM_CREATE|STGM_READWRITE|STGM_SHARE_EXCLUSIVE,0,&destStg))&&destStg);
+     destLb->Release();
+     STGMEDIUM hereMed{};hereMed.tymed=TYMED_ISTORAGE;hereMed.pstg=destStg;
+     assert(writtenObject->GetDataHere(&stgReq,&hereMed)==S_OK);
+     assert(SUCCEEDED(destStg->OpenStream(L"Payload",nullptr,STGM_READ|STGM_SHARE_EXCLUSIVE,0,&stgStream)));
+     std::memset(stgPayload,0,sizeof(stgPayload));stgRead=0;
+     assert(SUCCEEDED(stgStream->Read(stgPayload,4,&stgRead))&&stgRead==4&&stgPayload[0]==0x44&&stgPayload[2]==0xA5&&stgPayload[3]==0xFF);
+     stgStream->Release();destStg->Release();
+     writtenObject->Release();writtenObject=nullptr;
+    }
+    const auto unsupportedFileFmt=static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"Daste.CI.UnsupportedFileMedium"));
+    object.entries={{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                    {unsupportedFileFmt,nullptr,DVASPECT_CONTENT,-1,TYMED_FILE}};
+    auto partialFile=ClipboardCaptureCoordinator::capture(port,partialReader);
+    assert(partialFile.captured()&&partialFile.partial&&partialFile.localOnly&&!partialFile.namedSyncEligible&&partialFile.named.size()==1);
     assert(ClipboardCaptureCoordinator::capture(port,snapshotReader).outcome==ClipboardCaptureOutcome::unsupported);
     current = nullptr;
     result = ClipboardCaptureCoordinator::capture(port, reader);
@@ -666,8 +698,8 @@ int main(int argc,char** argv) {
     if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&
        GetEnvironmentVariableW(L"DASTE_REAL_CLIPBOARD_TEST",opt,16)&&wcscmp(opt,L"1")==0){
      struct Clear{~Clear(){OleSetClipboard(nullptr);}} clear;
-     // Real OLE clipboard, synthetic provider: independently verify the
-     // currently unsupported structured-storage medium and fail-closed restore.
+     // Real OLE clipboard, synthetic provider: verify structured-storage
+     // compound-document round trip, snapshot preservation, and fail-closed TYMED_FILE.
      {
       Object structured;
       structured.entries={{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
@@ -680,16 +712,22 @@ int main(int argc,char** argv) {
       unsigned char bytes[4]{};ULONG count=0;assert(SUCCEEDED(read->Read(bytes,sizeof(bytes),&count))&&count==4&&bytes[0]==0x44&&bytes[2]==0xA5&&bytes[3]==0xFF);
       read->Release();ReleaseStgMedium(&medium);real->Release();
       Win32ClipboardCapturePort port;Win32LocalNamedClipboardReader tolerant(&OleGetClipboard,true);
-      auto partial=ClipboardCaptureCoordinator::capture(port,tolerant);
-      if(partial.outcome==ClipboardCaptureOutcome::stale)partial=ClipboardCaptureCoordinator::capture(port,tolerant);
+      auto full=ClipboardCaptureCoordinator::capture(port,tolerant);
+      if(full.outcome==ClipboardCaptureOutcome::stale)full=ClipboardCaptureCoordinator::capture(port,tolerant);
       std::fprintf(stderr,"Structured OLE capture outcome=%u localOnly=%d unicode=%d named=%zu syncEligible=%d\n",
-       static_cast<unsigned>(partial.outcome),partial.localOnly,partial.payload.contains(ClipboardFormatId::unicodeText),
-       partial.named.size(),partial.namedSyncEligible);
-      assert(partial.partial&&!partial.namedSyncEligible);
-      assert(partial.captured()&&partial.localOnly&&partial.payload.contains(ClipboardFormatId::unicodeText));
-      ClipboardSnapshot snapshot;assert(!snapshot.capture());
+       static_cast<unsigned>(full.outcome),full.localOnly,full.payload.contains(ClipboardFormatId::unicodeText),
+       full.named.size(),full.namedSyncEligible);
+      assert(full.captured()&&!full.partial&&!full.localOnly&&!full.namedSyncEligible&&full.named.size()==2);
+      assert(full.payload.contains(ClipboardFormatId::unicodeText));
+      ClipboardSnapshot snapshot;assert(snapshot.capture());
+      snapshot.clear();
+      const auto fileFmt=static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"Daste.CI.UnsupportedFileMedium"));
+      structured.entries={{CF_UNICODETEXT,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL},
+                          {fileFmt,nullptr,DVASPECT_CONTENT,-1,TYMED_FILE}};
+      assert(SUCCEEDED(OleSetClipboard(&structured)));
+      ClipboardSnapshot rejectFile;assert(!rejectFile.capture());
       assert(SUCCEEDED(OleSetClipboard(nullptr)));
-      std::fprintf(stderr,"Structured IStorage: real OLE storage read passed; native partial capture and strict snapshot rejection verified (known unsupported medium)\n");
+      std::fprintf(stderr,"Structured IStorage: real OLE storage capture, GetData/GetDataHere replay, snapshot capture, and TYMED_FILE rejection verified\n");
      }
      Win32ClipboardPayloadWriter actual;
      for(bool horizontal:{false,true}){

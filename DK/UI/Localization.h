@@ -724,7 +724,35 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
 ,
 {L"Rename pinboard",L"\u91cd\u547d\u540d\u5206\u7ec4"},{L"New pinboard",L"\u65b0\u5efa\u5206\u7ec4"},{L"Pinboard name",L"\u5206\u7ec4\u540d\u79f0"},{L"Choose a name up to 128 characters.",L"\u8bf7\u8f93\u5165\u4e0d\u8d85\u8fc7 128 \u4e2a\u5b57\u7b26\u7684\u540d\u79f0\u3002"},{L"Create",L"\u521b\u5efa"}
 ,
-{L"HTML text preview",L"\u0048\u0054\u004d\u004c\u0020\u6587\u672c\u9884\u89c8"}
+{L"HTML text preview",L"\u0048\u0054\u004d\u004c\u0020\u6587\u672c\u9884\u89c8"},
+{L"Sync details",L"\u540c\u6b65\u8be6\u60c5"},
+{L"Default sync port",L"\u9ed8\u8ba4\u540c\u6b65\u7aef\u53e3"},
+{L"Notify on received clip",L"\u6536\u5230\u540c\u6b65\u6761\u76ee\u65f6\u901a\u77e5"},
+{L"Append sender device name",L"\u6807\u8bb0\u53d1\u9001\u7aef\u8bbe\u5907\u540d\u79f0"},
+{L"Log sync errors",L"\u8bb0\u5f55\u540c\u6b65\u9519\u8bef\u65e5\u5fd7"},
+{L"Received sync clips",L"\u5df2\u63a5\u6536\u540c\u6b65\u6761\u76ee"},
+{L"Sent sync clips",L"\u5df2\u53d1\u9001\u540c\u6b65\u6761\u76ee"},
+{L"Capture & copy delays (ms)",L"\u6355\u83b7\u4e0e\u590d\u5236\u5ef6\u8fdf\uff08\u6beb\u79d2\uff09"},
+{L"Text-only position",L"\u7eaf\u6587\u672c\u5386\u53f2\u4f4d\u7f6e"},
+{L"New clip...",L"\u65b0\u5efa\u6761\u76ee\u2026"},
+{L"New clip",L"\u65b0\u5efa\u6761\u76ee"},
+{L"Clip text",L"\u6761\u76ee\u6587\u672c"},
+{L"Enter text to save as a new clipboard entry.",L"\u8f93\u5165\u8981\u4fdd\u5b58\u4e3a\u65b0\u526a\u8d34\u677f\u5386\u53f2\u6761\u76ee\u7684\u6587\u672c\u3002"},
+{L"Import clip file...",L"\u5bfc\u5165\u6761\u76ee\u6587\u4ef6\u2026"},
+{L"Export clip file...",L"\u5bfc\u51fa\u6761\u76ee\u6587\u4ef6\u2026"},
+{L"Delete unprotected clips",L"\u6e05\u7a7a\u672a\u4fdd\u62a4\u6761\u76ee"},
+{L"Delete all unprotected clips? Favorites, pinned cards, buffered clips and shortcuts are preserved.",L"\u6c38\u4e45\u6e05\u7a7a\u6240\u6709\u672a\u4fdd\u62a4\u7684\u5386\u53f2\u6761\u76ee\uff1f\u6536\u85cf\u3001\u7f6e\u9876\u5361\u7247\u3001\u7f13\u51b2\u533a\u53ca\u7ed1\u5b9a\u5feb\u6377\u952e\u7684\u6761\u76ee\u5c06\u5b8c\u6574\u4fdd\u7559\u3002"},
+{L"Paste transformed",L"\u8f6c\u6362\u540e\u7c98\u8d34"},
+{L"UPPERCASE",L"\u8f6c\u4e3a\u5927\u5199"},
+{L"lowercase",L"\u8f6c\u4e3a\u5c0f\u5199"},
+{L"Title Case",L"\u9996\u5b57\u6bcd\u5927\u5199"},
+{L"Trim whitespace",L"\u53bb\u9664\u9996\u5c3e\u7a7a\u767d"},
+{L"Single line (remove line breaks)",L"\u5408\u5e76\u4e3a\u5355\u884c"},
+{L"Slugify",L"\u8f6c\u4e3a URL Slug"},
+{L"Posixify paths (\\ -> /)",L"\u8def\u5f84\u659c\u6760\u8f6c\u4e3a /"},
+{L"Append current timestamp",L"\u9644\u52a0\u5f53\u524d\u65f6\u95f4\u6233"},
+{L"Remove a stored format...",L"\u5220\u9664\u6307\u5b9a\u5b58\u50a8\u683c\u5f0f\u2026"},
+{L"Stored formats:",L"\u5df2\u5b58\u50a8\u683c\u5f0f\uff1a"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

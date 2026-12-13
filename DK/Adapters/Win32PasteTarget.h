@@ -12,8 +12,23 @@ struct PasteTarget final:public dk::IPasteTargetPort {
  DWORD selectionStart=0,selectionEnd=0;
  bool hasSelection=false;
  rules::Chord copy=rules::Chord::standard,cutKey=rules::Chord::standard,paste=rules::Chord::standard;
+ rules::Chord defaultCopy=rules::Chord::standard,defaultCut=rules::Chord::standard,defaultPaste=rules::Chord::standard;
+ DWORD sendPasteKeyDelayMs=0;
  bool keysValid=true;
+ void configureDefaults(ISettingsStore* settings)noexcept{
+  defaultCopy=defaultCut=defaultPaste=rules::Chord::standard;
+  sendPasteKeyDelayMs=0;
+  if(!settings)return;
+  try{
+   defaultCopy=rules::parseActionChord(rules::Action::copy,settings->text(u"DasteNativeDefaultCopyKeys",u"")).value_or(rules::Chord::standard);
+   defaultCut=rules::parseActionChord(rules::Action::cut,settings->text(u"DasteNativeDefaultCutKeys",u"")).value_or(rules::Chord::standard);
+   defaultPaste=rules::parseActionChord(rules::Action::paste,settings->text(u"DasteNativeDefaultPasteKeys",u"")).value_or(rules::Chord::standard);
+   const auto delay=settings->integer(u"DasteNativeSendPasteKeyDelay",0);
+   sendPasteKeyDelayMs=delay<=0?0u:delay>5000?5000u:static_cast<DWORD>(delay);
+  }catch(...){}
+ }
  void configure(const rules::Book* book){
+  copy=defaultCopy;cutKey=defaultCut;paste=defaultPaste;
   if(!book)return;
   const auto& lines=book->lines(rules::List::keys);
   if(!lines){keysValid=false;return;}
@@ -30,14 +45,15 @@ struct PasteTarget final:public dk::IPasteTargetPort {
    const auto c=*name;
    app.push_back(c>127?'_':static_cast<char>(c>=L'A'&&c<=L'Z'?c+32:c));
   }
-  const auto c=rules::resolve(*lines,app,rules::Action::copy);
-  const auto x=rules::resolve(*lines,app,rules::Action::cut);
-  const auto v=rules::resolve(*lines,app,rules::Action::paste);
+  const auto c=rules::resolve(*lines,app,rules::Action::copy,defaultCopy);
+  const auto x=rules::resolve(*lines,app,rules::Action::cut,defaultCut);
+  const auto v=rules::resolve(*lines,app,rules::Action::paste,defaultPaste);
   keysValid=c&&x&&v;
   if(keysValid){copy=*c;cutKey=*x;paste=*v;}
  }
- void bind(HWND root,HWND child,const rules::Book* book=nullptr){
+ void bind(HWND root,HWND child,const rules::Book* book=nullptr,ISettingsStore* settings=nullptr){
    *this={};
+   configureDefaults(settings);
    hwnd=root;focus=child;
    tid=GetWindowThreadProcessId(hwnd,&pid);
    focusThread=GetWindowThreadProcessId(focus,&focusProcess);
@@ -83,7 +99,7 @@ bool activateBoundTarget() override{
  SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
  if(GetForegroundWindow()==hwnd){restoreFocus();return true;}return false;
 }
-bool dispatch(std::uint64_t sequence,rules::Chord chord,WORD letter){
+bool dispatch(std::uint64_t sequence,rules::Chord chord,WORD letter,DWORD keyHoldMs=0){
  if(!keysValid||modifiersDown()||GetClipboardSequenceNumber()!=sequence||!focusedTarget())return false;
  INPUT keys[6]{};UINT count=0;
  auto add=[&](WORD vk,DWORD flags=0){
@@ -98,6 +114,18 @@ bool dispatch(std::uint64_t sequence,rules::Chord chord,WORD letter){
   if(chord==rules::Chord::ctrlShift)add(VK_SHIFT);
   add(letter);
  }
+ if(keyHoldMs>0){
+  const UINT downCount=count;
+  if(SendInput(downCount,keys,sizeof(INPUT))!=downCount)return false;
+  Sleep(keyHoldMs>5000?5000:keyHoldMs);
+  INPUT up[3]{};
+  for(UINT i=0;i<downCount;++i){
+   up[i].type=INPUT_KEYBOARD;
+   up[i].ki.wVk=keys[downCount-1-i].ki.wVk;
+   up[i].ki.dwFlags=keys[downCount-1-i].ki.dwFlags|KEYEVENTF_KEYUP;
+  }
+  return SendInput(downCount,up,sizeof(INPUT))==downCount;
+ }
  for(UINT i=count;i>0;--i)add(keys[i-1].ki.wVk,keys[i-1].ki.dwFlags|KEYEVENTF_KEYUP);
  return SendInput(count,keys,sizeof(INPUT))==count;
 }
@@ -109,7 +137,7 @@ bool sendBoundPaste(std::uint64_t sequence) override{
    DWORD_PTR result=0;
    if(!SendMessageTimeoutW(focus,EM_SETSEL,selectionStart,selectionEnd,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return false;
  }
- return dispatch(sequence,paste,'V');
+ return dispatch(sequence,paste,'V',sendPasteKeyDelayMs);
 }
 };
 }

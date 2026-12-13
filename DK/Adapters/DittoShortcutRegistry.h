@@ -19,6 +19,7 @@ class ShortcutRegistry final:public IShortcutRegistry{
    case ShortcutGroup::save:return saves[s.index];
    case ShortcutGroup::buffer:return buffers[s.index];
    case ShortcutGroup::textOnly:return theApp.m_pTextOnlyPaste;
+   case ShortcutGroup::positionPlain:return nullptr;
   }return nullptr;
  }
  static ShortcutReport report(CHotKey* key){

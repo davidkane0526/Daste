@@ -1,5 +1,7 @@
 #pragma once
 #include <shlobj.h>
+#include <filesystem>
+#include "Win32NativeHostGuard.h"
 #include "WindowsTextHistory.h"
 #include "../Storage/NativeSettingsStore.h"
 #include "../Services/AutoCapturePolicy.h"
@@ -7,6 +9,7 @@ namespace dk::win32 {
 // Independent profile: creation is exclusive, existing files are inspected
 // read-only and must have been initialized as a standalone profile.
 inline std::wstring standalonePath(){
+ if(!customProfileDirectory().empty())return customProfileDirectory()+L"\\History.db";
  PWSTR raw=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&raw)))return {};
  std::wstring root(raw);CoTaskMemFree(raw);
  // Keep existing profile identities intact. Never copy a live database or

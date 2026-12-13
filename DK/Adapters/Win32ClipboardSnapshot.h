@@ -64,9 +64,9 @@ public:
     if(read.status!=ClipboardPayloadReadStatus::ok)return false;
     std::unique_ptr<IDataObject,Release> saved(prepareNamedClipboard(read.named,true));
     if(!saved)return false;
-    // Indexed virtual file streams require IDataObject semantics. All other
-    // formats can use the same direct Win32 publication as Ditto.
-    const bool requiresOle=std::any_of(read.named.begin(),read.named.end(),[](const auto& f){return virtualIndex(f.name).has_value();});
+    // Indexed virtual file streams and structured OLE compound storages
+    // require IDataObject semantics; all other formats use direct Win32 handles.
+    const bool requiresOle=std::any_of(read.named.begin(),read.named.end(),[](const auto& f){return virtualIndex(f.name).has_value()||storageWriteFormat(f.name)!=0;});
     std::vector<std::unique_ptr<NativeMedium>> native;
     if(!requiresOle){
      for(const auto& item:read.named){

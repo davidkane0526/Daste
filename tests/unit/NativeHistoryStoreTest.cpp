@@ -613,6 +613,34 @@ int main(int argc,char** argv){
    auto full=repo.detail(shot.id);
    assert(full.image.width==1200&&full.image.height==32&&full.image.originalWidth==1200);
    auto excel=*archive;local_paste::preferRichText("win32:excel.exe",excel);assert(excel.front().name=="CF_UNICODETEXT");
+   // Verify format inspection & single-format removal, manual text creation,
+   // DasteNativeIgnoreBitmapApps stripping, deleteUnprotectedClips, and DASTECLP round-trip.
+   auto storedFormats=reopened.listClipFormats(w.id);
+   assert(storedFormats.size()==3&&storedFormats[0].name=="CF_UNICODETEXT");
+   assert(reopened.removeClipFormat(w.id,"Object Descriptor"));
+   assert(reopened.listClipFormats(w.id).size()==2);
+   auto exported=reopened.exportClipContainer(w.id);
+   assert(exported.size()>16);
+   const auto containerDest=base+"-container.db";std::filesystem::remove(containerDest);
+   {
+    NativeHistoryStore destStore(containerDest);
+    auto importedClip=destStore.importClipContainer(exported);
+    assert(importedClip>0&&destStore.listClipFormats(importedClip).size()==2);
+    auto createdClip=destStore.createTextClip(u"Manual entry \u4e2d\u6587");
+    assert(createdClip>0&&destStore.count()==2);
+    NativeHistoryRepository destRepo(containerDest);
+    assert(destRepo.mutate({HistoryMutationKind::favorite,{importedClip},0,true}).committed());
+    assert(destStore.deleteUnprotectedClips()==1&&destStore.count()==1);
+    NativeSettingsStore destSettings(containerDest);
+    assert(destSettings.setText(u"DasteNativeIgnoreBitmapApps",u"excel.exe;winword.exe"));
+    LocalClipboardRecord richWithDib{text,"win32:excel.exe",13000,{{"CF_UNICODETEXT",{67,0,0,0}},{"CF_DIB",pixels}}};
+    assert(destStore.prepareLocal(richWithDib));
+    auto stripped=destStore.saveLocal(richWithDib);
+    assert(stripped.status==LocalSaveStatus::inserted);
+    auto strippedFormats=destStore.listClipFormats(stripped.id);
+    assert(strippedFormats.size()==1&&strippedFormats[0].name=="CF_UNICODETEXT");
+   }
+   std::filesystem::remove(containerDest);
   }
   std::filesystem::remove(namedPath);
  }

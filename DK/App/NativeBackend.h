@@ -68,6 +68,9 @@ public:
  bool stageImage(const ClipboardPayload& image)noexcept override{
   return image.formatCount()==1&&image.contains(ClipboardFormatId::dib)&&ports_.writer.write(image).written();
  }
+ bool stagePayload(const ClipboardPayload& payload)noexcept override{
+  return !payload.empty()&&payload.valid()&&ports_.writer.write(payload).written();
+ }
  rules::Book* applicationRules()noexcept override{return &rules_;}
  ISettingsStore& settings()noexcept override{return ports_.settings;}
  IHistoryLocation& historyLocation()noexcept override{return ports_.location;}

@@ -10,18 +10,48 @@ namespace dk {
 // Explicit local transformations, never automatic storage or transmission.
 // Preserve non-ASCII text and surrogate pairs; do not infer that masking
 // digits alone removes all sensitive information.
-enum class TextTransform{trim=5,upper=6,lower=7,maskDigits=8};
+enum class TextTransform{trim=5,upper=6,lower=7,maskDigits=8,titleCase=14,singleLine=15,slugify=16,posixPath=17};
 inline std::wstring transformSelection(std::wstring_view value,TextTransform mode){
  auto space=[](wchar_t c){return c==L' '||c==L'\t'||c==L'\r'||c==L'\n';};
- if(mode==TextTransform::trim){
+ if(mode==TextTransform::trim||mode==TextTransform::singleLine||mode==TextTransform::slugify){
   while(!value.empty()&&space(value.front()))value.remove_prefix(1);
   while(!value.empty()&&space(value.back()))value.remove_suffix(1);
  }
+ if(mode==TextTransform::singleLine){
+  std::wstring out;out.reserve(value.size());
+  bool prevBreak=false;
+  for(wchar_t c:value){
+   if(c==L'\r'||c==L'\n'){if(!prevBreak&&!out.empty()&&out.back()!=L' ')out.push_back(L' ');prevBreak=true;}
+   else{prevBreak=false;out.push_back(c);}
+  }
+  return out;
+ }
+ if(mode==TextTransform::slugify){
+  std::wstring out;out.reserve(value.size());
+  bool dash=false;
+  for(wchar_t c:value){
+   if(c>=L'A'&&c<=L'Z')c=wchar_t(c-L'A'+L'a');
+   if((c>=L'a'&&c<=L'z')||(c>=L'0'&&c<=L'9')||(c>=0x80&&c!=0x3000)){out.push_back(c);dash=false;}
+   else if(!out.empty()&&!dash){out.push_back(L'-');dash=true;}
+  }
+  if(!out.empty()&&out.back()==L'-')out.pop_back();
+  return out;
+ }
  std::wstring result(value);
+ bool wordBoundary=true;
  for(auto& c:result){
   if(mode==TextTransform::upper&&c>=L'a'&&c<=L'z')c=wchar_t(c-L'a'+L'A');
   else if(mode==TextTransform::lower&&c>=L'A'&&c<=L'Z')c=wchar_t(c-L'A'+L'a');
   else if(mode==TextTransform::maskDigits&&((c>=L'0'&&c<=L'9')||(c>=0xff10&&c<=0xff19)))c=L'*';
+  else if(mode==TextTransform::posixPath&&c==L'\\')c=L'/';
+  else if(mode==TextTransform::titleCase){
+   const bool alpha=(c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z');
+   if(alpha){
+    if(wordBoundary&&c>=L'a'&&c<=L'z')c=wchar_t(c-L'a'+L'A');
+    else if(!wordBoundary&&c>=L'A'&&c<=L'Z')c=wchar_t(c-L'A'+L'a');
+    wordBoundary=false;
+   }else wordBoundary=!(c>=L'0'&&c<=L'9')&&c!=L'\'';
+  }
  }
  return result;
 }

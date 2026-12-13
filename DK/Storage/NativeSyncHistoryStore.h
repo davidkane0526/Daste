@@ -61,9 +61,14 @@ public:
    auto encrypted=protector_.protect(*encoded);if(!encrypted||encrypted->empty()||encrypted->size()>limit)return R::rejected;
    auto quota=prepare(db(),"SELECT count(*),coalesce(sum(length(envelope)),0) FROM native_receipts");require(sqlite3_step(quota.get())==SQLITE_ROW);
    if(sqlite3_column_int64(quota.get(),0)>=4096||sqlite3_column_int64(quota.get(),1)>64*1024*1024-static_cast<std::int64_t>(encrypted->size()))return R::rejected;quota.reset();
-   auto id=S::insertPayload(db(),payload,*envelope,1,"",now*1000);
+   const bool appendSender=S::nativeNumber(db(),"DasteNativeSyncAppendSender",1)!=0;
+   const std::string senderSource=appendSender?("sync:"+peer.id.substr(0,std::min<std::size_t>(8,peer.id.size()))):std::string{};
+   auto id=S::insertPayload(db(),payload,*envelope,1,senderSource,now*1000);
    auto receipt=prepare(db(),"INSERT INTO native_receipts(event,origin,seq,object,pin,protocol,clip_id,envelope) VALUES(?,?,?,?,?,?,?,?)");
-   S::text(receipt.get(),1,m.event);S::text(receipt.get(),2,m.origin);integer(receipt.get(),3,m.seq);S::text(receipt.get(),4,m.object);S::text(receipt.get(),5,peer.pin);integer(receipt.get(),6,wire::version(protocol));integer(receipt.get(),7,id);S::blob(receipt.get(),8,*encrypted);changed(db(),receipt.get(),1);receipt.reset();tx.commit();return R::applied;
+   S::text(receipt.get(),1,m.event);S::text(receipt.get(),2,m.origin);integer(receipt.get(),3,m.seq);S::text(receipt.get(),4,m.object);S::text(receipt.get(),5,peer.pin);integer(receipt.get(),6,wire::version(protocol));integer(receipt.get(),7,id);S::blob(receipt.get(),8,*encrypted);changed(db(),receipt.get(),1);receipt.reset();
+   auto lastReceived=prepare(db(),"INSERT INTO native_settings VALUES('DasteNativeLastReceivedClipId',0,?,NULL) ON CONFLICT(key) DO UPDATE SET kind=0,number=excluded.number,value=NULL");
+   integer(lastReceived.get(),1,id);require(sqlite3_step(lastReceived.get())==SQLITE_DONE);lastReceived.reset();
+   tx.commit();return R::applied;
   }catch(...){return R::rejected;}
  }
 };

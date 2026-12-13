@@ -3,6 +3,9 @@ project(Daste LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+endif()
 include(CTest)
 # The Windows product entry point is now the independent application.
 # Explicit OFF retains the complete historical compatibility/test matrix.

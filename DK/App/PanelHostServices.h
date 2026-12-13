@@ -13,10 +13,14 @@ public:
  virtual IApplicationBackend& backend()noexcept=0;
  virtual bool allowsPersistentNativeSync()const noexcept{return false;}
  virtual bool localCaptureSettings(HWND)noexcept{return false;}
+ virtual bool resetLocalCaptureFilters(HWND)noexcept{return false;}
  virtual std::wstring localCaptureSummary()noexcept{return {};}
  virtual bool openLocalImport(HWND)noexcept{return false;}
  virtual bool manageLocalHistory(HWND)noexcept{return false;}
  virtual bool copySelectionToGroup(HWND,std::int64_t)noexcept{return false;}
+ virtual bool setTrayIconVisible(bool)noexcept{return false;}
+ virtual bool trayIconVisible()const noexcept{return true;}
+ virtual void notifySyncClipReceived(std::int64_t)noexcept{}
  virtual app::ILegacyPanelOptions* legacy()noexcept=0;
  virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
  virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;

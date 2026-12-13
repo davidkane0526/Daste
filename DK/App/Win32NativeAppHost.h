@@ -22,6 +22,7 @@ public:
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
  virtual void bindClipboardWriter(win32::Win32ClipboardPayloadWriter*)noexcept{}
  virtual void bindBufferCapture(Win32NativeRuntime*)noexcept{}
+ virtual void bindNativeShell(win32::NativeShell*)noexcept{}
  virtual void close()noexcept=0;
 };
 // Native app owns its message loop, shell, capture worker and provider.
@@ -51,7 +52,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   // The shell owns its own OLE reference; keep a separate UI reference
   // until panel destruction, even when shell startup or capture fails.
   if(FAILED(OleInitialize(nullptr)))return false;
-  uiOle_=true;ui_.bindManualSave(manualSave,this);ui_.bindClipboardWriter(&runtime_->clipboardWriter());ui_.bindBufferCapture(runtime_.get());return ui_.open(runtime_->backend());
+  uiOle_=true;ui_.bindManualSave(manualSave,this);ui_.bindClipboardWriter(&runtime_->clipboardWriter());ui_.bindBufferCapture(runtime_.get());ui_.bindNativeShell(&platform_->shell());return ui_.open(runtime_->backend());
  }
  bool openShell()override{return platform_->shell().start(true,icon_,action,this,command,historyCommand);}
  bool openCapture()override{
@@ -61,7 +62,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  }
  void closeCapture()noexcept override{runtime_->stop();platform_->captureStatus().connected(false);platform_->captureStatus().setRequested(false);}
  void closeShell()noexcept override{platform_->shell().stop();}
- void closeUi()noexcept override{ui_.bindManualSave(nullptr,nullptr);ui_.close();ui_.bindClipboardWriter(nullptr);ui_.bindBufferCapture(nullptr);if(uiOle_){OleUninitialize();uiOle_=false;}}
+ void closeUi()noexcept override{ui_.bindManualSave(nullptr,nullptr);ui_.close();ui_.bindNativeShell(nullptr);ui_.bindClipboardWriter(nullptr);ui_.bindBufferCapture(nullptr);if(uiOle_){OleUninitialize();uiOle_=false;}}
  static std::u16string nativePath(const std::string& path){
   const int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path.data(),static_cast<int>(path.size()),nullptr,0);
   if(length<=0)throw std::invalid_argument("native path");

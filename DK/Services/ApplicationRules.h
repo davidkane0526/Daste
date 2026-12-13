@@ -74,13 +74,29 @@ struct Binding {
   return {};
  }
 };
-inline std::optional<Chord> resolve(const Lines& lines,std::string_view app,Action action){
+inline std::optional<Chord> parseActionChord(Action action,std::u16string_view raw){
+ std::u16string value(raw);
+ for(auto& c:value)if(c>=u'A'&&c<=u'Z')c+=32;
+ const auto letter=action==Action::copy?u'c':action==Action::cut?u'x':u'v';
+ if(value.empty()||value==std::u16string(u"ctrl+")+letter||value==std::u16string(u"^")+letter)return Chord::standard;
+ if(value==std::u16string(u"ctrl+shift+")+letter||value==std::u16string(u"^+")+letter)return Chord::ctrlShift;
+ if(action==Action::copy&&(value==u"ctrl+insert"||value==u"^{ins}"||value==u"^{insert}"))return Chord::insertKey;
+ if(action==Action::cut&&(value==u"shift+delete"||value==u"+{del}"||value==u"+{delete}"))return Chord::insertKey;
+ if(action==Action::paste&&(value==u"shift+insert"||value==u"+{ins}"||value==u"+{insert}"))return Chord::insertKey;
+ return {};
+}
+inline std::u16string_view describeActionChord(Action action,Chord chord)noexcept{
+ if(chord==Chord::insertKey)return action==Action::copy?u"Ctrl+Insert":action==Action::cut?u"Shift+Delete":u"Shift+Insert";
+ if(chord==Chord::ctrlShift)return action==Action::copy?u"Ctrl+Shift+C":action==Action::cut?u"Ctrl+Shift+X":u"Ctrl+Shift+V";
+ return action==Action::copy?u"Ctrl+C":action==Action::cut?u"Ctrl+X":u"Ctrl+V";
+}
+inline std::optional<Chord> resolve(const Lines& lines,std::string_view app,Action action,Chord fallback=Chord::standard){
  for(const auto& line:lines)if(!line.empty()){
   auto binding=Binding::parse(line);
   if(!binding)return {};
   if(binding->action==action&&sync::localGlob(binding->app,app))return binding->chord;
  }
- return Chord::standard;
+ return fallback;
 }
 
 enum class List {exclusions,keys};

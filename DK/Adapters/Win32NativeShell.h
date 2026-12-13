@@ -15,7 +15,7 @@ namespace dk::win32 {
 class NativeShortcutRegistry final:public IShortcutRegistry{
  ISettingsStore& settings_;HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  struct Slot{DWORD code=0,error=0;bool bound=false;};
- std::array<Slot,30> keys_{};
+ std::array<Slot,41> keys_{};
  std::string historyPath_;
  struct HistoryKey{HistoryShortcut target;Slot binding;};
  std::map<int,HistoryKey> history_;
@@ -31,10 +31,10 @@ class NativeShortcutRegistry final:public IShortcutRegistry{
   h.binding.bound=RegisterHotKey(host_,id,modifiers(h.target.code),LOBYTE(LOWORD(h.target.code)))!=FALSE;
   if(!h.binding.bound)h.binding.error=GetLastError();return h.binding.bound;
  }
- static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;if(s.group==ShortcutGroup::save&&s.index==0)return 14;if(s.group==ShortcutGroup::buffer)return 15+static_cast<int>(s.index);return -1;}
- static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};if(i==13)return {ShortcutGroup::textOnly,0};if(i==14)return {ShortcutGroup::save,0};return {ShortcutGroup::buffer,static_cast<unsigned>(i-15)};}
+ static int index(ShortcutSlot s){if(!validShortcutSlot(s))return -1;if(s.group==ShortcutGroup::primary)return 0;if(s.group==ShortcutGroup::activation)return 1+static_cast<int>(s.index);if(s.group==ShortcutGroup::position)return 3+static_cast<int>(s.index);if(s.group==ShortcutGroup::textOnly)return 13;if(s.group==ShortcutGroup::save)return s.index==0?14:30;if(s.group==ShortcutGroup::buffer)return 15+static_cast<int>(s.index);if(s.group==ShortcutGroup::positionPlain)return 31+static_cast<int>(s.index);return -1;}
+ static ShortcutSlot slot(int i){if(i==0)return {};if(i<3)return {ShortcutGroup::activation,static_cast<unsigned>(i-1)};if(i<13)return {ShortcutGroup::position,static_cast<unsigned>(i-3)};if(i==13)return {ShortcutGroup::textOnly,0};if(i==14)return {ShortcutGroup::save,0};if(i<30)return {ShortcutGroup::buffer,static_cast<unsigned>(i-15)};if(i==30)return {ShortcutGroup::save,1};return {ShortcutGroup::positionPlain,static_cast<unsigned>(i-31)};}
  static std::u16string number(int i){auto n=std::to_string(i);return {n.begin(),n.end()};}
- static std::u16string key(int i){if(i==0)return u"DastePrimaryHotkey";if(i<3)return u"DasteNativeActivation"+number(i+1);if(i<13)return u"DasteNativePosition"+number(i-2);if(i==13)return u"DasteNativeTextOnly";if(i==14)return u"DasteNativeSaveClipboard";return u"DasteNativeBuffer"+number((i-15)/3+1)+((i-15)%3==0?u"Store":(i-15)%3==1?u"Paste":u"Cut");}
+ static std::u16string key(int i){if(i==0)return u"DastePrimaryHotkey";if(i<3)return u"DasteNativeActivation"+number(i+1);if(i<13)return u"DasteNativePosition"+number(i-2);if(i==13)return u"DasteNativeTextOnly";if(i==14)return u"DasteNativeSaveClipboard";if(i<30)return u"DasteNativeBuffer"+number((i-15)/3+1)+((i-15)%3==0?u"Store":(i-15)%3==1?u"Paste":u"Cut");if(i==30)return u"DasteNativeCopyAndSaveClipboard";return u"DasteNativePositionPlain"+number(i-30);}
  static constexpr int first=0x5b10;
  static bool valid(DWORD code){return !code||(code<=0xffff&&LOBYTE(LOWORD(code))&&!(HIBYTE(LOWORD(code))&~(HOTKEYF_SHIFT|HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT)));}
  bool bind(int i,DWORD code){
@@ -146,8 +146,22 @@ public:
   }
   const auto e=k.error;bind(i,previous);return {failure(e)==ShortcutFailure::conflict?R::conflict:R::failed,e};
  }
+ bool hasRegisteredActivation()const noexcept{return keys_[0].bound||keys_[1].bound||keys_[2].bound;}
  std::vector<ShortcutDiagnostic> diagnostics(bool chinese)override{
-  std::vector<ShortcutDiagnostic> result;for(int i=0;i<static_cast<int>(keys_.size());++i){auto s=binding(slot(i));auto name=i==0?std::u16string(u"Daste"):i<3?u"Activation "+number(i+1):i<13?u"History position "+number(i-2):i<15?std::u16string(i==13?u"Text-only paste":u"Save clipboard"):u"Buffer "+number((i-15)/3+1)+((i-15)%3==0?u" / Copy":(i-15)%3==1?u" / Paste":u" / Cut");result.push_back({std::move(name),s.display,s.report,!s.code});}
+  std::vector<ShortcutDiagnostic> result;
+  for(int i=0;i<static_cast<int>(keys_.size());++i){
+   auto s=binding(slot(i));
+   std::u16string name;
+   if(i==0)name=u"Daste";
+   else if(i<3)name=(chinese?u"辅助呼出 ":u"Activation ")+number(i+1);
+   else if(i<13)name=(chinese?u"历史位置 ":u"History position ")+number(i-2);
+   else if(i==13)name=chinese?u"纯文本粘贴":u"Text-only paste";
+   else if(i==14)name=chinese?u"保存当前剪贴板":u"Save clipboard";
+   else if(i<30)name=(chinese?u"缓冲区 ":u"Buffer ")+number((i-15)/3+1)+((i-15)%3==0?(chinese?u" / 复制":u" / Copy"):(i-15)%3==1?(chinese?u" / 粘贴":u" / Paste"):(chinese?u" / 剪切":u" / Cut"));
+   else if(i==30)name=chinese?u"复制并保存剪贴板":u"Copy and save clipboard";
+   else name=(chinese?u"纯文本历史位置 ":u"Text-only position ")+number(i-30);
+   result.push_back({std::move(name),s.display,s.report,!s.code});
+  }
   if(!historyPath_.empty())try{NativeHistoryStore store(historyPath_,false);for(const auto& v:store.historyShortcuts()){
    auto name=std::u16string(v.action==HistoryShortcutAction::copyToGroup?(chinese?u"复制到分组 ":u"Copy to group "):v.group?(chinese?u"打开分组 ":u"Open group "):(chinese?u"粘贴条目 ":u"Paste clip "));
    auto n=std::to_string(v.id);name.append(n.begin(),n.end());
@@ -160,20 +174,45 @@ public:
 class NativeTray{
  HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  NOTIFYICONDATAW data_{};
+ bool visible_=true,added_=false;
 public:
  ~NativeTray(){stop();}
- bool start(HWND host,HICON icon){
+ bool start(HWND host,HICON icon,bool visible=true){
   if(GetCurrentThreadId()!=owner_||host_||!IsWindow(host)||!icon)return false;
   data_={};data_.cbSize=sizeof(data_);data_.hWnd=host;data_.uID=1;data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;data_.uCallbackMessage=WM_APP+52;data_.hIcon=icon;
   const wchar_t name[]=L"Daste";for(unsigned i=0;i<sizeof(name)/sizeof(*name);++i)data_.szTip[i]=name[i];
-  if(!Shell_NotifyIconW(NIM_ADD,&data_))return false;host_=host;return true;
+  visible_=visible;added_=false;
+  if(visible_){if(!Shell_NotifyIconW(NIM_ADD,&data_))return false;added_=true;}
+  host_=host;return true;
  }
- bool recover()noexcept{if(GetCurrentThreadId()!=owner_||!host_)return false;return Shell_NotifyIconW(NIM_ADD,&data_)||Shell_NotifyIconW(NIM_MODIFY,&data_);}
- bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){Shell_NotifyIconW(NIM_DELETE,&data_);host_=nullptr;}return true;}
+ bool setVisible(bool visible)noexcept{
+  if(GetCurrentThreadId()!=owner_||!host_)return false;
+  if(visible==visible_&&(visible_==added_))return true;
+  if(visible){
+   data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
+   if(!added_&&!Shell_NotifyIconW(NIM_ADD,&data_)&&!Shell_NotifyIconW(NIM_MODIFY,&data_))return false;
+   visible_=added_=true;return true;
+  }
+  if(added_)Shell_NotifyIconW(NIM_DELETE,&data_);
+  visible_=added_=false;return true;
+ }
+ bool visible()const noexcept{return visible_&&added_;}
+ bool showBalloon(const wchar_t* title,const wchar_t* info)noexcept{
+  if(GetCurrentThreadId()!=owner_||!host_||!added_||!title||!info)return false;
+  NOTIFYICONDATAW note=data_;
+  note.uFlags=NIF_INFO;
+  note.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
+  wcsncpy_s(note.szInfoTitle,title,_TRUNCATE);
+  wcsncpy_s(note.szInfo,info,_TRUNCATE);
+  return Shell_NotifyIconW(NIM_MODIFY,&note)!=FALSE;
+ }
+ bool recover()noexcept{if(GetCurrentThreadId()!=owner_||!host_)return false;if(!visible_)return true;data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;added_=Shell_NotifyIconW(NIM_ADD,&data_)||Shell_NotifyIconW(NIM_MODIFY,&data_);return added_;}
+ bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){if(added_)Shell_NotifyIconW(NIM_DELETE,&data_);added_=false;host_=nullptr;}return true;}
  bool activation(LPARAM message)const noexcept{return host_&&(message==WM_LBUTTONUP||message==WM_LBUTTONDBLCLK);}
  bool menu(LPARAM message)const noexcept{return host_&&message==WM_RBUTTONUP;}
 };
 class NativeShell{
+ ISettingsStore& settings_;
  HostWindow host_;NativeShortcutRegistry keys_;NativeTray tray_;
  using Action=void(*)(void*,bool)noexcept;
  using Command=void(*)(void*,ShortcutSlot)noexcept;
@@ -189,14 +228,34 @@ class NativeShell{
   else if(msg==WM_APP+52&&self.tray_.menu(lp))self.action_(self.context_,true);
  }
 public:
- explicit NativeShell(ISettingsStore& settings,std::string path={}):keys_(settings,std::move(path)){}
+ explicit NativeShell(ISettingsStore& settings,std::string path={}):settings_(settings),keys_(settings,std::move(path)){}
  ~NativeShell(){stop();}
  IShortcutRegistry& shortcuts()noexcept{return keys_;}
  bool start(bool authorized,HICON icon,Action action,void* context,Command command=nullptr,HistoryCommand historyCommand=nullptr){
   if(!authorized||!action||!icon||!host_.start(unused,this,false,true))return false;
   action_=action;context_=context;command_=command;historyCommand_=historyCommand;
-  if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())||!tray_.start(host_.window(),icon)){stop();return false;}return true;
+  if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())){stop();return false;}
+  const bool wantTray=settings_.integer(u"DasteNativeShowTrayIcon",1)!=0||!keys_.hasRegisteredActivation();
+  if(!tray_.start(host_.window(),icon,wantTray)){stop();return false;}
+  if(wantTray&&settings_.integer(u"DasteNativeStartupTooltip",0)!=0){
+   const bool chinese=settings_.integer(u"DasteLanguage",1)==1;
+   auto primary=keys_.binding({});
+   std::wstring body=chinese?L"Daste 已在后台运行":L"Daste is running in the background";
+   if(primary.code&&primary.report.bound()){
+    body+=chinese?L"，按 ":L" — press ";
+    body.append(primary.display.begin(),primary.display.end());
+    body+=chinese?L" 打开历史面板。":L" to open clipboard history.";
+   }
+   tray_.showBalloon(L"Daste",body.c_str());
+  }
+  return true;
  }
+ bool setTrayVisible(bool visible)noexcept{
+  if(!visible&&!keys_.hasRegisteredActivation())return false;
+  return tray_.setVisible(visible);
+ }
+ bool trayVisible()const noexcept{return tray_.visible();}
+ bool showNotification(const wchar_t* title,const wchar_t* info)noexcept{return tray_.showBalloon(title,info);}
  // Disposable installed-app smoke only: remove the real shell icon,
  // deliver the actual registered broadcast message, and require that
  // Shell_NotifyIcon accepts a modification again. No Explorer termination.
