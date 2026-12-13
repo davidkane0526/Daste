@@ -257,7 +257,6 @@ void scheduleHistoryRefresh(HWND hwnd,UINT delay){
  }
 }
 void refreshCommittedHistory(HWND hwnd){
- if(archivePreview)return;
  if(!historyDirty||!IsWindowVisible(hwnd))return;
  if(boardsOpen||previewing||settingsOpen||transition.closing())return;
  if(busy||loading||drag.armed()||resizingHeight||transition.active()||(searchBox&&GetFocus()==searchBox&&(searchImeActive||composing(searchBox)))){scheduleHistoryRefresh(hwnd,180);return;}

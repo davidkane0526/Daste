@@ -110,13 +110,8 @@ struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=
 struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
 using Worker=dk::LatestQuery<Request,ViewPage>;
 std::unique_ptr<Worker> worker;
-bool archivePreview=false;
-std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
-dk::app::NativeTrialController nativeTrialController;
-bool nativeScope(){return true;} // The panel always runs the native profile now.
- bool persistSyncProfile(){return !nativeScope()||(!nativeTrial&&dk::panel::services().allowsPersistentNativeSync());}
-bool nativeCaptureActive(){return nativeTrial?nativeTrialController.active():dk::panel::backend().captureControl().connected();}
-constexpr UINT_PTR nativeCaptureMonitor=527;
+bool persistSyncProfile(){return dk::panel::services().allowsPersistentNativeSync();}
+bool nativeCaptureActive(){return dk::panel::backend().captureControl().connected();}
 void stopLiveSync();
 void restoreSyncService(HWND owner);
 void chooseDeviceTransfer(HWND hwnd);
@@ -169,8 +164,6 @@ dk::BackgroundTaskSlot<std::filesystem::path> dragFileJob{databaseTaskGate};
 dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
 #endif
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
-constexpr UINT_PTR nativeTrialTimer=526;
-dk::BackgroundTaskSlot<dk::app::NativeArchiveResult> nativeTrialTask{databaseTaskGate};
 dk::ClipMutationRequest pendingMutation;
 bool mutationQuick=false;
 dk::BackgroundTaskSlot<dk::PreviewOverwriteResult> previewSave{databaseTaskGate};

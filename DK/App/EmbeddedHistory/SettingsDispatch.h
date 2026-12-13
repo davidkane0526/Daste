@@ -3,7 +3,6 @@
 #pragma once
 namespace dk_native {
 void changeSetting(HWND hwnd,int choice){
- if(archivePreview)return;
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==displayPage){if(choice==6){renderer.requestHdr(!renderer.hdrRequested());refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}else if(choice==7)goSettingsPage(hwnd,systemPage);}
  else if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
@@ -54,15 +53,6 @@ void changeSetting(HWND hwnd,int choice){
 void animateSettings(HWND hwnd){refreshDisplayInfo(hwnd,true);settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
- if(archivePreview){switchArchiveReader(hwnd,false);return;}
- if(nativeTrial){
-  HMENU menu=CreatePopupMenu();if(!menu)return;AppendMenuW(menu,MF_STRING,1,tr(L"Return to live history"));AppendMenuW(menu,MF_STRING,2,tr(L"Native trial secure sync..."));AppendMenuW(menu,MF_STRING,3,tr(L"Native trial capture status"));
-  auto pt=menuPoint(hwnd,4);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
-  if(selected==1){if(peerConnectionTask.valid()||syncSettingsTask.valid()){prompt(hwnd,tr(L"Wait for the current device operation or cancel it first."),L"Daste",MB_OK);return;}if(prompt(hwnd,tr(L"Return to live history? Native changes are retained. Resume legacy capture manually in System settings."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)switchArchiveReader(hwnd,false);}
-  else if(selected==2){if(!syncSettingsReady){loadSyncSettings(hwnd);prompt(hwnd,tr(L"Initializing separate native sync identity. Open this menu again when ready."),L"Daste",MB_OK);}else chooseDeviceTransfer(hwnd);}
-  else if(selected==3)prompt(hwnd,tr(nativeTrial->capturing()?L"Native capture is active":L"Native capture is stopped"),L"Daste",MB_OK);
-  return;
- }
  auto savedName=dk::panel::PanelProfile::GetProfileString(L"DasteSyncDisplayName",L"");syncLocalName=savedName.c_str();
  if(!dk::core::validDeviceName(utf8(syncLocalName)))syncLocalName.clear();
  resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");updateView=false;settingsPage=appearancePage;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);

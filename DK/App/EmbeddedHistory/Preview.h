@@ -183,7 +183,7 @@ void showPreviewText(HWND hwnd){
  previewEdit=CreateWindowExW(0,L"EDIT",content.c_str(),WS_CHILD|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_TABSTOP,0,0,1,1,previewHost,reinterpret_cast<HMENU>(static_cast<INT_PTR>(previewEditId)),GetModuleHandleW(nullptr),nullptr);
  if(previewEdit){SendMessageW(previewEdit,EM_SETLIMITTEXT,1048576,0);if(!SetWindowSubclass(previewEdit,editKeys,previewEditId,0)){DestroyWindow(previewEdit);previewEdit=nullptr;return;}rebuildPreviewFont(GetDpiForWindow(hwnd));int tab=16;SendMessageW(previewEdit,EM_SETTABSTOPS,1,reinterpret_cast<LPARAM>(&tab));previewScroll=0;SetPropW(hwnd,L"Daste.PreviewEdit",previewEdit);applyPreviewColors(hwnd);placePreview(hwnd);}
 }
-bool canEditPreview(){return !archivePreview&&previewEdit&&detail.id&&!detail.truncated&&!detail.markupTruncated&&detail.files.names.empty()&&!detail.image.width&&(previewRich||!detail.text.empty()||(!detail.markup.empty()&&detail.htmlMarkup));}
+bool canEditPreview(){return previewEdit&&detail.id&&!detail.truncated&&!detail.markupTruncated&&detail.files.names.empty()&&!detail.image.width&&(previewRich||!detail.text.empty()||(!detail.markup.empty()&&detail.htmlMarkup));}
 bool previewEnabled(int action){
  if(previewSave.valid())return false;
  switch(action){case 0:return true;case 1:return !previewEditing&&canEditPreview();case 2:return previewEdit&&previewEditing;case 3:return previewEdit&&previewEditing&&previewCanOverwrite;case 4:return previewEdit!=nullptr;default:return false;}
@@ -318,7 +318,7 @@ void completePreviewSave(HWND hwnd){
  previewSaveWasEditing=true;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveIsNew=false;
  RemovePropW(hwnd,L"Daste.PreviewSavePending");busy=false;
  if(result.saved&&isNew&&path==savedPath&&sameDatabase()){
-  if(!nativeTrial)dk::panel::engineCompatibility().previewCreated(result.saved,result.crc);
+  dk::panel::engineCompatibility().previewCreated(result.saved,result.crc);
  }
  if(!previewing||!previewEdit||(!wasEditing&&!aiResult)||detail.id!=source||path!=savedPath||!sameDatabase()){
   if(previewEdit)SendMessageW(previewEdit,EM_SETREADONLY,wasEditing?FALSE:TRUE,0);
@@ -334,15 +334,15 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
   // MFC format preparation and CRC stay on their owning UI thread. The
   // immutable request and independent SQLite transaction run in the worker.
   auto revision=overwrite?detail.revision:dk::PreviewSnapshot{};
-  auto prepared=nativeTrial?nativeTrial->prepareEdit(source,std::u16string(value.begin(),value.end()),rtf,revision):dk::panel::prepareHistoryEdit(source,value,rtf,revision);
+  auto prepared=dk::panel::prepareHistoryEdit(source,value,rtf,revision);
   if(!prepared)return false;
   auto request=std::move(*prepared);
   request.updateDescription=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeUpdateDescription",1)!=0;
   previewSavePath=path;previewSaveSource=source;
   previewSaveWasEditing=previewEditing;previewSaveCloseOnSuccess=closeOnSuccess;previewSaveAiResult=aiResult;previewSaveIsNew=!overwrite;
   if(!SetTimer(hwnd,previewSaveTimer,50,nullptr)){previewSavePath.clear();previewSaveSource=0;previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;}
-  if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path,trial=nativeTrial]{
-      auto repository=trial?trial->repository():dk::panel::panelBackend().history(dbPath);return repository->saveEdit(request,overwrite);
+  if(!dk::launchBackgroundTask(previewSave,[request=std::move(request),overwrite,dbPath=path]{
+      auto repository=dk::panel::panelBackend().history(dbPath);return repository->saveEdit(request,overwrite);
   })){
    KillTimer(hwnd,previewSaveTimer);previewSavePath.clear();previewSaveSource=0;
    previewSaveCloseOnSuccess=true;previewSaveAiResult=false;previewSaveWasEditing=true;previewSaveIsNew=false;return false;
@@ -356,7 +356,6 @@ bool startPreviewWrite(HWND hwnd,std::int64_t source,const std::wstring& value,c
 }
 void previewAction(HWND hwnd,int action){
  if(!previewing||busy)return;
- if(archivePreview&&action!=0&&action!=4&&!(action>=11&&action<=13))return;
  if(action==20){configureAi(hwnd);return;}
  if(action>=21&&action<=24){startPreviewAi(hwnd,action);return;}
  if(action==25){aiConfig.clear();aiSource=0;return;}
@@ -430,13 +429,13 @@ void previewTextMenu(HWND owner,POINT point){
   add(10,L"JSON \u538b\u7f29",L"Minify selected JSON",transform);
  }
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
- add(20,L"AI \u63a5\u53e3\u914d\u7f6e",L"Configure AI (session only)",!archivePreview&&!aiJob);
- const bool aiAvailable=!archivePreview&&selected&&!previewRich&&!readingMode&&aiConfig.ready()&&!aiJob&&b-a<=8192;
+ add(20,L"AI \u63a5\u53e3\u914d\u7f6e",L"Configure AI (session only)",!aiJob);
+ const bool aiAvailable=selected&&!previewRich&&!readingMode&&aiConfig.ready()&&!aiJob&&b-a<=8192;
  add(21,L"AI \u603b\u7ed3\u9009\u4e2d\u5185\u5bb9",L"AI: summarize selection",aiAvailable);
  add(22,L"AI \u7ffb\u8bd1\u4e3a\u4e2d\u6587",L"AI: translate to Chinese",aiAvailable);
  add(23,L"AI \u7ffb\u8bd1\u4e3a\u82f1\u6587",L"AI: translate to English",aiAvailable);
  add(24,L"AI \u6da6\u8272\u9009\u4e2d\u5185\u5bb9",L"AI: polish selection",aiAvailable);
- add(25,L"\u6e05\u9664 AI \u914d\u7f6e",L"Clear AI configuration / discard result",!archivePreview&&(aiConfig.ready()||bool(aiJob)));
+ add(25,L"\u6e05\u9664 AI \u914d\u7f6e",L"Clear AI configuration / discard result",aiConfig.ready()||bool(aiJob));
  busy=true;const auto choice=styledMenu(owner,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,owner,nullptr);busy=false;DestroyMenu(menu);
  if(!previewEdit||!previewing)return;
  SetFocus(previewEdit);

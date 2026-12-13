@@ -118,11 +118,9 @@ std::vector<std::int64_t> selectedIds(){
  return ids;
 }
 bool sameDatabase(){
- if(archivePreview)return false;
- try{auto current=dk::panel::PanelProfile::GetDBPath();return path==utf8(std::wstring_view(current.c_str(),current.size()))&&(!nativeTrial||nativeTrial->valid());}catch(...){return false;}
+ try{auto current=dk::panel::PanelProfile::GetDBPath();return path==utf8(std::wstring_view(current.c_str(),current.size()));}catch(...){return false;}
 }
 std::unique_ptr<dk::IClipboardLoadPort> panelClipboardLoader(const std::wstring& script=std::wstring()){
- if(nativeTrial){if(!script.empty())throw std::invalid_argument("native scripts unavailable");return nativeTrial->loader();}
  return dk::panel::clipboardLoader(script);
 }
 std::wstring nativePathWide(std::string_view value){

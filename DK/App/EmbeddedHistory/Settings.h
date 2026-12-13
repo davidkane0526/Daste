@@ -104,58 +104,6 @@ void toggleCapture(HWND hwnd){
  if(prompt(hwnd,tr(message),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)dk::panel::backend().captureControl().setRequested(enable);
  busy=false;
 }
-void switchArchiveReader(HWND hwnd,bool enter,bool editable=false){
- if(busy||(enter&&loading)||previewing||databaseTaskGate.occupied()||nativeUpdate.running()||peerConnectionTask.valid()||syncSettingsTask.valid()||(enter==archivePreview&&!editable&&!nativeTrial))return;
- try{
-  auto current=dk::panel::PanelProfile::GetDBPath();auto livePath=utf8(std::wstring_view(current.c_str(),current.size()));
-  if(livePath!=path)throw std::runtime_error("history scope changed");
-  std::shared_ptr<dk::app::INativeTrialSession> trial;
-  if(editable){
-   auto& legacyCapture=dk::panel::backend().captureControl();
-   if(legacyCapture.requested()||legacyCapture.connected()){
-    prompt(hwnd,tr(L"Pause legacy capture in System settings and wait until it disconnects before starting the native trial."),L"Daste",MB_OK|MB_ICONWARNING);return;
-   }
-   if(prompt(hwnd,tr(L"Start native trial? Changes are stored only in the native archive. Legacy capture stays paused; legacy sync will stop until you return. Unsupported formats may be rejected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
-   std::wstring allowed;if(!syncInput(hwnd,L"Native capture allowed apps",L"Exact executable names separated by semicolons. Only these apps are captured locally in this trial.",L"notepad.exe;explorer.exe",allowed,128))return;
-   const bool images=prompt(hwnd,tr(L"Allow local image capture in this trial?"),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
-   trial=dk::app::openNativeTrialSession(std::wstring(current.c_str(),current.size()),allowed,images,true);if(!trial)throw std::runtime_error("native trial unavailable");
-   if(legacyCapture.requested()||legacyCapture.connected())throw std::runtime_error("legacy capture active");
-   stopLiveSync();
-   if(!nativeTrialController.start(trial,legacyCapture.requested(),legacyCapture.connected()))throw std::runtime_error("native capture unavailable");
-   if(!SetTimer(hwnd,nativeCaptureMonitor,250,nullptr)){nativeTrialController.stop();throw std::runtime_error("native capture monitor");}
-  }
-  auto reader=trial?trial->reader():enter?dk::app::openNativeArchiveReader(std::wstring(current.c_str(),current.size())):dk::panel::panelBackend().reader(path);
-  if(!reader)throw std::runtime_error("archive unavailable");
-  auto next=makePanelWorker(hwnd,std::move(reader));
-  // Drain the old worker before exposing the new IDs. No stale results,
-  // paste state, selection, or board IDs cross this boundary.
-  worker.reset();worker=std::move(next);activeGeneration=0;
-  const bool leaving=bool(nativeTrial);if(leaving){stopLiveSync();nativeTrialController.stop();KillTimer(hwnd,nativeCaptureMonitor);resetTrialSyncView(hwnd);}
-  nativeTrial=std::move(trial);if(nativeTrial)resetTrialSyncView(hwnd);else if(leaving)restoreSyncService(host);
-  archivePreview=enter&&!nativeTrial;if(archivePreview)SetPropW(hwnd,L"Daste.NativeArchivePreview",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeArchivePreview");
-  if(nativeTrial)SetPropW(hwnd,L"Daste.NativeTrial",reinterpret_cast<HANDLE>(1));else RemovePropW(hwnd,L"Daste.NativeTrial");
-  settingsOpen=settingsIndexOpen=updateView=false;RemovePropW(hwnd,L"Daste.SettingsIndex");boardsOpen=false;boardSelection=0;board=0;favorites=false;filter=0;pickedOrder={};query.clear();cursors.assign(1,0);operationNotice.clear();hovered=static_cast<std::size_t>(-1);cardActionHover=0;
-  KillTimer(hwnd,searchCommitTimer);if(searchBox)SetWindowTextW(searchBox,L"");setSearchVisible(hwnd,true);requestPage(hwnd);SetFocus(hwnd);
- }catch(...){if(editable&&!nativeTrial){nativeTrialController.stop();KillTimer(hwnd,nativeCaptureMonitor);restoreSyncService(host);}busy=true;prompt(hwnd,tr(L"Cannot open history reader. The current view is unchanged."),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}
-}
-void nativeArchiveAction(HWND hwnd,bool rollback){
- if(databaseTaskGate.occupied()||busy)return;
- auto source=std::wstring(dk::panel::PanelProfile::GetDBPath().c_str());if(source.empty())return;
- auto question=std::wstring(tr(rollback?L"Roll back the native trial state? Both databases are retained.":L"Prepare a separate native history archive? The active database and device pairing will not change."))+L"\n\n"+source+L".native-trial.db";
- busy=true;auto answer=prompt(hwnd,question.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);busy=false;
- if(answer!=IDYES||!SetTimer(hwnd,nativeTrialTimer,100,nullptr))return;
- if(!dk::launchBackgroundTask(nativeTrialTask,[source,rollback]{return rollback?dk::app::rollbackNativeTrialArchive(source):dk::app::prepareNativeTrialArchive(source);})){KillTimer(hwnd,nativeTrialTimer);return;}
- busy=true;InvalidateRect(hwnd,nullptr,FALSE);
-}
-void completeNativeArchive(HWND hwnd){
- if(!nativeTrialTask.valid()||nativeTrialTask.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
- KillTimer(hwnd,nativeTrialTimer);busy=false;dk::app::NativeArchiveResult result;try{result=nativeTrialTask.get();}catch(...){}
- using S=dk::app::NativeArchiveStatus;
- std::wstring info=tr(result.status==S::prepared?L"Native archive prepared. The active core is unchanged.":result.status==S::exists?L"Native archive already exists; not overwritten.":result.status==S::rolledBack?L"Native trial state rolled back. Both databases retained.":L"Native archive operation failed. No active database was switched.");
- if(result.status==S::prepared)info+=L"\n"+std::wstring(tr(L"Records"))+L": "+std::to_wstring(result.records)+L"\n"+tr(L"Formats")+L": "+std::to_wstring(result.formats)+L"\n"+tr(L"Unsupported formats")+L": "+std::to_wstring(result.unsupported);
- if(!result.destination.empty())info+=L"\n\n"+result.destination;
- if(IsWindowVisible(hwnd)){busy=true;prompt(hwnd,info.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);busy=false;}InvalidateRect(hwnd,nullptr,FALSE);
-}
 const wchar_t* materialName(int mode){
  const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency",L"Persistent live Acrylic"};
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
@@ -346,7 +294,7 @@ void editSecondaryKey(HWND hwnd,dk::ShortcutSlot slot){
  else if(result.status!=dk::ShortcutEditStatus::applied&&result.status!=dk::ShortcutEditStatus::unchanged)prompt(hwnd,tr(L"Shortcut unavailable; previous setting retained."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void editHistoryKey(HWND hwnd,std::int64_t id,dk::HistoryShortcutAction kind=dk::HistoryShortcutAction::pasteOrOpen){
- if(!nativeScope()||archivePreview||id<=0||busy||!sameDatabase())return;
+ if(id<=0||busy||!sameDatabase())return;
  auto& registry=dk::panel::backend().shortcuts();auto current=registry.historyBinding(id,kind);if(!current.available)return;
  dk::HotkeyEditor editor;editor.theme=palette;editor.chinese=language==1;editor.dark=darkAppearance;editor.high=highContrast;editor.materialMode=dk::popupMaterialMode(materialPreference,materialMode);editor.key=current.code;
  busy=true;auto ok=editor.run(hwnd);busy=false;if(!ok)return;

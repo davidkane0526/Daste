@@ -27,7 +27,7 @@ bool show(HWND owner,bool toggle=true) {
    auto dbPath=dk::panel::PanelProfile::GetDBPath();
    auto newPath=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
-   if(panel&&IsWindow(panel)&&newPath==path&&worker&&!archivePreview){
+   if(panel&&IsWindow(panel)&&newPath==path&&worker){
      startActivationSample(true);
      bool clean=historyReady&&!loading&&!historyDirty&&!previewing&&!detailLoading&&!filter&&!board&&!favorites&&query.empty()&&cursors.size()==1;
      closePreview(panel);boardsOpen=settingsOpen=updateView=settingsIndexOpen=false;RemovePropW(panel,L"Daste.SettingsIndex");boardSelection=0;pickedOrder={};filter=0;board=0;favorites=false;hovered=static_cast<std::size_t>(-1);toolbarHover=-1;
@@ -110,7 +110,6 @@ bool showGlobalHotkeys(HWND owner){
 }
 bool showSettings(HWND owner){
  if(!show(owner,false))return false;
- if(archivePreview&&panel&&IsWindow(panel)){switchArchiveReader(panel,false);return true;}
  if(panel&&IsWindow(panel)&&!busy){if(previewEditing){previewAction(panel,0);if(previewEditing)return true;}closePreview(panel);if(boardsOpen)closeBoards(panel);selectSettings(panel);}
  return true;
 }

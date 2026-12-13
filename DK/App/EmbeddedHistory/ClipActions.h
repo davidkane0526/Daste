@@ -2,12 +2,8 @@
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
 namespace dk_native {
-std::wstring syncHistoryPath(){return nativeTrial?nativePathWide(nativeTrial->historyPathUtf8()):dk::panel::PanelProfile::GetDBPath();}
-std::wstring nativeSidecar(){return nativeTrial?nativePathWide(nativeTrial->sidecarPathUtf8()):syncHistoryPath()+L".sync.db";}
-void resetTrialSyncView(HWND hwnd){
- syncSettingsReady=false;syncSettingsLoading=false;syncDeviceId.clear();syncCertificatePin.clear();syncTrustedPeers.clear();syncLocalName.clear();syncEnabled=false;syncReceiveToClipboard=false;syncSetup.clear();
- RemovePropW(hwnd,L"Daste.SyncIdentityReady");RemovePropW(hwnd,L"Daste.SyncDeviceIdLength");RemovePropW(hwnd,L"Daste.SyncCertificatePinLength");
-}
+std::wstring syncHistoryPath(){return dk::panel::PanelProfile::GetDBPath();}
+std::wstring nativeSidecar(){return syncHistoryPath()+L".sync.db";}
 void editClip(HWND hwnd){
  if(busy||loading||previewing||settingsOpen||transition.closing()||selection.size()!=1||layout.selected>=page.rows.size()||!selection.contains(layout.selected)||!sameDatabase()||!host||!IsWindow(host))return;
  if(!currentSearchForAction(hwnd))return;
@@ -47,7 +43,7 @@ void showProperties(HWND hwnd){
  busy=true;prompt(hwnd,value.c_str(),tr(L"Daste - Clip properties"),MB_OK|MB_ICONINFORMATION);busy=false;
 }
 void removeStoredFormatMenu(HWND hwnd,std::int64_t clipId,POINT pt){
- if(busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
+ if(busy||loading||!sameDatabase()||clipId<=0)return;
  std::vector<dk::NativeHistoryStore::StoredClipFormat> formats;
  try{dk::NativeHistoryStore inspect(path,false,true);formats=inspect.listClipFormats(clipId);}catch(...){return;}
  if(formats.size()<2){
@@ -71,7 +67,7 @@ void removeStoredFormatMenu(HWND hwnd,std::int64_t clipId,POINT pt){
  if(ok){cursors.assign(1,0);requestPage(hwnd);}else InvalidateRect(hwnd,nullptr,FALSE);
 }
 bool createNewClipDialog(HWND hwnd){
- if(busy||archivePreview||databaseTaskGate.occupied())return false;
+ if(busy||databaseTaskGate.occupied())return false;
  const auto dbPath=dk::panel::PanelProfile::GetDBPath();
  const auto utf8Db=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
  if(utf8Db.empty())return false;
@@ -141,7 +137,7 @@ bool exportClipFileDialog(HWND hwnd,std::int64_t clipId){
  return true;
 }
 bool importClipFileDialog(HWND hwnd){
- if(busy||archivePreview||databaseTaskGate.occupied())return false;
+ if(busy||databaseTaskGate.occupied())return false;
  const auto dbPath=dk::panel::PanelProfile::GetDBPath();
  const auto utf8Db=utf8(std::wstring_view(dbPath.c_str(),dbPath.size()));
  if(utf8Db.empty())return false;
@@ -226,7 +222,7 @@ bool importClipFileDialog(HWND hwnd){
  return true;
 }
 void pasteTransformedClip(HWND hwnd,std::int64_t clipId,int transformCommand){
- if(busy||loading||archivePreview||!sameDatabase()||clipId<=0)return;
+ if(busy||loading||!sameDatabase()||clipId<=0)return;
  std::wstring text;
  try{
   dk::NativeHistoryStore store(path,false,true);
@@ -314,7 +310,7 @@ bool startClipMutation(HWND hwnd,dk::ClipMutationKind kind,std::vector<std::int6
  dk::ClipMutationRequest request{path,kind,std::move(ids),group,enabled,std::move(name),sourceRank,targetRank};
  if(!SetTimer(hwnd,clipMutationTimer,50,nullptr))return false;
  pendingMutation=request;mutationQuick=quick;
- if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request),trial=nativeTrial]{auto repository=trial?trial->repository():dk::panel::panelBackend().history(request.path);
+ if(!dk::launchBackgroundTask(clipMutation,[request=std::move(request)]{auto repository=dk::panel::panelBackend().history(request.path);
    const auto result=repository->mutate(dk::historyMutation(request));
    return dk::ClipMutationResult{result.committed(),result.count,result.createdId};})){
   KillTimer(hwnd,clipMutationTimer);pendingMutation={};mutationQuick=false;return false;
@@ -340,7 +336,7 @@ void completeClipMutation(HWND hwnd){
   return;
  }
  const auto id=request.ids.empty()?result.createdId:request.ids.front();
- if(!nativeTrial&&(request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard))dk::panel::notifyHistoryDeleted(id);
+ if((request.kind==dk::ClipMutationKind::remove||request.kind==dk::ClipMutationKind::removeBoard))dk::panel::notifyHistoryDeleted(id);
  if(!IsWindowVisible(hwnd)||transition.closing()){historyDirty=true;return;}
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
@@ -377,7 +373,7 @@ struct ImagePasteRequest {
  std::uint64_t target=0,history=0;
 } imageRequest;
 void startImagePaste(HWND hwnd,bool horizontal){
- if(busy||loading||nativeTrial||!sameDatabase()||!currentSearchForAction(hwnd))return;
+ if(busy||loading||!sameDatabase()||!currentSearchForAction(hwnd))return;
  auto& provider=dk::panel::backend();
  auto ids=selectedIds();
  const auto seq=GetClipboardSequenceNumber();
@@ -399,7 +395,7 @@ void completeImagePaste(HWND hwnd){
  dk::ClipboardPayload image;
  try{image=imagePasteTask.get();}catch(...){}
  if(!image.empty()&&IsWindowVisible(hwnd)&&GetForegroundWindow()==hwnd&&!transition.closing()&&
-    request.target==targetGeneration&&request.history==activeGeneration&&!loading&&!nativeTrial&&
+    request.target==targetGeneration&&request.history==activeGeneration&&!loading&&
     sameDatabase()&&request.ids==selectedIds()&&request.sequence==GetClipboardSequenceNumber()&&
     dk::panel::backend().stageImage(image)){
   dispatchMultiPaste(hwnd,std::move(request.ids));return;
@@ -410,7 +406,6 @@ void completeImagePaste(HWND hwnd){
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptGuid=std::wstring()) {
- if(archivePreview){if(command==0)requestPreview(hwnd);return;}
  if(busy || loading || previewing || settingsOpen || transition.closing() || layout.selected>=page.rows.size()) return;
  if(!currentSearchForAction(hwnd))return;
  if(selection.size()>1){
@@ -435,7 +430,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  if(!selection.contains(layout.selected))return;
  try {
    auto current=dk::panel::PanelProfile::GetDBPath();
-   if(path!=utf8(std::wstring_view(current.c_str(),current.size()))||(nativeTrial&&!nativeTrial->valid())) {
+   if(path!=utf8(std::wstring_view(current.c_str(),current.size()))) {
      status=tr(L"Database changed; reopen panel"); InvalidateRect(hwnd,nullptr,FALSE); return;
    }
  } catch(...) { status=tr(L"Database unavailable"); InvalidateRect(hwnd,nullptr,FALSE); return; }
@@ -448,7 +443,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
  } else if(command==1) {
    std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader();}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
-   status=loaded.loaded()?tr(nativeScope()?L"Copied to clipboard":L"Ditto reported clipboard load"):tr(L"Copy failed");
+   status=loaded.loaded()?tr(L"Copied to clipboard"):tr(L"Copy failed");
  } else {
    std::unique_ptr<dk::IClipboardLoadPort> clipboard;try{clipboard=panelClipboardLoader(scriptGuid);}catch(...){busy=false;status=tr(L"Cannot load clip");InvalidateRect(hwnd,nullptr,FALSE);return;}
    const auto loaded=clipboard->load({{id},plain?dk::PasteMode::PlainText:dk::PasteMode::Original});
@@ -470,7 +465,7 @@ void action(HWND hwnd, int command, bool plain=false,const std::wstring& scriptG
 }
 // Both scopes use the existing bound-target paste and board capture path.
 bool executeHistoryShortcut(HWND hwnd,const dk::HistoryShortcut& v){
- if(!hwnd||archivePreview||!nativeScope()||busy||loading||settingsOpen||previewing||drag.armed()||transition.closing()||!sameDatabase()||!foregroundBelongsToPanel(hwnd)||v.id<=0)return false;
+ if(!hwnd||busy||loading||settingsOpen||previewing||drag.armed()||transition.closing()||!sameDatabase()||!foregroundBelongsToPanel(hwnd)||v.id<=0)return false;
  if(v.action==dk::HistoryShortcutAction::copyToGroup)return v.group&&dk::panel::services().copySelectionToGroup(hwnd,v.id);
  if(v.group){board=v.id;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return true;}
  busy=true;
@@ -484,7 +479,7 @@ bool executeHistoryShortcut(HWND hwnd,const dk::HistoryShortcut& v){
  }catch(...){busy=false;return true;}
 }
 bool handleHistoryKey(HWND hwnd,WPARAM key,LPARAM flags,bool fromSearch=false){
- if(!hwnd||!nativeScope()||archivePreview||busy||settingsOpen||previewing||key>255||(flags&(1L<<30)))return false;
+ if(!hwnd||busy||settingsOpen||previewing||key>255||(flags&(1L<<30)))return false;
  BYTE mods=0;if(GetKeyState(VK_SHIFT)&0x8000)mods|=HOTKEYF_SHIFT;if(GetKeyState(VK_CONTROL)&0x8000)mods|=HOTKEYF_CONTROL;
  if(GetKeyState(VK_MENU)&0x8000)mods|=HOTKEYF_ALT;if((GetKeyState(VK_LWIN)&0x8000)||(GetKeyState(VK_RWIN)&0x8000))mods|=HOTKEYF_EXT;
  // Preserve unmodified typing and IME input in the search field.

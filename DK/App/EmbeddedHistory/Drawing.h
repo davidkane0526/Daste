@@ -75,7 +75,7 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      tab(1,boardLabel,boardsOpen||(!settingsOpen&&board!=0));
      tab(2,g.compact&&w<500?tr(L"Stars"):tr(L"Favorites"),!boardsOpen&&!settingsOpen&&favorites);
      tab(3,g.compact&&w<500?std::wstring(tr(kinds[filter])):std::wstring(tr(L"Filter: "))+tr(kinds[filter]),!boardsOpen&&!settingsOpen&&filter!=0);
-     tab(4,nativeTrial?tr(L"Native trial"):archivePreview?tr(L"Return to live history"):tr(settingsIndexOpen&&settingsOpen?L"Settings":settingsOpen&&!updateView?L"Categories":L"Settings"),settingsOpen);
+     tab(4,tr(settingsIndexOpen&&settingsOpen?L"Settings":settingsOpen&&!updateView?L"Categories":L"Settings"),settingsOpen);
      
 }
 void drawUpdate(float w,float h){
@@ -191,7 +191,6 @@ void drawSettings(float w,float h){
  }
 }
 void applyVisualSearch(HWND hwnd,int command){
- if(archivePreview||nativeTrial)return;
  if(!searchBox||busy||settingsOpen||boardsOpen||previewing||transition.closing()||composing(searchBox))return;
  std::string app;
  if(command==3){
@@ -213,7 +212,7 @@ void selectFilter(HWND hwnd){
  if(busy)return;
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int k=0;k<7;++k)AppendMenuW(menu,MF_STRING|(k==filter?MF_CHECKED:0),1000+k,tr(kinds[k]));
- const bool modes=!archivePreview&&!nativeTrial&&dk::panel::backend().capabilities().searchModes;
+ const bool modes=dk::panel::backend().capabilities().searchModes;
  const auto input=utf8(searchText().c_str());
  const dk::SearchSyntax parsed(input);
  if(modes){
@@ -223,7 +222,7 @@ void selectFilter(HWND hwnd){
   AppendMenuW(menu,MF_STRING|(parsed.regex?MF_CHECKED:0),1023,language?L"\u6b63\u5219\u8868\u8fbe\u5f0f":L"Regular expression");
   AppendMenuW(menu,MF_STRING,1024,language?L"\u666e\u901a\u641c\u7d22":L"Default search");
  }
- if(!archivePreview&&!nativeTrial){
+ {
  const auto advanced=dk::parseAdvancedSearch(modes?parsed.term:std::string_view(input));
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(advanced.favorite?MF_CHECKED:0),1011,language?L"\u4ec5\u6536\u85cf":L"Only favorites");

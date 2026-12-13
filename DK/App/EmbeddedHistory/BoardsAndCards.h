@@ -7,7 +7,7 @@ void manageBoard(HWND hwnd,bool remove,std::int64_t id){
  busy=true;
  if(remove){
    if(prompt(hwnd,tr(L"Delete this pinboard only if it is empty? No clips will be deleted."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
-     const bool protectedBoard=!nativeTrial&&dk::panel::engineCompatibility().protectedBoard(id);
+     const bool protectedBoard=dk::panel::engineCompatibility().protectedBoard(id);
      if(protectedBoard)operationNotice=tr(L"Pinboard is in use and cannot be removed");
      else if(startClipMutation(hwnd,dk::ClipMutationKind::removeBoard,{id}))return;
      else operationNotice=tr(L"Pinboard is not empty, in use, or unavailable");
@@ -39,7 +39,7 @@ void openSelectedBoard(HWND hwnd){
  board=boardSelection?page.boards[boardSelection-1].id:0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);
 }
 void boardCommand(HWND hwnd,int command){
- if(!boardsOpen||busy||loading||(archivePreview&&command!=0&&command!=2))return;
+ if(!boardsOpen||busy||loading)return;
  switch(command){
  case 0:closeBoards(hwnd);return;
  case 1:createBoard(hwnd);return;
@@ -54,7 +54,7 @@ void drawBoards(float w,float h){
  drawNavigation(w,h);dk::BoardGrid g(w,h);
  const wchar_t* labels[]={tr(L"< Back"),tr(L"+ New"),tr(L"Open"),tr(L"Rename"),tr(L"Delete")};
  for(std::size_t i=0;i<5;++i){
-   auto r=g.toolbar(i);bool disabled=(i>=3&&boardSelection==0)||(archivePreview&&i!=0&&i!=2);
+   auto r=g.toolbar(i);bool disabled=i>=3&&boardSelection==0;
    auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    if(i==1&&!highContrast)renderer.rounded(rect,static_cast<float>(uiStyle.tabRadius),palette.toolbar);
    renderer.mediumCentered(labels[i],rect,disabled?palette.muted:palette.foreground);
@@ -89,7 +89,6 @@ std::size_t cardAt(HWND hwnd,float x,float y){
 }
 // Shared geometry for paint and hit testing; fixed cards use the fixed layer.
 int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
- if(archivePreview)return 0;
  if(index>=page.rows.size()||loading||busy)return 0;
  auto w=clientWidth(hwnd);auto g=geometry(hwnd);
  syncPinStack(hwnd);
@@ -126,7 +125,7 @@ bool pickCard(HWND hwnd,float x,float y,bool context=false){
  SetFocus(hwnd);layout.normalize(clientWidth(hwnd));animateMotion(hwnd);return true;
 }
 bool orderScope(){
- return !archivePreview&&!boardsOpen&&!loading&&!busy&&!previewing&&!settingsOpen&&!favorites&&!filter&&query.empty()&&selection.size()==1&&layout.selected<page.rows.size();
+ return !boardsOpen&&!loading&&!busy&&!previewing&&!settingsOpen&&!favorites&&!filter&&query.empty()&&selection.size()==1&&layout.selected<page.rows.size();
 }
 bool canReorder(std::size_t i){
  if(!orderScope()||i>=page.rows.size()||i==layout.selected)return false;
@@ -170,7 +169,6 @@ void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
  if(!currentSearchForAction(hwnd))return;
  auto id=page.rows[layout.selected].id;auto multiple=selection.size()>1;HMENU menu=CreatePopupMenu();if(!menu)return;
- if(archivePreview){AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),4,tr(L"Preview"));AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);if(choice==4)requestPreview(hwnd);else if(choice==9)showProperties(hwnd);return;}
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),1,tr(L"Paste"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,tr(L"Paste as plain text"));
  HMENU transformMenu=nullptr;
@@ -188,7 +186,7 @@ void cardMenu(HWND hwnd,POINT pt){
    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(transformMenu),tr(L"Paste transformed"));
   }
  }
- if(multiple&&!nativeTrial&&dk::panel::backend().capabilities().imageComposition){
+ if(multiple&&dk::panel::backend().capabilities().imageComposition){
   AppendMenuW(menu,MF_STRING,21,language?L"横向拼接图片并粘贴":L"Paste images side by side");
   AppendMenuW(menu,MF_STRING,22,language?L"纵向拼接图片并粘贴":L"Paste images vertically");
  }
@@ -202,7 +200,7 @@ void cardMenu(HWND hwnd,POINT pt){
   AppendMenuW(menu,MF_STRING,7300+i,language?zhTools[i]:enTools[i]);
 #endif
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),9,tr(L"Properties..."));
- if(nativeScope())AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目快捷键…":L"Set clip shortcut...");
+ AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),20,language?L"设置条目快捷键…":L"Set clip shortcut...");
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),23,tr(L"Export clip file..."));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),24,tr(L"Remove a stored format..."));
  AppendMenuW(menu,MF_STRING,25,tr(L"New clip..."));
@@ -276,7 +274,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  const auto w=clientWidth(hwnd);const auto g=geometry(hwnd);
  if(boardsOpen){
    dk::BoardGrid grid(w,clientHeight(hwnd));const wchar_t* names[]={L"Back to history",L"New pinboard",L"Open selected pinboard",L"Rename selected pinboard",L"Delete selected empty pinboard"};
-   for(int i=0;i<5;++i)add(-201-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(((i>=3&&!boardSelection)||(archivePreview&&i!=0&&i!=2))?STATE_SYSTEM_UNAVAILABLE:0),grid.toolbar(i),names[i]);
+   for(int i=0;i<5;++i)add(-201-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((i>=3&&!boardSelection)?STATE_SYSTEM_UNAVAILABLE:0),grid.toolbar(i),names[i]);
    auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot){auto i=first+slot;add(-1000-static_cast<LONG>(i),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==boardSelection?STATE_SYSTEM_SELECTED:0),grid.tile(slot),boardTitle(i));if(i==boardSelection)result.focused=static_cast<LONG>(result.items.size());}
    add(-206,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.prev(),L"Previous board page");add(-207,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.next(),L"Next board page");
  }else if(settingsOpen){
@@ -291,7 +289,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"All settings categories"));
    result.focused=settingsSelection+settingTabCount()+1;
  }else if(!previewing){
-   const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(nativeTrial?L"Native trial":archivePreview?L"Return to live history":L"Settings")};
+   const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
    for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],tr(names[i]));
    if(page.pinned>layout.fixedVisible(w))add(-6,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,pinOverflowRect(g),tr(L"Pinned"));
    if(!loading)for(std::size_t i=0;i<page.rows.size();++i){

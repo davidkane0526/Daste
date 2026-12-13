@@ -60,7 +60,7 @@
 #include "../Adapters/Win32PasteTarget.h"
 #include "../Services/SearchSyntax.h"
 #include "../Adapters/Win32TrayCommandPort.h"
-// The host supplies the selected backend and optional legacy capabilities.
+// The host supplies the selected backend and native shell capabilities.
 #include "../Services/LatestQuery.h"
 #include "../Services/FocusPastePolicy.h"
 #include "../Services/BackgroundTask.h"
