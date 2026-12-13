@@ -8,7 +8,32 @@ namespace dk::local_paste {
 // Capture prefers Unicode for descriptions. Word can choose that first
 // representation on paste and lose list levels, links and emphasis.
 inline void preferRichText(std::string_view source,LocalNamedFormats& formats){
- if(formats.empty()||formats.front().name!="CF_UNICODETEXT")return;
+ if(formats.empty())return;
+ // Word exports a standalone embedded OLE object (e.g. Excel.Sheet.12) with
+ // Embedded Object (TYMED_ISTORAGE), self-contained Rich Text Format (\objemb),
+ // and a transient HTML Format <img> preview. When pasted from a foreign
+ // clipboard owner, Word prefers HTML Format over RTF and degrades the editable
+ // OLE object into a static picture. Omit the lossy HTML projection on replay
+ // (the archive remains intact) and promote the OLE + RTF representations.
+ if(source=="win32:winword.exe"){
+  const bool hasEmbeddedStorage=std::any_of(formats.begin(),formats.end(),[](const auto& f){
+   return f.name=="Daste.Media.V1/Storage/Embedded Object";
+  });
+  const bool hasRtf=std::any_of(formats.begin(),formats.end(),[](const auto& f){
+   return f.name=="Rich Text Format";
+  });
+  const bool hasUnicode=std::any_of(formats.begin(),formats.end(),[](const auto& f){
+   return f.name=="CF_UNICODETEXT";
+  });
+  if(hasEmbeddedStorage&&hasRtf&&!hasUnicode){
+   std::erase_if(formats,[](const auto& f){return f.name=="HTML Format";});
+   std::stable_partition(formats.begin(),formats.end(),[](const auto& f){
+    return f.name=="Rich Text Format"||f.name=="Daste.Media.V1/Storage/Embedded Object"||f.name=="Object Descriptor";
+   });
+   return;
+  }
+ }
+ if(formats.front().name!="CF_UNICODETEXT")return;
  if(source=="win32:winword.exe"){
   const auto rtf=std::find_if(formats.begin(),formats.end(),[](const auto& f){return f.name=="Rich Text Format";});
   if(rtf!=formats.end()){std::rotate(formats.begin(),rtf,rtf+1);return;}

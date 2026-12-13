@@ -613,6 +613,27 @@ int main(int argc,char** argv){
    auto full=repo.detail(shot.id);
    assert(full.image.width==1200&&full.image.height==32&&full.image.originalWidth==1200);
    auto excel=*archive;local_paste::preferRichText("win32:excel.exe",excel);assert(excel.front().name=="CF_UNICODETEXT");
+   LocalNamedFormats wordEmbedded{
+    {"Object Descriptor",{1,2}},
+    {"Rich Text Format",{3,4}},
+    {"HTML Format",{5,6}},
+    {"PNG",{7,8}},
+    {"Daste.Media.V1/Storage/Embedded Object",{9,10}}
+   };
+   local_paste::preferRichText("win32:winword.exe",wordEmbedded);
+   assert(std::none_of(wordEmbedded.begin(),wordEmbedded.end(),[](const auto& f){return f.name=="HTML Format";}));
+   assert(std::any_of(wordEmbedded.begin(),wordEmbedded.end(),[](const auto& f){return f.name=="Daste.Media.V1/Storage/Embedded Object";}));
+   assert(std::any_of(wordEmbedded.begin(),wordEmbedded.end(),[](const auto& f){return f.name=="PNG";}));
+   // Normal Word rich-text clips (with CF_UNICODETEXT) must keep HTML Format intact.
+   LocalNamedFormats wordRich{
+    {"CF_UNICODETEXT",{1,0,0,0}},
+    {"Rich Text Format",{3,4}},
+    {"HTML Format",{5,6}},
+    {"Daste.Media.V1/Storage/Embed Source",{9,10}}
+   };
+   local_paste::preferRichText("win32:winword.exe",wordRich);
+   assert(wordRich.front().name=="Rich Text Format");
+   assert(std::any_of(wordRich.begin(),wordRich.end(),[](const auto& f){return f.name=="HTML Format";}));
    // Verify format inspection & single-format removal, manual text creation,
    // DasteNativeIgnoreBitmapApps stripping, deleteUnprotectedClips, and DASTECLP round-trip.
    auto storedFormats=reopened.listClipFormats(w.id);

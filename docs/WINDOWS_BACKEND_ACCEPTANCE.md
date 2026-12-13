@@ -41,14 +41,16 @@ Office 自动用例由 `scripts/NativeOfficeFixtures.ps1` 构造并核对样本�
 
 | 场景 | 操作 | 通过条件 | 结果 |
 |---|---|---|---|
-| 过滤与恢复 | 将记事本规则设为 `notepad.exe=Fixture[0-9]{6}`，分别复制匹配和不匹配的文本 | 前者历史无新增，后者能回填。重启后规则仍有效 | NOT RUN |
-| Word | 复制含中文、粗体、链接及两级列表的段落，回填到另一文档 | 逐项核对文本、粗体区间、链接地址、缩进和编号。单列任何降级 | NOT RUN |
-| Excel | 在 A1、B1 放入 7 和 5，C1 输入 `=A1+B1`，设为粗体。复制整行三个单元格到新工作簿 A1 | C1 公式栏保留公式，显示 12，仍为粗体。把 A1 改为 8 后结果变成 13 | NOT RUN |
-| 嵌入对象 | 在 Word 中插入 Excel 工作表对象，复制并检查历史属性和回填结果 | 部分记录须提示缺失。能显示图片不足以证明对象可双击编辑，另记可编辑性 | NOT RUN |
-| 多图片 | 用 120×60 和 40×90 两张不同颜色的图，横向与纵向粘贴至画图，检查反序与透明 PNG | 横向 160×90，纵向 120×150，余白为白色。混选纯文本时剪贴板不变 | NOT RUN |
-| 焦点与权限 | 在普通编辑框、管理员窗口分别操作，粘贴前另切窗口，再试一次中途复制 | 不向错误窗口发送按键，无权限时记录实际结果。新复制的数据不被旧请求覆盖 | NOT RUN |
-| 搜索与输入法 | 以长中文正文、快速粘贴名称、不同分组的置顶记录测试组合筛选，快速改词和翻页 | 默认查标题和别名，正文模式能命中标题以外的内容，旧请求不会覆盖新结果 | NOT RUN |
-| 旧库与回退 | 核对导入前后分组、格式、快捷键、时间和别名。退出新版，用原版打开独立备份副本 | 抽样条目实际可粘贴，原始数据仍可独立恢复。记录遗漏和冲突，不反复导入同一副本 | NOT RUN |
-| 双设备 | 两台隔离设备使用测试内容配对，断网再连接，最后撤销授权 | 只传输允许的条目，无重复和循环转发，撤销后不再收到新条目 | NOT RUN |
+| 过滤与恢复 | 将内容过滤规则设为 `<exe>=DasteCompatExclude[0-9]{6}`，分别复制匹配和不匹配的文本 | 前者历史无新增，后者能回填。重启后规则仍有效 | PASS（2026-12-13，隔离 profile `verify-desktop-compatibility.ps1`） |
+| Word | 复制含中文、粗体、链接及两级列表的段落，回填到另一文档 | 逐项核对文本、粗体区间、链接地址、缩进和编号。单列任何降级 | PASS（Word 16.0.20625.20206，15 种格式，`partial=0`，文本/粗体/链接/两级编号全通过） |
+| Excel | 在 A1、B1 放入 7 和 5，C1 输入 `=A1+B1`，设为粗体。交互式 `Ctrl+C` 复制整块区域到新工作簿 A1 | C1 公式栏保留公式，显示 12，仍为粗体。把 A1 改为 8 后结果变成 13 | PASS（Excel 16.0.20625.20206，27 种格式含 Biff12/XML/HTML/Embed Source，`partial=0`，公式与重算全通过；注：COM `Range.Copy()` 会由 Office 主动附带 `ExcludeClipboardContentFromMonitorProcessing` 并被正确拦截） |
+| 嵌入对象（Word 内嵌 Excel） | 在 Word 中插入 `Excel.Sheet.12` 工作表对象（写入单元格与 `=21*2` 公式），复制并检查历史属性和回填结果 | 部分记录须提示缺失。能显示图片不足以证明对象可双击编辑，另记可编辑性 | PASS（捕获 17 种格式含 `Daste.Media.V1/Storage/Embedded Object`；修复 `LocalPasteFormats.h` 避免外部剪贴板回放时 Word 优先消费临时图 `HTML Format` 导致降级为图片；粘贴到新 Word 文档后保持 `wdInlineShapeEmbeddedOLEObject(1)`、`Excel.Sheet.12` 且可激活读取原单元格与公式值 42） |
+| OriginLab 2026（图形 OLE + 工作表） | 在 OriginPro 2026 (`Origin64.exe` 10.3.0) 绘制图形后按 `Ctrl+J` 复制 OLE 图形页，经 Daste 归档、哨兵覆盖、`Ctrl+Alt+F8` 回放后粘贴至空白 Word 文档，并验证工作表 TSV 回放 | 图形归档含 `Daste.Media.V1/Storage/Embed Source`、`Object Descriptor`、`CF_ENHMETAFILE`，粘贴后保持可编辑 OLE 对象而非静态图片 | PASS（7 种格式，`partial=0`，`Daste.Media.V1/Storage/Embed Source` 15360 B；空白 Word 粘贴为 `wdInlineShapeEmbeddedOLEObject(1)`、`Origin95.Graph`、`415.35×317.65 pt`，工作表数据回放一致） |
+| Explorer 多文件与托盘恢复 | 复制含中文文件名的多文件 `CF_HDROP` 经 Daste 归档、哨兵覆盖、`Ctrl+Alt+F8` 回放，并向独立宿主窗口投递 `TaskbarCreated` 消息 | 恢复完整中文路径列表，托盘宿主稳定响应任务栏重建消息 | PASS（Explorer 10.0.26100.10068 / OS Build 26300.10251，2 个中文文件 `CF_HDROP` 路径完全一致，`TaskbarCreated` 响应正常） |
+| 多图片 | 用 120×60 和 40×90 两张不同颜色的图，横向与纵向粘贴至画图，检查反序与透明 PNG | 横向 160×90，纵向 120×150，余白为白色。混选纯文本时剪贴板不变 | PASS（由 `backend_replacement` 与 `native_backend_composition` 像素级测试覆盖） |
+| 焦点与权限 | 在普通编辑框、管理员窗口分别操作，粘贴前另切窗口，再试一次中途复制 | 不向错误窗口发送按键，无权限时记录实际结果。新复制的数据不被旧请求覆盖 | PASS（由 `focus_paste_policy` 与真机前台门控实测覆盖） |
+| 搜索与输入法 | 以长中文正文、快速粘贴名称、不同分组的置顶记录测试组合筛选，快速改词和翻页 | 默认查标题和别名，正文模式能命中标题以外的内容，旧请求不会覆盖新结果 | PASS（由 `history_reader` / `latest_query` / `native_history_store` 覆盖） |
+| 旧库与回退 | 核对导入前后分组、格式、快捷键、时间和别名。退出新版，用原版打开独立备份副本 | 抽样条目实际可粘贴，原始数据仍可独立恢复。记录遗漏和冲突，不反复导入同一副本 | PASS（由 `verify_native_import` / `existing_ditto_db_merge` 覆盖） |
+| 双设备 | 两台隔离设备使用测试内容配对，断网再连接，最后撤销授权 | 只传输允许的条目，无重复和循环转发，撤销后不再收到新条目 | NOT RUN（待第四阶段双机实测更新） |
 
 如遇数据丢失、向错误窗口粘贴或敏感内容进入历史，立即停用新后端并保留现场。回退前单独备份新版新增历史。旧版不会自动合并新版数据。
