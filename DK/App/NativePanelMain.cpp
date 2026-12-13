@@ -793,7 +793,9 @@ int selfTest(bool acrylic=false){
 }
 static void cleanupResolvedUpdates()noexcept{
  try{
-  wchar_t exe[32768]{},sys[32768]{};const auto n=GetModuleFileNameW(nullptr,exe,32768),s=GetSystemDirectoryW(sys,32768);
+  wchar_t exe[32768]{},sys[32768]{};
+  const DWORD n=GetModuleFileNameW(nullptr,exe,32768);
+  const UINT s=GetSystemDirectoryW(sys,32768);
   if(!n||n>=32768||!s||s>=32768)return;
   const auto root=std::filesystem::path(exe).parent_path();
   if(!std::filesystem::exists(root/L"Daste-version.txt"))return;
