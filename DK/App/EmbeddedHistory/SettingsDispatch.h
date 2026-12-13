@@ -4,7 +4,24 @@
 namespace dk_native {
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
- if(settingsPage==displayPage){if(choice==6){hdrPreference=(hdrPreference+1)%3;dk::panel::PanelProfile::SetProfileLong(L"DasteHdrPreference",hdrPreference);if(hdrPreference==2)renderer.requestHdr(false);renderer.requestHdr(hdrPreference!=0);refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}else if(choice==7)goSettingsPage(hwnd,systemPage);}
+ if(settingsPage==displayPage){
+  if(choice==6){
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   const wchar_t* labels[]={language?L"关闭 HDR":L"Off",language?L"自动（推荐）":L"Auto (recommended)",language?L"开启 / 重新尝试":L"On / retry"};
+   for(int i=0;i<3;++i)AppendMenuW(menu,MF_STRING|(hdrPreference==i?MF_CHECKED:0),7250+i,labels[i]);
+   RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+   if(selected>=7250&&selected<=7252){hdrPreference=static_cast<int>(selected-7250);dk::panel::PanelProfile::SetProfileLong(L"DasteHdrPreference",hdrPreference);if(hdrPreference==2)renderer.requestHdr(false);renderer.requestHdr(hdrPreference!=0);refreshDisplayInfo(hwnd,true);refreshVisibleMaterial(hwnd);}
+  }else if(choice==7){
+   auto label=[&](int output)->const wchar_t*{return output==2?L"FP16 scRGB":output==1?L"SDR":language?L"尚无呈现记录":L"Not yet presented";};
+   const auto actual=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Daste.HdrOutput")));
+   std::wstring info=std::wstring(language?L"主面板：":L"Main panel: ")+label(actual)+L"\n"+syncSettingValue(6);
+   if(actual==2)info+=L"\n"+std::wstring(language?L"参考白亮度：":L"Reference white: ")+std::to_wstring(static_cast<unsigned>(renderer.hdrWhiteLevel()*.08f+.5f))+L" nit";
+   info+=L"\n"+std::wstring(language?L"最近的菜单：":L"Last root menu: ")+label(dk::NativeMenu::lastRootOutput());
+   info+=L"\n"+std::wstring(language?L"最近的子菜单：":L"Last submenu: ")+label(dk::NativeMenu::lastChildOutput());
+   info+=language?L"\n原生对话框与编辑控件：SDR\nFP16 输出校准 SDR 界面，不代表原生 HDR 图片内容或物理显示器验收。":L"\nNative dialogs and edit controls: SDR\nFP16 calibrates the SDR UI; it does not imply native HDR images or physical monitor validation.";
+   prompt(hwnd,info.c_str(),tr(L"HDR surface details"),MB_OK);
+  }
+ }
  else if(settingsPage>=syncPage){syncSetupSetting(hwnd,choice);}
  else if(settingsPage>=capturePage){advancedSetting(hwnd,choice);}
  else if(settingsPage==appearancePage){

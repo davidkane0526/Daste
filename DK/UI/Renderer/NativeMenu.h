@@ -24,6 +24,9 @@ class NativeMenu {
  int childIndex_=-1,pendingRow_=-1;
  static constexpr UINT_PTR hoverTimer_=0xDA5E;
  HMENU original_=nullptr;bool nested_=false,hdrRequested_=false,scrollable_=false;int first_=0;
+ // Last actual paint in this process (UI thread only); 0 not yet painted,
+ // 1 SDR, 2 FP16. Root and descendant reports are independent.
+ inline static int lastRootOutput_=0,lastChildOutput_=0;
  HFONT font_=nullptr;HBRUSH background_=nullptr;HMENU menu_=nullptr;
  UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
@@ -102,11 +105,13 @@ class NativeMenu {
    auto& r=root();auto* pane=r.hitPane(screen);
    if(!pane){r.cancelHover();return;}
    int i=pane->screenRow(screen);
-   if(i==pane->hover_)return;
-   r.cancelHover();if(pane->child_&&pane->childIndex_!=i)pane->closeChild();
-   pane->setHover(i);
-   if(pane->enabled(i)&&!pane->entries_[i].children.empty()&&!pane->child_){
-    r.pendingPane_=pane;r.pendingRow_=i;SetTimer(r.popup_,hoverTimer_,320,nullptr);
+   if(i!=pane->hover_){
+    r.cancelHover();if(pane->child_&&pane->childIndex_!=i)pane->closeChild();
+    pane->setHover(i);
+   }
+   // Leaving and re-entering the same row must re-arm the hover timer.
+   if(pane->enabled(i)&&!pane->entries_[i].children.empty()&&!pane->child_&&(r.pendingPane_!=pane||r.pendingRow_!=i)){
+    r.cancelHover();r.pendingPane_=pane;r.pendingRow_=i;SetTimer(r.popup_,hoverTimer_,320,nullptr);
    }
  }
  void activate(int i,bool keyboard=false){
@@ -190,7 +195,9 @@ class NativeMenu {
      if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){RECT r{};GetClientRect(hwnd,&r);PatBlt(reinterpret_cast<HDC>(wp),0,0,r.right,r.bottom,BLACKNESS);}
      return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);const bool wasHdr=self->acrylic_.hdrActive();bool material=self->paintMaterial(hwnd,dc);if(!material&&wasHdr){self->startMaterial(false);material=self->paintMaterial(hwnd,dc);}if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(material&&self->acrylic_.hdrActive()?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);const bool wasHdr=self->acrylic_.hdrActive();bool material=self->paintMaterial(hwnd,dc);if(!material&&wasHdr){self->startMaterial(false);material=self->paintMaterial(hwnd,dc);}if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));const int actualOutput=material&&self->acrylic_.hdrActive()?2:1;
+     SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(actualOutput)));
+     if(self->parent_)lastChildOutput_=actualOutput;else lastRootOutput_=actualOutput;if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
    case WM_PRINT:case WM_PRINTCLIENT:
@@ -212,7 +219,7 @@ class NativeMenu {
    // Use the measured work-area bounds, not an arbitrary row count.
    // The real tray resource has 21 rows (14 commands and 7 separators).
    // The prepare() limit of 128 entries still bounds allocation and measurement.
-   if(!parent_)RemovePropW(owner,L"Daste.MenuFallbackReason");
+   if(!parent_){RemovePropW(owner,L"Daste.MenuFallbackReason");lastRootOutput_=lastChildOutput_=0;}
    auto fallback=[&](int reason){if(!parent_)SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(reason)));return false;};
    BOOL reader=FALSE;if(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return fallback(1);
    MONITORINFO mi{};mi.cbSize=sizeof(mi);POINT pt{x,y};
@@ -246,6 +253,9 @@ class NativeMenu {
    UpdateWindow(popup_);return true;
  }
 public:
+ static int lastRootOutput()noexcept{return lastRootOutput_;}
+ static int lastChildOutput()noexcept{return lastChildOutput_;}
+ static void recordSystemFallback()noexcept{lastRootOutput_=1;lastChildOutput_=0;}
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
@@ -291,7 +301,7 @@ public:
    result=runPopup(owner,false);return true;
  }
  UINT track(HWND owner,UINT flags,int x,int y){
-   if(!openPopup(owner,x,y))return TrackPopupMenu(nested_?original_:menu_,flags,x,y,0,owner,nullptr);
+   if(!openPopup(owner,x,y)){recordSystemFallback();return TrackPopupMenu(nested_?original_:menu_,flags,x,y,0,owner,nullptr);}
    return runPopup(owner,true);
  }
  // Disposable package smoke: synthetic root/child/grandchild, real windows,

@@ -40,3 +40,7 @@ Run 47789928477: native tests and both Windows builds passed; new actual same-pa
 
 ## Post Alpha 189 — persistent HDR and popup composition
 The panel saves an Off / Auto / On preference (Auto by default); On requests the same calibrated safe path and retries an earlier initialization failure. The display settings expose the selected preference, actual FP16 scRGB output or SDR and its reason. Supported composition-backed materials request FP16 when the physical display reports eligible HDR10 and calibrated reference white; failure falls back to SDR. NativeMenu root and cascading submenus query their actual monitor and share the calibrated GPU frame path. A failed menu HDR present first retries SDR material. Native GDI EDIT controls and keyed dialog chrome still remain SDR; no claim of native HDR image pixels or physical display acceptance. See automated tests for policy and actual popup hierarchy; hardware validation is required.
+
+
+## Follow-up after validated run 508
+Explicit Off/Auto/On selector and a separate surface diagnostics dialog replace the ambiguous cycling control. Diagnostics show the last successful main-panel present, last root/submenu output and reference white; native GDI dialogs are explicitly SDR. The last-menu values are observations, not predictions. This does not establish physical HDR or native HDR image acceptance.

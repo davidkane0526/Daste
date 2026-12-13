@@ -54,6 +54,12 @@ int main(){
  const auto code=encodeInvite(invite,now);const auto parsed=decodeInvite(code,now+2*24*60*60);
  assert(parsed&&parsed->inviter==invite.inviter&&parsed->address==invite.address&&parsed->secret==invite.secret&&parsed->images&&invitePort(*parsed)==42621);
  auto invalidPort=invite;invalidPort.port=65535;assert(encodeInvite(invalidPort,now).empty());
+ assert(nextInvitationPort(42620,{})==42620);
+ assert(nextInvitationPort(42620,{r})==42622);
+ assert(nextInvitationPort(42620,{r,other})==42623);
+ auto connecting=r;connecting.role=PeerConnectionRole::connect;assert(nextInvitationPort(42620,{connecting})==42620);
+ auto edge=r;edge.port=65534;assert(nextInvitationPort(65534,{edge})==1);
+ assert(!nextInvitationPort(0,{r})&&!nextInvitationPort(65535,{r}));
  assert(!decodeInvite(code,now+inviteLifetime)&&!decodeInvite(code+L"|extra",now)&&!decodeInvite(L"DASTE2|bad",now));
  assert(!inviteSecretMatches(invite.secret,std::string(64,'e'))&&inviteSecretMatches(invite.secret,invite.secret));
  assert(fleet.cancelPeer(r.peer)&&!fleet.cancelPeer({"unknown",std::string(64,'d')}));

@@ -505,7 +505,7 @@ public:
      if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity,dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1)!=0)){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
     }catch(...){dk_native::activeMenu=nullptr;}
    }
-   if(!shown)cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);
+   if(!shown){dk::NativeMenu::recordSystemFallback();cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);}
    DestroyMenu(popup);PostMessageW(owner_,WM_NULL,0,0);
    dispatchTrayCommand(cmd);
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}

@@ -45,6 +45,17 @@ int main(){
  ClipboardPayload mixed=p;
  assert(mixed.add(ClipboardFormatId::ansiText,{65,0})==ClipboardPayloadStatus::ok);
  assert(projectAutoPayload(mixed,false)==std::optional<ClipboardPayload>(p));
+ ClipboardPayload office=mixed;
+ assert(office.add(ClipboardFormatId::richText,{'{','r','t','f','}'})==ClipboardPayloadStatus::ok);
+ assert(office.add(ClipboardFormatId::html,{'<','b','>','A','<','/','b','>'})==ClipboardPayloadStatus::ok);
+ assert(projectAutoPayload(office,false)==std::optional<ClipboardPayload>(p));
+ assert(office.formatCount()==4); // retain the original local formats
+ ClipboardPayload richOnly;assert(richOnly.add(ClipboardFormatId::richText,{'{','r','t','f','}'})==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(richOnly,true));
+ auto secretWithRich=secret;assert(secretWithRich.add(ClipboardFormatId::richText,{'x'})==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(secretWithRich,true));
+ auto filesWithText=p;assert(filesWithText.add(ClipboardFormatId::fileDrop,{1,2,3})==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(filesWithText,true));
  ClipboardPayload picture;assert(picture.add(ClipboardFormatId::dib,{1,2,3,4})==ClipboardPayloadStatus::ok);
  assert(!projectAutoPayload(picture,false)&&projectAutoPayload(picture,true));
  auto e=box.begin(L"db",std::make_shared<std::atomic_bool>(false),policy);assert(e);

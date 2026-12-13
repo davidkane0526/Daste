@@ -123,6 +123,8 @@ inline bool ensureKeyed(HWND hwnd,bool dark){
  }catch(...){clearKeyed(hwnd);return false;}
 }
 inline void frame(HWND hwnd,bool dark,bool high,int mode=0){
+ // Native GDI controls remain SDR even when the desktop compositor is HDR.
+ SetPropW(hwnd,L"Daste.DialogHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(1)));
  BOOL on=dark&&!high;DwmSetWindowAttribute(hwnd,20,&on,sizeof(on));
  DWORD corner=high?1:2;DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner));
  DWORD border=0xffffffffu;DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));

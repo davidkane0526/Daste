@@ -34,6 +34,7 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
  {L"Connecting to invitation.",L"\u6b63\u5728\u8fde\u63a5\u9080\u8bf7\u3002"},
  {L"No active invitation.",L"\u6ca1\u6709\u6709\u6548\u9080\u8bf7\u3002"},
  {L"HDR mode and output",L"HDR 模式与输出"},
+ {L"HDR surface details",L"HDR 渲染详情"},
  {L"Experimental HDR (Alpha / Live Glass)",L"\u5b9e\u9a8c HDR\uff08Alpha / \u5e38\u9a7b\u6bdb\u73bb\u7483\uff09"},
  {L"FP16 scRGB active",L"FP16 scRGB \u5df2\u542f\u7528"},
  {L"Requested / SDR fallback",L"\u5df2\u8bf7\u6c42 / SDR \u56de\u9000"},

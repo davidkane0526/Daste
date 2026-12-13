@@ -17,9 +17,10 @@ inline bool containsInvitationSecret(const std::vector<std::uint8_t>& bytes)noex
 inline bool autoImagePayload(const ClipboardPayload& p)noexcept{
  return p.valid()&&p.formatCount()==1&&p.totalBytes()<=autoImageLimit&&(p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::png));
 }
-// Deliberately project one format: Unicode with ANSI companion, OR a single
-// PNG/DIB with other known bitmap representations. No HTML, RTF, files,
-// unknown custom formats or standalone DIBV5. Never transform the local clip.
+// Project one transferable format. Unicode may accompany ANSI, HTML and RTF
+// (common browser/Office copies); only Unicode leaves the device. The
+// original clip retains all formats. File drops and mixed image/text,
+// unknown custom formats or standalone DIBV5 remain denied.
 inline std::optional<ClipboardPayload> projectAutoPayload(const ClipboardPayload& p,bool images){
  if(!p.valid()||p.empty())return {};
  const bool image=p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::png);
@@ -30,7 +31,7 @@ inline std::optional<ClipboardPayload> projectAutoPayload(const ClipboardPayload
   for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::dib&&f.format!=ClipboardFormatId::png&&f.format!=ClipboardFormatId::dibV5)return {};
  }else{
   if(item->bytes.size()>65536||item->encoding!=ClipboardDataEncoding::utf16LittleEndian||containsInvitationSecret(item->bytes))return {};
-  for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText)return {};
+  for(const auto& f:p.formats())if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText&&f.format!=ClipboardFormatId::html&&f.format!=ClipboardFormatId::richText)return {};
  }
  ClipboardPayload result;
  if(result.addCopy(item->format,item->bytes.data(),item->bytes.size(),item->encoding,item->codePage)!=ClipboardPayloadStatus::ok)return {};
