@@ -51,6 +51,7 @@ inline const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)retur
  {L"Back to secure sync",L"\u8fd4\u56de\u5b89\u5168\u540c\u6b65"},
  {L"Device sync",L"设备同步"},
  {L"Advanced sync settings",L"高级同步设置"},
+ {L"Include images in new invitations",L"新配对同步图片"},
  {L"Add device",L"添加设备"},
  {L"Secure sync",L"\u5b89\u5168\u540c\u6b65"},
  {L"Pairing preparation",L"\u914d\u5bf9\u51c6\u5907"},

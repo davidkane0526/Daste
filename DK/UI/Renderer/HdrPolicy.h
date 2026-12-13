@@ -1,7 +1,7 @@
 #pragma once
 #include "DisplayCapability.h"
 namespace dk::display {
-inline constexpr bool hdrMaterial(int mode)noexcept{return mode==7||mode==8;}
+inline constexpr bool hdrMaterial(int mode)noexcept{return mode>=1&&mode<=8&&mode!=5;}
 inline constexpr bool validWhiteLevel(std::uint32_t level)noexcept{return level>=1000&&level<=10000;}
 inline std::uint32_t calibratedWhite(const Capability& c)noexcept{
  return c.eligibleForHdr()&&validWhiteLevel(c.whiteLevel)?c.whiteLevel:0;

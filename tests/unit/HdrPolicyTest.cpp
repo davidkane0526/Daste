@@ -9,7 +9,8 @@ int main(){
  assert(p.update(1,good)&&p.desired(true,8)==0);
  assert(p.request(true)&&p.update(1,good));
  assert(p.desired(true,7)==2500&&p.desired(true,8)==2500);
- for(int mode:{0,1,2,3,4,5,6})assert(p.desired(true,mode)==0);
+ for(int mode:{1,2,3,4,6,7,8})assert(p.desired(true,mode)==2500);
+ for(int mode:{0,5,9})assert(p.desired(true,mode)==0);
  assert(p.desired(false,8)==0);
  p.fail();assert(p.blocked()&&p.desired(true,8)==0);
  assert(!p.update(1,good)&&!p.request(true)&&p.desired(true,7)==0);

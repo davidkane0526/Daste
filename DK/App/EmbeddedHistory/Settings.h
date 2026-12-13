@@ -21,9 +21,9 @@ const wchar_t* settingName(int i){
  {L"Text editor path",L"Image editor path",L"RTF editor path",L"Compare application",L"Copy sound file",L"UTF-8 comparison files",L"File debug logging",L"Back to more settings"},
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
- {L"Add device",L"Local device name",L"Manage sync devices",L"Sync status and queue",L"Apply received clips to clipboard",L"Local device ID",L"Advanced sync settings",L"Back to basic settings"},
+ {L"Add device",L"Local device name",L"Manage sync devices",L"Automatic sending",L"Apply received clips to clipboard",L"Sync status and queue",L"Advanced sync settings",L"Back to basic settings"},
  {L"Manage sync devices",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Device transfer",L"Back to secure sync"},
- {L"Default sync port",L"Apply received clips to clipboard",L"Notify on received clip",L"Append sender device name",L"Log sync errors",L"Automatic sync allowed apps",L"Automatic sync excluded apps",L"Back to secure sync"},
+ {L"Default sync port",L"Include images in new invitations",L"Notify on received clip",L"Append sender device name",L"Log sync errors",L"Automatic sync allowed apps",L"Automatic sync excluded apps",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"HDR mode and output",L"Back to basic settings"}};
  if(settingsPage==enginePage&&i==2)return language?L"捕获期间持续监听剪贴板":L"Listen while capture is enabled";
  if(settingsPage==enginePage&&i==3)return language?L"覆盖编辑后更新条目描述":L"Update description on overwrite";

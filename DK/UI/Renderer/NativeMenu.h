@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <utility>
 #include <vector>
+#include <memory>
 #include <string>
 #include "PanelTheme.h"
 #include "PopupMaterialPolicy.h"
@@ -16,10 +17,13 @@ namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
 class NativeMenu {
- struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false,back=false;std::vector<Entry> children;};
+ struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false;std::vector<Entry> children;};
  std::vector<Entry> entries_;
- std::vector<std::vector<Entry>> parents_;
- HMENU original_=nullptr;bool nested_=false,hdrRequested_=false;int first_=0;
+ std::unique_ptr<NativeMenu> child_;
+ NativeMenu* parent_=nullptr;NativeMenu* pendingPane_=nullptr;NativeMenu* pressedPane_=nullptr;
+ int childIndex_=-1,pendingRow_=-1;
+ static constexpr UINT_PTR hoverTimer_=0xDA5E;
+ HMENU original_=nullptr;bool nested_=false,hdrRequested_=false,scrollable_=false;int first_=0;
  HFONT font_=nullptr;HBRUSH background_=nullptr;HMENU menu_=nullptr;
  UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
@@ -38,58 +42,106 @@ class NativeMenu {
  }
  void setHover(int i){if(i!=hover_){hover_=i;if(popup_)InvalidateRect(popup_,nullptr,FALSE);}}
  void layoutRows(){
-   rows_.assign(entries_.size(),RECT{});int top=px(6);
+   rows_.assign(entries_.size(),RECT{});int top=px(scrollable_?20:6);
    for(int i=first_;i<static_cast<int>(entries_.size());++i){
-     int h=px(entries_[i].separator?9:rowHeight_);if(top+h>popupHeight_-px(6))break;
+     int h=px(entries_[i].separator?9:rowHeight_);if(top+h>popupHeight_-px(scrollable_?20:6))break;
      rows_[i]={px(6),top,popupWidth_-px(6),top+h};top+=h;
    }
  }
  void scroll(int delta){
    int n=static_cast<int>(entries_.size());if(!n)return;
-   int next=(std::max)(0,(std::min)(n-1,first_+delta));
-   if(next>first_&&rows_.size()==entries_.size()&&rows_.back().bottom>rows_.back().top)return;
-   if(next!=first_){first_=next;hover_=pressed_=-1;layoutRows();InvalidateRect(popup_,nullptr,FALSE);}
+   if(!scrollable_)return;
+   int last=n-1,h=0,space=popupHeight_-2*px(20);
+   for(int i=n-1;i>=0;--i){int row=px(entries_[i].separator?9:rowHeight_);if(h+row>space)break;h+=row;last=i;}
+   int next=(std::max)(0,(std::min)(last,first_+delta));
+   if(next!=first_){closeChild();first_=next;hover_=pressed_=-1;layoutRows();InvalidateRect(popup_,nullptr,FALSE);}
  }
  void ensureVisible(int i){
    if(i<0||i>=static_cast<int>(entries_.size()))return;
    if(i<first_){first_=i;layoutRows();}
    while(rows_[i].bottom<=rows_[i].top&&first_<i){++first_;layoutRows();}
  }
- void startMaterial(){
+ void startMaterial(bool allowHdr=true){
    acrylic_.reset();if(!wantsMaterial_||!popup_)return;
    acrylic_.nativeParameters(theme_.bg,12,65);
-   auto white=hdrRequested_?display::calibratedWhite(display::query(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST)).capability):0u;
+   auto white=hdrRequested_&&allowHdr?display::calibratedWhite(display::query(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST)).capability):0u;
    if(white&&acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_,true,false,white))return;
    acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
  }
- void resizePage(){
-   RECT r{};GetWindowRect(popup_,&r);MONITORINFO mi{};mi.cbSize=sizeof(mi);
-   if(!GetMonitorInfoW(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST),&mi))return;
-   int height=px(12),width=px(240);
-   for(auto& e:entries_){MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(measure(owner_,&a)){height+=a.itemHeight;width=(std::max)(width,static_cast<int>(a.itemWidth)+px(12));}}
-   popupHeight_=(std::min)(height,int(mi.rcWork.bottom-mi.rcWork.top));popupWidth_=(std::min)(width,int(mi.rcWork.right-mi.rcWork.left));
-   first_=0;hover_=pressed_=-1;layoutRows();
-   acrylic_.reset();SetWindowPos(popup_,nullptr,(std::max)(int(mi.rcWork.left),(std::min)(int(r.left),int(mi.rcWork.right)-popupWidth_)),(std::max)(int(mi.rcWork.top),(std::min)(int(r.top),int(mi.rcWork.bottom)-popupHeight_)),popupWidth_,popupHeight_,SWP_NOACTIVATE|SWP_NOZORDER);
-   HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
-   SetPropW(popup_,L"Daste.MenuRowCount",reinterpret_cast<HANDLE>(INT_PTR(entries_.size())));startMaterial();InvalidateRect(popup_,nullptr,FALSE);
+ NativeMenu& root(){return parent_?parent_->root():*this;}
+ NativeMenu* deepest(){return child_?child_->deepest():this;}
+ void cancelHover(){
+   auto& r=root();if(r.popup_)KillTimer(r.popup_,hoverTimer_);r.pendingPane_=nullptr;r.pendingRow_=-1;
  }
- void backPage(){if(parents_.empty())return;entries_=std::move(parents_.back());parents_.pop_back();resizePage();}
- void activate(int i){
+ void closeChild(){
+   cancelHover();
+   if(child_){auto& r=root();for(auto* p=child_.get();p;p=p->child_.get())if(r.pressedPane_==p)r.pressedPane_=nullptr;
+    child_.reset();childIndex_=-1;if(popup_){RemovePropW(popup_,L"Daste.MenuChild");InvalidateRect(popup_,nullptr,FALSE);}}
+ }
+ void openChild(int i,bool keyboard=false){
+   if(!enabled(i)||entries_[i].children.empty())return;
+   cancelHover();
+   if(child_&&childIndex_==i){if(keyboard&&child_->hover_<0)child_->step(1);return;}
+   closeChild();ensureVisible(i);
+   RECT anchor=rows_[i];POINT pt{anchor.right,anchor.top};ClientToScreen(popup_,&pt);
+   auto next=std::make_unique<NativeMenu>();next->parent_=this;next->entries_=entries_[i].children;
+   next->dpi_=dpi_;next->maxWidth_=maxWidth_;next->theme_=theme_;next->rowHeight_=rowHeight_;next->fontSize_=fontSize_;next->radius_=radius_;next->highlightRadius_=highlightRadius_;
+   next->wantsMaterial_=wantsMaterial_;next->dark_=dark_;next->materialMode_=materialMode_;next->overlayAlpha_=overlayAlpha_;next->hdrRequested_=hdrRequested_;
+   next->font_=CreateFontW(-px(fontSize_),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
+   if(!next->font_||!next->openPopup(owner_,pt.x,pt.y))return;
+   childIndex_=i;child_=std::move(next);SetPropW(popup_,L"Daste.MenuChild",reinterpret_cast<HANDLE>(child_->popup_));
+   if(keyboard)child_->step(1);
+ }
+ NativeMenu* hitPane(POINT screen){
+   if(child_)if(auto* hit=child_->hitPane(screen))return hit;
+   RECT r{};if(popup_&&GetWindowRect(popup_,&r)&&PtInRect(&r,screen))return this;
+   return nullptr;
+ }
+ int screenRow(POINT screen){ScreenToClient(popup_,&screen);return rowAt(screen.x,screen.y);}
+ void hoverAt(POINT screen){
+   auto& r=root();auto* pane=r.hitPane(screen);
+   if(!pane){r.cancelHover();return;}
+   int i=pane->screenRow(screen);
+   if(i==pane->hover_)return;
+   r.cancelHover();if(pane->child_&&pane->childIndex_!=i)pane->closeChild();
+   pane->setHover(i);
+   if(pane->enabled(i)&&!pane->entries_[i].children.empty()&&!pane->child_){
+    r.pendingPane_=pane;r.pendingRow_=i;SetTimer(r.popup_,hoverTimer_,320,nullptr);
+   }
+ }
+ void activate(int i,bool keyboard=false){
    if(!enabled(i))return;
-   if(entries_[i].back){backPage();return;}
-   if(entries_[i].children.empty()){finish(entries_[i].id);return;}
-   auto children=std::move(entries_[i].children);
-   // Keep the parent's tree intact for subsequent visits.
-   entries_[i].children=children;
-   parents_.push_back(std::move(entries_));entries_=std::move(children);
-   Entry back;back.label=L"‹ "+parents_.back()[i].label;back.back=true;entries_.insert(entries_.begin(),std::move(back));resizePage();
+   if(entries_[i].children.empty()){root().finish(entries_[i].id);return;}
+   openChild(i,keyboard);
+ }
+ void pointerDown(POINT screen){
+   auto& r=root();r.cancelHover();auto* pane=r.hitPane(screen);
+   if(!pane){r.finish();return;}
+   POINT local=screen;ScreenToClient(pane->popup_,&local);
+   if(pane->scrollable_&&(local.y<pane->px(20)||local.y>=pane->popupHeight_-pane->px(20))){
+    pane->scroll(local.y<pane->px(20)?-1:1);r.pressedPane_=nullptr;return;
+   }
+   pane->pressed_=pane->rowAt(local.x,local.y);r.pressedPane_=pane;
+ }
+ void pointerUp(POINT screen){
+   auto& r=root();auto* pane=r.hitPane(screen);auto* pressed=r.pressedPane_;r.pressedPane_=nullptr;
+   if(!pressed)return;int before=pressed->pressed_;pressed->pressed_=-1;
+   if(pane==pressed&&before>=0&&pane->screenRow(screen)==before)pane->activate(before);
+ }
+ void key(WPARAM vk){
+   auto& r=root();r.cancelHover();auto* pane=r.deepest();
+   if(vk==VK_ESCAPE||vk==VK_LEFT){if(pane->parent_)pane->parent_->closeChild();else if(vk==VK_ESCAPE)r.finish();return;}
+   if(vk==VK_RIGHT){if(pane->enabled(pane->hover_)&&!pane->entries_[pane->hover_].children.empty())pane->activate(pane->hover_,true);return;}
+   if(vk==VK_DOWN||vk==VK_UP){pane->step(vk==VK_DOWN?1:-1);return;}
+   if(vk==VK_HOME||vk==VK_END){pane->hover_=-1;pane->step(vk==VK_HOME?1:-1);return;}
+   if(vk==VK_RETURN||vk==VK_SPACE)pane->activate(pane->hover_,true);
  }
  void step(int delta){
    if(entries_.empty())return;int n=static_cast<int>(entries_.size()),i=hover_;
    if(i<0)i=delta>0?-1:0;
    for(int k=0;k<n;++k){i=(i+delta+n)%n;if(enabled(i)){ensureVisible(i);setHover(i);return;}}
  }
- void finish(UINT result=0){if(finished_)return;finished_=true;chosen_=result;if(popup_&&GetCapture()==popup_)ReleaseCapture();}
+ void finish(UINT result=0){if(parent_){root().finish(result);return;}if(finished_)return;cancelHover();finished_=true;chosen_=result;if(popup_&&GetCapture()==popup_)ReleaseCapture();}
  // One paint implementation for live display and Win32 window capture.
  void paintPopup(HWND hwnd,HDC dc){
    if(!dc)return;
@@ -98,6 +150,12 @@ class NativeMenu {
      if(rows_[i].bottom<=rows_[i].top)continue;auto& e=entries_[i];DRAWITEMSTRUCT d{};d.CtlType=ODT_MENU;d.itemID=e.id;d.hDC=dc;d.rcItem=rows_[i];d.itemData=reinterpret_cast<ULONG_PTR>(&e);
      if(i==hover_)d.itemState|=ODS_SELECTED;if(e.state&(MFS_DISABLED|MFS_GRAYED))d.itemState|=ODS_DISABLED;if(e.state&MFS_CHECKED)d.itemState|=ODS_CHECKED;
      draw(&d);
+   }
+   if(scrollable_){int saved=SaveDC(dc);SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(theme_.cardMuted));
+    RECT up{0,0,popupWidth_,px(20)},down{0,popupHeight_-px(20),popupWidth_,popupHeight_};
+    if(first_>0)DrawTextW(dc,L"▲",1,&up,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    if(!rows_.empty()&&rows_.back().bottom<=rows_.back().top)DrawTextW(dc,L"▼",1,&down,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    if(saved)RestoreDC(dc,saved);
    }
  }
  // Paint real menu contents into a bounded DIB, then composite onto
@@ -132,29 +190,21 @@ class NativeMenu {
      if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){RECT r{};GetClientRect(hwnd,&r);PatBlt(reinterpret_cast<HDC>(wp),0,0,r.right,r.bottom,BLACKNESS);}
      return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);bool material=self->paintMaterial(hwnd,dc);if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(material&&self->acrylic_.hdrActive()?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);const bool wasHdr=self->acrylic_.hdrActive();bool material=self->paintMaterial(hwnd,dc);if(!material&&wasHdr){self->startMaterial(false);material=self->paintMaterial(hwnd,dc);}if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(material&&self->acrylic_.hdrActive()?2:1)));if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
    }
    case WM_PRINT:case WM_PRINTCLIENT:
      self->paintPopup(hwnd,reinterpret_cast<HDC>(wp));return 0;
-   case WM_MOUSEMOVE:self->setHover(self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp)));return 0;
-   case WM_MOUSEWHEEL:self->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;
-   case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:
-     self->pressed_=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
-     {RECT r{};GetClientRect(hwnd,&r);POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(!PtInRect(&r,pt))self->finish();}
-     return 0;
-   case WM_LBUTTONUP:case WM_RBUTTONUP:{
-     int i=self->rowAt(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));if(i>=0&&i==self->pressed_)self->activate(i);self->pressed_=-1;return 0;
-   }
-   case WM_KEYDOWN:
-     if(wp==VK_ESCAPE){if(self->parents_.empty())self->finish();else self->backPage();return 0;}
-     if(wp==VK_LEFT){self->backPage();return 0;}
-     if(wp==VK_RIGHT){if(self->enabled(self->hover_)&&!self->entries_[self->hover_].children.empty())self->activate(self->hover_);return 0;}
-     if(wp==VK_DOWN||wp==VK_UP){self->step(wp==VK_DOWN?1:-1);return 0;}
-     if(wp==VK_HOME||wp==VK_END){self->hover_=-1;self->step(wp==VK_HOME?1:-1);return 0;}
-     if(wp==VK_RETURN||wp==VK_SPACE){if(self->enabled(self->hover_))self->activate(self->hover_);return 0;}break;
-   case WM_ACTIVATE:if(LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
-   case WM_CANCELMODE:case WM_CAPTURECHANGED:case WM_CLOSE:self->finish();return 0;
+   case WM_MOUSEMOVE:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().hoverAt(pt);return 0;}
+   case WM_MOUSEWHEEL:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(auto* pane=self->root().hitPane(pt))pane->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;}
+   case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerDown(pt);return 0;}
+   case WM_LBUTTONUP:case WM_RBUTTONUP:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerUp(pt);return 0;}
+   case WM_TIMER:if(!self->parent_&&wp==hoverTimer_){auto* pane=self->pendingPane_;int row=self->pendingRow_;self->cancelHover();if(pane&&pane->hover_==row)pane->openChild(row);return 0;}break;
+   case WM_KEYDOWN:self->root().key(wp);return 0;
+   case WM_MOUSEACTIVATE:if(self->parent_)return MA_NOACTIVATE;break;
+   case WM_ACTIVATE:if(!self->parent_&&LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
+   case WM_CANCELMODE:case WM_CAPTURECHANGED:if(!self->parent_)self->finish();return 0;
+   case WM_CLOSE:self->finish();return 0;
    }
    return DefWindowProcW(hwnd,msg,wp,lp);
  }
@@ -162,8 +212,8 @@ class NativeMenu {
    // Use the measured work-area bounds, not an arbitrary row count.
    // The real tray resource has 21 rows (14 commands and 7 separators).
    // The prepare() limit of 128 entries still bounds allocation and measurement.
-   RemovePropW(owner,L"Daste.MenuFallbackReason");
-   auto fallback=[&](int reason){SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(reason)));return false;};
+   if(!parent_)RemovePropW(owner,L"Daste.MenuFallbackReason");
+   auto fallback=[&](int reason){if(!parent_)SetPropW(owner,L"Daste.MenuFallbackReason",reinterpret_cast<HANDLE>(INT_PTR(reason)));return false;};
    BOOL reader=FALSE;if(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return fallback(1);
    MONITORINFO mi{};mi.cbSize=sizeof(mi);POINT pt{x,y};
    if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi))return fallback(2);
@@ -172,28 +222,33 @@ class NativeMenu {
      MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return fallback(3);
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
    }
-   if(mi.rcWork.bottom-mi.rcWork.top<px(rowHeight_+12)||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
-   popupHeight_=(std::min)(popupHeight_,int(mi.rcWork.bottom-mi.rcWork.top));first_=0;layoutRows();
+   int avail=int(mi.rcWork.bottom-mi.rcWork.top);scrollable_=popupHeight_>avail;
+   if(avail<px(rowHeight_+(scrollable_?40:12))||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
+   popupHeight_=(std::min)(popupHeight_,avail);first_=0;layoutRows();
    WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DROPSHADOW;
    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return fallback(5);
-   if(y+popupHeight_>mi.rcWork.bottom)y-=popupHeight_;
+   if(parent_){RECT parentBounds{};GetWindowRect(parent_->popup_,&parentBounds);
+     x=parentBounds.right-1;if(x+popupWidth_>mi.rcWork.right)x=parentBounds.left-popupWidth_+1;
+   }else if(y+popupHeight_>mi.rcWork.bottom)y-=popupHeight_;
    x=(std::max)(int(mi.rcWork.left),(std::min)(x,int(mi.rcWork.right)-popupWidth_));
    y=(std::max)(int(mi.rcWork.top),(std::min)(y,int(mi.rcWork.bottom)-popupHeight_));
-   owner_=owner;popup_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"Daste menu",WS_POPUP,x,y,popupWidth_,popupHeight_,owner,nullptr,cls.hInstance,this);
+   owner_=owner;popup_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|(parent_?WS_EX_NOACTIVATE:0),cls.lpszClassName,L"Daste menu",WS_POPUP,x,y,popupWidth_,popupHeight_,parent_?parent_->popup_:owner,nullptr,cls.hInstance,this);
    if(!popup_)return fallback(6);
    SetPropW(popup_,L"Daste.MenuRowCount",reinterpret_cast<HANDLE>(INT_PTR(entries_.size())));
    // A single window region matches the actual outer edge; no child white corner.
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
    startMaterial();
-   finished_=false;chosen_=0;pressed_=hover_=-1;ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
+   finished_=false;chosen_=0;pressed_=hover_=-1;
+   if(parent_){ShowWindow(popup_,SW_SHOWNOACTIVATE);UpdateWindow(popup_);return true;}
+   ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;
  }
 public:
  void cancel(){if(popup_)finish();}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
- ~NativeMenu(){acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
+ ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
  bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
    original_=original;hdrRequested_=hdrRequested;
    materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity);
@@ -239,10 +294,24 @@ public:
    if(!openPopup(owner,x,y))return TrackPopupMenu(nested_?original_:menu_,flags,x,y,0,owner,nullptr);
    return runPopup(owner,true);
  }
+ // Disposable package smoke: synthetic root/child/grandchild, real windows,
+ // root-owned capture, keyboard navigation and unchanged command IDs.
+ bool hierarchySelfTest(HWND owner,int x,int y,UINT expected){
+   if(!nested_||!openPopup(owner,x,y))return false;
+   auto send=[&](WPARAM vk){SendMessageW(popup_,WM_KEYDOWN,vk,0);};
+   send(VK_HOME);send(VK_DOWN);send(VK_RIGHT);
+   bool ok=child_&&IsWindow(child_->popup_)&&GetCapture()==popup_&&GetPropW(child_->popup_,L"Daste.MenuMaterial");
+   if(ok){send(VK_RIGHT);ok=child_&&child_->child_&&IsWindow(child_->child_->popup_)&&GetCapture()==popup_;}
+   if(ok){send(VK_LEFT);ok=child_&&!child_->child_;}
+   if(ok){send(VK_RIGHT);ok=child_&&child_->child_;}
+   if(ok)send(VK_RETURN);
+   if(!finished_){ok=false;finish();}
+   return runPopup(owner,true)==expected&&ok;
+ }
 private:
  UINT runPopup(HWND owner,bool restoreOwner){
    MSG msg{};while(!finished_){int code=GetMessageW(&msg,nullptr,0,0);if(code<=0){if(code==0)PostQuitMessage(static_cast<int>(msg.wParam));finish();break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
-   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
+   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;closeChild();acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
    if(restoreOwner&&restore&&IsWindow(owner)){SetActiveWindow(owner);SetFocus(owner);}return chosen_;
  }
 public:

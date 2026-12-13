@@ -5,16 +5,17 @@ namespace dk_native {
 // Native setup and encrypted sync options.
 bool syncReadOnly(int i){
  if(settingsPage==displayPage)return i<6;
- if(settingsPage==syncPage)return i==5;
+ if(settingsPage==syncPage)return false;
  if(settingsPage==syncDevicesPage)return false;
  if(settingsPage==syncDetailsPage)return false;
  return false;
 }
 bool syncToggle(int i,bool& on){
+ if(settingsPage==syncPage&&i==3){on=liveSync.active();return true;}
  if(settingsPage==syncPage&&i==4){on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;return true;}
  if(settingsPage==syncDetailsPage){
   switch(i){
-  case 1:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;return true;
+  case 1:on=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0;return true;
   case 2:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncNotifyOnReceive",0)!=0;return true;
   case 3:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncAppendSender",1)!=0;return true;
   case 4:on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncErrorLog",0)!=0;return true;
@@ -96,10 +97,22 @@ void saveRememberedSync(const std::vector<dk::sync::SyncServiceRequest>& entries
  if(!entries.empty()&&value.empty())return;
  dk::panel::PanelProfile::SetProfileString(L"DasteNativeSyncRememberedV2",std::wstring(value.c_str()));
 }
-void forgetStartupPeer(const dk::core::DeviceIdentity& peer){
+std::vector<dk::sync::SyncServiceRequest> pendingSyncRestarts;
+ void forgetStartupPeer(const dk::core::DeviceIdentity& peer){
  auto entries=loadStartupSync();
  entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==peer;}),entries.end());
  saveStartupSync(entries);
+}
+void forgetRememberedPeer(const dk::core::DeviceIdentity& peer){
+ auto entries=rememberedSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==peer;}),entries.end());saveRememberedSync(entries);
+ pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());
+}
+bool savePeerStartup(const dk::sync::SyncServiceRequest& request,bool enabled){
+ auto entries=loadStartupSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==request.peer;}),entries.end());
+ if(enabled){if(!dk::sync::startupValid(request)||entries.size()>=8)return false;
+  for(const auto& r:entries)if(r.local!=request.local||r.historyDatabasePath!=request.historyDatabasePath||(r.role==dk::sync::PeerConnectionRole::listen&&request.role==r.role&&r.address==request.address&&r.port==request.port))return false;
+  entries.push_back(request);}
+ saveStartupSync(entries);return true;
 }
 std::wstring captureIssueText(){
  using I=dk::sync::CaptureIssue;
@@ -162,6 +175,7 @@ void observeSyncPostActions(){
  }
 }
 void stopLiveSync(){
+ pendingSyncRestarts.clear();
  if(inviteControl)inviteControl->cancel();
  if(inviteHost)KillTimer(inviteHost,inviteTimer);
  inviteTask.drain();inviteControl.reset();inviteHost=nullptr;pendingInvite={};inviteDisplayPending=false;
@@ -169,12 +183,19 @@ void stopLiveSync(){
  liveSyncTimer=0;liveSyncHost=nullptr;liveSync.shutdown();
  observedSyncSent.clear();observedSyncIssues.clear();
 }
+bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request);
 void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD){
  if(owner!=liveSyncHost||id!=liveSyncTimer||!liveSync.active())return;
  std::wstring db=syncHistoryPath();
  for(const auto& w:liveSync.workers())if(!sameDatabase()||!nativeCaptureActive()||!dk::sameDatabasePath(std::wstring(db.c_str(),db.size()),w->request().historyDatabasePath))w->cancel();
  observeSyncPostActions();
  if(liveSync.poll()){KillTimer(owner,id);liveSyncTimer=0;liveSyncHost=nullptr;observedSyncSent.clear();observedSyncIssues.clear();}
+ for(auto it=pendingSyncRestarts.begin();it!=pendingSyncRestarts.end();){
+  const bool active=std::any_of(liveSync.workers().begin(),liveSync.workers().end(),[&](const auto& w){return w->request().peer==it->peer;});
+  if(active){++it;continue;}
+  const auto request=*it;it=pendingSyncRestarts.erase(it);
+  if(sameDatabase()&&nativeCaptureActive()&&dk::sameDatabasePath(db,request.historyDatabasePath))startLiveRequest(owner,request);
+ }
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel))InvalidateRect(panel,nullptr,FALSE);
 }
 bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request){
@@ -248,7 +269,7 @@ std::wstring syncSettingValue(int i){
    case 2:return std::to_wstring(syncTrustedPeers.size())+L" · "+liveSyncStatus();
    case 3:return liveSync.active()?liveSyncStatus():std::wstring(tr(L"Off"));
    case 4:return std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off"));
-   case 5:return syncDeviceId.empty()?tr(L"Not initialized"):wide(syncDeviceId);
+   case 5:return std::wstring(tr(L"Received"))+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncReceivedCount())+L" · "+tr(L"Sent")+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncSentCount());
    case 6:case 7:return tr(L"Open");
   }
  }else if(settingsPage==syncDevicesPage){
@@ -266,7 +287,7 @@ std::wstring syncSettingValue(int i){
    case 0:return defaultSyncPortText();
    case 1:case 2:case 3:case 4:{bool on=false;syncToggle(i,on);return tr(on?L"On":L"Off");}
    case 5:{auto v=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");return v==L"@all-known"?(language?L"所有可识别应用":L"All identified apps"):std::wstring(v.c_str());}
-   case 6:return dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
+   case 6:{auto v=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");return v.empty()?(language?L"无":L"None"):std::wstring(v.c_str());}
    case 7:return tr(L"Open");
   }
  }
@@ -529,6 +550,24 @@ void startPeerConnection(HWND hwnd,dk::sync::PeerConnectionMode mode=dk::sync::P
  peerConnectionPeer=peer;peerConnectionAddress=address;peerConnectionPort=request.port;
  InvalidateRect(hwnd,nullptr,FALSE);
 }
+bool resumeRememberedPeer(HWND hwnd,const dk::sync::SyncServiceRequest& request){
+ if(!syncSettingsReady||syncSettingsLoading||!sameDatabase()||!nativeCaptureActive()||!host||!IsWindow(host)||
+    !dk::sync::startupValid(request)||request.local!=dk::core::DeviceIdentity{syncDeviceId,syncCertificatePin}||
+    !dk::sameDatabasePath(syncHistoryPath(),request.historyDatabasePath)||
+    std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==request.peer;}))return false;
+ return startLiveRequest(host,request);
+}
+void toggleRememberedSync(HWND hwnd){
+ if(liveSync.active()){
+  if(!confirmOption(hwnd,language?L"暂停全部设备同步，并关闭启动时自动恢复？已配对设备保留。":L"Pause all device sync and disable startup resumption? Trusted devices are retained."))return;
+  pendingSyncRestarts.clear();clearStartupSync();liveSync.cancel();dk::sync::autoCaptureMailbox.invalidatePending();return;
+ }
+ if(!syncSettingsReady||syncSettingsLoading){prompt(hwnd,tr(L"Local certificate unavailable."),L"Daste",MB_OK);return;}
+ const auto saved=rememberedSync();if(saved.empty()){prompt(hwnd,language?L"请先通过添加设备完成配对。":L"Use Add device to pair first.",L"Daste",MB_OK);return;}
+ if(!confirmOption(hwnd,language?L"恢复已配对设备的自动同步及启动恢复？先前排队的条目可能被发送。":L"Resume automatic sync and startup reconnection for paired devices? Previously queued clips may be sent."))return;
+ unsigned started=0;for(const auto& r:saved)if(resumeRememberedPeer(hwnd,r)){++started;savePeerStartup(r,true);}
+ if(!started)prompt(hwnd,language?L"无法恢复同步，请检查设备和网络。":L"Could not resume sync; check devices and network.",L"Daste",MB_OK);
+}
 void manageSyncDevices(HWND hwnd){
  using namespace dk::sync;
  const auto peers=syncTrustedPeers;
@@ -547,18 +586,43 @@ void manageSyncDevices(HWND hwnd){
  const auto peer=peers[selected-7100].device;
  if(std::none_of(syncTrustedPeers.begin(),syncTrustedPeers.end(),[&](const auto& p){return p.device==peer;}))return;
  auto info=wide(peers[selected-7100].name)+L"\n"+wide(peer.id)+L"\n"+wide(peer.pin)+L"\n";
- for(const auto& w:liveSync.workers())if(w->request().peer==peer){
-  info+=livePhaseText(w->phase())+L" · "+w->request().address+L":"+std::to_wstring(w->request().port)+L"\n"+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+liveIssueText(w->issue())+L"\n";
- }
- info+=captureDetails();prompt(hwnd,info.c_str(),tr(L"Manage sync devices"),MB_OK);
+ const auto live=std::find_if(liveSync.workers().begin(),liveSync.workers().end(),[&](const auto& w){return w->request().peer==peer;});
+ const bool active=live!=liveSync.workers().end();
+ auto saved=rememberedSync();auto at=std::find_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==peer;});
+ const bool configured=at!=saved.end();
+ auto startup=loadStartupSync();const bool autoStart=std::any_of(startup.begin(),startup.end(),[&](const auto& r){return r.peer==peer;});
+ if(active){const auto& w=*live;info+=livePhaseText(w->phase())+L" · "+w->request().address+L":"+std::to_wstring(w->request().port)+L"\n"+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+liveIssueText(w->issue())+L"\n";}
+ info+=captureDetails();
  HMENU actions=CreatePopupMenu();if(!actions)return;
- AppendMenuW(actions,MF_STRING,7110,tr(L"Stop this device"));
- AppendMenuW(actions,MF_STRING,7111,tr(L"Clear this device automatic queue"));
- AppendMenuW(actions,MF_STRING,7112,tr(L"Disable sync on startup for this device"));
+ AppendMenuW(actions,MF_STRING|MF_GRAYED,0,(wide(peers[selected-7100].name)+L" · "+(active?livePhaseText((*live)->phase()):std::wstring(tr(L"Off")))).c_str());
+ AppendMenuW(actions,MF_STRING|(!active&&!configured?MF_GRAYED:0),7110,active?(language?L"暂停同步":L"Pause sync"):(language?L"恢复同步":L"Resume sync"));
+ AppendMenuW(actions,MF_STRING|(configured?0:MF_GRAYED)|(autoStart?MF_CHECKED:0),7112,language?L"启动时自动连接":L"Reconnect on startup");
+ AppendMenuW(actions,MF_STRING|(configured?0:MF_GRAYED),7113,language?L"应用当前同步应用范围":L"Apply current app scope");
+ AppendMenuW(actions,MF_STRING|(active?0:MF_GRAYED),7111,tr(L"Clear this device automatic queue"));
+ AppendMenuW(actions,MF_STRING,7114,language?L"连接详情":L"Connection details");
+ AppendMenuW(actions,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(actions,MF_STRING,7115,language?L"移除设备":L"Remove device");
  busy=true;auto action=styledMenu(hwnd,actions,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(actions);
- if(action==7110&&confirmOption(hwnd,L"Stop this device and disable its startup sync?")){forgetStartupPeer(peer);liveSync.cancelPeer(peer);autoCaptureMailbox.invalidatePending();}
- else if(action==7111&&confirmOption(hwnd,L"Clear this device's pending automatic deliveries? Manual queue and history remain.")){autoCaptureMailbox.invalidatePending();if(!liveSync.purgePeer(peer))prompt(hwnd,tr(L"Start this device service to clear its queue."),L"Daste",MB_OK);}
- else if(action==7112)forgetStartupPeer(peer);
+ if(action==7110){
+  if(active&&confirmOption(hwnd,L"Stop this device and disable its startup sync?")){forgetStartupPeer(peer);pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());liveSync.cancelPeer(peer);autoCaptureMailbox.invalidatePending();}
+  else if(!active&&configured&&confirmOption(hwnd,language?L"恢复该设备同步？先前排队的条目可能被发送。":L"Resume this device? Previously queued clips may be sent.")){if(!resumeRememberedPeer(hwnd,*at))prompt(hwnd,language?L"无法恢复连接。":L"Could not resume connection.",L"Daste",MB_OK);}
+ }else if(action==7111&&active&&confirmOption(hwnd,L"Clear this device's pending automatic deliveries? Manual queue and history remain.")){autoCaptureMailbox.invalidatePending();if(!liveSync.purgePeer(peer))prompt(hwnd,tr(L"Start this device service to clear its queue."),L"Daste",MB_OK);}
+ else if(action==7112&&configured){if(!savePeerStartup(*at,!autoStart))prompt(hwnd,language?L"启动连接配置冲突。":L"Startup connection configuration conflicts.",L"Daste",MB_OK);}
+ else if(action==7113&&configured){
+  auto updated=*at;updated.capturePolicy.allowed=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known").c_str();updated.capturePolicy.excluded=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"").c_str();
+  if(!autoPolicyValid(updated.capturePolicy))return;
+  std::wstring question=language?L"应用新的发送范围并保留已授权图片模式？此前排队的条目可能被发送。\n":L"Apply the new send scope while retaining the negotiated image mode? Previously queued clips may be sent.\n";
+  question+=updated.capturePolicy.allowed==allKnownSyncApps?(language?L"所有可识别应用":L"All identified applications"):updated.capturePolicy.allowed;
+  question+=L"\n"+std::wstring(tr(L"Automatic sync excluded apps"))+L": "+updated.capturePolicy.excluded;
+  if(!confirmOption(hwnd,question.c_str()))return;
+  *at=updated;saveRememberedSync(saved);if(autoStart&&!savePeerStartup(updated,true))return;
+  if(active){pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());pendingSyncRestarts.push_back(updated);liveSync.cancelPeer(peer);autoCaptureMailbox.invalidatePending();}
+ }else if(action==7114)prompt(hwnd,info.c_str(),tr(L"Manage sync devices"),MB_OK);
+ else if(action==7115&&syncSettingsReady&&!syncSettingsLoading&&confirmOption(hwnd,L"Revoke this trusted device and discard its pending transfers?")){
+  forgetStartupPeer(peer);forgetRememberedPeer(peer);liveSync.cancelPeer(peer);autoCaptureMailbox.invalidatePending();
+  dk::sync::win::WindowsSyncSettingsRequest request;request.revokePeer=peer;request.expectedLocal={syncDeviceId,syncCertificatePin};request.explicitlyConfirmed=true;
+  loadSyncSettings(hwnd,{},std::move(request));
+ }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 // The same background connection and saved policy are used after enrollment.
@@ -614,7 +678,7 @@ void startInvitation(HWND hwnd,bool listen){
   unsigned port=defaultSyncPort();
   if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
   auto secret=randomInviteSecret();if(!secret){prompt(hwnd,tr(L"Could not generate secure invitation."),L"Daste",MB_OK);return;}
-  const bool images=true; // shown explicitly in the combined authorization below
+  const bool images=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0; // shown explicitly in the combined authorization below
   r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images};
   code=encodeInvite(r.invitation,inviteNow());if(code.empty())return;
  }else{
@@ -623,7 +687,7 @@ void startInvitation(HWND hwnd,bool listen){
   r.invitation=std::move(*decoded);
   if(r.invitation.inviter.id==r.local.id||r.invitation.inviter.pin==r.local.pin){prompt(hwnd,tr(L"Cannot pair this device with itself."),L"Daste",MB_OK);return;}
  }
- // Keep strict per-app authorization. New invitations cover common apps rather than Notepad alone.
+ // Explicitly authorize identified applications or the user's saved exact allowlist.
  const auto savedAllow=dk::panel::PanelProfile::GetProfileString(L"DasteAutoAllowedApps",L"@all-known");
  const auto savedExclude=dk::panel::PanelProfile::GetProfileString(L"DasteAutoExcludedApps",L"");
  AutoCapturePolicy policy;policy.allowed=savedAllow.c_str();policy.excluded=savedExclude.c_str();
@@ -729,12 +793,13 @@ void syncSetupSetting(HWND hwnd,int choice){
     if(name!=syncLocalName)loadSyncSettings(hwnd,encoded);
    }
   }else if(choice==2)manageSyncDevices(hwnd);
-  else if(choice==3)chooseDeviceTransfer(hwnd);
+  else if(choice==3)toggleRememberedSync(hwnd);
   else if(choice==4){
    const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;
    if(!on&&!confirmOption(hwnd,language?L"将接收到的可信设备同步条目自动写入本机系统剪贴板？":L"Automatically place incoming synchronized clips onto this computer's system clipboard?"))return;
    dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncReceiveToClipboard",!on);
   }
+  else if(choice==5){auto details=liveSyncDetails()+captureDetails();if(details.empty())details=tr(L"Off");prompt(hwnd,details.c_str(),tr(L"Sync status and queue"),MB_OK);}
   else if(choice==6){
    HMENU menu=CreatePopupMenu();if(!menu)return;
    AppendMenuW(menu,MF_STRING,6987,tr(L"Sync details"));AppendMenuW(menu,MF_STRING,6988,tr(L"Pairing preparation"));AppendMenuW(menu,MF_STRING,6989,tr(L"Local device ID"));
@@ -753,11 +818,7 @@ void syncSetupSetting(HWND hwnd,int choice){
  }
  if(settingsPage==syncDetailsPage){
   if(choice==0){auto v=editCoreNumber(hwnd,L"Default sync port",defaultSyncPort(),65534);if(v>=1)dk::panel::PanelProfile::SetProfileLong(L"DasteNativeDefaultSyncPort",v);return;}
-  if(choice==1){
-   const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)!=0;
-   if(!on&&!confirmOption(hwnd,language?L"将接收到的可信设备同步条目自动写入本机系统剪贴板？":L"Automatically place incoming synchronized clips onto this computer's system clipboard?"))return;
-   dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncReceiveToClipboard",!on);return;
-  }
+  if(choice==1){const bool on=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1)!=0;dk::panel::PanelProfile::SetProfileLong(L"DasteSyncInviteImages",!on);return;}
   if(choice==2){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncNotifyOnReceive",!dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncNotifyOnReceive",0));return;}
   if(choice==3){dk::panel::PanelProfile::SetProfileLong(L"DasteNativeSyncAppendSender",!dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncAppendSender",1));return;}
   if(choice==4){
@@ -810,7 +871,7 @@ void syncSetupSetting(HWND hwnd,int choice){
   if(selected<6900||selected-6900>=peers.size())return;
   const auto peer=peers[selected-6900].device;
   if(!confirmOption(hwnd,L"Revoke this trusted device and discard its pending transfers?"))return;
-  forgetStartupPeer(peer);liveSync.cancelPeer(peer);dk::sync::autoCaptureMailbox.invalidatePending();
+  forgetStartupPeer(peer);forgetRememberedPeer(peer);liveSync.cancelPeer(peer);dk::sync::autoCaptureMailbox.invalidatePending();
   dk::sync::win::WindowsSyncSettingsRequest request;
   request.revokePeer=peer;request.expectedLocal={syncDeviceId,syncCertificatePin};request.explicitlyConfirmed=true;
   loadSyncSettings(hwnd,{},std::move(request));return;
