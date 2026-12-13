@@ -42,6 +42,13 @@ HRESULT presentPanel(HWND hwnd){
    SetPropW(hwnd,L"Daste.HdrOutput",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrActive()?2:1)));
    SetPropW(hwnd,L"Daste.HdrWhiteLevel",reinterpret_cast<HANDLE>(UINT_PTR(renderer.hdrWhiteLevel()+1)));
    SetPropW(hwnd,L"Daste.HdrImageOutput",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrImagePresented()?2:1)));
+   // Anonymous aggregate counts for physical acceptance (no peer IDs,
+   // endpoints, invitation secrets or clipboard text).
+   std::uint64_t sent=0,received=0,pending=0;
+   for(const auto& worker:liveSync.workers()){sent+=worker->sent();received+=worker->received();pending+=worker->pending();}
+   const auto counter=[&](const wchar_t* name,std::uint64_t n){SetPropW(hwnd,name,reinterpret_cast<HANDLE>(UINT_PTR((std::min)(n,std::uint64_t(0x7fffffff))+1)));};
+   counter(L"Daste.SyncOnlineCount",liveSync.online());counter(L"Daste.SyncWorkerCount",liveSync.workers().size());
+   counter(L"Daste.SyncSentCount",sent);counter(L"Daste.SyncReceivedCount",received);counter(L"Daste.SyncPendingCount",pending);
    SetPropW(hwnd,L"Daste.BodyLayoutHits",reinterpret_cast<HANDLE>(renderer.bodyCacheHits()+1));
    SetPropW(hwnd,L"Daste.BodyLayoutMisses",reinterpret_cast<HANDLE>(renderer.bodyCacheMisses()+1));
    SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));

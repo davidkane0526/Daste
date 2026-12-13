@@ -42,6 +42,7 @@ struct Modal {
  AcrylicLayer hdrSurface;
  static constexpr UINT_PTR hdrTimer=0xD4592;
  HWND lastFocus=nullptr,lastHover=nullptr;UINT lastButtonState=0;
+ HMONITOR hdrMonitor=nullptr;
  ~Modal(){if(font)DeleteObject(font);if(bg)DeleteObject(bg);}
  bool paintHdr(HWND hwnd){
   auto* target=hdrSurface.context();RECT client{};if(!target||!GetClientRect(hwnd,&client))return false;
@@ -93,27 +94,31 @@ struct Modal {
  }
  void stopHdr(HWND hwnd,bool restore){
   if(hdrTransition)return;hdrTransition=true;hdrSurface.reset();
+  hdrMonitor=nullptr;
   if(restore){lastOutput=1;dialogChrome::refresh(hwnd,dark,false,materialMode);}
   hdrTransition=false;
  }
  bool startHdr(HWND hwnd){
   if(!requestHdr||hdrTransition||!materialMode||!dialogChrome::materialAllowed(false))return false;
-  const auto white=display::calibratedWhite(display::query(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)).capability);
+  const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+  const auto white=display::calibratedWhite(display::query(monitor).capability);
   RECT r{};if(!white||!GetClientRect(hwnd,&r)||r.right<=0||r.bottom<=0)return false;
   hdrTransition=true;dialogChrome::clearKeyed(hwnd);
   bool ok=hdrSurface.start(hwnd,r.right,r.bottom,float(GetDpiForWindow(hwnd)),dark,8,true,false,white);
   ok=ok&&paintHdr(hwnd);
+  if(ok)hdrMonitor=monitor;
   hdrTransition=false;
   if(!ok)stopHdr(hwnd,true);return ok;
  }
  void updateHdr(HWND hwnd){
   if(hdrTransition||!hdrSurface.hdrActive())return;
+  if(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)!=hdrMonitor){stopHdr(hwnd,true);if(!startHdr(hwnd))KillTimer(hwnd,hdrTimer);return;}
   POINT pt{};GetCursorPos(&pt);ScreenToClient(hwnd,&pt);
   auto hover=ChildWindowFromPointEx(hwnd,pt,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
   const auto focus=GetFocus();const UINT state=hover?static_cast<UINT>(SendMessageW(hover,BM_GETSTATE,0,0)):0;
   if(focus!=lastFocus||hover!=lastHover||state!=lastButtonState){
    lastFocus=focus;lastHover=hover;lastButtonState=state;
-   if(!paintHdr(hwnd))stopHdr(hwnd,true);
+   if(!paintHdr(hwnd)){stopHdr(hwnd,true);KillTimer(hwnd,hdrTimer);}
   }
  }
  static INT_PTR CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -181,7 +186,8 @@ struct Modal {
    else s->updateHdr(hwnd);
    return TRUE;
   }break;
-  case WM_PAINT:if(s->hdrSurface.hdrActive()&&!s->hdrTransition){PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);if(!s->paintHdr(hwnd))s->stopHdr(hwnd,true);return TRUE;}break;
+  case WM_PAINT:if(s->hdrSurface.hdrActive()&&!s->hdrTransition){PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);if(!s->paintHdr(hwnd)){s->stopHdr(hwnd,true);KillTimer(hwnd,hdrTimer);}return TRUE;}break;
+  case WM_SIZE:if(s->hdrSurface.hdrActive()&&!s->hdrTransition){s->stopHdr(hwnd,true);if(s->requestHdr)SetTimer(hwnd,hdrTimer,80,nullptr);}break;
   case WM_DESTROY:KillTimer(hwnd,hdrTimer);s->stopHdr(hwnd,false);break;
   case WM_DISPLAYCHANGE:case WM_DPICHANGED:case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:
    if(s->hdrTransition)return FALSE;

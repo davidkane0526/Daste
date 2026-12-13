@@ -473,3 +473,7 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 图像拼接验证包括 BackendReplacementTest 的数据库读取、方向、像素、白边、重复 ID、混合文本拒绝和超限场景。WindowsClipboardDataObjectTest 在隔离桌面从系统剪贴板回读两种方向的 CF_DIB。手动验收需在画图和 Office 中多选不同尺寸 PNG、DIB，检查位置、尺寸、透明背景、反向、仅复制，以及切换窗口或复制新内容后取消。
 
 连续捕获测试保留 250 毫秒间隔的三条真实复制，第二条延迟渲染。NativeHistoryStoreTest 另用受控慢写入，让第一笔提交等待第二次剪贴板读取，验证所有权、重入去重、按序通知和精确快捷键复用。Windows 实测仍要求三轮全部成功，提交前不可报告已保存。
+
+
+## Physical HDR / cross-network follow-up
+Use docs/PHYSICAL_ACCEPTANCE.md and scripts/Collect-DasteAcceptance.ps1 for numeric, privacy-preserving live evidence plus the manual data equality checks. Status remains NOT RUN until actual devices are tested.

@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "Win32PngPixels.h"
 #include <limits>
+#include <string_view>
 namespace dk {
 // Only exact named in-memory clipboard image formats. Never open paths,
 // auto-discover arbitrary codecs, or interpret an untagged integer image as HDR.
