@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <ctime>
+#include <cstring>
 #include "HistoryUsage.h"
 #include "PartialCapture.h"
 #include "../Services/LocalPasteFormats.h"

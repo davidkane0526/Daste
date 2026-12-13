@@ -717,7 +717,20 @@ int main(int argc,char** argv) {
       std::fprintf(stderr,"Structured OLE capture outcome=%u localOnly=%d unicode=%d named=%zu syncEligible=%d\n",
        static_cast<unsigned>(full.outcome),full.localOnly,full.payload.contains(ClipboardFormatId::unicodeText),
        full.named.size(),full.namedSyncEligible);
-      assert(full.captured()&&!full.partial&&!full.localOnly&&!full.namedSyncEligible&&full.named.size()==2);
+      for(const auto& item:full.named)std::fprintf(stderr,"  named format: %s (%zu bytes)\n",item.name.c_str(),item.bytes.size());
+      // The real clipboard also lists the text formats Windows synthesizes from
+      // CF_UNICODETEXT (CF_TEXT, CF_OEMTEXT, CF_LOCALE); the mock above does not.
+      // Require both provider formats and allow only those synthesized extras.
+      assert(full.captured()&&!full.partial&&!full.localOnly&&!full.namedSyncEligible);
+      {
+       bool unicode=false,storage=false;
+       for(const auto& item:full.named){
+        if(item.name=="CF_UNICODETEXT")unicode=true;
+        else if(item.name=="Daste.Media.V1/Storage/Daste.CI.StructuredStorage"){storage=validCompoundDocumentBytes(item.bytes);}
+        else assert(item.name=="CF_TEXT"||item.name=="CF_OEMTEXT"||item.name=="CF_LOCALE");
+       }
+       assert(unicode&&storage&&full.named.size()>=2&&full.named.size()<=5);
+      }
       assert(full.payload.contains(ClipboardFormatId::unicodeText));
       ClipboardSnapshot snapshot;assert(snapshot.capture());
       snapshot.clear();
