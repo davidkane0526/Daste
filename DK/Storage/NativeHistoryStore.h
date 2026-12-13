@@ -170,7 +170,9 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   return out;
  }
  static bool isCompanionBitmapName(std::string_view name)noexcept{
-  return name=="PNG"||name=="CF_DIB"||name=="CF_DIBV5"||name=="CF_TIFF"||
+  return name=="PNG"||name=="JPEG XR"||name=="image/jxr"||name=="image/vnd.ms-photo"||
+         name=="AVIF"||name=="image/avif"||name=="HEIF"||name=="image/heif"||name=="image/heic"||
+         name=="CF_DIB"||name=="CF_DIBV5"||name=="CF_TIFF"||
          name=="Daste.Media.V1/Bitmap"||name=="Daste.Media.V1/DisplayBitmap"||
          name=="Daste.Media.V1/EnhancedMetafile"||name=="Daste.Media.V1/DisplayEnhancedMetafile"||
          name=="Daste.Media.V1/Metafile"||name=="Daste.Media.V1/DisplayMetafile"||
@@ -251,7 +253,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
     if(f.name=="Object Descriptor"&&oleDescriptorTitle.empty())oleDescriptorTitle=extractObjectDescriptorTitle(f.bytes);
     if(f.name.rfind("Daste.Media.V1/Storage/",0)==0)hasOleStorage=true;
     if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
-    else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="PNG"||f.name=="CF_TIFF")){displayKind=2;title=u"[Image]";}
+    else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="PNG"||f.name=="CF_TIFF"||f.name=="JPEG XR"||f.name=="image/jxr"||f.name=="image/vnd.ms-photo"||f.name=="AVIF"||f.name=="image/avif"||f.name=="HEIF"||f.name=="image/heif"||f.name=="image/heic")){displayKind=2;title=u"[Image]";}
    }
    if(hasOleStorage&&(title==u"[Clipboard data]"||title==u"[Image]")){
     title=!oleDescriptorTitle.empty()?oleDescriptorTitle:u"[Embedded OLE object]";
@@ -298,7 +300,7 @@ public:
    exec(raw,"ALTER TABLE clips ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE clips ADD COLUMN kind INTEGER NOT NULL DEFAULT 6;"
     "UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
-    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;"
+    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;"
     "CREATE INDEX clips_rank ON clips(is_group,rank,id);CREATE INDEX clips_parent ON clips(parent_id,group_rank,id);"
     "CREATE TABLE native_receipts(event TEXT PRIMARY KEY,origin TEXT NOT NULL,seq INTEGER NOT NULL,object TEXT NOT NULL UNIQUE,pin TEXT NOT NULL,protocol INTEGER NOT NULL,clip_id INTEGER NOT NULL,envelope BLOB NOT NULL,UNIQUE(origin,seq));"
     "PRAGMA user_version=2;");
@@ -934,13 +936,13 @@ public:
       std::set<std::int64_t> visited{sourceId};auto node=parent;
       while(node>0){require(visited.insert(node).second&&groups.count(node)==1&&parents.count(node)==1);node=parents.at(node);}
      }
-     auto q=prepare(dst,"UPDATE clips SET parent_id=?,parent_legacy=0,kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END WHERE id=?");
+     auto q=prepare(dst,"UPDATE clips SET parent_id=?,parent_legacy=0,kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END WHERE id=?");
      integer(q.get(),1,parent>0?ids.at(parent):0);integer(q.get(),2,local);changed(dst,q.get(),1);
     }
     auto ledger=prepare(dst,"INSERT INTO native_import_sources VALUES(?,?,?)");text(ledger.get(),1,mergeIdentity);integer(ledger.get(),2,report.records);integer(ledger.get(),3,report.formats);changed(dst,ledger.get(),1);ledger.reset();
    }else{
    exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
-    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
+    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
    }
    // Pinned Ditto CP_Main.cpp LoadGlobalClips uses these exact columns.

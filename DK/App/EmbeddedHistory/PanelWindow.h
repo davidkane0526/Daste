@@ -54,7 +54,7 @@ UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
  struct ModalGuard{ModalGuard(){++modalDepth;}~ModalGuard(){--modalDepth;}} guard;
- return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode));
+ return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode),renderer.hdrRequested());
 }
 std::string utf8(std::wstring_view s) {
  if(s.empty()) return {};

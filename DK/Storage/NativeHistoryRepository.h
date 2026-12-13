@@ -14,6 +14,7 @@
 #ifdef _WIN32
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include "../Adapters/Win32MetafileThumbnail.h"
+#include "../Adapters/Win32ExtendedHdrPixels.h"
 #endif
 namespace dk {
 // Independent repository; no vendor table names. One worker owns the
@@ -62,15 +63,18 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   // potentially large image blobs out of SQLite's temporary sort records.
   auto q=prepare(db(),"SELECT format_name,(SELECT bytes FROM imported_formats WHERE clip_id=?1 AND ordinal=candidate.ordinal) "
    "FROM (SELECT format_name,ordinal FROM imported_formats WHERE clip_id=?1 "
-   "AND format_name IN ('PNG','CF_DIB','CF_DIBV5','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap',"
+   "AND format_name IN ('PNG','CF_DIB','CF_DIBV5','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap',"
    "'Daste.Media.V1/EnhancedMetafile','Daste.Media.V1/DisplayEnhancedMetafile') AND length(bytes) BETWEEN 1 AND 67108864 "
-   "ORDER BY CASE format_name WHEN 'PNG' THEN 0 WHEN 'CF_DIB' THEN 1 WHEN 'CF_DIBV5' THEN 2 ELSE 3 END,ordinal LIMIT 7 OFFSET 0) candidate");
+   "ORDER BY CASE WHEN format_name IN ('JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic') THEN 0 WHEN format_name='PNG' THEN 1 WHEN format_name='CF_DIB' THEN 2 WHEN format_name='CF_DIBV5' THEN 3 ELSE 4 END,ordinal LIMIT 12 OFFSET 0) candidate");
   integer(q.get(),1,id);
   while(!thumbnailCancelled(cancelled_)&&sqlite3_step(q.get())==SQLITE_ROW){
    const auto name=S::columnText(q.get(),0);
    const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
    const auto n=sqlite3_column_bytes(q.get(),1);
    Thumbnail image;
+#ifdef _WIN32
+   if(extendedHdrName(name)){image=extendedHdrThumbnail(name,bytes,n,edge,cancelled_);if(image.width)return image;continue;}
+#endif
    if(name=="PNG"||name.ends_with("Metafile")){
 #ifdef _WIN32
     image=name=="PNG"?pngThumbnail(bytes,n,edge,cancelled_,0,retainHdr):win32::metafileThumbnail(bytes,n,edge,cancelled_);

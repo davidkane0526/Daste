@@ -66,6 +66,12 @@ inline LinearRgb decode(std::uint16_t r,std::uint16_t g,std::uint16_t b,std::uin
          (-.124550f*x+1.132900f*y-.008350f*z)*a+white,
          (-.018151f*x-.100579f*y+1.118730f*z)*a+white};
 }
+// WIC's explicitly identified HDR10 packed format places R in bits 20..29,
+// G in 10..19, B in 0..9 and A in 30..31 (not the RGBA1010102 format).
+inline LinearRgb decodeWicHdr10(std::uint32_t p)noexcept{
+ auto expand=[](std::uint32_t v){return static_cast<std::uint16_t>((v*65535u+511u)/1023u);};
+ return decode(expand((p>>20)&1023u),expand((p>>10)&1023u),expand(p&1023u),static_cast<std::uint16_t>((p>>30)*21845u));
+}
 inline std::uint16_t half(float f)noexcept{
  // Inputs are finite and bounded by the PQ EOTF/matrix. IEEE 754 round-to-nearest-even.
  std::uint32_t bits=0;std::memcpy(&bits,&f,4);

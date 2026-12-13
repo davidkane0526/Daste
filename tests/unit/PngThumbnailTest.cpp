@@ -1,4 +1,5 @@
 #include "PngThumbnail.h"
+#include "../../DK/Adapters/Win32ExtendedHdrPixels.h"
 #include <cassert>
 int main(){
  const std::uint8_t png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,15,73,68,65,84,120,156,99,248,207,192,240,31,8,27,0,16,121,3,126,125,99,206,215,0,0,0,0,73,69,78,68,174,66,96,130};
@@ -35,4 +36,11 @@ int main(){
  assert(std::abs(dk::hdr_png::hlgScene(.5f)-1.f/12)<.00001f);
  assert(std::abs(dk::hdr_png::pqToScRgb(.751827f)-12.5f)<.01f);
  assert(dk::hdr_png::half(1.f)==0x3c00&&dk::hdr_png::half(-2.f)==0xc000);
+ const auto red=dk::hdr_png::decodeWicHdr10(0xfff00000u);
+ assert(red.r>100.f&&red.g<0.f&&red.b<0.f);
+ const auto black=dk::hdr_png::decodeWicHdr10(0xc0000000u);
+ assert(black.r==0.f&&black.g==0.f&&black.b==0.f);
+ assert(dk::extendedHdrName("image/jxr")&&!dk::extendedHdrName("FileNameW"));
+ assert(!dk::extendedHdrThumbnail("image/jxr",pq,sizeof(pq),160).width);
+ assert(!dk::extendedHdrThumbnail("image/avif",pq,sizeof(pq),160).width);
 }

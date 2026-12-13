@@ -18,7 +18,8 @@ void changeSetting(HWND hwnd,int choice){
    if(actual==2)info+=L"\n"+std::wstring(language?L"参考白亮度：":L"Reference white: ")+std::to_wstring(static_cast<unsigned>(renderer.hdrWhiteLevel()*.08f+.5f))+L" nit";
    info+=L"\n"+std::wstring(language?L"最近的菜单：":L"Last root menu: ")+label(dk::NativeMenu::lastRootOutput());
    info+=L"\n"+std::wstring(language?L"最近的子菜单：":L"Last submenu: ")+label(dk::NativeMenu::lastChildOutput());
-   info+=language?L"\n原生对话框与编辑控件：SDR\nFP16 输出校准 SDR 界面，不代表原生 HDR 图片内容或物理显示器验收。":L"\nNative dialogs and edit controls: SDR\nFP16 calibrates the SDR UI; it does not imply native HDR images or physical monitor validation.";
+   info+=L"\n"+std::wstring(language?L"最近的消息对话框：":L"Last message dialog: ")+label(dk::promptDetail::lastOutput);
+   info+=language?L"\n原生编辑控件：Windows SDR（保留输入法及无障碍）\nHDR 图片独立使用 FP16；实体显示器仍需验收。":L"\nNative edit controls: Windows SDR (IME and accessibility preserved)\nHDR images use an independent FP16 path; physical display validation is still required.";
    prompt(hwnd,info.c_str(),tr(L"HDR surface details"),MB_OK);
   }
  }

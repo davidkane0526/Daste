@@ -52,3 +52,7 @@ The independent history detail reader recognizes explicit full-range BT.2020/PQ 
 
 ## HLG and bounded HDR cards
 Explicit BT.2020 HLG cICP is now recognized alongside PQ. HLG uses a 1000-nit reference display, gamma 1.2 and zero reference black (BT.2100); it is not an absolute PQ signal. Native history card thumbnails retain FP16 pixels within the existing CPU page budget and a separately bounded GPU cache. Fully visible stable non-overlapping cards render in native HDR; clipped, scrolling, stacked and budget-limited cards show the tone-mapped SDR fallback. No post-composite drawing across the stack or viewport clip. Existing data and ordinary SDR formats are unchanged.
+
+
+## Additional native image formats and read-only prompts
+Named JPEG XR bytes can use WIC floating RGB without a conflicting color profile; named HEIF/AVIF bytes can use WIC only when the installed decoder returns the explicit HDR10 pixel format. Unknown color profiles, ordinary integer/SDR outputs and gain-map-only decoders are not guessed. Files/paths are never opened by this preview path. Read-only message dialogs now attempt a calibrated FP16 glass composition using their native HWND children for keyboard, focus, accessibility and mouse behavior. System/high-contrast dialogs and native editing controls retain the Windows SDR path; this is intentional to preserve IME/caret/selection. The last message-dialog output reports actual presentation, not intent. Codec extensions and physical monitor acceptance remain machine-dependent.
