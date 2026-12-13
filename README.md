@@ -21,4 +21,4 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 ## 历史与许可
 
-依赖 [Ditto](https://github.com/sabrogden/Ditto) 的实现已冻结，仅用于历史行为对照、迁移验证和回退。相关源码、上游版权和历史发布保留。Daste 使用 [GPLv3](LICENSE)。[历史开发记录](docs/archive/README-before-186.md)
+Daste 最初基于 [Ditto](https://github.com/sabrogden/Ditto)（GPLv3）开发。依赖 Ditto 的兼容构建和 vendor/Ditto 子模块已经退役，Ditto 的历史发布和迁移旧数据库的导入功能保留，见[许可证审计](docs/LICENSE_AUDIT.md)。Daste 使用 [GPLv3](LICENSE)。[历史开发记录](docs/archive/README-before-186.md)

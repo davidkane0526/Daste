@@ -70,7 +70,7 @@ DTO 包含稳定 ID、类型、摘要、时间、来源设备/应用、收藏状
 
 ## 目录规划（仅部分已存在）
 
-上游现固定为 `vendor/Ditto` Git 子模块，以下示意中的上游目录和解决方案均位于该子模块内。
+`vendor/Ditto` 子模块已经退役，以下示意中的上游目录仅作历史参考。
 
 ```text
 Daste/
@@ -108,7 +108,7 @@ The portable `DK/Core/PairingSession.h` defines device identity and the one-shot
 
 The earlier IClipboardService is a design sketch and is not a production implementation. Alpha 116 introduces the narrower IClipboardLoadPort in DK/Services/ClipboardLoadPort.h. It carries local 64-bit repository IDs in selection order, Original/PlainText mode and explicit load outcomes. The port checks invalid IDs, duplicates, batch size and mode before dispatch. A successful load is NOT confirmation of paste delivery. Clipboard permission, unavailable and unsupported outcomes are distinct in the shared contract; Ditto cannot reliably distinguish every native failure and reports generic failure rather than guessing.
 
-DK/Adapters/DittoClipboardLoadPort.h binds the port to the current native UI/OLE thread and existing CProcessPaste copy-only path. EmbeddedHistory uses it for single-copy, multi-copy and staging before focused paste. Native script GUID remains an adapter extension. Existing target validation, clipboard sequence, focus delay and input delivery are unchanged. The Windows adapter is not a macOS or Android implementation; capture, target binding, hotkeys and platform permission adapters are subsequent work. No clipboard payload codec or synchronization protocol is changed.
+DK/Adapters/DittoClipboardLoadPort.h was the Ditto-host binding of this port; it was removed with the Ditto compatibility build. The native build uses PayloadClipboardLoader.
 
 ## Alpha 118: capture validation and committed-history notification
 

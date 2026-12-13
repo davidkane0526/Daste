@@ -4,7 +4,6 @@ HistoryReader.h implements a standalone worker-owned read-only SQLite connection
 
 Upstream integration points inspected: CQPasteWnd::OpenID (src/QPasteWnd.cpp) delegates to CProcessPaste (src/ProcessPaste.cpp), including OLE rendering, ignore-clipboard marker, mark-as-pasted, and optional target activation/paste. Reuse that path instead of rebuilding clipboard serialization. Do not treat CProcessPaste::DoPaste's return as proof that the target received content. UI thread must validate the saved target HWND before paste and avoid misdirected keystrokes. Copy-only must disable both send and target activation; integrate against actual MFC/OLE ownership before shipping. Deletion must use upstream semantics; MainDeletes trigger stages removal and later cleanup. No destructive adapter is enabled.
 
-Fifth round: DittoOperations.h and EmbeddedHistory.h provide opt-in in-process source integration. Native CProcessPaste copy-only loads original or plain text, guarded paste requests reuse the upstream keyboard sender only after focus checks; CClipIDs::DeleteIDs is used after confirmation. No delivery guarantee, no Windows build yet. See docs/EMBEDDED_PANEL.md.
 
 
 ## Alpha 120: repository facade

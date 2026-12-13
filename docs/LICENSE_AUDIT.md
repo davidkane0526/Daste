@@ -7,7 +7,7 @@ Date: 2026-12-13. Baseline: main 72404c1. Upstream compared: [Ditto a80fd353](ht
 | Component | License | Where it is used |
 |---|---|---|
 | Daste (this repository) | GPL-3.0 ([LICENSE](../LICENSE)) | Everything here |
-| Ditto, pinned a80fd353 | GPL-3.0 (upstream LICENSE) | Only the retired compatibility build (vendor/Ditto, scripts/stage_daste.py) |
+| Ditto, pinned a80fd353 | GPL-3.0 (upstream LICENSE) | Only the compatibility build (vendor/Ditto, scripts/stage_daste.py), removed after this audit |
 | SQLite | Public domain | Native history store, linked through vcpkg |
 | Windows SDK system libraries | Part of Windows | Native executable imports |
 | Windows App SDK 1.8 runtime | Microsoft redistribution terms (not reviewed here) | Optional AcrylicRuntime folder built by build-native-acrylic.ps1 |
@@ -17,7 +17,7 @@ Daste and Ditto use the same license. Code or behavior that Daste took from Ditt
 
 ## What the native build compiles
 
-Method: follow every quoted #include from the sources listed in CMakeLists.txt and cmake/NativeApplication.cmake (81 sources, 326 files reached). No file under vendor/Ditto is reached. These DK files are reached only from the Ditto compatibility build:
+Method: follow every quoted #include from the sources listed in CMakeLists.txt and cmake/NativeApplication.cmake (81 sources, 326 files reached). No file under vendor/Ditto is reached. These DK files were reached only from the Ditto compatibility build and were removed with it:
 
 - DK/App/DittoBackend.h, DK/App/DittoPanelHost.h
 - DK/Adapters/DittoPanelOptions.h, DittoOperations.h, DittoSettingsStore.h, DittoEngineCompatibility.h, DittoShortcutRegistry.h, DittoClipboardLoadPort.h, PreviewSnapshot.h

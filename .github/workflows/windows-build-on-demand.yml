@@ -1,12 +1,7 @@
 name: Windows build validation
-# The frozen historical build is comparison-only.
 on:
   workflow_dispatch:
     inputs:
-      compare_legacy:
-        description: 'Run the historical Ditto/MFC comparison builds (not needed by native Daste)'
-        type: boolean
-        default: false
       publish_alpha186:
         description: 'Publish verified independent Alpha 186 prerelease with Acrylic'
         type: boolean
@@ -20,10 +15,7 @@ on:
       - 'cmake/**'
       - 'scripts/build-native.ps1'
       - 'scripts/build-native-acrylic.ps1'
-      - 'scripts/DittoReferenceUpdate.ps1'
       - 'scripts/publish-daste.ps1'
-      - 'scripts/compare-ditto-parity.py'
-      - 'scripts/compare-ditto-parity.ps1'
       - 'scripts/compare-native-binaries.ps1'
       - 'scripts/test-native-tray-commands.ps1'
       - 'scripts/test-native-application-clipboard.py'
@@ -32,14 +24,9 @@ on:
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
       - 'tests/integration/**'
-      - 'scripts/stage_daste.py'
-      - 'scripts/build-daste.ps1'
-      - 'scripts/package-daste.ps1'
       - 'installer/**'
-      - 'scripts/check-native-panel.ps1'
       - 'scripts/DasteUpdate.ps1'
       - 'scripts/refresh_release_index.py'
-      - 'scripts/capture-ui-fixture.ps1'
       - 'docs/RELEASE_ALPHA*.md'
       - 'tests/unit/**'
       - 'ui/**'
@@ -97,8 +84,6 @@ jobs:
           retention-days: 7
 
   native-tests:
-    outputs:
-      reference_ready: ${{ steps.native_reference.outcome == 'success' }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
@@ -110,12 +95,12 @@ jobs:
       - name: Check parity fixture scripts parse before build
         shell: pwsh
         run: |
-          foreach ($script in @("scripts/compare-ditto-parity.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1")) {
+          foreach ($script in @("scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1")) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }
           }
-          python -m py_compile scripts/compare-ditto-parity.py scripts/compare-native-binaries.py scripts/test-native-application-clipboard.py
+          python -m py_compile scripts/compare-native-binaries.py scripts/test-native-application-clipboard.py
           if ($LASTEXITCODE) { throw "Invalid Python fixture" }
       - name: Verify real Win32 file-picker automation before build
         id: picker_preflight
@@ -132,8 +117,6 @@ jobs:
       - name: Configure tests
         shell: pwsh
         run: |
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DittoReferenceUpdate.ps1 -SelfTest
-          if ($LASTEXITCODE -ne 0) { throw 'Native updater self-test failed' }
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/DasteUpdate.ps1 -SelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Independent update/rollback self-test failed' }
           python scripts/refresh_release_index.py --self-test
@@ -169,10 +152,9 @@ jobs:
       - name: Run registered tests
         shell: pwsh
         run: ctest --test-dir build/native-tests -C Release --output-on-failure --no-tests=error
-      - name: Verify standalone-only configure without vendor checkout
+      - name: Verify standalone-only configure
         shell: pwsh
         run: |
-          if (Test-Path 'vendor/Ditto/src/Clip.cpp') { throw 'Standalone CI must not initialize the Ditto submodule' }
           .\scripts\build-native-acrylic.ps1 -Output build/standalone-acrylic
           $acrylic = (Resolve-Path 'build/standalone-acrylic').Path
           cmake -S . -B build/standalone-only -A x64 "-DDASTE_NATIVE_ACRYLIC_RUNTIME=$acrylic" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
@@ -251,161 +233,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
-  ditto-build:
-    # Historical rollback/reference verification is explicit; native pushes
-    # never initialize the vendor submodule or require a legacy build.
-    if: github.event_name == 'workflow_dispatch' && inputs.compare_legacy
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [upstream, daste]
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - name: Validate UI test script and embedded C# before native build
-        if: matrix.variant == 'daste'
-        shell: pwsh
-        run: |
-          $path = (Resolve-Path 'scripts/capture-ui-fixture.ps1').Path
-          $tokens = $null
-          $parseErrors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
-          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
-          $blocks = [regex]::Matches((Get-Content -LiteralPath $path -Raw), "(?ms)^Add-Type @'\r?\n(.*?)\r?\n'@")
-          if ($blocks.Count -ne 1) { throw 'Expected exactly one embedded DasteCapture C# block' }
-          Add-Type -TypeDefinition ($blocks[0].Groups[1].Value) -ErrorAction Stop
-          Write-Host 'PASS: UI test script parsed and DasteCapture compiled'
-      - name: Locate MSBuild
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
-          if (-not $msbuild) { throw 'MSBuild unavailable' }
-          Split-Path $msbuild | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Build Release x64
-        shell: pwsh
-        run: .\scripts\build-${{ matrix.variant }}.ps1
-      - name: Locate compiled executable and runtime files
-        shell: pwsh
-        env:
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          $root = if ($env:VARIANT -eq 'upstream') { 'vendor/Ditto' } else { 'build/daste-upstream' }
-          $exeName = if ($env:VARIANT -eq 'upstream') { 'Ditto.exe' } else { 'Daste.exe' }
-          $exe = @(Get-ChildItem -Path $root -Recurse -File -Filter $exeName | Where-Object { $_.FullName -match 'Release' })
-          if ($exe.Count -ne 1) { $exe | Select-Object -ExpandProperty FullName; throw 'Expected exactly one Release executable' }
-          New-Item -ItemType Directory -Force 'build/artifact' | Out-Null
-          Copy-Item -Path (Join-Path $exe[0].DirectoryName '*') -Destination 'build/artifact' -Recurse
-          Copy-Item LICENSE 'build/artifact/LICENSE-Ditto.txt'
-          if ($env:VARIANT -eq 'daste') {
-            New-Item -ItemType Directory -Force 'build/artifact/ui' | Out-Null
-            Copy-Item 'ui/Daste.ui.json' 'build/artifact/ui/Daste.ui.json'
-            New-Item -ItemType Directory -Force 'build/artifact/Language' | Out-Null
-            Copy-Item (Join-Path $root 'Debug/Language/*.xml') 'build/artifact/Language' -Force
-            if (-not (Test-Path 'build/artifact/Language/Chinese Simplified.xml')) { throw 'Missing Chinese settings resource' }
-            if (-not (Test-Path 'build/artifact/Language/English.xml')) { throw 'Missing English settings resource' }
-            Copy-Item 'docs/UI_HOT_RELOAD.md' 'build/artifact/ui/README.md'
-            Copy-Item 'docs/UI_REMOTE_UPDATE.md' 'build/artifact/ui/REMOTE-UPDATE.md'
-            # Keep build intermediates in the compiler output, not in the distributable.
-            # The SDK's private runtime resources are deliberately left intact.
-            $before = @(Get-ChildItem 'build/artifact' -Recurse -File -Force)
-            $beforeBytes = ($before | Measure-Object Length -Sum).Sum
-            $compilerOnly = @('.asm','.obj','.pch','.pdb','.lib','.exp','.map','.tlh','.tli','.ilk','.ipdb','.iobj','.idb','.res','.tlog','.lastbuildstate')
-            $removed = @(foreach ($dir in @('build/artifact','build/artifact/Addins')) {
-              if (Test-Path -LiteralPath $dir -PathType Container) {
-                Get-ChildItem -LiteralPath $dir -File -Force | Where-Object { $_.Extension -in $compilerOnly }
-              }
-            })
-            $removedBytes = ($removed | Measure-Object Length -Sum).Sum
-            foreach ($file in $removed) { Remove-Item -LiteralPath $file.FullName -Force }
-            $after = @(Get-ChildItem 'build/artifact' -Recurse -File -Force)
-            $afterBytes = ($after | Measure-Object Length -Sum).Sum
-            Write-Host "Runtime staging: $($before.Count) -> $($after.Count) files; $beforeBytes -> $afterBytes bytes; removed $($removed.Count) compiler files ($removedBytes bytes)"
-            if ($removed.Count -eq 0 -or $afterBytes -ge $beforeBytes) { throw 'Expected compiler-only files to be excluded' }
-            foreach ($required in @('Daste.exe','DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.Bootstrap.dll','AcrylicRuntime/DasteAcrylicBridge.dll','AcrylicRuntime/Microsoft.WindowsAppRuntime.dll','focus.dll','ICU_Loader.dll','libpng16.dll','Addins/DittoUtil.dll','ui/Daste.ui.json','Language/Chinese Simplified.xml','Language/English.xml','LICENSE-Ditto.txt')) {
-              if (-not (Test-Path -LiteralPath (Join-Path 'build/artifact' $required) -PathType Leaf)) { throw "Runtime payload missing: $required" }
-            }
-          }
-          git rev-parse HEAD | Out-File 'build/artifact/source-commit.txt' -Encoding utf8
-          $exeHash=(Get-FileHash (Join-Path 'build/artifact' $exeName) -Algorithm SHA256).Hash
-          @('Algorithm : SHA256',"Hash : $exeHash") | Set-Content 'build/artifact/exe-sha256.txt' -Encoding ascii
-      - name: Verify actual integrated native panel startup
-        if: matrix.variant == 'daste'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $failures = @()
-          # Check the self-contained payload before adding any shared runtime.
-          try { .\scripts\check-native-panel.ps1 -BuildOutput build/artifact -VerifyAcrylic -RuntimeKind Private }
-          catch { $failures += "Private SDK: $_"; Write-Warning $_ }
-          # Check the actual installed/shared runtime independently even when
-          # the private controller fails; both must pass before publication.
-          try {
-            $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-x64.exe'
-            Invoke-WebRequest -Uri 'https://aka.ms/windowsappsdk/1.8/1.8.260921001/windowsappruntimeinstall-x64.exe' -OutFile $installer
-            $signature = Get-AuthenticodeSignature -LiteralPath $installer
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') { throw 'Microsoft runtime signature invalid' }
-            $p = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
-            Write-Host "Shared SDK deployment returned $($p.ExitCode); actual activation is authoritative"
-            .\scripts\check-native-panel.ps1 -BuildOutput build/artifact -VerifyAcrylic -RuntimeKind Shared
-          } catch { $failures += "Shared SDK: $_"; Write-Warning $_ }
-          if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
-      - name: Verify real history and Pinboards interaction
-        if: matrix.variant == 'daste'
-        shell: pwsh
-        run: .\scripts\capture-ui-fixture.ps1 -BuildOutput build/artifact -Output build/ui-evidence/native-ui.png -VerifyInteractions -VerifyBoards -VerifySettings -VerifyLayout -VerifyVisual -CaptureVariants -VerifyLiveClipboard -VerifyCoreChinese -VerifyFocusDismiss -VerifyPinned -VerifyRealPaste
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.variant == 'daste'
-        with:
-          name: native-ui-evidence
-          path: build/ui-evidence/
-          if-no-files-found: warn
-          retention-days: 1
-  clipboard-parity:
-    if: always() && needs.native-tests.outputs.reference_ready == 'true' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha186]') || contains(github.event.head_commit.message, '[verify-parity]'))) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha186))
-    needs: [native-tests]
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          submodules: recursive
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-clipboard-reference
-          path: build/native-reference
-      - name: Build the exact pinned upstream Ditto
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
-          if (-not $msbuild) { throw 'MSBuild unavailable' }
-          $env:Path = (Split-Path $msbuild) + ";" + $env:Path
-          .\scripts\build-upstream.ps1
-      - name: Compare real upstream database bytes to native capture
-        shell: pwsh
-        run: .\scripts\compare-ditto-parity.ps1 -NativeReference build/native-reference -Output build/clipboard-parity.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: clipboard-parity-evidence
-          path: |
-            build/clipboard-parity.json
-            build/ditto-paste.txt
-            build/ditto-paste.txt.trace
-          if-no-files-found: warn
-          retention-days: 14
-
   publish-alpha186:
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha186]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha186))
-    needs: [portable-core, native-tests, clipboard-parity]
+    needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:

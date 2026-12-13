@@ -1,6 +1,6 @@
 # Native settings migration
 
-Standalone settings are typed rows in the independent SQLite profile. The old portable profile copy in DK/Services/DasteProfileMigration.h is a compatibility-host feature, not a transfer into native SQLite.
+Standalone settings are typed rows in the independent SQLite profile. The old portable profile copy (DasteProfileMigration.h) belonged to the retired Ditto compatibility build and has been removed.
 
 ## Explicit portable preferences import
 

@@ -11,9 +11,9 @@ Evidence: [verified standalone package, 8328677](https://github.com/davidkane052
 | Shell and UI | NativePanelMain, NativeShell, EmbeddedHistory, LiquidGlass | Shared panel retains conditional legacy option branches | Actual Explorer restart, history/settings dispatch verified; all modal tray actions not verified. |
 | Shortcuts | NativeShortcutRegistry and history ID mapping | Import legacy shortcut metadata | Fixed slots tested; global record paste/open implemented pending CI; local-only and copy-to-group not implemented. |
 | Sync | WindowsPeerConnection, native sync store, portable protocol | Independent protocol | Not interoperable with old Ditto peer protocol. |
-| Legacy fallback | scripts/stage_daste.py, DK/Adapters/Ditto*, vendor/Ditto | Intentionally retained separate build | Integrated job skipped, not a verified pass. |
+| Legacy fallback | Removed: scripts/stage_daste.py, Ditto host adapters, vendor/Ditto, ditto-build and clipboard-parity jobs | None; see [license audit](LICENSE_AUDIT.md) | Old Ditto databases are still imported through ExistingDittoDb.h. |
 
-No removal of fallback or old release tags. No production data touched. Runtime independence does not establish complete feature parity. Keep evidence tied to exact candidate SHA and artifact; never mark a skipped job as passed.
+Old release tags are kept. No production data touched. Runtime independence does not establish complete feature parity. Keep evidence tied to exact candidate SHA and artifact; never mark a skipped job as passed.
 
 - Global copy-to-group runtime and direct packaged shortcut replay added after bdbed05 (pending CI). Verified baseline package: [48783178238](https://github.com/davidkane0526/Daste/actions/runs/48783178238/artifacts/16523635931). Local panel bindings remain open; integrated legacy build remains skipped.
 

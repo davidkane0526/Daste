@@ -82,7 +82,7 @@ Windows 10.0.26300 x64，MSVC 19.52，SQLite 3.50.4，Release，未打包 Acryli
 
 | 用户操作 | 入口与边界 | 具体实现 | 验证入口 |
 |---|---|---|---|
-| 切换后端 | `DK/Services/ApplicationBackend.h`、`PanelBackendAccess.h` | `DK/App/NativeBackend.h`、`DittoBackend.h` | `BackendReplacementTest.cpp` |
+| 切换后端 | `DK/Services/ApplicationBackend.h`、`PanelBackendAccess.h` | `DK/App/NativeBackend.h`（DittoBackend.h 已随 Ditto 兼容构建删除） | `BackendReplacementTest.cpp` |
 | 连续复制 | `DK/Services/NativeCapturePipeline.h`、`CaptureWriter.h` | `DK/Adapters/Win32NativeCaptureSession.h`、`DK/App/Win32NativeRuntime.h` | `NativeHistoryStoreTest.cpp` 慢写入和 Windows 连续三条 |
 | 复制入库 | `DK/Services/NativeCapturePipeline.h` | `DK/Adapters/Win32NativeCaptureAdmission.h`、`Win32LocalNamedClipboardReader.h` | `WindowsClipboardDataObjectTest.cpp` |
 | 导入、合并、清理 | `DK/Storage/NativeHistoryStore.h` | `HistoryUsage.h`、`NativeSettingsStore.h` | `NativeHistoryStoreTest.cpp` |

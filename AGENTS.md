@@ -2,9 +2,9 @@
 
 ## 项目原则
 
-Daste 是唯一在维护和发布的产品，独立运行。依赖 Ditto 的版本已冻结，仅用于兼容性对照、迁移和回退，Windows-only C++20 新增代码，Win32/MFC + Direct2D/DirectWrite 原生 UI、SQLite、Winsock/Schannel。参考 Paste 的交互，不使用专有素材。请先阅读 README 和 docs 下的 ARCHITECTURE、UI_SPEC、SYNC_PROTOCOL、DATABASE_SCHEMA、ROADMAP、ACCEPTANCE_TEST。文档是规划，不是已完成功能。
+Daste 是唯一在维护和发布的产品，独立运行。依赖 Ditto 的兼容构建和 vendor/Ditto 子模块已退役（见 docs/LICENSE_AUDIT.md），不要恢复；旧 Ditto 数据库只通过导入迁移。Windows-only C++20 新增代码，Win32/MFC + Direct2D/DirectWrite 原生 UI、SQLite、Winsock/Schannel。参考 Paste 的交互，不使用专有素材。请先阅读 README 和 docs 下的 ARCHITECTURE、UI_SPEC、SYNC_PROTOCOL、DATABASE_SCHEMA、ROADMAP、ACCEPTANCE_TEST。文档是规划，不是已完成功能。
 
-- 保留冻结的 Ditto 上游 commit 和历史对照测试；保留上游历史、版权、GPL-3.0 许可证。新功能只接入 Daste。保留旧配置键、数据库身份和历史测试所需的兼容标识。
+- 保留 git 历史、上游版权说明和 GPL-3.0 许可证。新功能只接入 Daste。保留旧配置键、数据库身份和历史测试所需的兼容标识。
 - 不引入 Electron/WebView2/Qt/.NET 等大型 UI runtime；不做网页 Demo 代替真实原生窗口。
 - 新 UI 通过 service/adapter 调用核心，不直接操作数据库；业务代码不得依赖 UI 控件。尽量少改上游 src。
 - 单进程、事件驱动，后台无无意义轮询或连续 GPU 渲染；主线程禁止耗时 DB 查询、图片解码、网络传输。COM/OLE、SQLite 与窗口线程遵守线程所有权。
