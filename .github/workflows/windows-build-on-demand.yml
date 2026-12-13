@@ -20,6 +20,7 @@ on:
       - 'scripts/test-native-tray-commands.ps1'
       - 'scripts/test-native-application-clipboard.py'
       - 'scripts/test-native-office-worker.ps1'
+      - 'scripts/test-published-upgrade.ps1'
       - 'scripts/compare-native-binaries.py'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
@@ -240,6 +241,32 @@ jobs:
           path: build/native-tests/Testing/Temporary/
           if-no-files-found: warn
           retention-days: 1
+
+  published-upgrade189-190:
+    name: Published Alpha 189 to Alpha 190 automatic update
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[test-upgrade189-190]')
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exercise the published updater in a disposable Windows profile
+        shell: powershell
+        env:
+          DASTE_E2E_PUBLISHED_UPGRADE: '189-190'
+        run: .\scripts\test-published-upgrade.ps1
+      - name: Preserve the published release upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-upgrade189-190
+          path: ${{ runner.temp }}/daste-189-190.json
+          if-no-files-found: warn
+          retention-days: 14
 
   publish-alpha190:
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha190]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha190))

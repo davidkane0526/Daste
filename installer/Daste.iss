@@ -30,11 +30,15 @@ RestartApplications=no
 UninstallDisplayIcon={app}\Daste.exe
 UsePreviousAppDir=no
 SetupLogging=yes
+SetupMutex=Global\DasteStandaloneSetup
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
+; Publish the exact target byte inventory before changing a single live program file.
+; Manual setup and older updaters do not opt into this protocol.
+Source: "{#Output}\Daste-update-payload.json"; DestDir: "{app}\.daste-update-{param:DASTEUPDATE|manual}"; DestName: "payload.json"; Flags: ignoreversion uninsneveruninstall; Check: IsUpdateTransaction
 Source: "{#Payload}\DasteUpdate.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\Daste-installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\Daste.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -51,6 +55,28 @@ Name: "{autoprograms}\Daste - Import legacy history"; Filename: "{app}\Daste.exe
 [Run]
 Filename: "{app}\Daste.exe"; Description: "Launch Daste"; Flags: nowait postinstall skipifsilent
 [Code]
+function IsUpdateTransaction: Boolean;
+begin
+  Result := ExpandConstant('{param:DASTEUPDATE|}') <> '';
+end;
+
+function ValidUpdateTransaction(const Root: String): Boolean;
+var
+  Id, Workspace: String;
+  I: Integer;
+begin
+  Result := False;
+  Id := ExpandConstant('{param:DASTEUPDATE|}');
+  if Length(Id) <> 32 then exit;
+  for I := 1 to Length(Id) do
+    if Pos(Copy(Id, I, 1), '0123456789abcdef') = 0 then exit;
+  Workspace := Root + '\.daste-update-' + Id;
+  Result := FileExists(Workspace + '\transaction.json') and
+    FileExists(Workspace + '\installing') and
+    not FileExists(Workspace + '\payload.json') and
+    not FileExists(Workspace + '\resolved');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, Marker, Value: String;
@@ -60,6 +86,11 @@ var
 begin
   Result := '';
   Root := ExpandConstant('{app}');
+  if IsUpdateTransaction and not ValidUpdateTransaction(Root) then
+  begin
+    Result := 'Invalid update transaction. No program files have been replaced.';
+    exit;
+  end;
   if CompareText(Root, ExpandConstant('{localappdata}\Daste')) = 0 then
   begin
     Result := 'The history directory is not an installation directory.';

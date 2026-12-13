@@ -1,18 +1,15 @@
 #pragma once
 #ifdef _WIN32
 #include "Win32PngPixels.h"
+#include "../Core/ClipboardImageFormat.h"
 #include <limits>
 #include <string_view>
 namespace dk {
 // Only exact named in-memory clipboard image formats. Never open paths,
 // auto-discover arbitrary codecs, or interpret an untagged integer image as HDR.
-inline bool extendedHdrName(std::string_view name)noexcept{
- return name=="JPEG XR"||name=="image/jxr"||name=="image/vnd.ms-photo"||
-        name=="AVIF"||name=="image/avif"||name=="HEIF"||name=="image/heif"||name=="image/heic";
-}
 inline Thumbnail extendedHdrThumbnail(std::string_view name,const std::uint8_t* data,std::size_t size,unsigned edge,const std::atomic<bool>* cancelled=nullptr){
  if(!extendedHdrName(name)||!data||size<16||size>8u*1024u*1024u||!edge||edge>2048||thumbnailCancelled(cancelled))return {};
- const bool jxr=name=="JPEG XR"||name=="image/jxr"||name=="image/vnd.ms-photo";
+ const bool jxr=clipboardImageCodec(name)==ClipboardImageCodec::jpegXr;
  if(jxr){if(data[0]!=0x49||data[1]!=0x49||data[2]!=0xbc||data[3]!=1)return {};}
  else if(std::memcmp(data+4,"ftyp",4)!=0)return {};
  const auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(init))return {};
@@ -36,7 +33,7 @@ inline Thumbnail extendedHdrThumbnail(std::string_view name,const std::uint8_t* 
    if((FAILED(hr)&&hr!=WINCODEC_ERR_UNSUPPORTEDOPERATION)||contexts)return {}; // unknown profile: don't assume scRGB
   }
   ComPtr<IWICFormatConverter> converter;IWICBitmapSource* source=frame.Get();
-  if(floating){
+  if(floating&&!IsEqualGUID(format,GUID_WICPixelFormat128bppRGBAFloat)){
    if(FAILED(factory->CreateFormatConverter(converter.GetAddressOf()))||
       FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat128bppRGBAFloat,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return {};
    source=converter.Get();

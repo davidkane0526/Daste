@@ -117,5 +117,38 @@ int main(int argc,char** argv){
   assert(scalar(db.p,"SELECT count(*) FROM dk_sync_events")==6);
   assert(scalar(db.p,"SELECT count(*) FROM pragma_foreign_key_check")==0);
  }
+ // Automatic retries compete with new captures only after their deadline.
+ {
+  Db db(":memory:");migrate(db.p,argv[1]);
+  for(const auto* name:{"008_protected_text_inbox.sql","009_rich_inbox.sql","010_auto_scope.sql"}){
+   std::ifstream f(std::filesystem::path(argv[1])/name);assert(f);exec(db.p,std::string(std::istreambuf_iterator<char>(f),{}));
+  }
+  for(const auto& device:{peer,other})
+   exec(db.p,"INSERT INTO dk_devices VALUES('"+device.id+"','Fixture','"+device.pin+"',1)");
+  dk::sync::test::TestPayloadProtector protector;PayloadOutbox q(db.p,protector);
+  constexpr auto automatic=PayloadQueueScope::automatic;
+  ClipboardPayload image,text;
+  std::vector<std::uint8_t> dib(44,0);dib[0]=40;dib[4]=1;dib[8]=1;dib[12]=1;dib[14]=24;
+  assert(image.add(ClipboardFormatId::dib,std::move(dib))==ClipboardPayloadStatus::ok);
+  assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+  assert(q.enqueueToPeers("manual1","local","m1",1,{peer},text,true,true,true));
+  assert(q.enqueueToPeers("manual2","local","m2",2,{peer},text,true,true,true));
+  assert(q.enqueueToPeers("image","local","im",3,{peer,other},image,true,true,true,automatic));
+  assert(q.enqueueToPeers("text1","local","t1",4,{peer},text,true,true,true,automatic));
+  assert(q.enqueueToPeers("text2","local","t2",5,{peer},text,true,true,true,automatic));
+  auto manual=q.claim(peer,1000,true);assert(manual&&manual->event=="manual1");
+  auto first=q.claim(peer,1000,true,{},automatic);assert(first&&first->event=="image");
+  // Simulate lost ACK. The other peer has its own retry clock.
+  auto independent=q.claim(other,1001,true,{},automatic);assert(independent&&independent->event=="image");
+  exec(db.p,"UPDATE dk_devices SET trust_state=2 WHERE device_uuid='other'");
+  assert(!q.claim(other,3000,true,{},automatic)&&q.pendingAutomatic(peer)==3);
+  auto before=q.claim(peer,1999,true,{},automatic);assert(before&&before->event=="text1");
+  assert(q.finish(peer,{"text1","local","t1",before->sequence,true},true,automatic));
+  assert(!q.claim(peer,2000,true,"image")&&!q.claim(peer,2000,true,"manual1",automatic));
+  auto due=q.claim(peer,2000,true,{},automatic);
+  assert(due&&due->event=="image"&&due->sequence==first->sequence&&due->envelope==first->envelope);
+  auto after=q.claim(peer,2001,true,{},automatic);assert(after&&after->event=="text2");
+  auto manualNext=q.claim(peer,2001,true);assert(manualNext&&manualNext->event=="manual2");
+ }
  std::filesystem::remove(path);
 }

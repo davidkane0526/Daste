@@ -19,7 +19,7 @@ class NativeCaptureSession{
  Notify notify_=nullptr;void* context_=nullptr;const std::atomic_bool* enabled_=nullptr;
  const std::atomic<DWORD>* selectionPid_=nullptr;const std::atomic<DWORD>* selectionFocusPid_=nullptr;
  ISettingsStore* settings_=nullptr;
- ULONGLONG lastAutoAcceptedTick_=0;
+ ULONGLONG lastAutoAcceptedTick_=0;DWORD resumeAfter_=0;
  DWORD configuredSaveDelayMs()noexcept{
   if(!settings_)return 0;
   try{const auto v=settings_->integer(u"DasteNativeClipboardSaveDelayMs",0);return v<=0?0u:v>5000?5000u:static_cast<DWORD>(v);}catch(...){return 0;}
@@ -70,6 +70,13 @@ class NativeCaptureSession{
  static void handle(void* context,UINT message)noexcept{
   auto& self=*static_cast<NativeCaptureSession*>(context);
   if(message==WM_CLIPBOARDUPDATE&&(!self.enabled_||self.enabled_->load())){
+   if(self.resumeAfter_){
+    // A newly registered listener must not recapture the pre-existing
+    // clipboard. A generation query does not open or read its contents.
+    const auto sequence=GetClipboardSequenceNumber();
+    if(!sequence||sequence==self.resumeAfter_)return;
+    self.resumeAfter_=0;
+   }
    if(self.active_){self.pending_=true;return;}
    const auto now=GetTickCount64();
    const DWORD rapidMs=self.configuredIgnoreRapidMs();
@@ -89,9 +96,17 @@ public:
  NativeCaptureSession(ILocalClipboardStore& store,sync::CapturePolicy policy,Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* commit=nullptr,std::string profile={},bool namedCapture=false,const std::atomic_bool* enabled=nullptr,const std::atomic<DWORD>* selectionPid=nullptr,const std::atomic<DWORD>* selectionFocusPid=nullptr,ISettingsStore* settings=nullptr)
  :pipeline_(port_,namedCapture&&policy.images?static_cast<IClipboardPayloadReader&>(extended_):static_cast<IClipboardPayloadReader&>(reader_),admission_,store,std::move(policy),commit,std::move(profile)),notify_(notify),context_(context),enabled_(enabled),selectionPid_(selectionPid),selectionFocusPid_(selectionFocusPid),settings_(settings){}
  void startWriter(CaptureWriter::Factory factory){pipeline_.startWriter(std::move(factory));}
- void flush()noexcept{pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},true);}
+ bool flush()noexcept{
+  const auto result=pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},true);
+  return !result||result->status==LocalSaveStatus::inserted||result->status==LocalSaveStatus::duplicate;
+ }
  ~NativeCaptureSession(){flush();}
- bool start(bool explicitlyAuthorized)noexcept{return explicitlyAuthorized&&host_.start(handle,this,true);}
+ bool start(bool explicitlyAuthorized,bool recovering=false)noexcept{
+  if(!explicitlyAuthorized||host_.window())return false;
+  resumeAfter_=recovering?GetClipboardSequenceNumber():0;
+  if(recovering&&!resumeAfter_&&(!enabled_||enabled_->load()))return false;
+  return host_.start(handle,this,true);
+ }
  LocalSaveResult saveSelection(const ClipboardCaptureToken& token)noexcept{
   flush();
   auto saved=pipeline_.committedSelection(token);
@@ -103,6 +118,7 @@ public:
   return pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true,token.generation,group,&token);
  }
  LocalSaveResult saveCurrent(std::uint64_t generation=0)noexcept{return pipeline_.capture([&](std::int64_t id){if(notify_)notify_(context_,id);},nullptr,true,generation);}
+ bool idleListenerLost()const noexcept{return !active_&&!pending_&&!retryAt_&&host_.lostWithoutQuit();}
  bool pump()noexcept{
   if(!host_.pump())return false;
   auto completed=pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},false);
@@ -113,6 +129,6 @@ public:
   if(retryAt_&&GetTickCount64()>=retryAt_){retryAt_=0;if(GetClipboardSequenceNumber()==retrySequence_)attempt();else retries_=0;}
   return true;
  }
- bool stop()noexcept{flush();return host_.stop();}
+ bool stop()noexcept{const bool flushed=flush();return host_.stop()&&flushed;}
 };
 }

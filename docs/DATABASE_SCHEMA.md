@@ -6,7 +6,9 @@
 
 ### 归档与本地回填
 
-`readLocalNamed` 按原顺序返回归档格式，`readPasteFormats` 只调整本次粘贴使用的副本。规则集中在 `DK/Services/LocalPasteFormats.h`。Word 来源的记录若以 Unicode 开头且包含 RTF，回填优先提供 RTF。其他来源不调整顺序。
+`readLocalNamed` 按 `ordinal` 升序返回归档格式，不改字节。[Ditto a80fd353](https://github.com/sabrogden/Ditto/blob/a80fd3536bc407cac8cce43b5682022282ace983/src/Clip.cpp#L1056-L1095) 倒序插入格式，[回填按 Data.lID 降序读取](https://github.com/sabrogden/Ditto/blob/a80fd3536bc407cac8cce43b5682022282ace983/src/Clip.cpp#L1671-L1706)。[Daste Alpha 158](https://github.com/davidkane0526/Daste/blob/5e78970505b94e463be96da42ebace82c75ddc5e/DK/Adapters/DittoOperations.h#L29-L38) 也调用这条粘贴路径。因此 `readPasteFormats` 对保留正数 `Data.lID` 的旧库记录按降序回填。合并和快照恢复可能不保留 `legacy_id`，但仍保留这些格式序号。原生记录即使仅限本地也从 0 开始，顺序不反转。删除单一格式时保留其他旧库序号；原生记录若删掉首项，下一项改为 0。
+
+`DASTECLP` 不保存序号，导出时按回填顺序写入全部原始格式。仅实际回填时再应用 `DK/Services/LocalPasteFormats.h` 的投影规则。例如 Word 来源的记录以 Unicode 开头且包含 RTF 时，回填优先提供 RTF。旧版本中已被重新编号为从 0 开始的记录无法可靠识别，不猜测其原顺序。
 
 导入时遇到旧式 `CF_BITMAP`、`CF_METAFILEPICT` 或 `FileGroupDescriptorW`，保留全部字节并在 `native_partial_clips` 中标记回填限制。只有已标记的导入记录才适用以下规则。
 

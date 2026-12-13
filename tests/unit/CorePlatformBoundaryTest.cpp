@@ -2,6 +2,10 @@
 #include "CaptureQueuePump.h"
 #include "PersistentSyncEngine.h"
 #include <cassert>
+#include <functional>
+#include <future>
+#include <stdexcept>
+#include <vector>
 using namespace dk;using namespace dk::sync;
 struct Authority:SyncAuthorityPort{
  core::DeviceIdentity a{"A",std::string(64,'a')},b{"B",std::string(64,'b')};
@@ -31,7 +35,60 @@ struct Network:SyncConnectionPort{
  std::unique_ptr<AuthenticatedChannelPort> accept(Deadline)override{++accepts;control.cancel();return {};}
  std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint&,Deadline)override{++connects;control.cancel();return {};}
 };
+// Hold the first snapshot open while a second peer pumps the shared mailbox.
+// The second worker must remain free to service its connection, without taking
+// the next capture and committing it ahead of the first one.
+struct OrderedStore:Store{
+ std::vector<std::int64_t>& committed;
+ std::function<void(std::int64_t)> onRead;
+ explicit OrderedStore(std::vector<std::int64_t>& log):committed(log){}
+ std::optional<ClipboardPayload> committedSnapshot(const AutoCaptureItem& item)override{
+  if(onRead)onRead(item.id);
+  return item.payload;
+ }
+ bool enqueueCaptured(const AutoCaptureItem& item,const ClipboardPayload&,const core::DeviceIdentity&)override{
+  assert(item.targets.size()==2);
+  committed.push_back(item.id);
+  return true;
+ }
+};
+void checkCaptureOrder(){
+ CaptureMailbox mailbox;Authority first,second;SyncServiceControl controlB,controlC;
+ second.b={"C",std::string(64,'c')};
+ CapturePolicy policy{{"app:editor"},{},false};
+ auto leaseB=mailbox.begin("profile",std::make_shared<std::atomic_bool>(false),policy,first.b,"scope");
+ auto leaseC=mailbox.begin("profile",std::make_shared<std::atomic_bool>(false),policy,second.b,"scope");
+ assert(leaseB&&leaseC);
+ std::vector<std::int64_t> committed;
+ OrderedStore b(committed),c(committed);
+ CaptureQueuePump pumpB(mailbox,leaseB,b,b,first,controlB,true),pumpC(mailbox,leaseC,c,c,second,controlC,true);
+ auto submit=[&](std::uint8_t id){
+  ClipboardPayload p;
+  assert(p.add(ClipboardFormatId::unicodeText,{static_cast<std::uint8_t>('A'+id),0,0,0})==ClipboardPayloadStatus::ok);
+  assert(mailbox.submit(mailbox.epoch(),"profile",id,id,{"app:editor"},p));
+ };
+ b.onRead=[&](std::int64_t id){
+  if(id==1){
+   auto other=std::async(std::launch::async,[&]{pumpC();});
+   assert(other.wait_for(std::chrono::seconds(5))==std::future_status::ready);
+   other.get();
+  }
+  if(id==3)mailbox.invalidatePending();
+  if(id==4)throw std::runtime_error("snapshot unavailable");
+ };
+ submit(1);submit(2);pumpB();pumpC();
+ assert((committed==std::vector<std::int64_t>{1,2}));
+ assert(!controlB.skippedClips.load()&&!controlC.skippedClips.load());
+ // Queue clears still invalidate an in-flight read. Both rejection and an
+ // exception must release the consumer so another worker can resume.
+ submit(3);pumpB();assert(controlB.issue.load()==SyncIssue::queueRejected);
+ submit(4);pumpB();assert(controlB.issue.load()==SyncIssue::storageError);
+ submit(5);pumpC();assert((committed==std::vector<std::int64_t>{1,2,5}));
+ assert(controlB.skippedClips.load()==2&&!controlC.skippedClips.load());
+ mailbox.end(leaseB);mailbox.end(leaseC);
+}
 int main(){
+ checkCaptureOrder();
  CaptureMailbox mailbox;Authority auth;Store store;SyncServiceControl control;
  CapturePolicy policy{{"app:editor","app:notes"},{"app:notes"},false};
  auto stop=std::make_shared<std::atomic_bool>(false);

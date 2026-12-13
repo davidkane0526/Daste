@@ -19,6 +19,8 @@ class Win32NativeRuntime{
  Notify notify_;void* context_;sync::ICaptureCommitPort* sync_;
  DWORD owner_=GetCurrentThreadId();
  std::thread capture_;
+ // The worker publishes the reason at teardown. Read it only after join.
+ bool lostListener_=false,recoveryUsed_=false;
  std::atomic_bool stop_{false},running_{false};std::atomic<std::uint64_t> saveRequested_{0};
  // UI submits one exact external clipboard observation; capture worker
  // owns its database connection and reports only committed slot assignment.
@@ -40,7 +42,7 @@ public:
  bool start(bool explicitlyAuthorized,bool legacyListenerStopped)noexcept{
   if(GetCurrentThreadId()!=owner_||!explicitlyAuthorized||!legacyListenerStopped||capture_.joinable()||!sync::localPolicyHasSources(policy_)||!sync::capturePolicyValid(policy_))return false;
   try{
-   stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();
+   lostListener_=false;stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();
    capture_=std::thread([this,ready=std::move(ready)]()mutable{
     ULONG guarantee=64*1024;SetThreadStackGuarantee(&guarantee);
     bool signalled=false;
@@ -49,10 +51,13 @@ public:
      NativeSettingsStore workerSettings(path_);
      win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_,&workerSettings);
      session.startWriter([this]{return std::make_unique<NativeHistoryStore>(path_,false);});
-     const bool started=session.start(true);diagnostics::line(started?"capture_worker_started":"capture_worker_start_failed");running_.store(started);ready.set_value(started);signalled=true;
+     const bool started=session.start(true,recoveryUsed_);diagnostics::line(started?"capture_worker_started":"capture_worker_start_failed");running_.store(started);ready.set_value(started);signalled=true;
      if(started){
       while(!stop_.load()){
-       if(!session.pump()){diagnostics::line("capture_pump_stopped");break;}
+       if(!session.pump()){
+        lostListener_=session.idleListenerLost();
+        diagnostics::line(lostListener_?"capture_listener_destroyed":"capture_pump_stopped");break;
+       }
        int queued=1;
        if(bufferStatus_.compare_exchange_strong(queued,2)){
         bool saved=false;
@@ -69,16 +74,30 @@ public:
        if(request){const int requested=static_cast<int>(request&255)-2;auto result=session.saveCurrent(request>>8);if(requested>=0&&(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(static_cast<unsigned>(requested),result.id)){if(notify_)notify_(context_,result.id);}}
        if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED){diagnostics::line("capture_wait_failed",GetLastError());break;}
       }
-      session.stop();
+      if(!session.stop()){lostListener_=false;diagnostics::line("capture_drain_failed");}
      }
-    }catch(...){diagnostics::line("capture_worker_exception");if(!signalled)try{ready.set_value(false);}catch(...){}}
+    }catch(...){lostListener_=false;diagnostics::line("capture_worker_exception");if(!signalled)try{ready.set_value(false);}catch(...){}}
     diagnostics::line(stop_.load()?"capture_worker_normal_stop":"capture_worker_unexpected_stop");running_.store(false);
    });
    if(result.get()&&running_.load())return true;
   }catch(...){}
   stop();return false;
  }
- bool requestSaveCurrent(int buffer=-1)noexcept{if(!running()||buffer< -1||buffer>=5)return false;const auto generation=GetClipboardSequenceNumber();if(!generation)return false;std::uint64_t expected=0;return saveRequested_.compare_exchange_strong(expected,(std::uint64_t(generation)<<8)|static_cast<unsigned>(buffer+2));}
+ // Only a confirmed destroyed listener may be recreated. Never replay a
+ // manual save, group selection, copy or cut across worker generations.
+ // Keep the original provider, settings (including paused capture) and
+ // host lease; the old worker has drained its writer before this join.
+ bool recoverLostListener(bool exclusive)noexcept{
+  if(GetCurrentThreadId()!=owner_||!exclusive||recoveryUsed_||stop_.load()||running()||!capture_.joinable())return false;
+  capture_.join();
+  if(!lostListener_||saveRequested_.load()||bufferStatus_.load()||selectionPid_.load())return false;
+  recoveryUsed_=true;
+  diagnostics::line("capture_listener_restart");
+  const bool started=start(true,true);
+  diagnostics::line(started?"capture_listener_recovered":"capture_listener_restart_failed");
+  return started;
+ }
+ bool requestSaveCurrent(int buffer=-1)noexcept{if(GetCurrentThreadId()!=owner_||!running()||buffer< -1||buffer>=5)return false;const auto generation=GetClipboardSequenceNumber();if(!generation)return false;std::uint64_t expected=0;return saveRequested_.compare_exchange_strong(expected,(std::uint64_t(generation)<<8)|static_cast<unsigned>(buffer+2));}
  bool requestBufferCapture(const ClipboardCaptureToken& token,unsigned slot)noexcept{
   if(GetCurrentThreadId()!=owner_||!running()||slot>=5||!token.valid())return false;
   const auto state=bufferStatus_.load();if(state==1||state==2)return false;

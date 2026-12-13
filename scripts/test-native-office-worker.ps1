@@ -50,9 +50,13 @@ try{
   $sheet=$src.Worksheets.Item(1)
   Set-ExcelFixture $sheet $Marker
   $src.Activate()
-  Publish @{phase='ready';hwnd=[long]$app.Hwnd}
-  Await 'copy'
-  $sheet.Range('A1:C3').Copy()
+  # Excel COM Range.Copy may mark the clipboard as excluded from monitoring.
+  # Select only the synthetic cells. The controller verifies the foreground
+  # Excel window and sends a real Ctrl+C; never strip the exclusion marker.
+  $sheet.Activate()
+  $sheet.Range('A1:C3').Select() | Out-Null
+  Publish @{phase='ready';hwnd=[long]$app.Hwnd;copyMode='Ctrl+C'}
+  Await 'copy-sent'
   Publish @{phase='copied'}
   Await 'paste'
   $dst.Activate()

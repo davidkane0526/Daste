@@ -388,7 +388,15 @@ def office_test(kind, work, evidence):
             hwnd = int(ready["hwnd"])
             focus(hwnd,{source})
             before = seq()
-            command.write_text("copy",encoding="ascii")
+            if kind == "Excel":
+                if ready.get("copyMode") != "Ctrl+C" or image(hwnd) != source:
+                    raise RuntimeError("Excel copy target changed or selection not ready")
+                chord(hwnd, 0x11, 0x43)  # checks foreground again immediately before input
+                command.write_text("copy-sent",encoding="ascii")
+                evidence["copy_mode"] = "interactive-ctrl-c"
+            else:
+                command.write_text("copy",encoding="ascii")
+                evidence["copy_mode"] = "word-content-copy"
             phase("copied")
             original = capture_and_reload(hwnd,source,marker,before,evidence)
             if "HTML Format" not in original:
@@ -414,6 +422,8 @@ def main():
     p.add_argument("--producer",type=Path,required=True)
     p.add_argument("--candidate-zip",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--require-all-apps", action="store_true",
+                   help="Fail if any browser or desktop Office case is blocked")
     a=p.parse_args()
     output=a.output.resolve();output.mkdir(parents=True,exist_ok=True)
     root=Path(os.environ["RUNNER_TEMP"])/("daste-app-replay-"+uuid.uuid4().hex)
@@ -434,7 +444,9 @@ def main():
     # only fresh CI profiles into an exclusive sibling directory.
     archive=PROFILE.parent/root.name
     archive.mkdir()
-    report={"source_sha":os.environ["GITHUB_SHA"],"cases":{}}
+    report={"source_sha":os.environ["GITHUB_SHA"],"candidate_sha256":expected,
+            "exe_sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),
+            "status":"incomplete","cases":{}}
     def save_report():
         (output/"application-clipboard.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
     cases=[(edge.stem,edge.is_file(),lambda w,e,b=edge:browser_test(b,w,e)) for edge in browser_paths]
@@ -479,10 +491,16 @@ def main():
                         time.sleep(.25)
             for log in work.glob("*.log"):
                 (output/(name+"-"+log.name)).write_bytes(log.read_bytes())
+    blocked = [name for name, case in report["cases"].items() if case["status"] == "blocked"]
+    report["status"] = "failed" if failures else "blocked" if blocked else "passed"
     save_report()
     print(json.dumps(report,indent=2,ensure_ascii=True))
+    if blocked:
+        print("::warning::Application clipboard tests NOT RUN: " + ", ".join(blocked))
     if failures:
         raise RuntimeError("Application round trip failed: "+", ".join(failures))
+    if blocked and a.require_all_apps:
+        raise SystemExit("Required application cases blocked: " + ", ".join(blocked))
 
 if __name__=="__main__":
     main()

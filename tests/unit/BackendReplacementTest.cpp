@@ -306,6 +306,62 @@ int main(int argc,char** argv){
 #ifdef _WIN32
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});
   assert(!runtime.start(false,true)&&!runtime.start(true,false)&&runtime.stop());
+  // A destroyed message-only HWND is not a functioning listener. Keep
+  // this test on a private thread so a queued WM_QUIT cannot exit CTest.
+  std::thread([]{
+   win32::HostWindow host;unsigned wakes=0;
+   auto onWake=[](void* count,UINT msg)noexcept{if(msg==WM_APP+51)++*static_cast<unsigned*>(count);};
+   assert(host.start(onWake,&wakes));
+   for(unsigned n=0;n<256;++n)assert(host.wake());
+   assert(host.pump()&&wakes>0&&wakes<256);
+   for(unsigned pass=0;pass<16&&wakes<256;++pass)assert(host.pump());
+   assert(wakes==256);
+   assert(PostMessageW(host.window(),WM_CLOSE,0,0));
+   assert(!host.pump()&&!host.window()&&!host.wake()&&host.lostWithoutQuit());
+   // The previous OLE reference must be released before another start.
+   assert(!host.start(onWake,&wakes)&&host.stop()&&host.start(onWake,&wakes));
+   PostQuitMessage(17);assert(!host.pump());
+   MSG quit{};assert(PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)&&quit.message==WM_QUIT&&quit.wParam==17);
+   assert(host.stop()&&host.start(onWake,&wakes));
+   assert(PostMessageW(host.window(),WM_CLOSE,0,0));
+   assert(PostThreadMessageW(GetCurrentThreadId(),WM_QUIT,23,0));
+   assert(!host.pump()&&!host.window()&&!host.lostWithoutQuit());
+   assert(PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)&&quit.message==WM_QUIT&&quit.wParam==23);
+   assert(host.stop()&&host.stop());
+  }).join();
+  // Only the disposable CI desktop registers a listener. Capture is
+  // paused throughout; no clipboard content is requested or changed.
+  wchar_t ci[16]{};
+  if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)==4&&wcscmp(ci,L"true")==0){
+   std::atomic_bool enabled{false};
+   sync::CaptureMailbox mailbox;sync::MailboxCaptureCommitPort commit(mailbox);
+   sync::CapturePolicy policy{{"win32:daste-fixture.exe"},{},false};
+   const auto lease=mailbox.begin(nativePath,std::make_shared<std::atomic_bool>(false),policy);
+   const auto epoch=commit.observation();assert(lease&&epoch);
+   app::Win32NativeRuntime worker(nativePath,ports,policy,nullptr,nullptr,&commit,false,&enabled);
+   assert(worker.start(true,true));
+   auto loseListener=[&]{
+    HWND hwnd=nullptr;DWORD pid=0;
+    while((hwnd=FindWindowExW(HWND_MESSAGE,hwnd,L"Daste.NativeHost.Message.1",nullptr))!=nullptr){
+     const auto thread=GetWindowThreadProcessId(hwnd,&pid);
+     if(thread&&thread!=GetCurrentThreadId()&&pid==GetCurrentProcessId())break;
+    }
+    assert(hwnd&&PostMessageW(hwnd,WM_CLOSE,0,0));
+    const auto deadline=GetTickCount64()+5000;
+    while(worker.running()&&GetTickCount64()<deadline)Sleep(5);
+    assert(!worker.running()&&!enabled.load());
+   };
+   for(int id:{41,42})assert(commit.committed({sync::LocalCommitKind::newLocal,epoch,nativePath,id,1,{"win32:daste-fixture.exe"}},p));
+   loseListener();
+   assert(!worker.recoverLostListener(false)); // exclusivity is mandatory
+   assert(worker.recoverLostListener(true)&&worker.running()&&!enabled.load());
+   assert(commit.observation()==epoch);
+   for(int id:{41,42}){auto item=mailbox.take(lease);assert(item&&item->id==id&&item->payload==p);}
+   assert(!mailbox.take(lease));
+   loseListener();
+   assert(!worker.recoverLostListener(true)&&worker.stop()); // one attempt per session
+   assert(!worker.recoverLostListener(true));
+  }
   app::Win32NativePlatform nativePlatform(nativePath,std::u16string(nativePath.begin(),nativePath.end()));
   auto nativePorts=nativePlatform.ports();assert(nativePorts.settings.setInteger(u"DasteLanguage",1)&&nativePorts.engine.clipCount()==2);
   assert(nativePorts.engine.panelBehavior(PanelBehavior::confirmDelete));

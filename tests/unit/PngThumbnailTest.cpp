@@ -1,8 +1,9 @@
 #include "PngThumbnail.h"
+#include "ArchiveImageFixtures.h"
 #include "../../DK/Adapters/Win32ExtendedHdrPixels.h"
 #include <cassert>
 int main(){
- const std::uint8_t png[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,15,73,68,65,84,120,156,99,248,207,192,240,31,8,27,0,16,121,3,126,125,99,206,215,0,0,0,0,73,69,78,68,174,66,96,130};
+ const auto& png=dk::test_image::png;
  auto t=dk::pngThumbnail(png,sizeof(png));
  assert(t.width==2&&t.height==1&&t.bgra.size()==8);
  assert(t.bgra[0]==0&&t.bgra[1]==0&&t.bgra[2]==255&&t.bgra[3]==255);
@@ -13,7 +14,7 @@ int main(){
  assert(dk::pngThumbnail(png,sizeof(png),1,nullptr,2).bgra==t.bgra);
  auto reduced=dk::pngThumbnail(png,sizeof(png),1);assert(reduced.width==1&&reduced.height==1);
  assert(!t.hdrPixels&&!dk::hdr_png::isPq2020(png,sizeof(png)));
- const std::uint8_t pq[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,16,6,0,0,0,164,178,163,201,0,0,0,4,99,73,67,80,9,16,0,1,77,35,35,254,0,0,0,28,73,68,65,84,120,1,1,17,0,238,255,0,192,128,192,128,192,128,255,255,0,0,0,0,0,0,255,255,72,251,7,189,14,36,208,119,0,0,0,0,73,69,78,68,174,66,96,130};
+ const auto& pq=dk::test_image::pq;
  assert(dk::hdr_png::isPq2020(pq,sizeof(pq)));
  auto broken=std::vector<std::uint8_t>(pq,pq+sizeof(pq));broken[41]=1;assert(!dk::hdr_png::isPq2020(broken.data(),broken.size()));
  auto native=dk::pngThumbnail(pq,sizeof(pq),160,nullptr,0,true);

@@ -44,30 +44,6 @@ execute_process(COMMAND "${PACKAGE_DIR}/Daste.exe" ${smoke_arg} WORKING_DIRECTOR
 if(NOT smoke STREQUAL "0")
   message(FATAL_ERROR "Standalone application smoke test failed: ${smoke}")
 endif()
-# Real exception in a disposable child, never production history or diagnostics.
-set(diag_dir "${evidence_dir}/diagnostics-crash-fixture")
-file(REMOVE_RECURSE "${diag_dir}")
-file(MAKE_DIRECTORY "${diag_dir}")
-execute_process(COMMAND "${CMAKE_COMMAND}" -E env DASTE_DIAGNOSTICS_TEST=1 "${PACKAGE_DIR}/Daste.exe" --diagnostics-crash-test "${diag_dir}" TIMEOUT 15 RESULT_VARIABLE crash_result)
-if(crash_result STREQUAL "0")
-  message(FATAL_ERROR "Diagnostic crash fixture did not terminate")
-endif()
-file(GLOB crash_logs "${diag_dir}/Daste-*.log")
-file(GLOB crash_dumps "${diag_dir}/Daste-*.dmp")
-list(LENGTH crash_logs log_count)
-list(LENGTH crash_dumps dump_count)
-if(NOT log_count EQUAL 1 OR NOT dump_count EQUAL 1)
-  message(FATAL_ERROR "Expected one crash log and minidump: ${crash_result}")
-endif()
-list(GET crash_logs 0 crash_log)
-list(GET crash_dumps 0 crash_dump)
-file(READ "${crash_log}" crash_text)
-file(READ "${crash_dump}" dump_magic LIMIT 4 HEX)
-if(NOT crash_text MATCHES "unhandled_exception code=0xe000da58" OR NOT crash_text MATCHES "minidump_written" OR NOT dump_magic STREQUAL "4d444d50")
-  message(FATAL_ERROR "Crash fixture missing exception evidence or valid dump signature")
-endif()
-# Archive the exact install tree that passed smoke testing. The existing
-# native-test-logs artifact already captures Testing/Temporary.
 set(source_sha "$ENV{GITHUB_SHA}")
 if(source_sha STREQUAL "")
   execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.." OUTPUT_VARIABLE source_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -76,6 +52,49 @@ if(source_sha MATCHES "^[0-9a-fA-F]+$")
   file(WRITE "${PACKAGE_DIR}/source-commit.txt" "${source_sha}\n")
   file(APPEND "${PACKAGE_DIR}/READ-FIRST.md" "\n[Source for this build](https://github.com/davidkane0526/Daste/tree/${source_sha})\n")
 endif()
+# Retain the PDB separately, but require an exact GUID and age match
+# against the executable that was actually installed.
+if(REQUIRE_NATIVE_PDB)
+  execute_process(COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/verify_native_pdb.py"
+    "${PACKAGE_DIR}/Daste.exe" "${evidence_dir}/symbols/Daste.pdb"
+    RESULT_VARIABLE pdb_result OUTPUT_VARIABLE pdb_report ERROR_VARIABLE pdb_error)
+  if(NOT pdb_result STREQUAL "0")
+    message(FATAL_ERROR "Native symbol verification failed: ${pdb_result} ${pdb_error}")
+  endif()
+  message(STATUS "${pdb_report}")
+  file(WRITE "${evidence_dir}/symbols/Daste.pdb.json" "${pdb_report}")
+endif()
+
+# Each child uses an isolated directory, never a production profile.
+function(check_native_diagnostics mode expected_code)
+  set(diag_dir "${evidence_dir}/diagnostics-${mode}-fixture")
+  file(REMOVE_RECURSE "${diag_dir}")
+  file(MAKE_DIRECTORY "${diag_dir}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env DASTE_DIAGNOSTICS_TEST=1
+    "${PACKAGE_DIR}/Daste.exe" "--diagnostics-${mode}-test" "${diag_dir}"
+    TIMEOUT 15 RESULT_VARIABLE crash_result)
+  if(crash_result STREQUAL "0" OR crash_result MATCHES "[Tt]imeout")
+    message(FATAL_ERROR "Diagnostic ${mode} fixture did not fail as expected: ${crash_result}")
+  endif()
+  file(GLOB crash_logs "${diag_dir}/Daste-*.log")
+  file(GLOB crash_dumps "${diag_dir}/Daste-*.dmp")
+  list(LENGTH crash_logs log_count)
+  list(LENGTH crash_dumps dump_count)
+  if(NOT log_count EQUAL 1 OR NOT dump_count EQUAL 1)
+    message(FATAL_ERROR "Expected one ${mode} crash log and minidump: ${crash_result}")
+  endif()
+  execute_process(COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/verify_native_dump.py"
+    "${crash_logs}" "${crash_dumps}" "${expected_code}" "${source_sha}"
+    RESULT_VARIABLE dump_result ERROR_VARIABLE dump_error)
+  if(NOT dump_result STREQUAL "0")
+    message(FATAL_ERROR "${mode} crash fixture validation failed: ${dump_result} ${dump_error}")
+  endif()
+endfunction()
+check_native_diagnostics(crash 0xe000da58)
+check_native_diagnostics(worker 0xc0000005)
+check_native_diagnostics(cpp 0xe000da57)
+# Archive the exact install tree that passed smoke testing. The existing
+# native-test-logs artifact already captures Testing/Temporary.
 execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip -- .
   WORKING_DIRECTORY "${PACKAGE_DIR}" RESULT_VARIABLE packed)
 if(NOT packed STREQUAL "0")

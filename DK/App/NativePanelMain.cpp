@@ -475,7 +475,17 @@ public:
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
-   else if(cmd==10){auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n"+(backend_->settings().integer(u"DasteLanguage",1)==1?L"本地运行日志及崩溃记录：":L"Local logs and crash dumps:")+L"\n%LOCALAPPDATA%\\Daste\\Diagnostics";MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
+   else if(cmd==10){
+    const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
+    auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n%LOCALAPPDATA%\\Daste\\Diagnostics\n\n";
+    about+=zh?L"打开本地诊断目录？\n分享前请检查文件。崩溃转储可能包含敏感信息。":L"Open the local diagnostics folder?\nReview files before sharing. Crash dumps may contain sensitive data.";
+    if(MessageBoxW(owner_,about.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)==IDYES){
+     const auto dir=std::filesystem::path(dk::diagnostics::dumpPath).parent_path();
+     if(dk::diagnostics::logFile==INVALID_HANDLE_VALUE||!dk::diagnostics::ordinaryDirectory(dir.parent_path())||
+        !dk::diagnostics::ordinaryDirectory(dir)||reinterpret_cast<INT_PTR>(ShellExecuteW(owner_,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+      MessageBoxW(owner_,zh?L"无法打开本地诊断目录。":L"Could not open the local diagnostics folder.",L"Daste",MB_OK|MB_ICONWARNING);
+    }
+   }
  }
  // The installed self-test calls the exact same dispatch as the tracked
  // popup; no test-only command messages or access to the real profile.
@@ -834,10 +844,22 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
  try{
   int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
   struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
-  if(argc==3&&std::wstring_view(argv[1])==L"--diagnostics-crash-test"){
+  const auto diagnosticMode=argc==3?std::wstring_view(argv[1]):std::wstring_view{};
+  if(diagnosticMode==L"--diagnostics-crash-test"||diagnosticMode==L"--diagnostics-worker-test"||diagnosticMode==L"--diagnostics-cpp-test"){
    wchar_t allowed[8]{};if(GetEnvironmentVariableW(L"DASTE_DIAGNOSTICS_TEST",allowed,8)!=1||allowed[0]!=L'1')return 51;
    SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
    if(!dk::diagnostics::initialize(argv[2]))return 52;
+   if(diagnosticMode==L"--diagnostics-worker-test"){
+    // Simulate the exception code without accessing an invalid address.
+    std::thread([]{
+     dk::diagnostics::line("diagnostic_worker_started");
+     RaiseException(EXCEPTION_ACCESS_VIOLATION,EXCEPTION_NONCONTINUABLE,0,nullptr);
+    }).join();
+    return 54;
+   }
+   if(diagnosticMode==L"--diagnostics-cpp-test"){
+    try{throw 1;}catch(...){std::terminate();}
+   }
    RaiseException(0xe000da58,EXCEPTION_NONCONTINUABLE,0,nullptr);return 53;
   }
   if(!(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic")))dk::diagnostics::initialize();

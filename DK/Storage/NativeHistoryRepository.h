@@ -57,35 +57,41 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  }
  // Fetch only presentation data on the repository worker. Large archive
  // images can exceed the portable clipboard payload budget.
- Thumbnail imagePreview(ClipId id,unsigned edge,bool retainHdr=false){
-  using namespace sqlite_write;
-  // Sort only ordinal keys. OFFSET 0 prevents subquery flattening, keeping
-  // potentially large image blobs out of SQLite's temporary sort records.
-  auto q=prepare(db(),"SELECT format_name,(SELECT bytes FROM imported_formats WHERE clip_id=?1 AND ordinal=candidate.ordinal) "
-   "FROM (SELECT format_name,ordinal FROM imported_formats WHERE clip_id=?1 "
-   "AND format_name IN ('PNG','CF_DIB','CF_DIBV5','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap',"
-   "'Daste.Media.V1/EnhancedMetafile','Daste.Media.V1/DisplayEnhancedMetafile') AND length(bytes) BETWEEN 1 AND 67108864 "
-   "ORDER BY CASE WHEN format_name IN ('JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic') THEN 0 WHEN format_name='PNG' THEN 1 WHEN format_name='CF_DIB' THEN 2 WHEN format_name='CF_DIBV5' THEN 3 ELSE 4 END,ordinal LIMIT 12 OFFSET 0) candidate");
-  integer(q.get(),1,id);
+ Thumbnail imagePreview(ClipId id,unsigned edge,bool hasEnvelope,const ClipboardPayload* loaded=nullptr){
+  auto q=archive_image::candidates(db(),id);
+  Thumbnail pngFallback;
   while(!thumbnailCancelled(cancelled_)&&sqlite3_step(q.get())==SQLITE_ROW){
    const auto name=S::columnText(q.get(),0);
    const auto* bytes=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
    const auto n=sqlite3_column_bytes(q.get(),1);
    Thumbnail image;
+   if(extendedHdrName(name)){
 #ifdef _WIN32
-   if(extendedHdrName(name)){image=extendedHdrThumbnail(name,bytes,n,edge,cancelled_);if(image.width)return image;continue;}
+    image=extendedHdrThumbnail(name,bytes,n,edge,cancelled_);
 #endif
-   if(name=="PNG"||name.ends_with("Metafile")){
+   }else if(clipboardImageCodec(name)==ClipboardImageCodec::png||name.ends_with("Metafile")){
 #ifdef _WIN32
-    image=name=="PNG"?pngThumbnail(bytes,n,edge,cancelled_,0,retainHdr):win32::metafileThumbnail(bytes,n,edge,cancelled_);
+    image=name.ends_with("Metafile")?win32::metafileThumbnail(bytes,n,edge,cancelled_):pngThumbnail(bytes,n,edge,cancelled_,0,true);
 #endif
-   }else image=dibThumbnail(bytes,n,edge,cancelled_);
-   if(image.width)return image;
+   }else if(name=="CF_DIB"||name=="CF_DIBV5"||name=="Daste.Media.V1/Bitmap"||name=="Daste.Media.V1/DisplayBitmap"){
+    image=dibThumbnail(bytes,n,edge,cancelled_);
+   }
+   if(image.width){
+    // A valid SDR PNG must not hide a later tagged PNG alias. Preserve the
+    // first valid fallback and never load a lower-priority bitmap for it.
+    if(clipboardImageCodec(name)==ClipboardImageCodec::png&&!image.hdrPixels){
+     if(!pngFallback.width)pngFallback=std::move(image);
+    }else return image;
+   }
+   if(pngFallback.width&&!sqlite3_column_int(q.get(),2))return pngFallback;
   }
   q.reset();
-  if(thumbnailCancelled(cancelled_))return {};
+  if(pngFallback.width&&!thumbnailCancelled(cancelled_))return pngFallback;
+  // Do not reload an unsupported local archive through the portable path.
+  if(!hasEnvelope||thumbnailCancelled(cancelled_))return {};
+  if(loaded)return thumbnail(*loaded,edge,true);
   auto data=store_.readPayload(id);
-  return data.status==ClipboardLoadStatus::loaded?thumbnail(data.payload,edge,retainHdr):Thumbnail{};
+  return data.status==ClipboardLoadStatus::loaded?thumbnail(data.payload,edge,true):Thumbnail{};
  }
  static bool editable(const ClipboardPayload& p){
   if(!p.contains(ClipboardFormatId::unicodeText))return false;if(p.formatCount()==1)return true;
@@ -114,7 +120,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   history_search::Query search(db(),text,board!=0);
   const std::string partial=partial_capture::available(db())
    ?"EXISTS(SELECT 1 FROM native_partial_clips p WHERE p.clip_id=clips.id)":"0";
-  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc,"+partial+" FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+search.predicate+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
+  std::string sql="SELECT id,substr(title,1,512),captured_ms/1000,kind,favorite,source,"+std::string(rank)+","+pin+",legacy_crc,"+partial+",payload IS NOT NULL FROM clips WHERE is_group=0 AND (?1=0 OR parent_id=?1) AND "+search.predicate+" AND (?3=0 OR kind=?3) AND (?4=0 OR favorite>0) AND "+pin+(pinned?"<>-2147483647":"=-2147483647");
   if(!pinned)sql+=" AND (?5=0 OR ("+std::string(rank)+",id)<(SELECT "+rank+",id FROM clips WHERE id=?5))";
   sql+=" ORDER BY "+std::string(pin)+" DESC,"+rank+" DESC,id DESC LIMIT ?6";
   std::size_t thumbnailBytes=0;
@@ -143,7 +149,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
     // Prioritize visible cards. Reserve room for later thumbnails.
     const auto remaining=budget-thumbnailBytes;
     const auto edge=remaining>=4*1024*1024?512u:remaining>=2*1024*1024?320u:160u;
-    auto image=imagePreview(r.id,edge,true);
+    auto image=imagePreview(r.id,edge,sqlite3_column_int(q.get(),10)!=0);
     if(image.storageBytes()>remaining){image.hdrPixels.reset();image.hdrWidth=image.hdrHeight=0;} // retain tone-mapped SDR when budget is exhausted
     if(image.storageBytes()<=remaining){thumbnailBytes+=image.storageBytes();r.preview=std::move(image);}
    }
@@ -174,8 +180,9 @@ public:
  }
  ClipDetail detail(std::int64_t id)override{
   using namespace sqlite_write;S::Tx tx(db(),"BEGIN");ClipDetail d;
-  auto q=prepare(db(),"SELECT title,legacy_crc,(payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id)) FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0;q.reset();
-  auto data=store_.readLocalPreview(id);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
+  auto q=prepare(db(),"SELECT title,legacy_crc,(payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id)),payload IS NOT NULL,kind FROM clips WHERE id=? AND is_group=0");integer(q.get(),1,id);int rc=sqlite3_step(q.get());if(rc==SQLITE_DONE)return d;require(rc==SQLITE_ROW);d.id=id;d.summary=S::columnText(q.get(),0);const int crc=sqlite3_column_int(q.get(),1);const bool native=sqlite3_column_int(q.get(),2)!=0,hasEnvelope=sqlite3_column_int(q.get(),3)!=0;
+  const bool archivedImage=!hasEnvelope&&sqlite3_column_int(q.get(),4)==2;q.reset();
+  auto data=store_.readLocalPreview(id,archivedImage);if(data.status==ClipboardLoadStatus::unsupported)data=store_.readPlainPayload(id);if(data.status==ClipboardLoadStatus::loaded){
    d.text=S::description(data.payload,32768);d.revision=revision(data.payload,crc);if(!native||!editable(data.payload))d.revision.complete=false;
    if(store_.readOnly_)d.revision.complete=false;
    if(auto* file=data.payload.find(ClipboardFormatId::fileDrop))d.files=dropFiles(file->bytes.data(),file->bytes.size());
@@ -183,7 +190,8 @@ public:
    else if(auto* item=data.payload.find(ClipboardFormatId::html);item&&item->bytes.size()<=65536){d.markup.assign(item->bytes.begin(),item->bytes.end());d.htmlMarkup=true;}
   }
   if(native&&data.status==ClipboardLoadStatus::loaded)d.image=thumbnail(data.payload,2048,true);
-  else d.image=imagePreview(id,2048,true);
+  else d.image=imagePreview(id,2048,hasEnvelope,data.status==ClipboardLoadStatus::loaded?&data.payload:nullptr);
+  if(archivedImage&&d.image.width&&d.text.empty()&&d.markup.empty()&&d.files.names.empty())d.text=u"[Image]";
   if(!d.image.width&&d.text.empty()&&d.markup.empty()&&d.files.names.empty()){
    auto metadata=prepare(db(),"SELECT count(*),sum(format_name IN ('DataObject','Ole Private Data')) FROM imported_formats WHERE clip_id=?");
    integer(metadata.get(),1,id);

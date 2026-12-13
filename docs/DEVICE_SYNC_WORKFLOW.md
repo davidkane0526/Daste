@@ -12,3 +12,8 @@ Follow-up: new invitation allocation reserves adjacent port pairs for remembered
 
 ## Opt-in passive rich text mode
 Advanced settings offers Text only, Text and images, and Text, images and passive rich text for new invitations. Existing devices keep their old consent and LIVE/2 or LIVE/3 protocol. The new mode uses LIVE/4 and an enrollment prefix that binds the rich capability; both devices must use a compatible version and pair in this mode. Captures project safe HTML/RTF companions with Unicode, retaining plain text for old peers or unsafe/unsupported companions. File drops, embedded objects, active markup, unknown formats and privacy-excluded sources remain disallowed. The full original local clipboard is never changed. No promise of arbitrary Office rich formatting or old-client compatibility in LIVE/4.
+
+## Ordering with multiple peers
+Workers share one local capture queue. One worker at a time reads the next committed snapshot and queues it for its authorized recipients. Other workers can keep servicing their connections. Clearing the queue during a read invalidates that snapshot. The portable `core_platform_boundary` test delays the first read while another worker pumps the same queue. It checks local enqueue order, not remote delivery order or physical two-PC acceptance.
+
+Within one peer's automatic outbox, eligible captures are claimed by origin sequence. An older image still in backoff does not hold up new text; once due, its retry precedes newer eligible captures. Manual transfers keep their existing priority. This is not strict delivery order across outages.

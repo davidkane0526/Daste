@@ -12,6 +12,7 @@
 #include <ctime>
 #include <cstring>
 #include "HistoryUsage.h"
+#include "ArchiveImageQuery.h"
 #include "PartialCapture.h"
 #include "../Services/LocalPasteFormats.h"
 #include "../Services/ContentExclusions.h"
@@ -39,6 +40,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  using Db=std::unique_ptr<sqlite3,decltype(&sqlite3_close)>;
  Db db_{nullptr,sqlite3_close};
  bool readOnly_=false;
+ enum class NamedRead{archive,paste,container};
  static constexpr int appId=0x44415354;
  static void exec(sqlite3* db,const char* sql){sqlite_write::require(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK);}
  static std::int64_t scalar(sqlite3* db,const char* sql){auto q=sqlite_write::prepare(db,sql);sqlite_write::require(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int64(q.get(),0);}
@@ -169,7 +171,9 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
   }
   return out;
  }
- static bool isCompanionBitmapName(std::string_view name)noexcept{
+ // Capture exclusions are an explicit data-removal policy. Recognizing an
+ // extra decoder alias for presentation must not widen that policy.
+ static bool ignoredCompanionBitmapName(std::string_view name)noexcept{
   return name=="PNG"||name=="JPEG XR"||name=="image/jxr"||name=="image/vnd.ms-photo"||
          name=="AVIF"||name=="image/avif"||name=="HEIF"||name=="image/heif"||name=="image/heic"||
          name=="CF_DIB"||name=="CF_DIBV5"||name=="CF_TIFF"||
@@ -177,6 +181,9 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
          name=="Daste.Media.V1/EnhancedMetafile"||name=="Daste.Media.V1/DisplayEnhancedMetafile"||
          name=="Daste.Media.V1/Metafile"||name=="Daste.Media.V1/DisplayMetafile"||
          name=="Daste.Media.V1/Palette";
+ }
+ static bool isCompanionBitmapName(std::string_view name)noexcept{
+  return clipboardImageCodec(name)!=ClipboardImageCodec::none||ignoredCompanionBitmapName(name);
  }
  static bool sourceMatchesBitmapIgnore(std::string_view rawList,std::string_view source){
   if(rawList.empty()||source.rfind("win32:",0)!=0)return false;
@@ -253,7 +260,7 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
     if(f.name=="Object Descriptor"&&oleDescriptorTitle.empty())oleDescriptorTitle=extractObjectDescriptorTitle(f.bytes);
     if(f.name.rfind("Daste.Media.V1/Storage/",0)==0)hasOleStorage=true;
     if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
-    else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="PNG"||f.name=="CF_TIFF"||f.name=="JPEG XR"||f.name=="image/jxr"||f.name=="image/vnd.ms-photo"||f.name=="AVIF"||f.name=="image/avif"||f.name=="HEIF"||f.name=="image/heif"||f.name=="image/heic")){displayKind=2;title=u"[Image]";}
+    else if(displayKind==6&&(f.name=="Daste.Media.V1/Bitmap"||f.name=="Daste.Media.V1/DisplayBitmap"||f.name=="Daste.Media.V1/EnhancedMetafile"||f.name=="Daste.Media.V1/Metafile"||f.name=="CF_DIB"||f.name=="CF_DIBV5"||f.name=="CF_TIFF"||clipboardImageCodec(f.name)!=ClipboardImageCodec::none)){displayKind=2;title=u"[Image]";}
    }
    if(hasOleStorage&&(title==u"[Clipboard data]"||title==u"[Image]")){
     title=!oleDescriptorTitle.empty()?oleDescriptorTitle:u"[Embedded OLE object]";
@@ -297,13 +304,13 @@ public:
   if(scalar(raw,"PRAGMA user_version")==1){
    Tx tx(raw);
    if(scalar(raw,"PRAGMA user_version")==1){
-   exec(raw,"ALTER TABLE clips ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
+   exec(raw,("ALTER TABLE clips ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0;"
     "ALTER TABLE clips ADD COLUMN kind INTEGER NOT NULL DEFAULT 6;"
     "UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
-    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;"
+    "UPDATE clips SET kind=" + archive_image::importedKindSql() + ";"
     "CREATE INDEX clips_rank ON clips(is_group,rank,id);CREATE INDEX clips_parent ON clips(parent_id,group_rank,id);"
     "CREATE TABLE native_receipts(event TEXT PRIMARY KEY,origin TEXT NOT NULL,seq INTEGER NOT NULL,object TEXT NOT NULL UNIQUE,pin TEXT NOT NULL,protocol INTEGER NOT NULL,clip_id INTEGER NOT NULL,envelope BLOB NOT NULL,UNIQUE(origin,seq));"
-    "PRAGMA user_version=2;");
+    "PRAGMA user_version=2;").c_str());
    auto q=sqlite_write::prepare(raw,"SELECT id,payload FROM clips WHERE payload IS NOT NULL");
    int step=0;while((step=sqlite3_step(q.get()))==SQLITE_ROW){
     const auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(q.get(),1)));sqlite_write::require(p.has_value());
@@ -331,7 +338,7 @@ public:
      return item.format!=ClipboardFormatId::png&&item.format!=ClipboardFormatId::dib&&item.format!=ClipboardFormatId::dibV5;
     });
     const bool hasNonBitmapNamed=std::any_of(record.named.begin(),record.named.end(),[](const auto& f){
-     return !isCompanionBitmapName(f.name)&&f.name!="CF_LOCALE";
+     return !ignoredCompanionBitmapName(f.name)&&f.name!="CF_LOCALE";
     });
     if(hasNonBitmapPayload||hasNonBitmapNamed){
      bool stripped=false;
@@ -340,7 +347,7 @@ public:
      }
      const auto beforeNamed=record.named.size();
      record.named.erase(std::remove_if(record.named.begin(),record.named.end(),[](const auto& f){
-      return isCompanionBitmapName(f.name);
+      return ignoredCompanionBitmapName(f.name);
      }),record.named.end());
      if(stripped||record.named.size()!=beforeNamed){
       if(!record.named.empty()&&record.payload.empty()){record.localOnly=true;record.namedSyncEligible=false;}
@@ -411,42 +418,50 @@ public:
   if(readOnly_||id<=0||targetName.empty())return false;
   try{
    auto* db=db_.get();Tx tx(db);
-   auto meta=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) FROM clips WHERE id=?");
+   auto meta=prepare(db,"SELECT is_group,payload IS NOT NULL,EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id),EXISTS(SELECT 1 FROM native_partial_clips WHERE clip_id=clips.id) FROM clips WHERE id=?");
    integer(meta.get(),1,id);
    if(sqlite3_step(meta.get())!=SQLITE_ROW||sqlite3_column_int(meta.get(),0)!=0)return false;
    const bool hasPayload=sqlite3_column_int(meta.get(),1)!=0;
    const bool hasImported=sqlite3_column_int(meta.get(),2)!=0;
+   const bool alreadyPartial=sqlite3_column_int(meta.get(),3)!=0;
    meta.reset();
    if(hasImported){
-    auto rows=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
+    auto rows=prepare(db,"SELECT ordinal,format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
     integer(rows.get(),1,id);
-    LocalNamedFormats remaining;bool removed=false;int rc=0;
+    std::vector<std::string> remaining;
+    std::optional<std::int64_t> removed;
+    std::int64_t firstRemaining=0;
+    ClipboardPayload preview;int rc=0;
     while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
-     auto name=columnText(rows.get(),0);
-     if(!removed&&name==targetName){removed=true;continue;}
-     const auto n=sqlite3_column_bytes(rows.get(),1);
-     const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),1));
-     std::vector<std::uint8_t> data;if(p&&n>0)data.assign(p,p+n);
-     remaining.push_back({std::move(name),std::move(data)});
+     const auto ordinal=sqlite3_column_int64(rows.get(),0);
+     auto name=columnText(rows.get(),1);
+     if(!removed&&name==targetName){removed=ordinal;continue;}
+     if(remaining.empty())firstRemaining=ordinal;
+     if(auto f=legacyFormat(name);f&&!preview.contains(*f)){
+      const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),2));
+      const auto n=sqlite3_column_bytes(rows.get(),2);
+      if(p&&n>0)(void)preview.addCopy(*f,p,static_cast<std::size_t>(n));
+     }
+     remaining.push_back(std::move(name));
     }
     require(rc==SQLITE_DONE);rows.reset();
     if(!removed||remaining.empty())return false;
-    auto del=prepare(db,"DELETE FROM imported_formats WHERE clip_id=?");integer(del.get(),1,id);require(sqlite3_step(del.get())==SQLITE_DONE);del.reset();
-    ClipboardPayload preview;
-    for(std::size_t i=0;i<remaining.size();++i){
-     auto ins=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");
-     integer(ins.get(),1,id);integer(ins.get(),2,i);text(ins.get(),3,remaining[i].name);blob(ins.get(),4,remaining[i].bytes);changed(db,ins.get(),1);
-     if(auto f=legacyFormat(remaining[i].name);f&&!preview.contains(*f)&&!remaining[i].bytes.empty())
-      (void)preview.addCopy(*f,remaining[i].bytes.data(),remaining[i].bytes.size());
+    // Preserve positive Ditto Data.lID keys and avoid rewriting surviving
+    // BLOBs. Only a native list whose ordinal zero was removed needs rebasing.
+    auto del=prepare(db,"DELETE FROM imported_formats WHERE clip_id=? AND ordinal=?");
+    integer(del.get(),1,id);integer(del.get(),2,*removed);changed(db,del.get(),1);del.reset();
+    if(*removed==0){
+     auto rebase=prepare(db,"UPDATE imported_formats SET ordinal=0 WHERE clip_id=? AND ordinal=?");
+     integer(rebase.get(),1,id);integer(rebase.get(),2,firstRemaining);changed(db,rebase.get(),1);
     }
     int displayKind=kind(preview);auto title=description(preview);
-    for(const auto& f:remaining){
-     if(f.name=="Daste.Media.V1/FileGroupW"||f.name=="Daste.Media.V1/FileGroupA"||f.name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
-     else if(displayKind==6&&isCompanionBitmapName(f.name)&&f.name!="Daste.Media.V1/Palette"){displayKind=2;title=u"[Image]";}
+    for(const auto& name:remaining){
+     if(name=="Daste.Media.V1/FileGroupW"||name=="Daste.Media.V1/FileGroupA"||name=="Ditto File Data"){displayKind=4;if(title==u"[Clipboard data]")title=u"[Files]";}
+     else if(displayKind==6&&isCompanionBitmapName(name)&&name!="Daste.Media.V1/Palette"){displayKind=2;title=u"[Image]";}
     }
     auto upd=prepare(db,"UPDATE clips SET origin=1,payload=NULL,title=?,kind=?,legacy_crc=legacy_crc+1 WHERE id=?");
     text16(upd.get(),1,title);integer(upd.get(),2,displayKind);integer(upd.get(),3,id);changed(db,upd.get(),1);upd.reset();
-    partial_capture::mark(db,id);
+    if(!alreadyPartial)partial_capture::mark(db,id);
     tx.commit();return true;
    }
    if(!hasPayload)return false;
@@ -481,7 +496,7 @@ public:
   if(id<=0)return {};
   try{
    LocalNamedFormats formats;
-   if(auto named=readLocalNamed(id);named&&!named->empty())formats=std::move(*named);
+   if(auto named=readNamed(id,NamedRead::container);named&&!named->empty())formats=std::move(*named);
    else{
     auto loaded=readPayload(id);
     if(loaded.status!=ClipboardLoadStatus::loaded||loaded.payload.empty())return {};
@@ -649,13 +664,22 @@ public:
  // Display-only bounded projection. Raw formats are authoritative for
  // original paste; never use this projection for outbound sync or edits.
  HistoryPayloadResult readCompositionPayload(ClipId id)override{return readLocalPreview(id);}
- HistoryPayloadResult readLocalPreview(ClipId id){
+ // Detail rendering has its own bounded decoder. For local named archives,
+ // project only text/files here instead of materializing every image twice.
+ HistoryPayloadResult readLocalPreview(ClipId id,bool fieldsOnly=false){
   using L=ClipboardLoadStatus;using namespace sqlite_write;
-  auto ordinary=readPayload(id);if(ordinary.status==L::loaded)return ordinary;
-  if(ordinary.status!=L::unsupported)return ordinary;
+  if(!fieldsOnly){
+   auto ordinary=readPayload(id);
+   if(ordinary.status!=L::unsupported)return ordinary;
+  }
   try{
    auto* db=db_.get();
-   auto data=prepare(db,"SELECT f.format_name,length(f.bytes),f.bytes FROM imported_formats f JOIN clips c ON c.id=f.clip_id WHERE c.id=? AND c.is_group=0 AND f.format_name IN('CF_UNICODETEXT','CF_TEXT','Rich Text Format','HTML Format','PNG','CF_DIB','CF_DIBV5','CF_HDROP','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap') ORDER BY CASE f.format_name WHEN 'CF_UNICODETEXT' THEN 0 WHEN 'CF_HDROP' THEN 1 WHEN 'PNG' THEN 2 WHEN 'CF_DIB' THEN 3 WHEN 'CF_DIBV5' THEN 4 WHEN 'Daste.Media.V1/Bitmap' THEN 5 WHEN 'Daste.Media.V1/DisplayBitmap' THEN 6 ELSE 7 END,f.ordinal");
+   auto data=prepare(db,fieldsOnly?
+    "SELECT f.format_name,length(f.bytes),f.bytes FROM imported_formats f JOIN clips c ON c.id=f.clip_id "
+    "WHERE c.id=? AND c.is_group=0 AND f.format_name IN('CF_UNICODETEXT','CF_TEXT','Rich Text Format','HTML Format','CF_HDROP') "
+    "AND length(f.bytes) BETWEEN 1 AND 16777216 "
+    "ORDER BY CASE f.format_name WHEN 'CF_UNICODETEXT' THEN 0 WHEN 'CF_HDROP' THEN 1 ELSE 2 END,f.ordinal":
+    "SELECT f.format_name,length(f.bytes),f.bytes FROM imported_formats f JOIN clips c ON c.id=f.clip_id WHERE c.id=? AND c.is_group=0 AND f.format_name IN('CF_UNICODETEXT','CF_TEXT','Rich Text Format','HTML Format','PNG','CF_DIB','CF_DIBV5','CF_HDROP','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap') ORDER BY CASE f.format_name WHEN 'CF_UNICODETEXT' THEN 0 WHEN 'CF_HDROP' THEN 1 WHEN 'PNG' THEN 2 WHEN 'CF_DIB' THEN 3 WHEN 'CF_DIBV5' THEN 4 WHEN 'Daste.Media.V1/Bitmap' THEN 5 WHEN 'Daste.Media.V1/DisplayBitmap' THEN 6 ELSE 7 END,f.ordinal");
    integer(data.get(),1,id);ClipboardPayload preview;int rc=0;
    while((rc=sqlite3_step(data.get()))==SQLITE_ROW){
     const auto name=columnText(data.get(),0);auto f=legacyFormat(name);
@@ -672,13 +696,14 @@ public:
  // Return exact archived format names and bytes for local inspection.
  // Do not expose these through readPayload or the network selection API.
  std::optional<LocalNamedFormats> readLocalNamed(ClipId id)override{
-  return readNamed(id,false);
+  return readNamed(id,NamedRead::archive);
  }
  std::optional<LocalNamedFormats> readPasteFormats(ClipId id)override{
-  return readNamed(id,true);
+  return readNamed(id,NamedRead::paste);
  }
 private:
- std::optional<LocalNamedFormats> readNamed(ClipId id,bool paste){
+ std::optional<LocalNamedFormats> readNamed(ClipId id,NamedRead mode){
+  const bool paste=mode==NamedRead::paste;
   using namespace sqlite_write;
   if(id<=0)return LocalNamedFormats{};
   try{
@@ -692,15 +717,23 @@ private:
    const bool imported=sqlite3_column_int(q.get(),3)==1;
    const auto source=paste?columnText(q.get(),4):std::string{};
    q.reset();
-   auto data=prepare(db,"SELECT format_name,length(bytes),bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
+   auto data=prepare(db,"SELECT format_name,length(bytes),bytes,ordinal FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(data.get(),1,id);
    LocalNamedFormats formats;std::size_t total=0;int step=0;
+   bool dittoOrder=false;
    while((step=sqlite3_step(data.get()))==SQLITE_ROW){
+    // Ditto AddToDataTable stores backwards; LoadFormats reads Data.lID DESC.
+    // Merges drop legacy_id but retain the positive Data.lID ordinals.
+    // Native named captures (including origin=1) always start at zero.
+    if(formats.empty())dittoOrder=imported&&sqlite3_column_int64(data.get(),3)>0;
     auto name=columnText(data.get(),0);auto n=sqlite3_column_int64(data.get(),1);
     if(formats.size()>=localNamedFormatLimit||name.empty()||name.size()>1024||n<=0||n>static_cast<std::int64_t>(localNamedByteLimit-total)||sqlite3_column_type(data.get(),2)!=SQLITE_BLOB)return LocalNamedFormats{};
     const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(data.get(),2));if(!p||sqlite3_column_bytes(data.get(),2)!=n)return LocalNamedFormats{};
     formats.push_back({std::move(name),{p,p+static_cast<std::size_t>(n)}});total+=static_cast<std::size_t>(n);
    }
    require(step==SQLITE_DONE);data.reset();
+   // A DASTECLP file encodes order but no ordinals. Preserve all of its
+   // bytes; only an actual paste may apply partial/Office projections.
+   if(dittoOrder&&mode!=NamedRead::archive)std::reverse(formats.begin(),formats.end());
    if(paste&&imported&&std::any_of(formats.begin(),formats.end(),[](const auto& f){return local_paste::requiresProjection(f.name);})&&partial_capture::available(db)){
     auto marked=prepare(db,"SELECT 1 FROM native_partial_clips WHERE clip_id=?");
     integer(marked.get(),1,id);
@@ -929,6 +962,7 @@ public:
    require(report.records==static_cast<std::uint64_t>(scalar(raw,"SELECT count(*) FROM Main"))&&report.formats+report.pendingDeleteFormats==totalFormats);
    if(merging){
     // Remap only the newly imported rows; existing native hierarchy is untouched.
+    const auto remapSql="UPDATE clips SET parent_id=?,parent_legacy=0,kind=" + archive_image::importedKindSql() + " WHERE id=?";
     for(const auto& [sourceId,local]:ids){
      const auto parent=parents.at(sourceId);
      if(parent>0){
@@ -936,13 +970,13 @@ public:
       std::set<std::int64_t> visited{sourceId};auto node=parent;
       while(node>0){require(visited.insert(node).second&&groups.count(node)==1&&parents.count(node)==1);node=parents.at(node);}
      }
-     auto q=prepare(dst,"UPDATE clips SET parent_id=?,parent_legacy=0,kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END WHERE id=?");
+     auto q=prepare(dst,remapSql.c_str());
      integer(q.get(),1,parent>0?ids.at(parent):0);integer(q.get(),2,local);changed(dst,q.get(),1);
     }
     auto ledger=prepare(dst,"INSERT INTO native_import_sources VALUES(?,?,?)");text(ledger.get(),1,mergeIdentity);integer(ledger.get(),2,report.records);integer(ledger.get(),3,report.formats);changed(dst,ledger.get(),1);ledger.reset();
    }else{
-   exec(dst,"UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
-    "UPDATE clips SET kind=CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','PNG','JPEG XR','image/jxr','image/vnd.ms-photo','AVIF','image/avif','HEIF','image/heif','image/heic')) THEN 2 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END;");
+   exec(dst,("UPDATE clips SET parent_id=coalesce((SELECT p.id FROM clips p WHERE p.legacy_id=clips.parent_legacy AND p.is_group=1),0);"
+    "UPDATE clips SET kind=" + archive_image::importedKindSql() + ";").c_str());
    require(scalar(dst,"SELECT count(*) FROM clips WHERE parent_legacy>0 AND parent_id=0")==0);
    }
    // Pinned Ditto CP_Main.cpp LoadGlobalClips uses these exact columns.

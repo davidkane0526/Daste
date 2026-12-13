@@ -19,14 +19,19 @@ private:
   auto* self=reinterpret_cast<HostWindow*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
   if(self&&(msg==WM_CLIPBOARDUPDATE||msg==WM_APP+51)){if(self->handler_)self->handler_(self->context_,msg);return 0;}
   if(self&&self->shell_&&(msg==WM_HOTKEY||msg==WM_APP+52||msg==WM_COMMAND||(self->taskbarCreated_&&msg==self->taskbarCreated_))){self->shell_(self->shellContext_,msg,wp,lp);return 0;}
-  if(msg==WM_NCDESTROY)SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+  if(msg==WM_NCDESTROY){
+   SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+   // WM_CLOSE may destroy the listener outside stop(). Never trust (or
+   // later destroy) a stale HWND, which Windows is free to reuse.
+   if(self&&self->hwnd_==hwnd){self->hwnd_=nullptr;self->listening_=false;}
+  }
   return DefWindowProcW(hwnd,msg,wp,lp);
  }
 public:
  HostWindow()=default;HostWindow(const HostWindow&)=delete;HostWindow& operator=(const HostWindow&)=delete;
  ~HostWindow(){stop();}
  bool start(Handler handler,void* context,bool capture=false,bool broadcast=false)noexcept{
-  if(GetCurrentThreadId()!=owner_||hwnd_||!handler)return false;
+  if(GetCurrentThreadId()!=owner_||hwnd_||ole_||!handler)return false;
   if(FAILED(OleInitialize(nullptr)))return false;ole_=true;
   WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=className;
   if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){stop();return false;}
@@ -37,14 +42,29 @@ public:
   if(capture){if(!AddClipboardFormatListener(hwnd_)){stop();return false;}listening_=true;}
   return true;
  }
- // Pump on the owning worker; no application-wide quit messages are posted.
+ // Yield to the owner after a bounded batch, even if handlers keep
+ // posting. PeekMessage can dispatch sent messages and destroy the HWND.
  bool pump()noexcept{
   if(GetCurrentThreadId()!=owner_||!hwnd_)return false;
-  MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
-  return true;
+  MSG message{};
+  for(unsigned i=0;i<64&&hwnd_&&PeekMessageW(&message,nullptr,0,0,PM_REMOVE);++i){
+   if(message.message==WM_QUIT){
+    // Preserve the original exit request for any enclosing loop.
+    PostQuitMessage(static_cast<int>(message.wParam));return false;
+   }
+   TranslateMessage(&message);DispatchMessageW(&message);
+  }
+  return hwnd_!=nullptr;
  }
  bool wake()noexcept{return GetCurrentThreadId()==owner_&&hwnd_&&PostMessageW(hwnd_,WM_APP+51,0,0)!=FALSE;}
  HWND window()const noexcept{return hwnd_;}
+ bool lostWithoutQuit()const noexcept{
+  // WM_CLOSE may have destroyed the HWND before pump reached a queued
+  // WM_QUIT. Inspect that request without stealing the owner's exit code.
+  MSG quit{};
+  return GetCurrentThreadId()==owner_&&ole_&&!hwnd_&&
+         !PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_NOREMOVE);
+ }
  bool attachShell(ShellHandler handler,void* context)noexcept{if(GetCurrentThreadId()!=owner_||!hwnd_)return false;shell_=handler;shellContext_=context;return true;}
  bool stop()noexcept{
   if(GetCurrentThreadId()!=owner_)return false;

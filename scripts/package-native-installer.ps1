@@ -17,6 +17,11 @@ if(-not (Test-Path $compiler)){throw 'Install Inno Setup 6 before packaging'}
 $setup=Join-Path $Output 'Daste-alpha190-setup-x64.exe'
 if(Test-Path $setup){throw 'Refusing to overwrite installer'}
 Set-Content -LiteralPath (Join-Path $Payload "Daste-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
+# The immutable manifest goes into setup, not the public release asset list. The same
+# managed-path validator runs in packaging and in the PowerShell 5.1 update helper.
+$inventory= & (Join-Path $Payload 'DasteUpdate.ps1') -PackageManifest -Target ([int]($marker.Split(' ')[1]))
+$manifest=Join-Path $Output 'Daste-update-payload.json'
+[IO.File]::WriteAllText($manifest,$inventory,[Text.UTF8Encoding]::new($false))
 & $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=190' (Join-Path $root 'installer/Daste.iss')
 if($LASTEXITCODE -or -not (Test-Path $setup)){throw 'Native setup failed'}
 if($Verify){
@@ -45,6 +50,7 @@ if($Verify){
   }
   Run-Setup $setup $setupArgs
   if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '180 to 190 upgrade overwrote UI preferences'}
+  if(Test-Path -LiteralPath (Join-Path $dir '.daste-update-manual')){throw 'Manual setup created a transaction'}
   $installed=Join-Path $dir 'Daste.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
   $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-acrylic' -PassThru
@@ -54,6 +60,21 @@ if($Verify){
   Add-Content -LiteralPath $ui -Value ' '
   $uiHash=(Get-FileHash $ui).Hash
   Run-Setup $setup $setupArgs
+  if((Get-FileHash $ui).Hash -ne $uiHash){throw 'Manual reinstall overwrote UI preferences'}
+  # Exercise the opt-in installer leg without invoking the production network updater.
+  $id=[Guid]::NewGuid().ToString('N')
+  $tx=Join-Path $dir ('.daste-update-'+$id)
+  [void][IO.Directory]::CreateDirectory($tx)
+  foreach($name in @('transaction.json','installing')){[IO.File]::WriteAllText((Join-Path $tx $name),'CI marker')}
+  Run-Setup $setup ($setupArgs+@('/DASTEUPDATE='+$id))
+  $embedded=Join-Path $tx 'payload.json'
+  if((Get-FileHash -LiteralPath $embedded).Hash -ne (Get-FileHash -LiteralPath $manifest).Hash){throw 'Missing or changed setup payload inventory'}
+  $plan=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($embedded))
+  foreach($entry in $plan.files){
+   if((Get-FileHash -LiteralPath (Join-Path $dir $entry.name)).Hash -ne $entry.hash){throw 'Installed bytes do not match updater inventory'}
+  }
+  foreach($name in @('transaction.json','installing','payload.json')){[IO.File]::Delete((Join-Path $tx $name))}
+  [IO.Directory]::Delete($tx,$false)
   if((Get-FileHash $ui).Hash -ne $uiHash){throw 'Reinstall overwrote user UI preferences'}
   $uninstall=Join-Path $dir 'unins000.exe'
   Run-Setup $uninstall @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')

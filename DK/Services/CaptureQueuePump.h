@@ -33,12 +33,13 @@ public:
    if(Clock::now()-lastStats_>=std::chrono::seconds(1)){control_.pendingClips.store(queue_.pending());lastStats_=Clock::now();}
   }catch(...){fail(SyncIssue::storageError);}
   if(!lease_)return;
-  auto item=mailbox_.take(lease_);if(!item)return;
   try{
-   auto saved=storage_.committedSnapshot(*item);
-   if(!saved||!(*saved==item->payload)||control_.stop.load()||!authority_.authorized()){fail(SyncIssue::sourceChanged);return;}
-   if(item->targets.empty())return;
-   if(!mailbox_.withCurrent(item->generation,[&]{return !control_.stop.load()&&authority_.authorized()&&storage_.enqueueCaptured(*item,*saved,authority_.local());}))fail(SyncIssue::queueRejected);
+   mailbox_.tryConsumeNext(lease_,[&](const AutoCaptureItem& item){
+    auto saved=storage_.committedSnapshot(item);
+    if(!saved||!(*saved==item.payload)||control_.stop.load()||!authority_.authorized()){fail(SyncIssue::sourceChanged);return;}
+    if(item.targets.empty())return;
+    if(!mailbox_.withCurrent(item.generation,[&]{return !control_.stop.load()&&authority_.authorized()&&storage_.enqueueCaptured(item,*saved,authority_.local());}))fail(SyncIssue::queueRejected);
+   });
   }catch(...){fail(SyncIssue::storageError);}
  }
 };

@@ -35,6 +35,8 @@ class CaptureMailbox{
  // Only background workers acquire this lock. UI/capture invalidation
  // never waits for a DPAPI or SQLite transaction.
  std::mutex commitMutex_;
+ // Serialize the FIFO consumer, not capture submissions or queue clears.
+ std::mutex consumerMutex_;
  std::atomic<std::uint64_t> epoch_{0};
  std::uint64_t next_=0;
  std::string profile_;
@@ -128,6 +130,13 @@ public:
    items_.push_back({id,crc,std::move(*projected),std::move(targets),ticket});
    bytes_+=n;accepted_.fetch_add(1);issue_.store(CaptureIssue::queued);return true;
   }catch(...){return false;}
+ }
+ // A second worker must not commit a later capture while the first is
+ // reading its source snapshot. Busy peers can still run their network turn.
+ template<class Consume> void tryConsumeNext(std::uint64_t lease,Consume consume){
+  std::unique_lock<std::mutex> turn(consumerMutex_,std::try_to_lock);
+  if(!turn)return;
+  if(auto item=take(lease))consume(*item);
  }
  std::optional<AutoCaptureItem> take(std::uint64_t lease){
   std::lock_guard<std::mutex> lock(mutex_);

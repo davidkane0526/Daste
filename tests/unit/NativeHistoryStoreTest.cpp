@@ -4,6 +4,7 @@
 #include "../../DK/Storage/NativeSettingsStore.h"
 #include "../../DK/Storage/NativeTrialJournal.h"
 #include "../../DK/Services/AutoCapturePolicy.h"
+#include "ArchiveImageFixtures.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -40,9 +41,86 @@ Db open(const std::string& path,int flags=SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREA
 void exec(sqlite3* db,const char* sql){assert(sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK);}
 std::int64_t scalar(sqlite3* db,const char* sql){auto q=sqlite_write::prepare(db,sql);assert(sqlite3_step(q.get())==SQLITE_ROW);return sqlite3_column_int64(q.get(),0);}
 std::string bytes(const std::string& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
+void archiveImagePreview(const std::string& path){
+ std::filesystem::remove(path);
+ {
+  NativeHistoryStore store(path);
+  NativeHistoryRepository repo(path,true);
+  const std::vector<std::uint8_t> jxr(test_image::jxr,test_image::jxr+sizeof(test_image::jxr));
+  const std::vector<std::uint8_t> png(test_image::png,test_image::png+sizeof(test_image::png));
+  const std::vector<std::uint8_t> pq(test_image::pq,test_image::pq+sizeof(test_image::pq));
+  std::vector<std::uint8_t> dib(44);
+  dib[0]=40;dib[4]=dib[8]=dib[12]=1;dib[14]=32;dib[40]=72;
+  const auto saved=store.saveLocal({{},"win32:test.exe",1000,{{"Image/JXR",jxr}}});
+  assert(saved.status==LocalSaveStatus::inserted);
+  const auto images=repo.queryLayers("",0,10,2).second;
+  assert(images.rows.size()==1&&images.rows.front().id==saved.id);
+  assert(extendedHdrName("HEIC")&&extendedHdrName("ImAge/AvIf")&&extendedHdrName("jpeg xr"));
+  assert(!extendedHdrName("a.jxr")&&!extendedHdrName("image/jxr;path=x")&&!extendedHdrName("image/png"));
+  assert(!extendedHdrName(std::string_view("image/jxr\0x",11)));
+  const auto raw=open(path);
+  auto candidates=[&](ClipId id){
+   auto query=archive_image::candidates(raw.get(),id);std::vector<std::string> names;int rc;
+   while((rc=sqlite3_step(query.get()))==SQLITE_ROW)
+    names.emplace_back(reinterpret_cast<const char*>(sqlite3_column_text(query.get(),0)));
+   assert(rc==SQLITE_DONE);return names;
+  };
+  ClipboardPayload portable;assert(portable.addCopy(ClipboardFormatId::dib,dib.data(),dib.size())==ClipboardPayloadStatus::ok);
+  const auto mixed=store.saveLocal({portable,"win32:test.exe",1001,{{"CF_DIB",dib},{"PNG",png},{"Image/JXR",jxr}}});
+  assert(mixed.status==LocalSaveStatus::inserted);
+  assert(candidates(mixed.id)==(std::vector<std::string>{"Image/JXR","PNG","CF_DIB"}));
+  const auto card=repo.queryLayers("",0,10,2).second.rows.at(0);
+  const auto full=repo.detail(mixed.id);
+  assert(card.id==mixed.id&&!full.revision.complete);
+#ifdef _WIN32
+  for(const auto* image:{&card.preview,&full.image}){
+   assert(image->hdrEncoding==Thumbnail::HdrEncoding::scRgb&&image->hdrPixels);
+   assert(image->hdrWidth==2&&image->hdrHeight==1);
+   assert(*image->hdrPixels==(std::vector<std::uint16_t>{0x4400,0x3c00,0x3400,0x3c00,0x3000,0x3800,0x4000,0x3c00}));
+  }
+#else
+  assert(card.preview.width==1&&full.image.width==1&&!full.image.hdrPixels&&full.image.bgra.at(0)==72);
+#endif
+  const auto archive=store.readLocalNamed(mixed.id);
+  assert(archive&&archive->size()==3&&archive->back().name=="Image/JXR"&&archive->back().bytes==jxr);
+  assert(store.readPayload(mixed.id).status==ClipboardLoadStatus::unsupported);
+  // A non-image under a registered name cannot mask the real image. An
+  // earlier 8-bit PNG must not hide the 16-bit PQ alias either.
+  const auto alias=store.saveLocal({portable,"win32:test.exe",1002,{{"CF_DIB",dib},{"PNG",png},{"image/png",pq},{"HEIC",dib}}});
+  assert(alias.status==LocalSaveStatus::inserted);
+  assert(candidates(alias.id)==(std::vector<std::string>{"HEIC","PNG","image/png","CF_DIB"}));
+  const auto preview=repo.detail(alias.id);
+  const auto tile=repo.queryLayers("",0,10,2).second.rows.at(0);
+  assert(tile.id==alias.id);
+#ifdef _WIN32
+  assert(preview.image.hdrPixels&&preview.image.hdrEncoding==Thumbnail::HdrEncoding::pq);
+  assert(tile.preview.hdrPixels&&*tile.preview.hdrPixels==*preview.image.hdrPixels);
+#else
+  assert(preview.image.width==1&&tile.preview.width==1);
+#endif
+  const auto broken=store.saveLocal({portable,"win32:test.exe",1003,{{"JPEG XR",dib},{"CF_DIB",dib},{"CF_UNICODETEXT",{65,0,0,0}}}});
+  assert(broken.status==LocalSaveStatus::inserted);
+  // Exercise the real SQL limit without creating an over-limit clipboard or
+  // asking WIC to parse a large unsupported stream.
+  auto grow=sqlite_write::prepare(raw.get(),"UPDATE imported_formats SET bytes=zeroblob(8388609) WHERE clip_id=? AND ordinal=0");
+  sqlite_write::integer(grow.get(),1,broken.id);sqlite_write::changed(raw.get(),grow.get(),1);grow.reset();
+  const auto limit=sqlite3_limit(raw.get(),SQLITE_LIMIT_LENGTH,1024*1024);
+  assert(candidates(broken.id)==(std::vector<std::string>{"CF_DIB"}));
+  sqlite3_limit(raw.get(),SQLITE_LIMIT_LENGTH,limit);
+  const auto fallback=repo.detail(broken.id);
+  assert(fallback.text==u"A"&&fallback.image.width==1&&fallback.image.bgra.at(0)==72&&!fallback.image.hdrPixels);
+  assert(!fallback.revision.complete);
+  const auto ordinary=store.saveLocal({portable,"win32:test.exe",1004});
+  assert(ordinary.status==LocalSaveStatus::inserted&&repo.detail(ordinary.id).image.width==1);
+  const auto ordinaryCard=repo.queryLayers("",0,10,2).second.rows.at(0);
+  assert(ordinaryCard.id==ordinary.id&&ordinaryCard.preview.bgra.at(0)==72);
+ }
+ std::filesystem::remove(path);
+}
 }
 int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
+ archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
  {
@@ -405,6 +483,18 @@ int main(int argc,char** argv){
    } namedWriter;
    PayloadClipboardLoader loader(store,namedWriter);
    assert(loader.load({{3},PasteMode::Original}).loaded()&&namedWriter.result.size()==2);
+   // Ditto saves its format list backwards. Its single-clip LoadFormats
+   // enumerates Data.lID DESC (4 then 2), not raw archive order.
+   for(std::size_t i=0;i<namedWriter.result.size();++i){
+    const auto& expected=named->at(named->size()-1-i);
+    assert(namedWriter.result[i].name==expected.name&&namedWriter.result[i].bytes==expected.bytes);
+   }
+   // DASTECLP stores a sequence without the original Data.lID values.
+   NativeHistoryStore copied(":memory:");
+   const auto copiedId=copied.importClipContainer(store.exportClipContainer(3));
+   auto replay=copied.readPasteFormats(copiedId);
+   assert(copiedId>0&&replay&&replay->size()==2);
+   assert(replay->front().name=="CF_UNICODETEXT"&&replay->back().bytes==named->front().bytes);
    assert(store.readPayload(3).status==ClipboardLoadStatus::unsupported); // network projection unchanged
    assert(store.readLocalPreview(3).status==ClipboardLoadStatus::loaded&&store.readLocalPreview(3).payload==text);
 
@@ -443,6 +533,7 @@ int main(int argc,char** argv){
   auto keys=store.historyShortcuts();assert(keys.size()==4&&keys[0].id==2&&keys[0].group&&keys[0].code==577&&keys[1].id==2&&keys[1].action==HistoryShortcutAction::copyToGroup&&keys[1].code==578&&keys[2].id==3&&keys[2].global&&keys[3].id==4&&!keys[3].global);
   assert(!store.setHistoryShortcut(3,HistoryShortcutAction::copyToGroup,581,true));
   assert(store.readLocalNamed(4)&&store.readLocalNamed(4)->front().name=="CustomVendorFormat");
+  assert(store.readPasteFormats(4)->front().name=="CF_UNICODETEXT");
  }
  assert(bytes(legacy)==original);
  {
@@ -468,6 +559,7 @@ int main(int argc,char** argv){
    assert(target.setHistoryShortcut(5,HistoryShortcutAction::pasteOrOpen,581,true));assert(target.historyShortcuts().back().code==581&&target.historyShortcuts().back().global);
    assert(target.setHistoryShortcut(5,HistoryShortcutAction::pasteOrOpen,0,true)&&target.historyShortcuts().size()==3);
    assert(target.readLocalNamed(5)&&target.readLocalNamed(5)->front().name=="CustomVendorFormat");
+   assert(target.readPasteFormats(5)->front().name=="CF_UNICODETEXT");
    assert(!target.mergeNativeSnapshot(mergedPath,"backup-fixture").committed&&target.count()==5);
    assert(prefs.text(u"DasteStandaloneIdentityV1",u"")==u"current-identity");
    assert(prefs.setInteger(u"DasteAppearance",2));
@@ -545,7 +637,21 @@ int main(int argc,char** argv){
  {NativeHistoryStore target(bad);auto r=target.importDitto(legacy);
   assert(r.committed&&r.formats==6);
   assert(target.readLocalNamed(3)->size()==4&&target.readPasteFormats(3)->size()==3);
-  assert(target.readPasteFormats(3)->back().name=="Rich Text Format");
+  const auto archived=target.readLocalNamed(3),replayed=target.readPasteFormats(3);
+  assert(archived->back().name=="Rich Text Format"&&archived->at(2).name=="CF_METAFILEPICT");
+  assert(replayed->front().name=="Rich Text Format"&&replayed->front().bytes==archived->back().bytes);
+  assert(replayed->at(1).name=="CF_UNICODETEXT"&&replayed->back().name=="CustomVendorFormat");
+  // Removing one format from an already partial archive must not delete
+  // and rebuild unrelated rows or try to insert the partial marker twice.
+  {auto check=open(bad);exec(check.get(),
+    "CREATE TRIGGER keep_survivors BEFORE DELETE ON imported_formats "
+    "WHEN old.clip_id=3 AND old.ordinal<>2 BEGIN SELECT RAISE(ABORT,'survivor rewritten'); END;");}
+  assert(target.removeClipFormat(3,"CustomVendorFormat"));
+  assert(!target.removeClipFormat(3,"CustomVendorFormat"));
+  {auto check=open(bad);assert(scalar(check.get(),
+    "SELECT count(*) FROM imported_formats WHERE clip_id=3 AND ordinal IN(4,7,8)")==3);}
+  const auto edited=target.readPasteFormats(3);
+  assert(edited&&edited->size()==2&&edited->front().name=="Rich Text Format"&&edited->back().name=="CF_UNICODETEXT");
   assert(target.readPasteFormats(2)->size()==2); // strict writer still rejects handle + text
   NativeHistoryRepository repo(bad);
   auto rows=repo.queryLayers("",0,48,0,1).second.rows;
@@ -595,6 +701,15 @@ int main(int argc,char** argv){
    auto preview=reopened.readLocalPreview(mixedSaved.id);assert(preview.status==ClipboardLoadStatus::loaded&&preview.payload.contains(ClipboardFormatId::html)&&preview.payload.contains(ClipboardFormatId::unicodeText));
    NativeHistoryRepository repo(namedPath);auto detail=repo.detail(mixedSaved.id);assert(detail.text==u"A"&&detail.htmlMarkup&&!detail.revision.complete);
    assert(!syncStore.select(mixedSaved.id,1,sync::HistorySelection::automatic,false));
+   // A native local-only clip is also origin=1, but starts at ordinal zero.
+   assert(reopened.readPasteFormats(mixedSaved.id)->front().name=="CF_UNICODETEXT");
+   assert(reopened.removeClipFormat(mixedSaved.id,"CF_UNICODETEXT"));
+   auto nativeEdited=reopened.readPasteFormats(mixedSaved.id);
+   assert(nativeEdited&&nativeEdited->size()==2&&nativeEdited->front().name=="HTML Format"&&nativeEdited->back().name=="Vendor.Custom");
+   assert(reopened.removeClipFormat(mixedSaved.id,"HTML Format"));
+   assert(!reopened.removeClipFormat(mixedSaved.id,"Vendor.Custom")); // no empty clip
+   auto last=reopened.readLocalNamed(mixedSaved.id);
+   assert(last&&last->size()==1&&last->front().bytes==mixed.named.back().bytes);
    LocalClipboardRecord word{text,"win32:winword.exe",10000,{{"CF_UNICODETEXT",{65,0,0,0}},{"Object Descriptor",{1}},{"Rich Text Format",{123,92,114,116,102,49,125,0}}}};
    auto w=reopened.saveLocal(word);assert(w.status==LocalSaveStatus::inserted);
    auto archive=reopened.readLocalNamed(w.id),paste=reopened.readPasteFormats(w.id);
@@ -665,5 +780,6 @@ int main(int argc,char** argv){
   }
   std::filesystem::remove(namedPath);
  }
+ archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
 }

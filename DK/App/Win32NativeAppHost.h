@@ -148,8 +148,15 @@ public:
   MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
-    if(!runtime_->running()){diagnostics::line("capture_runtime_stopped");lost=true;break;}
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
+    if(!runtime_->running()){
+     platform_->captureStatus().connected(false);
+     if(!source_&&!review_&&lease_&&*lease_&&runtime_->recoverLostListener(state==win32::OtherHostState::absent)){
+      platform_->captureStatus().connected(true);
+      previousPid=0;consecutive=0;scanUnknown=false;continue;
+     }
+     diagnostics::line("capture_runtime_stopped");lost=true;break;
+    }
     if(state==win32::OtherHostState::unknown){if(!scanUnknown)diagnostics::line("host_scan_unknown");scanUnknown=true;consecutive=0;previousPid=0;continue;}
     scanUnknown=false;
     if(state==win32::OtherHostState::present){

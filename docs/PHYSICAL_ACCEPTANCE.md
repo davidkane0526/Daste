@@ -17,3 +17,9 @@ While it runs, open the panel, view a real tagged HDR image, open a root and cas
 ## Current limitations
 
 Actual physical displays, optical measurement and the user's two devices are not available to the repository agent. These scenarios are not marked as passed by CI or this document. WIC HEIF/AVIF availability depends on installed codec extensions; profile-bearing and gain-map-only images are not decoded as native HDR by guessing.
+
+## Alpha 190 and the follow-up candidate
+
+- Published Alpha 190 is from `be5d97b89a8acd01c6df58d2d30b43f5c90425bf`. The Windows setup, portable ZIP and both SHA-256 files match [CI #517](https://github.com/davidkane0526/Daste/actions/runs/49136502665) byte-for-byte. Edge and Chrome (direct and automatic replay) passed. Word and Excel were blocked because the runner had no registered Office application. Older desktop Office evidence is not Alpha 190 evidence.
+- A separate `published-upgrade189-190` job runs the actual published Alpha 189 updater with the actual Alpha 190 feed, on a disposable Windows VM only. Its JSON report is the acceptance record. A Linux PowerShell replay of genuine package bytes verifies file rollback and data preservation, but does not prove a Windows installation or physical interruption.
+- The follow-up candidate includes diagnostic, synchronization order, format replay, HDR archive handling and updater changes. Do not interpret simulator, Linux CTest, cross-compilation or an HDR codec reference decode as a real Windows crash diagnosis, two-device sync test, or physical HDR result. Do not use an existing local database, user clipboard or installed app for CI simulations.
