@@ -224,6 +224,14 @@ jobs:
           path: build/application-clipboard/
           if-no-files-found: warn
           retention-days: 14
+      - name: Preserve native debug symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-debug-symbols
+          path: build/standalone-only/Testing/Temporary/symbols/Daste.pdb
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4

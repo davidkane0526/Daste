@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <filesystem>
+#include "NativeDiagnostics.h"
 #include "Win32NativeAppHost.h"
 #include "../Adapters/Win32NativeStartupChoice.h"
 #include "../Adapters/Win32ClipboardSnapshot.h"
@@ -54,7 +55,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  }
  static void CALLBACK foregroundEvent(HWINEVENTHOOK,DWORD,HWND hwnd,LONG,LONG,DWORD,DWORD)noexcept{if(instance_)instance_->remember(hwnd);}
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
-  if(msg==WM_CLOSE){PostQuitMessage(0);return 0;}
+  if(msg==WM_CLOSE){dk::diagnostics::line("owner_close_requested");PostQuitMessage(0);return 0;}
   if(msg==WM_TIMER&&wp==quickTimer&&instance_){instance_->completeQuickPaste();return 0;}
   if(msg==WM_TIMER&&wp==restoreTimer&&instance_){instance_->completeBufferRestore();return 0;}
   if(msg==WM_TIMER&&wp==copyTimer&&instance_){instance_->completeBufferCopy();return 0;}
@@ -461,7 +462,7 @@ public:
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
   if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=16)))return;
-   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy)PostQuitMessage(0);}
+   if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
    else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
@@ -474,7 +475,7 @@ public:
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
-   else if(cmd==10){auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion);MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
+   else if(cmd==10){auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n"+(backend_->settings().integer(u"DasteLanguage",1)==1?L"本地运行日志及崩溃记录：":L"Local logs and crash dumps:")+L"\n%LOCALAPPDATA%\\Daste\\Diagnostics";MessageBoxW(owner_,about.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);}
  }
  // The installed self-test calls the exact same dispatch as the tracked
  // popup; no test-only command messages or access to the real profile.
@@ -545,7 +546,7 @@ std::wstring chooseSource(){
  ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste or Ditto history database";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
-int warning(const wchar_t* text){MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
+int warning(const wchar_t* text){dk::diagnostics::line("application_warning");MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
 int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
@@ -565,7 +566,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
    if(!explicitPolicy){
    NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved));
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
-   ui.activate(false);return host.run();
+   ui.activate(false);const auto result=host.run();if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
    }
   }
  }
@@ -576,7 +577,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
- ui.activate(false);return host.run();
+ ui.activate(false);const auto result=host.run();if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
 }
 // Import into a fresh independent profile, never into the active legacy file
 // or an existing native profile. Only a fully committed and checked import
@@ -790,11 +791,36 @@ int selfTest(bool acrylic=false){
  return 0;
 }
 }
+static void cleanupResolvedUpdates()noexcept{
+ try{
+  wchar_t exe[32768]{},sys[32768]{};const auto n=GetModuleFileNameW(nullptr,exe,32768),s=GetSystemDirectoryW(sys,32768);
+  if(!n||n>=32768||!s||s>=32768)return;
+  const auto root=std::filesystem::path(exe).parent_path();
+  if(!std::filesystem::exists(root/L"Daste-version.txt"))return;
+  bool found=false;std::error_code ec;
+  for(std::filesystem::directory_iterator it(root,ec),end;!ec&&it!=end;it.increment(ec))if(it->path().filename().wstring().rfind(L".daste-update-",0)==0){found=true;break;}
+  if(!found)return;
+  const auto script=root/L"DasteUpdate.ps1";const DWORD a=GetFileAttributesW(script.c_str());
+  if(a==INVALID_FILE_ATTRIBUTES||(a&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return;
+  const auto powershell=std::filesystem::path(sys)/L"WindowsPowerShell/v1.0/powershell.exe";
+  std::wstring cmd=L"\""+powershell.wstring()+L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script.wstring()+L"\" -CleanupResolved";
+  STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+  if(CreateProcessW(powershell.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
+ }catch(...){}
+}
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+ dk::diagnostics::Session diagnosticSession;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  try{
   int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
   struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
+  if(argc==3&&std::wstring_view(argv[1])==L"--diagnostics-crash-test"){
+   wchar_t allowed[8]{};if(GetEnvironmentVariableW(L"DASTE_DIAGNOSTICS_TEST",allowed,8)!=1||allowed[0]!=L'1')return 51;
+   SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
+   if(!dk::diagnostics::initialize(argv[2]))return 52;
+   RaiseException(0xe000da58,EXCEPTION_NONCONTINUABLE,0,nullptr);return 53;
+  }
+  if(!(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic")))dk::diagnostics::initialize();
   if(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic")){try{return selfTest(std::wstring_view(argv[1])==L"--self-test-acrylic");}catch(...){return 99;}}
   if(argc==2&&std::wstring_view(argv[1])==L"--forget"){
    // Remove the discovery pointer first; no silent native auto-start remains.
@@ -828,6 +854,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   if(noConsentPrompt&&dk::win32::customProfileDirectory().empty())
    return warning(L"--no-consent-prompt requires an explicit --profile-dir.");
   if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
+  if(dk::win32::customProfileDirectory().empty())cleanupResolvedUpdates();
   bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true;
   if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){
    const auto source=chooseSource();if(source.empty())return 0;
@@ -888,5 +915,5 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   const auto result=host.run();
   if(result)warning(L"Native host stopped safely after capture failure or a competing clipboard host was detected.");
   return result;
- }catch(...){return warning(L"Native startup failed; original history was not switched or deleted.");}
+ }catch(...){dk::diagnostics::line("main_cpp_exception");return warning(L"Native startup failed; original history was not switched or deleted. See %LOCALAPPDATA%\\Daste\\Diagnostics.");}
 }

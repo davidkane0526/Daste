@@ -1,5 +1,6 @@
 #pragma once
 #include "Win32NativePlatform.h"
+#include "NativeDiagnostics.h"
 #ifdef DASTE_NATIVE_BACKEND_ONLY
 #include "../Adapters/Win32NativeTools.h"
 #endif
@@ -142,16 +143,26 @@ public:
  int run()noexcept{
   if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::running)return 1;
   const UINT_PTR monitor=SetTimer(nullptr,0,500,nullptr);
-  if(!monitor){stop();return 1;}
-  MSG msg{};int result=0;bool lost=false;
+  if(!monitor){diagnostics::line("host_monitor_timer_failed",GetLastError());stop();return 1;}
+  diagnostics::line("host_running");
+  MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
-    if(!runtime_->running()||win32::otherClipboardHostRunning()){lost=true;break;}
+    if(!runtime_->running()){diagnostics::line("capture_runtime_stopped");lost=true;break;}
+    DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
+    if(state==win32::OtherHostState::unknown){if(!scanUnknown)diagnostics::line("host_scan_unknown");scanUnknown=true;consecutive=0;previousPid=0;continue;}
+    scanUnknown=false;
+    if(state==win32::OtherHostState::present){
+     consecutive=pid==previousPid?consecutive+1:1;previousPid=pid;
+     if(consecutive>=6){diagnostics::line("confirmed_competing_host",pid);lost=true;break;}
+    }else{consecutive=0;previousPid=0;}
     continue;
    }
-   TranslateMessage(&msg);DispatchMessageW(&msg);
+   diagnostics::noteMessage(msg.message);TranslateMessage(&msg);DispatchMessageW(&msg);
   }
-  KillTimer(nullptr,monitor);stop();return result<0||lost?1:static_cast<int>(msg.wParam);
+  if(result<0)diagnostics::line("get_message_failed",GetLastError());
+  else if(!lost)diagnostics::line("message_loop_quit",static_cast<DWORD>(msg.wParam));
+  KillTimer(nullptr,monitor);stop();diagnostics::line("host_stopped",result<0||lost?1:0);return result<0||lost?1:static_cast<int>(msg.wParam);
  }
  bool stop()noexcept{
   if(GetCurrentThreadId()!=owner_||!lifecycle_.stop())return false;

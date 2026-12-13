@@ -10,3 +10,11 @@ CI: self-test covers simulated old-file rename, new-file rename, completed repla
 
 ## Alpha 103 Windows PowerShell compatibility correction
 Run 47808415095: both Windows builds and UI passed; updater self-test rejected a recovery record before native CTest setup. Windows PowerShell 5.1 JSON array enumeration differs from modern PowerShell; normalize the assigned result, preserve explicit empty-string original hash for new files, assert three individual records round-trip, and report the failing record field and test stack. Prior generic error does not prove which field failed; rerun required. All original managed-path, duplicate and hash checks retained.
+
+
+## Standalone cleanup and diagnostics
+Resolved legacy .daste-update-GUID transactions were historically retained indefinitely. The standalone updater now prunes only positively identified committed or rolled-back legacy journals with recognized managed contents. Pending, unmarked, foreign or reparse-point workspaces remain untouched. Successful current transactions and resolved failed transactions remove their temporary copies; unresolved recovery data is retained. Startup requests the same cleanup under the old updater mutex. No database, manual backup or user UI settings are removed.
+
+Local diagnostics are written to %LOCALAPPDATA%\\Daste\\Diagnostics, with bounded per-session logs and minidumps (not full memory dumps); old recognized files rotate at startup. Dumps may contain incidental private memory, so do not upload automatically. Runtime exit reasons distinguish capture failure, competing process, process scan uncertainty and actual unhandled exceptions. Process enumeration failure no longer triggers immediate termination; a same-session competing PID must be confirmed for six polls. An isolated deliberate crash fixture verifies the log and MDMP header. No physical crash root cause is asserted without user evidence.
+
+A duplicate launch from the same executable path is ignored by the already-running host's periodic process scan (the startup mutex still rejects the duplicate). Logs and dumps remain local. The About dialog includes the diagnostics location; standalone CI preserves exact build PDB separately from the installer.

@@ -3,6 +3,7 @@
 #pragma once
 namespace dk_native {
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+ dk::diagnostics::noteMessage(msg);
  switch(msg) {
  case WM_MEASUREITEM:if(activeMenu&&activeMenu->measure(hwnd,reinterpret_cast<MEASUREITEMSTRUCT*>(lp)))return TRUE;break;
  case WM_DRAWITEM:if(activeMenu&&activeMenu->draw(reinterpret_cast<DRAWITEMSTRUCT*>(lp))){SetPropW(hwnd,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return TRUE;}break;

@@ -77,20 +77,39 @@ public:
  NativeHostLease& operator=(const NativeHostLease&)=delete;
  explicit operator bool()const noexcept{return mutex_!=nullptr;}
 };
-inline bool otherClipboardHostRunning()noexcept{
- if(isolatedHostScope())return false;
+enum class OtherHostState { absent, present, unknown };
+inline OtherHostState otherClipboardHostState(DWORD* foundPid=nullptr,bool ignoreSameBinary=false)noexcept{
+ if(foundPid)*foundPid=0;
+ if(isolatedHostScope())return OtherHostState::absent;
  DWORD ownSession=0;const DWORD own=GetCurrentProcessId();
- if(!ProcessIdToSessionId(own,&ownSession))return true;
- HANDLE h=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(h==INVALID_HANDLE_VALUE)return true;
+ if(!ProcessIdToSessionId(own,&ownSession))return OtherHostState::unknown;
+ HANDLE h=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(h==INVALID_HANDLE_VALUE)return OtherHostState::unknown;
  PROCESSENTRY32W e{};e.dwSize=sizeof(e);
- if(!Process32FirstW(h,&e)){CloseHandle(h);return true;}
- bool found=false;
+ if(!Process32FirstW(h,&e)){CloseHandle(h);return OtherHostState::unknown;}
+ bool found=false,uncertain=false;
  do{
   if(e.th32ProcessID==own)continue;
   if(_wcsicmp(e.szExeFile,L"Daste.exe")&&_wcsicmp(e.szExeFile,L"Ditto.exe")&&_wcsicmp(e.szExeFile,L"DasteNative.exe")&&_wcsicmp(e.szExeFile,L"DasteNativeCandidate.exe"))continue;
-  DWORD session=0;if(!ProcessIdToSessionId(e.th32ProcessID,&session)||session==ownSession){found=true;break;}
+  DWORD session=0;if(!ProcessIdToSessionId(e.th32ProcessID,&session)){uncertain=true;continue;}
+  if(session==ownSession){
+   // A second launch of the same standalone executable is denied by our
+   // host mutex; its startup warning may remain open for minutes. It is
+   // not a second listener and must not terminate the existing host.
+   if(ignoreSameBinary&&_wcsicmp(e.szExeFile,L"Daste.exe")==0){
+    wchar_t ownPath[32768]{},peerPath[32768]{};DWORD size=32768;
+    const DWORD ownLength=GetModuleFileNameW(nullptr,ownPath,32768);
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,e.th32ProcessID);
+    if(!process){uncertain=true;continue;}
+    const BOOL queried=QueryFullProcessImageNameW(process,0,peerPath,&size);CloseHandle(process);
+    if(!queried||!ownLength||ownLength>=32768){uncertain=true;continue;}
+    if(_wcsicmp(ownPath,peerPath)==0)continue;
+   }
+   found=true;if(foundPid)*foundPid=e.th32ProcessID;break;
+  }
  }while(Process32NextW(h,&e));
  const DWORD err=GetLastError();CloseHandle(h);
- return found||err!=ERROR_NO_MORE_FILES;
+ if(found)return OtherHostState::present;
+ return uncertain||err!=ERROR_NO_MORE_FILES?OtherHostState::unknown:OtherHostState::absent;
 }
+inline bool otherClipboardHostRunning()noexcept{return otherClipboardHostState()!=OtherHostState::absent;}
 }

@@ -10,7 +10,11 @@ target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 if(MSVC)
-  target_compile_options(Daste PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+  target_compile_options(Daste PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/Zi>)
+  target_link_options(Daste PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
+  add_custom_command(TARGET Daste POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:Daste>" "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols/Daste.pdb" VERBATIM)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_language(RC)

@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeBackend.h"
+#include "NativeDiagnostics.h"
 #include "../Storage/NativeSettingsStore.h"
 #include "../Adapters/Win32NativeCaptureSession.h"
 #include "../Adapters/Win32ClipboardPayloadWriter.h"
@@ -41,16 +42,17 @@ public:
   try{
    stop_.store(false);std::promise<bool> ready;auto result=ready.get_future();
    capture_=std::thread([this,ready=std::move(ready)]()mutable{
+    ULONG guarantee=64*1024;SetThreadStackGuarantee(&guarantee);
     bool signalled=false;
     try{
      NativeHistoryStore store(path_,false);
      NativeSettingsStore workerSettings(path_);
      win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_,&workerSettings);
      session.startWriter([this]{return std::make_unique<NativeHistoryStore>(path_,false);});
-     const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
+     const bool started=session.start(true);diagnostics::line(started?"capture_worker_started":"capture_worker_start_failed");running_.store(started);ready.set_value(started);signalled=true;
      if(started){
       while(!stop_.load()){
-       if(!session.pump())break;
+       if(!session.pump()){diagnostics::line("capture_pump_stopped");break;}
        int queued=1;
        if(bufferStatus_.compare_exchange_strong(queued,2)){
         bool saved=false;
@@ -65,12 +67,12 @@ public:
        }
        const auto request=saveRequested_.exchange(0);
        if(request){const int requested=static_cast<int>(request&255)-2;auto result=session.saveCurrent(request>>8);if(requested>=0&&(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(static_cast<unsigned>(requested),result.id)){if(notify_)notify_(context_,result.id);}}
-       if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED)break;
+       if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED){diagnostics::line("capture_wait_failed",GetLastError());break;}
       }
       session.stop();
      }
-    }catch(...){if(!signalled)try{ready.set_value(false);}catch(...){}}
-    running_.store(false);
+    }catch(...){diagnostics::line("capture_worker_exception");if(!signalled)try{ready.set_value(false);}catch(...){}}
+    diagnostics::line(stop_.load()?"capture_worker_normal_stop":"capture_worker_unexpected_stop");running_.store(false);
    });
    if(result.get()&&running_.load())return true;
   }catch(...){}
