@@ -1,0 +1,212 @@
+// Part of EmbeddedHistory.h: panel state, settings pages, view rows and query requests.
+// Include only from EmbeddedHistory.h, in the order listed there.
+#pragma once
+namespace dk_native {
+dk::D2DRenderer renderer;
+dk::UiStyle uiStyle;
+dk::UiConfigWatch uiWatch;
+dk::UiRemoteWorker remoteUi;
+dk::NativeUpdateSession nativeUpdate;
+bool updateView=false;int updateSelection=0;float updateDisplay=0.f;
+dk::UiRemoteStatus remoteStatus=dk::UiRemoteStatus::idle;
+bool remoteAuto=true,remoteManual=false;int remoteHighwater=0,nativeAvailable=-1;
+HWINEVENTHOOK foregroundHook=nullptr;
+unsigned modalDepth=0;
+unsigned uiRevision=0;std::string uiLastText;
+dk::CardLayout layout;
+dk::PinnedStack pinStack;
+std::int64_t pinnedPressId=0;
+dk::ScrollMotion motion;
+dk::WheelSteps wheelVertical,wheelHorizontal;
+dk::VisualProgress pageReveal,selectionReveal;
+std::size_t visualSelection=static_cast<std::size_t>(-1);
+dk::PageSelection selection;
+dk::CardDrag drag;
+dk::CardDrop dropTarget=dk::CardDrop::none;
+std::size_t reorderTarget=static_cast<std::size_t>(-1);
+bool reorderBefore=true;
+struct PendingOrder {std::int64_t id=0,scope=0;double rank=0;bool pinned=false;};
+PendingOrder pickedOrder;
+std::wstring operationNotice;
+constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,protectedImportTimer=514,pinStackTimer=517;
+ constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
+ constexpr UINT idleCacheDelayMs=10000;
+ ULONGLONG idleCacheSince=0;
+ void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;}
+ void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
+ void trimIdleCache(HWND hwnd){
+   KillTimer(hwnd,idleCacheTimer);
+   if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;return;}
+   const auto elapsed=GetTickCount64()-idleCacheSince;
+   if(elapsed<idleCacheDelayMs){if(!SetTimer(hwnd,idleCacheTimer,static_cast<UINT>(idleCacheDelayMs-elapsed),nullptr))idleCacheSince=0;return;}
+   idleCacheSince=0;
+   // Keep the swap chain, material host, window and page. Only disposable
+   // render caches are released after a genuinely hidden interval.
+   renderer.clearBitmaps();
+   SetPropW(hwnd,L"Daste.HeaderLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.headerCacheSize()+1)));
+   SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));
+   SetPropW(hwnd,L"Daste.BitmapCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheBytes()+1)));
+   SetPropW(hwnd,L"Daste.BitmapCacheCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheCount()+1)));
+   auto count=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleCacheTrims"));
+   SetPropW(hwnd,L"Daste.IdleCacheTrims",reinterpret_cast<HANDLE>(count+1));
+ }
+ dk::FrameRecovery frameRecovery;
+ void resetFrameRecovery(HWND hwnd){KillTimer(hwnd,frameRecoveryTimer);frameRecovery.reset();}
+ void scheduleFrameRecovery(HWND hwnd){
+   if(!IsWindowVisible(hwnd)||IsIconic(hwnd))return;
+   const auto delay=frameRecovery.failureDelay();
+   if(delay&&!SetTimer(hwnd,frameRecoveryTimer,delay,nullptr))frameRecovery.cancel();
+   SetPropW(hwnd,L"Daste.FrameRecovery",reinterpret_cast<HANDLE>(UINT_PTR(frameRecovery.attempts()+1)));
+ }
+ unsigned materialRetryAttempts=0;
+ bool materialRetryArmed=false;
+ void cancelMaterialRetry(HWND hwnd){KillTimer(hwnd,materialRetryTimer);materialRetryArmed=false;}
+ void scheduleMaterialRetry(HWND hwnd){
+   if(!materialRetryArmed&&materialRetryAttempts<4&&IsWindowVisible(hwnd)&&renderer.materialRetryPending())
+      materialRetryArmed=SetTimer(hwnd,materialRetryTimer,150,nullptr)!=0;
+ }
+ void refreshVisibleMaterial(HWND hwnd){
+   if(!IsWindowVisible(hwnd))return;
+   cancelMaterialRetry(hwnd);materialRetryAttempts=0;resetFrameRecovery(hwnd);
+   renderer.retryMaterialIfNeeded();renderer.ensure(hwnd);
+   InvalidateRect(hwnd,nullptr,FALSE);
+   UpdateWindow(hwnd);
+   scheduleMaterialRetry(hwnd);
+ }
+dk::PanelTransition transition;
+RECT restingRect{};
+bool animationPreference=true,materialPreference=true,settingsOpen=false;
+constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
+int materialMode=defaultMaterial;
+long backgroundColor=-1; // RGB, or -1 to follow the current theme.
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage };
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Secure sync",L"Pairing preparation",L"Sync details",L"Display and HDR"};
+dk::core::SyncSetup syncSetup;
+std::wstring syncLocalName;
+int settingsSelection=0,settingsPage=appearancePage;
+dk::display::Snapshot displayInfo;
+void refreshDisplayInfo(HWND hwnd,bool force){
+ if(!settingsOpen||settingsPage!=displayPage)return;
+ auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+ if(!force&&monitor==displayInfo.monitor)return;
+ displayInfo=dk::display::query(monitor);
+ SetPropW(hwnd,L"Daste.DisplayProbe",reinterpret_cast<HANDLE>(INT_PTR(1)));
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
+bool settingsIndexOpen=false;int settingsIndexSelection=0;
+dk::VisualProgress settingsReveal;
+int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
+bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
+bool highContrast=false,darkAppearance=false,historyReady=false;
+int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12;
+ int systemAcrylicTint=12,systemAcrylicLuminosity=65;
+std::uint64_t hoverStarted=0;
+float hoverStrength=1.f;
+const wchar_t* tr(const wchar_t* s){return dk::translate(s,language==1);}
+bool boardsOpen=false;
+std::size_t boardSelection=0;
+struct ViewRow { std::int64_t id; std::wstring summary; int kind; std::wstring time; dk::Thumbnail preview; bool favorite=false; std::wstring ownerExe; std::shared_ptr<const dk::Thumbnail> appIcon; double sortOrder=0,stickyOrder=-2147483647.; std::int64_t bytes=0; int summaryChars=0; std::int64_t crc=0; bool partial=false; std::wstring savedFormats; };
+struct ViewPage { std::vector<ViewRow> rows; std::size_t pinned=0;bool pinsMore=false; bool more=false; std::vector<dk::Board> boards; dk::ClipDetail detail; std::uint64_t queryUs=0,thumbnailHits=0,thumbnailMisses=0;std::size_t thumbnailCacheBytes=0; };
+struct Request { std::string query; std::int64_t before=0; int kind=0; std::int64_t board=0,detailId=0; bool favorites=false; };
+using Worker=dk::LatestQuery<Request,ViewPage>;
+std::unique_ptr<Worker> worker;
+bool archivePreview=false;
+std::shared_ptr<dk::app::INativeTrialSession> nativeTrial;
+dk::app::NativeTrialController nativeTrialController;
+bool nativeScope(){return nativeTrial||dk::panel::nativeProfile();}
+ bool persistSyncProfile(){return !nativeScope()||(!nativeTrial&&dk::panel::services().allowsPersistentNativeSync());}
+bool nativeCaptureActive(){return nativeTrial?nativeTrialController.active():dk::panel::backend().captureControl().connected();}
+constexpr UINT_PTR nativeCaptureMonitor=527;
+void stopLiveSync();
+void restoreSyncService(HWND owner);
+void chooseDeviceTransfer(HWND hwnd);
+bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
+void requestPreview(HWND hwnd);
+ViewPage page;
+std::string query;
+std::vector<std::int64_t> cursors{0},previousPageCursors;
+bool loading=false;
+int filter=0;
+std::int64_t board=0;
+bool favorites=false;
+int themeMode=0,accentIndex=0;
+constexpr UINT32 accentColors[]={0xff9f0a,0xffb020,0x3b82f6,0x14b8a6,0xa78bfa,0xef5da8};
+constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
+int settingCount(){return settingsPage==layoutPage?6:8;}
+bool syncReadOnly(int i);
+bool nativeSettingSupported(int){return true;}
+bool nativeSettingReadOnly(int i){
+ if(syncReadOnly(i))return true;
+ if(!dk::panel::nativeProfile())return false;
+ return (settingsPage==enginePage&&(i==1||i==2))||
+        (settingsPage==historyPage&&i==4)||
+        (settingsPage==layoutPage&&i==4)||
+        (settingsPage==statsPage&&i<5)||
+        (settingsPage==systemPage&&i==6&&!dk::panel::services().allowsPersistentNativeSync());
+}
+int settingBank(){return (settingsPage/4)*4;}
+int settingTabCount(){return (std::min)(4,static_cast<int>(std::size(settingsTabs))-settingBank());}
+dk::PanelTheme palette=dk::darkPanel;
+HWND host=nullptr;
+std::size_t hovered=static_cast<std::size_t>(-1);
+dk::VisualProgress actionPulse;
+int lastQuickButton=0;
+int cardActionHover=0;std::int64_t lastQuickId=0;ULONGLONG lastQuickTick=0;
+bool previewing=false,detailLoading=false;
+dk::ClipDetail detail;
+dk::OwnedTextSurface previewSurface;
+HWND previewEdit=nullptr;HWND& previewHost=previewSurface.hwnd;
+COLORREF& previewKey=previewSurface.key;bool& previewKeyed=previewSurface.keyed;
+bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
+int readingMode=0; // 0 original, 11 Markdown, 12 code
+dk::AiConfig aiConfig;
+std::shared_ptr<dk::AiJob> aiJob;
+std::int64_t aiSource=0;
+constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,syncSettingsTimer=524,peerConnectionTimer=525;
+dk::BackgroundTaskGate databaseTaskGate;
+#ifdef DASTE_NATIVE_BACKEND_ONLY
+constexpr UINT_PTR toolTimer=529,dragFileTimer=530;
+dk::BackgroundTaskSlot<std::filesystem::path> dragFileJob{databaseTaskGate};
+dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
+#endif
+dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};
+constexpr UINT_PTR nativeTrialTimer=526;
+dk::BackgroundTaskSlot<dk::app::NativeArchiveResult> nativeTrialTask{databaseTaskGate};
+dk::ClipMutationRequest pendingMutation;
+bool mutationQuick=false;
+dk::BackgroundTaskSlot<dk::PreviewOverwriteResult> previewSave{databaseTaskGate};
+dk::BackgroundTaskGate syncSettingsGate;
+dk::BackgroundTaskSlot<dk::sync::win::WindowsSyncSettingsResult> syncSettingsTask{syncSettingsGate};
+bool syncSettingsLoading=false,syncSettingsReady=false,syncEnabled=false,syncReceiveToClipboard=false;
+std::string syncDeviceId,syncCertificatePin;
+std::vector<dk::core::PairCandidate> syncTrustedPeers;
+dk::BackgroundTaskGate peerConnectionGate;
+dk::BackgroundTaskSlot<dk::sync::PeerConnectionResult> peerConnectionTask{peerConnectionGate};
+std::shared_ptr<dk::sync::PeerConnectionControl> peerConnectionControl;
+dk::sync::PeerConnectionPhase peerConnectionLast=dk::sync::PeerConnectionPhase::idle;
+std::wstring peerConnectionHistoryPath;
+dk::core::DeviceIdentity peerConnectionPeer;
+std::uint16_t peerConnectionPort=0;
+std::wstring peerConnectionAddress;
+dk::sync::PeerConnectionMode peerConnectionMode=dk::sync::PeerConnectionMode::probe;
+// Application lifetime owner. Panel WM_DESTROY must not drain this service.
+dk::sync::SyncServiceFleet liveSync;
+HWND liveSyncHost=nullptr;
+UINT_PTR liveSyncTimer=0;
+// Separate host-owned invitation task: survives closing the clipboard panel.
+dk::BackgroundTaskGate inviteGate;
+dk::BackgroundTaskSlot<dk::sync::InviteResult> inviteTask{inviteGate};
+std::shared_ptr<dk::sync::InviteControl> inviteControl;
+HWND inviteHost=nullptr;constexpr UINT_PTR inviteTimer=0xDA58;
+dk::sync::InviteRequest pendingInvite;
+dk::sync::AutoCapturePolicy invitePolicy;
+bool inviteResume=false,inviteDisplayPending=false;
+std::wstring inviteStatus;
+
+std::string previewSavePath;
+std::int64_t previewSaveSource=0;
+bool previewSaveCloseOnSuccess=true,previewSaveAiResult=false,previewSaveWasEditing=true,previewSaveIsNew=false;
+HBRUSH previewBrush=nullptr;COLORREF previewBrushColor=CLR_INVALID;
+constexpr UINT previewCommand=WM_APP+173,visualSearchCommand=WM_APP+174;
+constexpr int previewEditId=101;
+} // namespace dk_native
