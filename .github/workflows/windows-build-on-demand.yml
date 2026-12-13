@@ -2,8 +2,8 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha186:
-        description: 'Publish verified independent Alpha 186 prerelease with Acrylic'
+      publish_alpha187:
+        description: 'Publish verified independent Alpha 187 prerelease with Acrylic'
         type: boolean
         default: false
   push:
@@ -167,7 +167,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha187-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -200,21 +200,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 186 package
+      - name: Preserve verified standalone Alpha 187 package
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-alpha186-win-x64
+          name: Daste-alpha187-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip
-            build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip.sha256
-            build/native-installer/Daste-alpha186-setup-x64.exe
-            build/native-installer/Daste-alpha186-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha187-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha187-win-x64.zip.sha256
+            build/native-installer/Daste-alpha187-setup-x64.exe
+            build/native-installer/Daste-alpha187-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha186-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha187-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -233,15 +233,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
-  publish-alpha186:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha186]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha186))
+  publish-alpha187:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha187]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha187))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha186-publication
+      group: daste-alpha187-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -250,7 +250,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha186-win-x64
+          name: Daste-alpha187-win-x64
           path: build/verified
       - name: Publish verified independent prerelease
         shell: pwsh
