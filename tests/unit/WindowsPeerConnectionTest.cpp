@@ -252,6 +252,35 @@ int main(){
     cc->cancel();lc->cancel();
     assert(sender.wait_for(15s)==std::future_status::ready&&sender.get().phase==S::stopped);
     assert(receiver.wait_for(15s)==std::future_status::ready&&receiver.get().phase==S::stopped);
+    // Two saved paths (direct beside relay): when the direct path is dead the
+    // same pinned session runs through the relay; once the direct path works
+    // a new connection uses it. Both sides keep their roles on both paths.
+    {
+     auto both=listen;both.address=L"127.0.0.1";both.port=0;both.backupAddress=L"relay";both.backupPort=relay.port;
+     auto dialer=connect;dialer.address=L"127.0.0.1";dialer.port=1;dialer.backupAddress=L"relay";dialer.backupPort=relay.port;
+     auto sameKind=dialer;sameKind.backupAddress=L"127.0.0.2";sameKind.backupPort=2;
+     assert(runSyncService(sameKind,std::make_shared<SyncServiceControl>()).phase==S::denied);
+     auto publicBackup=dialer;publicBackup.address=L"relay";publicBackup.port=relay.port;publicBackup.backupAddress=L"8.8.8.8";publicBackup.backupPort=52000;
+     assert(runSyncService(publicBackup,std::make_shared<SyncServiceControl>()).phase==S::denied);
+     auto fl=std::make_shared<SyncServiceControl>(),fc=std::make_shared<SyncServiceControl>();
+     auto server=std::async(std::launch::async,[&]{return runSyncService(both,fl);});
+     waitFor([&]{return fl->phase.load()==S::listening&&fl->boundPort.load()!=0;});
+     const auto directPort=fl->boundPort.load();assert(directPort!=relay.port);
+     auto client=std::async(std::launch::async,[&]{return runSyncService(dialer,fc);});
+     waitFor([&]{return fl->heartbeats.load()>=2&&fc->heartbeats.load()>=2;},40s);
+     assert(fc->channel.load()==SyncChannelKind::relay&&fl->channel.load()==SyncChannelKind::relay);
+     fc->cancel();assert(client.wait_for(15s)==std::future_status::ready&&client.get().phase==S::stopped);
+     waitFor([&]{return fl->phase.load()==S::listening;});
+     dialer.port=directPort;
+     auto fd=std::make_shared<SyncServiceControl>();
+     const auto before=fl->authenticatedSessions.load();
+     auto direct=std::async(std::launch::async,[&]{return runSyncService(dialer,fd);});
+     waitFor([&]{return fl->authenticatedSessions.load()>before&&fd->heartbeats.load()>=2;},40s);
+     assert(fd->channel.load()==SyncChannelKind::direct&&fl->channel.load()==SyncChannelKind::direct);
+     fd->cancel();fl->cancel();
+     assert(direct.wait_for(15s)==std::future_status::ready&&direct.get().phase==S::stopped);
+     assert(server.wait_for(15s)==std::future_status::ready&&server.get().phase==S::stopped);
+    }
     // A fresh pair of devices enrolls through the relay with a DASTE3 code.
     const auto cPath=tempPath(),dPath=tempPath();
     const auto c=runWindowsSyncSettingsJob({history,cPath,"Fixture C",{}});

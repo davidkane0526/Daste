@@ -33,9 +33,12 @@ inline std::uint16_t nextInvitationPort(unsigned preferred,const std::vector<Syn
  if(preferred<1||preferred>65534)return 0;
  for(unsigned offset=0;offset<65534;++offset){
   const unsigned p=1+(preferred-1+offset)%65534;bool conflict=false;
-  for(const auto& r:existing)if(r.role==PeerConnectionRole::listen&&r.port){
-   const unsigned used=r.port;
-   if(p<=used+1&&used<=p+1){conflict=true;break;}
+  for(const auto& r:existing)if(r.role==PeerConnectionRole::listen){
+   // A direct backup path listens too (SyncServiceRequest::backupPort).
+   for(const unsigned used:{unsigned(r.port),r.backupAddress.empty()||r.backupAddress==L"relay"?0u:unsigned(r.backupPort)}){
+    if(used&&p<=used+1&&used<=p+1){conflict=true;break;}
+   }
+   if(conflict)break;
   }
   if(!conflict)return static_cast<std::uint16_t>(p);
  }

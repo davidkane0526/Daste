@@ -70,6 +70,7 @@
 #include "../Services/StartupSyncConfig.h"
 #include "../Services/SyncDeviceConfig.h"
 #include "../Services/PairingInvite.h"
+#include "../Services/SyncBackupChannel.h"
 #include "../Services/AutoCaptureMailbox.h"
 #include "../Adapters/DatabaseMergeJob.h"
 #include "../Adapters/PreviewOverwriteJob.h"

@@ -30,6 +30,7 @@ public:
  std::uint64_t skipped()const noexcept{return control_?control_->skippedClips.load():0;}
  SyncIssue issue()const noexcept{return control_?control_->issue.load():SyncIssue::none;}
  SyncFault fault()const noexcept{return control_?control_->fault.load():SyncFault::none;}
+ SyncChannelKind channel()const noexcept{return control_?control_->channel.load():SyncChannelKind::none;}
  bool reconnect(bool includeOnline=false)noexcept{
   if(!control_||control_->stop.load()||!request_.explicitlyConfirmed)return false;
   const auto p=phase();

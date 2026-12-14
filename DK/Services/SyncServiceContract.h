@@ -24,6 +24,12 @@ struct SyncServiceRequest {
  // its access key (port is the relay port). Never saved in the startup record.
  std::wstring relayHost;
  std::string relayKey;
+ // Optional second path to the same peer, used with the same role: the
+ // relay endpoint name when the main address is direct, or a direct private
+ // IPv4 and port when the main address is the relay. Runtime only; its own
+ // profile record holds it (SyncBackupChannel.h), never the startup record.
+ std::wstring backupAddress;
+ std::uint16_t backupPort=0;
 };
 inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.richText?LiveProtocol::textImageRich:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;}
 // Same standalone C++20 implementation unit as the one-shot connection.
