@@ -44,7 +44,7 @@ permissions:
 
 jobs:
   portable-core:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '448923e3761cf0ab71d58ab7267b3419530abf5b' || !contains(github.event.head_commit.message, '[recheck-192-193]')
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && ((github.event.before == '448923e3761cf0ab71d58ab7267b3419530abf5b' && contains(github.event.head_commit.message, '[recheck-192-193]')) || (github.event.before == '9b4cf7d4228907d40e8301ea00e8697653844a54' && contains(github.event.head_commit.message, '[recheck-197-198]')))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +93,7 @@ jobs:
           retention-days: 7
 
   native-tests:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '448923e3761cf0ab71d58ab7267b3419530abf5b' || !contains(github.event.head_commit.message, '[recheck-192-193]')
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && ((github.event.before == '448923e3761cf0ab71d58ab7267b3419530abf5b' && contains(github.event.head_commit.message, '[recheck-192-193]')) || (github.event.before == '9b4cf7d4228907d40e8301ea00e8697653844a54' && contains(github.event.head_commit.message, '[recheck-197-198]')))) }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
@@ -371,6 +371,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  recheck-published-updater198:
+    name: Recheck immutable published Alpha 197 to 198 installer transaction
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '9b4cf7d4228907d40e8301ea00e8697653844a54' && contains(github.event.head_commit.message, '[recheck-197-198]')
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require harness-only changes and recheck the exact published packages
+        shell: powershell
+        env:
+          DASTE_E2E_PUBLISHED_UPGRADE: '197-198'
+        run: |
+          $ErrorActionPreference='Stop'
+          $source=(& git rev-parse 'HEAD~1').Trim()
+          if($LASTEXITCODE -or $source -cne '9b4cf7d4228907d40e8301ea00e8697653844a54'){throw 'Expected the published Alpha 198 source as parent'}
+          $changed=@(& git diff --name-only $source HEAD)
+          if($LASTEXITCODE -or ($changed -join ',') -cne '.github/workflows/windows-build-on-demand.yml,scripts/test-alpha198-in-app-update.ps1'){throw 'Only the workflow and upgrade test may differ'}
+          .\scripts\test-alpha198-in-app-update.ps1 -PreChannel -RecheckPublished -TargetSource $source -ExpectedPackageSha256 'dd8eb1c83e02599e5577ebd05cd5ef2aa8b424d1b0c777a663a5d5a85a180cc0' -ExpectedSetupSha256 'a8eb94be3f615e617658b4be55bc905fd4313341ea0934db08479cebd335e388'
+      - name: Preserve immutable upgrade recheck evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-upgrade197-198-recheck
+          path: ${{ runner.temp }}/daste-197-198.json
+          if-no-files-found: error
+          retention-days: 14
+
   verify-public-channel198:
     name: Upgrade 197 through the public in-app 198 channel
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-upgrade197-198]')
@@ -383,7 +416,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Run the previous desktop app against the promoted channel
         shell: powershell
         env:
@@ -391,9 +424,32 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding UTF8 | ConvertFrom-Json
-          $source=(& git rev-parse 'HEAD~1').Trim()
-          if($LASTEXITCODE -or $source -notmatch '^[0-9a-f]{40}$' -or $event.before -ne $source){throw 'Unexpected promotion parent'}
-          $changed=@(& git diff --name-only $source HEAD)
+          $parent=(& git rev-parse 'HEAD~1').Trim()
+          if($LASTEXITCODE -or $parent -notmatch '^[0-9a-f]{40}
+          if((Get-Content -LiteralPath ui/daste-release.txt -Raw).Trim() -cne 'DASTE-STANDALONE 1 198'){throw 'Incorrect program channel'}
+          $message=$event.head_commit.message
+          if($message -cnotmatch '(?m)^Daste-Zip-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed archive digest'}
+          $zip=$Matches[1]
+          if($message -cnotmatch '(?m)^Daste-Setup-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed installer digest'}
+          $setup=$Matches[1]
+          .\scripts\test-alpha198-in-app-update.ps1 -TargetSource $source -ExpectedPackageSha256 $zip -ExpectedSetupSha256 $setup
+      - name: Preserve public channel evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-upgrade197-198-in-app
+          path: ${{ runner.temp }}/daste-197-198.json
+          if-no-files-found: error
+          retention-days: 14
+ -or $event.before -ne $parent){throw 'Unexpected promotion parent'}
+          $source='9b4cf7d4228907d40e8301ea00e8697653844a54'
+          if($parent -cne $source){
+            $ancestor=(& git rev-parse 'HEAD~2').Trim()
+            if($LASTEXITCODE -or $ancestor -cne $source){throw 'Expected exact published source plus a harness-only recheck'}
+            $harness=@(& git diff --name-only $source $parent)
+            if($LASTEXITCODE -or ($harness -join ',') -cne '.github/workflows/windows-build-on-demand.yml,scripts/test-alpha198-in-app-update.ps1'){throw 'Unexpected change after published source'}
+          }
+          $changed=@(& git diff --name-only $parent HEAD)
           if($LASTEXITCODE -or ($changed -join ',') -cne 'docs/RELEASES.md,ui/daste-release.txt'){throw 'Expected only release metadata'}
           if((Get-Content -LiteralPath ui/daste-release.txt -Raw).Trim() -cne 'DASTE-STANDALONE 1 198'){throw 'Incorrect program channel'}
           $message=$event.head_commit.message

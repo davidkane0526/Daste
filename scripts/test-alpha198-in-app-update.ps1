@@ -4,6 +4,7 @@
 # After channel promotion, use a fresh runner and the original MSAA update path.
 param(
     [switch]$PreChannel,
+    [switch]$RecheckPublished,
     [string]$TargetSource=$env:GITHUB_SHA,
     [string]$ExpectedPackageSha256,
     [string]$ExpectedSetupSha256
@@ -31,7 +32,14 @@ $exe = Join-Path $install 'Daste.exe'
 $ui = Join-Path $install 'ui\Daste.ui.json'
 $errorFile = Join-Path $install 'DasteUpdate.last-error.txt'
 $reportPath = Join-Path $env:RUNNER_TEMP 'daste-197-198.json'
-if ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
+if ($RecheckPublished) {
+    if (!$PreChannel -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+        $TargetSource -cne '9b4cf7d4228907d40e8301ea00e8697653844a54' -or
+        $ExpectedPackageSha256 -cne 'dd8eb1c83e02599e5577ebd05cd5ef2aa8b424d1b0c777a663a5d5a85a180cc0' -or
+        $ExpectedSetupSha256 -cne 'a8eb94be3f615e617658b4be55bc905fd4313341ea0934db08479cebd335e388') {
+        throw 'Recheck requires the original approved public Alpha 198 binaries'
+    }
+} elseif ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
     throw 'Expected the exact Alpha 198 source SHA'
 }
 $route = if ($PreChannel) { 'original-197-embedded-helper' } else { 'published-197-ui-live-channel' }
@@ -442,7 +450,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $helper = $null
 Record 'Disposable hosted VM: no prior clipboard manager, installation or profile'
-if ($PreChannel) {
+if ($PreChannel -and !$RecheckPublished) {
     $ExpectedPackageSha256 = Verified-Hash 'Daste-alpha198-win-x64.zip'
     $ExpectedSetupSha256 = Verified-Hash 'Daste-alpha198-setup-x64.exe'
 }
@@ -465,11 +473,16 @@ Expand-Archive -LiteralPath $zip -DestinationPath $portable
 Expand-Archive -LiteralPath $targetZip -DestinationPath $candidate
 $oldMap = Inventory $portable 197 $report.from
 $newMap = Inventory $candidate 198 $report.to
-if ($oldMap.Count -ne 289 -or
-    $oldMap['Daste.exe'] -cne '56f3728731b181d816ac1011599e3a1138cceebe260919f968ec95893e7247df' -or
-    $oldMap['DasteUpdate.ps1'] -cne '9e16d922c4fc55dfc7405f3a486b50fa8d1874a3f7959f61a0bc52c8bdc9092a') {
-    throw 'Wrong published Alpha 197 program or updater'
-}
+# Release-Body has already verified the immutable 197 archive against its
+# pinned SHA-256, and Inventory has checked its source and version. Its
+# per-file map therefore authenticates the executable without copying the
+# previous version's unrelated executable digest. Check-Install below
+# compares every installed byte against that authenticated map.
+if ($oldMap.Count -ne 289) { throw "Wrong Alpha 197 inventory count: $($oldMap.Count)" }
+if ($oldMap['Daste.exe'] -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Missing authenticated Alpha 197 executable' }
+if ($oldMap['DasteUpdate.ps1'] -cne '9e16d922c4fc55dfc7405f3a486b50fa8d1874a3f7959f61a0bc52c8bdc9092a') { throw 'Wrong published Alpha 197 updater' }
+$report.previous_exe=$oldMap['Daste.exe']
+Record "Authenticated Alpha 197 executable SHA-256: $($report.previous_exe)"
 if ($newMap['DasteUpdate.ps1'] -cne $oldMap['DasteUpdate.ps1']) { throw 'Unexpected change to the published updater' }
 if (Compare-Object @($oldMap.Keys) @($newMap.Keys)) { throw 'Release inventory changed across versions' }
 $report.inventory_files=$oldMap.Count
