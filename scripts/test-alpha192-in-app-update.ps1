@@ -4,6 +4,7 @@
 # After channel promotion, use a fresh runner and the original MSAA update path.
 param(
     [switch]$PreChannel,
+    [switch]$RecheckPublished,
     [string]$TargetSource=$env:GITHUB_SHA,
     [string]$ExpectedPackageSha256,
     [string]$ExpectedSetupSha256
@@ -31,7 +32,13 @@ $exe = Join-Path $install 'Daste.exe'
 $ui = Join-Path $install 'ui\Daste.ui.json'
 $errorFile = Join-Path $install 'DasteUpdate.last-error.txt'
 $reportPath = Join-Path $env:RUNNER_TEMP 'daste-191-192.json'
-if ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
+if ($RecheckPublished) {
+    # Only a check of the exact, already published release; never substitute a rebuild.
+    if (!$PreChannel -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+        $TargetSource -cne '0fc639cdfa31467357691734cc0e41125c09e362' -or
+        $ExpectedPackageSha256 -cne '57e1948abfcf4ebc3b06eda46311ae154f5decd3fb3f17e7188a65b4bb77ff44' -or
+        $ExpectedSetupSha256 -cne '3c2d55e8660de89d80e7865e4fa5f821834a3b808918c228a66098f0d694a497') { throw 'Recheck requires the pinned official 192 assets' }
+} elseif ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
     throw 'Expected the exact Alpha 192 source SHA'
 }
 $route = if ($PreChannel) { 'original-191-embedded-helper' } else { 'published-191-ui-live-channel' }
@@ -119,7 +126,10 @@ function Wait-Until([string]$Name, [scriptblock]$Check, [int]$Seconds=45) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
         if (Test-Path -LiteralPath $errorFile) { throw [IO.File]::ReadAllText($errorFile) }
-        if ($helper -and $helper.HasExited -and $helper.ExitCode -ne 0) { throw "Embedded 191 helper failed with code $($helper.ExitCode)" }
+        if ($helper -and $helper.WaitForExit(0)) {
+            $code = $helper.ExitCode
+            if ($null -eq $code -or $code -ne 0) { throw "Embedded 191 helper failed or its code was unavailable: $code" }
+        }
         $value = & $Check
         if ($value) { return $value }
         Start-Sleep -Milliseconds 200
@@ -289,7 +299,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $helper = $null
 Record 'Disposable hosted VM: no prior clipboard manager, installation or profile'
-if ($PreChannel) {
+if ($PreChannel -and !$RecheckPublished) {
     $ExpectedPackageSha256 = Verified-Hash 'Daste-alpha192-win-x64.zip'
     $ExpectedSetupSha256 = Verified-Hash 'Daste-alpha192-setup-x64.exe'
 }
@@ -338,6 +348,7 @@ Wait-Frame $first 0 191
 Close-App $first
 Check-History 'seed'
 $old = Start-Process -FilePath $exe -ArgumentList '--fresh' -PassThru
+$null = $old.Handle
 Wait-Frame $old 1 191
 Record 'Installed 191 rendered a single synthetic Unicode favorite; profile and UI fingerprints recorded'
 
@@ -348,7 +359,13 @@ if ($PreChannel) {
     if ((Digest $updater) -cne $report.previous_updater) { throw 'Installed 191 helper changed' }
     $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$updater+'"'),
                    '-Current','191','-Target','192','-ParentId',$old.Id,'-HostHandle',$owner,'-Chinese','0','-Embedded')
-    $helper = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WorkingDirectory $install -NoNewWindow -PassThru
+    # WinPS 5.1 Start-Process -NoNewWindow can lose the exit code when
+    # polling a process that has already exited. Retain the native handle.
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ($arguments -join ' '))
+    $start.WorkingDirectory = $install
+    $start.UseShellExecute = $false
+    $helper = [Diagnostics.Process]::Start($start)
+    $null = $helper.Handle
     Record 'Pre-channel: invoked original installed 191 helper with live 191 PID/HWND, not UI discovery'
 } else {
     Open-Action '^(Settings|\u8bbe\u7f6e)$'
@@ -374,13 +391,17 @@ $receipt = Join-Path $install 'DasteUpdate.last-success.txt'
 $cleanup = Join-Path $install 'DasteUpdate.last-cleanup.json'
 Wait-Until '191 updater commit and cleanup' {
     if ($new.HasExited) { throw 'New app exited during startup confirmation' }
-    if ($helper -and !$helper.HasExited) { return $false }
+    if ($helper -and !$helper.WaitForExit(0)) { return $false }
     if (!(Test-Path -LiteralPath $receipt) -or !(Test-Path -LiteralPath $cleanup)) { return $false }
     if ([IO.File]::ReadAllText($receipt).Trim() -cne "Verified Alpha 192; PID $($new.Id)") { throw 'Wrong readiness receipt' }
     if (Get-ChildItem -LiteralPath $install -Force -Directory -Filter '.daste-update-*') { return $false }
     if (Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'DasteUpdate-*') { return $false }
     return $true
 } 150 | Out-Null
+if ($helper) {
+    if (!$helper.WaitForExit(0) -or $null -eq $helper.ExitCode -or $helper.ExitCode -ne 0) { throw 'Missing successful updater exit status' }
+    $report.updater_exit_code = $helper.ExitCode
+}
 $summary = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cleanup))
 if ($summary.schema -cne 'daste-cleanup/1' -or $summary.removed -ne 1 -or $summary.bytes -le 0 -or $summary.retained -ne 0) {
     throw 'Updater did not confirm removal of exactly one resolved transaction'
