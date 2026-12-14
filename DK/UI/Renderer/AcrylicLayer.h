@@ -163,6 +163,10 @@ public:
     if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurValue"))return false;
    }else lens_.attach(hwnd_,0.f,0,0,false,mainPanel_);
    if(!lens_.refracting())return false;
+   // A new scene starts hidden. start() shows it once the surface exists;
+   // a theme change rebuilds it in place on a live surface, so show it now
+   // (otherwise the material stays missing until the panel is hidden and shown).
+   if(context_)lens_.visible(true);
    InvalidateRect(hwnd_,nullptr,TRUE);
    return true;
   }

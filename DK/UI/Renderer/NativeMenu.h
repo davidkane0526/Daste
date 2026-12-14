@@ -22,6 +22,7 @@ class NativeMenu {
  std::unique_ptr<NativeMenu> child_;
  NativeMenu* parent_=nullptr;NativeMenu* pendingPane_=nullptr;NativeMenu* pressedPane_=nullptr;
  int childIndex_=-1,pendingRow_=-1;
+ POINT lastPointer_{};bool pointerSeen_=false; // root only: last pointer position over the menu
  static constexpr UINT_PTR hoverTimer_=0xDA5E;
  HMENU original_=nullptr;bool nested_=false,hdrRequested_=false,scrollable_=false;int first_=0;
  // Last actual paint in this process (UI thread only); 0 not yet painted,
@@ -100,19 +101,56 @@ class NativeMenu {
    RECT r{};if(popup_&&GetWindowRect(popup_,&r)&&PtInRect(&r,screen))return this;
    return nullptr;
  }
- int screenRow(POINT screen){ScreenToClient(popup_,&screen);return rowAt(screen.x,screen.y);}
+ // The side margins belong to the row beside them, so crossing them on the
+ // way to a submenu never counts as leaving its row.
+ int rowNear(int x,int y)const noexcept{return rowAt((std::max)(px(6),(std::min)(x,popupWidth_-px(6)-1)),y);}
+ int screenRow(POINT screen){ScreenToClient(popup_,&screen);return rowNear(screen.x,screen.y);}
+ // True while the pointer moves from `from` to `to` inside the triangle
+ // between `from` and the near edge of the open submenu, i.e. toward it.
+ bool headingToChild(POINT from,POINT to){
+   RECT c{},mine{};if(!child_||!GetWindowRect(child_->popup_,&c)||!GetWindowRect(popup_,&mine))return false;
+   if(from.x==to.x&&from.y==to.y)return false;
+   const LONG edge=c.left>=(mine.left+mine.right)/2?c.left:c.right;
+   const POINT a=from,b{edge,c.top-px(4)},d{edge,c.bottom+px(4)};
+   auto side=[](POINT p,POINT q,POINT r){return (long long)(q.x-p.x)*(r.y-p.y)-(long long)(q.y-p.y)*(r.x-p.x);};
+   const auto s1=side(a,b,to),s2=side(b,d,to),s3=side(d,a,to);
+   return (s1>=0&&s2>=0&&s3>=0)||(s1<=0&&s2<=0&&s3<=0);
+ }
+ void armHover(NativeMenu* pane,int row){
+   auto& r=root();if(r.pendingPane_==pane&&r.pendingRow_==row)return;
+   r.cancelHover();r.pendingPane_=pane;r.pendingRow_=row;
+   UINT delay=400;SystemParametersInfoW(SPI_GETMENUSHOWDELAY,0,&delay,0);
+   SetTimer(r.popup_,hoverTimer_,(std::max)(100u,(std::min)(delay,800u)),nullptr);
+ }
+ // Like Windows menus: a submenu opens after a short pause on its row and
+ // stays open while the pointer crosses other rows on the way to it; it
+ // closes only once the pointer rests on another row.
  void hoverAt(POINT screen){
-   auto& r=root();auto* pane=r.hitPane(screen);
+   auto& r=root();const POINT from=r.lastPointer_;const bool moved=r.pointerSeen_;
+   r.lastPointer_=screen;r.pointerSeen_=true;
+   auto* pane=r.hitPane(screen);
    if(!pane){r.cancelHover();return;}
    int i=pane->screenRow(screen);
-   if(i!=pane->hover_){
-    r.cancelHover();if(pane->child_&&pane->childIndex_!=i)pane->closeChild();
-    pane->setHover(i);
+   // Inside a submenu: its parent rows stay on the item that opened it.
+   for(auto* p=pane;p->parent_;p=p->parent_)p->parent_->setHover(p->parent_->childIndex_);
+   if(r.pendingPane_&&r.pendingPane_!=pane)for(auto* p=pane->parent_;p;p=p->parent_)if(p==r.pendingPane_){r.cancelHover();break;}
+   if(pane->child_){
+     if(i==pane->childIndex_){if(r.pendingPane_==pane)r.cancelHover();pane->setHover(i);return;}
+     if(!(moved&&pane->headingToChild(from,screen)))pane->setHover(i);
+     armHover(pane,i);
+     return;
    }
+   if(i!=pane->hover_){if(r.pendingPane_==pane)r.cancelHover();pane->setHover(i);}
    // Leaving and re-entering the same row must re-arm the hover timer.
-   if(pane->enabled(i)&&!pane->entries_[i].children.empty()&&!pane->child_&&(r.pendingPane_!=pane||r.pendingRow_!=i)){
-    r.cancelHover();r.pendingPane_=pane;r.pendingRow_=i;SetTimer(r.popup_,hoverTimer_,320,nullptr);
-   }
+   if(pane->enabled(i)&&!pane->entries_[i].children.empty())armHover(pane,i);
+ }
+ // The pointer rested: settle on the row under it.
+ void hoverElapsed(){
+   auto* pane=pendingPane_;int row=pendingRow_;cancelHover();if(!pane)return;
+   if(!pointerSeen_||hitPane(lastPointer_)!=pane||pane->screenRow(lastPointer_)!=row)return;
+   if(pane->child_&&pane->childIndex_!=row)pane->closeChild();
+   pane->setHover(row);
+   if(pane->enabled(row)&&!pane->entries_[row].children.empty())pane->openChild(row);
  }
  void activate(int i,bool keyboard=false){
    if(!enabled(i))return;
@@ -126,7 +164,7 @@ class NativeMenu {
    if(pane->scrollable_&&(local.y<pane->px(20)||local.y>=pane->popupHeight_-pane->px(20))){
     pane->scroll(local.y<pane->px(20)?-1:1);r.pressedPane_=nullptr;return;
    }
-   pane->pressed_=pane->rowAt(local.x,local.y);r.pressedPane_=pane;
+   pane->pressed_=pane->rowNear(local.x,local.y);r.pressedPane_=pane;
  }
  void pointerUp(POINT screen){
    auto& r=root();auto* pane=r.hitPane(screen);auto* pressed=r.pressedPane_;r.pressedPane_=nullptr;
@@ -206,7 +244,7 @@ class NativeMenu {
    case WM_MOUSEWHEEL:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(auto* pane=self->root().hitPane(pt))pane->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;}
    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerDown(pt);return 0;}
    case WM_LBUTTONUP:case WM_RBUTTONUP:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerUp(pt);return 0;}
-   case WM_TIMER:if(!self->parent_&&wp==hoverTimer_){auto* pane=self->pendingPane_;int row=self->pendingRow_;self->cancelHover();if(pane&&pane->hover_==row)pane->openChild(row);return 0;}break;
+   case WM_TIMER:if(!self->parent_&&wp==hoverTimer_){self->hoverElapsed();return 0;}break;
    case WM_KEYDOWN:self->root().key(wp);return 0;
    case WM_MOUSEACTIVATE:if(self->parent_)return MA_NOACTIVATE;break;
    case WM_ACTIVATE:if(!self->parent_&&LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
@@ -316,6 +354,26 @@ public:
    auto send=[&](WPARAM vk){SendMessageW(popup_,WM_KEYDOWN,vk,0);};
    send(VK_HOME);send(VK_DOWN);send(VK_RIGHT);
    bool ok=child_&&IsWindow(child_->popup_)&&GetCapture()==popup_&&GetPropW(child_->popup_,L"Daste.MenuMaterial");
+   // Pointer path to the open submenu: across the row's side margin and,
+   // heading toward it, across a neighbouring row. It must stay open.
+   if(ok){
+     const int open=childIndex_;RECT row=rows_[open],mine{},sub{};GetWindowRect(popup_,&mine);GetWindowRect(child_->popup_,&sub);
+     const bool right=sub.left>=(mine.left+mine.right)/2;
+     POINT a{(row.left+row.right)/2,(row.top+row.bottom)/2};ClientToScreen(popup_,&a);
+     hoverAt(a);ok=child_&&childIndex_==open&&hover_==open;
+     POINT margin{right?mine.right-px(3):mine.left+px(3),a.y};
+     if(ok){hoverAt(margin);ok=child_&&childIndex_==open&&hover_==open;}
+     if(ok&&open+1<static_cast<int>(rows_.size())&&enabled(open+1)){
+       RECT next=rows_[open+1];POINT b{right?next.right-px(1):next.left+px(1),next.top+px(2)};ClientToScreen(popup_,&b);
+       hoverAt(a);hoverAt(b);ok=child_&&childIndex_==open;
+     }
+     const int target=child_?child_->hover_:-1;
+     if(ok&&target>=0){
+       RECT in=child_->rows_[target];POINT c{(in.left+in.right)/2,(in.top+in.bottom)/2};ClientToScreen(child_->popup_,&c);
+       hoverAt(c);ok=child_&&childIndex_==open&&hover_==open&&child_->hover_==target&&pendingPane_!=this;
+     }
+     cancelHover();
+   }
    if(ok){send(VK_RIGHT);ok=child_&&child_->child_&&IsWindow(child_->child_->popup_)&&GetCapture()==popup_;}
    if(ok){send(VK_LEFT);ok=child_&&!child_->child_;}
    if(ok){send(VK_RIGHT);ok=child_&&child_->child_;}
