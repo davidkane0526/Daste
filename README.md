@@ -2,7 +2,7 @@
 
 Daste 是一款面向 Windows 的剪贴板管理器。支持本地历史、搜索、置顶、收藏、分组、图片与富文本预览，以及授权设备间的加密同步。程序使用 C++20、Win32、Direct2D 和 SQLite。
 
-[下载与校验](docs/RELEASES.md) · [升级说明](docs/RELEASE_ALPHA193.md) · [Windows 验收清单](docs/WINDOWS_BACKEND_ACCEPTANCE.md) · [构建状态](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)
+[下载与校验](docs/RELEASES.md) · [升级说明](docs/RELEASE_ALPHA194.md) · [Windows 验收清单](docs/WINDOWS_BACKEND_ACCEPTANCE.md) · [构建状态](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)
 
 ## 安装与更新
 
@@ -12,7 +12,7 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 ## 开发
 
-[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：Alpha 192 通过命令行开启；Alpha 193 起还提供「托盘 → MCP 诊断」和设置页入口。默认关闭，仅本次运行有效，不共享剪贴板内容。
+[AI 连接 (MCP)](docs/MCP_CLIENT_SETUP.md)：Alpha 194 支持 Streamable HTTP 与本机 STDIO。默认关闭，仅本次运行有效；读取一条选中文本或一张图片预览还需逐次确认。Alpha 193 只提供本机 STDIO 诊断。
 
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 
