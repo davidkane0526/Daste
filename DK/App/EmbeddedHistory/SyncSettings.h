@@ -844,7 +844,7 @@ bool editRelaySettings(HWND hwnd){
  const auto current=savedRelay();
  std::wstring host=current?current->host:L"",portText=current?std::to_wstring(current->port):L"7443",keyText=current?std::wstring(current->key.begin(),current->key.end()):L"";
  if(!syncInput(hwnd,language?L"中转服务器地址":L"Relay server address",language?L"填服务器的域名或公网 IP，例如 relay.example.com":L"Domain or public IP of your relay server, e.g. relay.example.com",host,host,100))return false;
- for(auto& c:host)c=autoLower(c);
+ for(auto& c:host)c=dk::sync::autoLower(c);
  while(!host.empty()&&host.back()==L' ')host.pop_back();
  if(!syncInput(hwnd,language?L"中转服务器端口":L"Relay server port",language?L"安装脚本默认使用 7443":L"The install script uses 7443 by default",portText,portText,5))return false;
  if(!syncInput(hwnd,language?L"中转访问密钥":L"Relay access key",language?L"服务器安装完成时显示的 64 位密钥":L"The 64-character key shown when the server was installed",keyText,keyText,64))return false;
