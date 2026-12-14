@@ -2,8 +2,8 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha196:
-        description: 'Publish verified Alpha 196 and exercise the previous in-app updater'
+      publish_alpha197:
+        description: 'Publish verified Alpha 197 and exercise the previous in-app updater'
         type: boolean
         default: false
   push:
@@ -26,6 +26,7 @@ on:
       - 'scripts/test-alpha194-in-app-update.ps1'
       - 'scripts/test-alpha195-in-app-update.ps1'
       - 'scripts/test-alpha196-in-app-update.ps1'
+      - 'scripts/test-alpha197-in-app-update.ps1'
       - 'scripts/compare-native-binaries.py'
       - 'scripts/package-native-installer.ps1'
       - 'scripts/verify_native_pe_imports.py'
@@ -103,7 +104,7 @@ jobs:
       - name: Check parity fixture scripts parse before build
         shell: pwsh
         run: |
-          foreach ($script in @("scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1","scripts/test-alpha192-in-app-update.ps1","scripts/test-alpha193-in-app-update.ps1","scripts/test-alpha194-in-app-update.ps1","scripts/test-alpha195-in-app-update.ps1","scripts/test-alpha196-in-app-update.ps1")) {
+          foreach ($script in @("scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1","scripts/test-alpha192-in-app-update.ps1","scripts/test-alpha193-in-app-update.ps1","scripts/test-alpha194-in-app-update.ps1","scripts/test-alpha195-in-app-update.ps1","scripts/test-alpha196-in-app-update.ps1","scripts/test-alpha197-in-app-update.ps1")) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }
@@ -175,7 +176,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha196-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha197-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -208,21 +209,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 196 package
+      - name: Preserve verified standalone Alpha 197 package
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-alpha196-win-x64
+          name: Daste-alpha197-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/Daste-alpha196-win-x64.zip
-            build/standalone-only/Testing/Temporary/Daste-alpha196-win-x64.zip.sha256
-            build/native-installer/Daste-alpha196-setup-x64.exe
-            build/native-installer/Daste-alpha196-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha197-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha197-win-x64.zip.sha256
+            build/native-installer/Daste-alpha197-setup-x64.exe
+            build/native-installer/Daste-alpha197-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha196-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha197-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -275,15 +276,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha196:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha196]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha196))
+  publish-alpha197:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha197]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha197))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha196-publication
+      group: daste-alpha197-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -292,21 +293,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha196-win-x64
+          name: Daste-alpha197-win-x64
           path: build/verified
       - uses: actions/download-artifact@v4
         with:
           name: native-binary-parity
           path: build/replay
-      - name: Publish tested Alpha 196 assets before advancing the update channel
+      - name: Publish tested Alpha 197 assets before advancing the update channel
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: .\scripts\publish-daste.ps1 -VerifiedDirectory build/verified
 
-  verify-published-updater196:
-    name: Verify published 195 updater against official 196 assets
-    needs: [publish-alpha196]
+  verify-published-updater197:
+    name: Verify published 196 updater against official 197 assets
+    needs: [publish-alpha197]
     runs-on: windows-2025-vs2026
     timeout-minutes: 18
     permissions:
@@ -318,19 +319,19 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha196-win-x64
+          name: Daste-alpha197-win-x64
           path: build/verified
-      - name: Upgrade from the immutable 195 installer before promotion
+      - name: Upgrade from the immutable 196 installer before promotion
         shell: powershell
         env:
-          DASTE_E2E_PUBLISHED_UPGRADE: '195-196'
-        run: .\scripts\test-alpha196-in-app-update.ps1 -PreChannel
+          DASTE_E2E_PUBLISHED_UPGRADE: '196-197'
+        run: .\scripts\test-alpha197-in-app-update.ps1 -PreChannel
       - name: Preserve pre-promotion upgrade evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: published-upgrade195-196-prechannel
-          path: ${{ runner.temp }}/daste-195-196.json
+          name: published-upgrade196-197-prechannel
+          path: ${{ runner.temp }}/daste-196-197.json
           if-no-files-found: error
           retention-days: 14
 
@@ -369,9 +370,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  verify-public-channel196:
-    name: Upgrade 195 through the public in-app 196 channel
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-upgrade195-196]')
+  verify-public-channel197:
+    name: Upgrade 196 through the public in-app 197 channel
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-upgrade196-197]')
     runs-on: windows-2025-vs2026
     timeout-minutes: 25
     permissions:
@@ -385,7 +386,7 @@ jobs:
       - name: Run the previous desktop app against the promoted channel
         shell: powershell
         env:
-          DASTE_E2E_PUBLISHED_UPGRADE: '195-196'
+          DASTE_E2E_PUBLISHED_UPGRADE: '196-197'
         run: |
           $ErrorActionPreference='Stop'
           $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -393,18 +394,18 @@ jobs:
           if($LASTEXITCODE -or $source -notmatch '^[0-9a-f]{40}$' -or $event.before -ne $source){throw 'Unexpected promotion parent'}
           $changed=@(& git diff --name-only $source HEAD)
           if($LASTEXITCODE -or ($changed -join ',') -cne 'docs/RELEASES.md,ui/daste-release.txt'){throw 'Expected only release metadata'}
-          if((Get-Content -LiteralPath ui/daste-release.txt -Raw).Trim() -cne 'DASTE-STANDALONE 1 196'){throw 'Incorrect program channel'}
+          if((Get-Content -LiteralPath ui/daste-release.txt -Raw).Trim() -cne 'DASTE-STANDALONE 1 197'){throw 'Incorrect program channel'}
           $message=$event.head_commit.message
           if($message -cnotmatch '(?m)^Daste-Zip-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed archive digest'}
           $zip=$Matches[1]
           if($message -cnotmatch '(?m)^Daste-Setup-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed installer digest'}
           $setup=$Matches[1]
-          .\scripts\test-alpha196-in-app-update.ps1 -TargetSource $source -ExpectedPackageSha256 $zip -ExpectedSetupSha256 $setup
+          .\scripts\test-alpha197-in-app-update.ps1 -TargetSource $source -ExpectedPackageSha256 $zip -ExpectedSetupSha256 $setup
       - name: Preserve public channel evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: published-upgrade195-196-in-app
-          path: ${{ runner.temp }}/daste-195-196.json
+          name: published-upgrade196-197-in-app
+          path: ${{ runner.temp }}/daste-196-197.json
           if-no-files-found: error
           retention-days: 14
