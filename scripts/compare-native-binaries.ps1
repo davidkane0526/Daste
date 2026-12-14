@@ -333,8 +333,28 @@ function Replay([string]$exe,[string]$kind){
    # Same packaged process and exclusively-created runner profile. Use
    # the normal tray callback and actual menu/dialog controls, not a
    # test-only command endpoint.
-   & (Join-Path $PSScriptRoot 'test-native-tray-commands.ps1') -App $p -Producer $producerPath -Database $db -Output $outputPath
+   $broker=Start-McpProbe $exe
+   & (Join-Path $PSScriptRoot 'test-native-tray-commands.ps1') -App $p -McpBroker $broker -Producer $producerPath -Database $db -Output $outputPath
    if(-not $p.HasExited){throw 'Tray Exit did not terminate candidate'}
+   $broker.StandardInput.Close()
+   if(-not $broker.WaitForExit(5000) -or $broker.ExitCode -ne 0){throw 'MCP UI broker failed to stop'}
+   # The tray replay deliberately exited while sharing was live. Restart the
+   # exact same binary and profile normally, not --fresh or any MCP flag.
+   $p=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+   $deadline=[DateTime]::UtcNow.AddSeconds(45);$owner=[IntPtr]::Zero
+   while([DateTime]::UtcNow -lt $deadline){
+    if($p.HasExited){throw 'Candidate exited after MCP UI consent replay'}
+    $owner=[BinaryReplayWindow]::Find([uint32]$p.Id,'Daste.NativePanel.Owner.1',$false)
+    $panel=[BinaryReplayWindow]::Find([uint32]$p.Id,'DasteEmbeddedHistory',$true)
+    if($owner -ne [IntPtr]::Zero -and $panel -ne [IntPtr]::Zero -and [BinaryReplayWindow]::GetProp($panel,'Daste.RenderRows') -ne [IntPtr]::Zero){break}
+    Start-Sleep -Milliseconds 100
+   }
+   if($owner -eq [IntPtr]::Zero -or $panel -eq [IntPtr]::Zero -or [BinaryReplayWindow]::GetProp($panel,'Daste.RenderRows') -eq [IntPtr]::Zero){throw 'MCP ordinary restart failed to render'}
+   Test-McpSnapshot $exe 'disabled'
+   & python -B -c "import sqlite3,sys,pathlib; c=sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro',uri=True); assert not c.execute('SELECT 1 FROM native_settings WHERE lower(key) LIKE ?',('%mcp%',)).fetchone(); assert c.execute('SELECT number FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)).fetchone()==(1,)" $db
+   if($LASTEXITCODE){throw 'Unexpected persisted MCP consent or lost profile setting'}
+   if(-not [BinaryReplayWindow]::PostMessage($owner,0x10,[IntPtr]::Zero,[IntPtr]::Zero) -or -not $p.WaitForExit(15000) -or $p.ExitCode -ne 0){throw 'Normal shutdown after MCP replay failed'}
+   [ordered]@{sha=$env:GITHUB_SHA;tray=$true;category=$true;default_no=$true;live=$true;same_client_revoked=$true;ordinary_restart_off=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'candidate-mcp-settings.json') -Encoding utf8
   }
  }finally{
   if($broker -and -not $broker.HasExited){$broker.Kill();$broker.WaitForExit()}

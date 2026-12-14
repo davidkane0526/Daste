@@ -53,8 +53,9 @@
   - **NOT STARTED** — OCR、正则、文件传输未实现；NOT RUN。
 - [ ] 可选自建中转（端到端加密）、本地数据库加密。
   - **NOT STARTED** — 中转和 DB 加密未实现；NOT RUN。
-- [ ] 可选本地 MCP（显式授权、最小范围、默认关闭）、脚本插件。
-  - **NOT STARTED** — MCP、脚本插件未实现；NOT RUN。
+- [x] [可选本机只读 MCP 诊断](MCP_DIAGNOSTICS.md)：Alpha 192 支持命令行授权。当前源码增加托盘及设置入口，授权限当次运行，默认关闭；界面验收以 Windows 隔离回放结果为准。
+- [ ] 脚本插件。
+  - **NOT STARTED** — 脚本插件未实现；NOT RUN。
 
 优先直接构建真实原生 UI，不先做 Web Demo。每阶段保留可运行基线，避免重复实现上游功能。无真实 Windows 硬件或双设备时只能标记相应测试未运行。
 

@@ -97,6 +97,7 @@
 #include "EmbeddedHistory/PanelActions.h"
 #include "EmbeddedHistory/Settings.h"
 #include "EmbeddedHistory/SyncSettings.h"
+#include "EmbeddedHistory/McpSettings.h"
 #include "EmbeddedHistory/SettingsDispatch.h"
 #include "EmbeddedHistory/Drawing.h"
 #include "EmbeddedHistory/BoardsAndCards.h"

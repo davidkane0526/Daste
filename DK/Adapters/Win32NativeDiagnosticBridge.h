@@ -6,6 +6,7 @@
 #include <sddl.h>
 #include <string>
 #include <thread>
+#include <atomic>
 #include <utility>
 
 namespace dk::win32 {
@@ -128,6 +129,7 @@ inline void addProcessCounters(app::NativeDiagnosticSnapshot& sample)noexcept{
 class NativeDiagnosticBridge {
  diagnostic_pipe::Handle pipe_,stop_;
  std::thread worker_;
+ std::atomic_bool running_{false};
  SRWLOCK lock_=SRWLOCK_INIT;
  app::NativeDiagnosticSnapshot sample_{};
  ULONGLONG tick_{};
@@ -147,7 +149,7 @@ class NativeDiagnosticBridge {
      addProcessCounters(sample);
      const auto frame=app::diagnostic_wire::encode(sample,tick);
      Operation write;
-     if(write.event&&WaitForSingleObject(peer.value,0)==WAIT_TIMEOUT){
+     if(write.event&&running()&&WaitForSingleObject(peer.value,0)==WAIT_TIMEOUT){
       const BOOL ready=WriteFile(pipe_.value,frame.data(),sizeof(frame),nullptr,&write.io);
       sent=write.finish(pipe_.value,ready,stop_.value,200);
      }
@@ -164,6 +166,7 @@ public:
  NativeDiagnosticBridge(const NativeDiagnosticBridge&)=delete;
  NativeDiagnosticBridge& operator=(const NativeDiagnosticBridge&)=delete;
  ~NativeDiagnosticBridge(){stop();}
+ bool running()const noexcept{return running_.load();}
  bool start(bool optedIn,const app::NativeDiagnosticSnapshot& first)noexcept{
   if(!optedIn||worker_.joinable())return false;
   try{
@@ -173,7 +176,8 @@ public:
    stop_.reset(CreateEventW(nullptr,TRUE,FALSE,nullptr));
    if(!stop_){pipe_.reset();return false;}
    sample_=first;tick_=GetTickCount64();
-   worker_=std::thread([this,local=std::move(self)]()mutable noexcept{serve(local);});
+   running_=true;
+   worker_=std::thread([this,local=std::move(self)]()mutable noexcept{serve(local);running_=false;});
    return true;
   }catch(...){stop();return false;}
  }
@@ -183,8 +187,9 @@ public:
   ReleaseSRWLockExclusive(&lock_);
  }
  void stop()noexcept{
+  running_=false;
   if(worker_.joinable()){SetEvent(stop_.value);worker_.join();}
-  pipe_.reset();stop_.reset();
+  pipe_.reset();stop_.reset();sample_={};tick_=0;
  }
 };
 inline app::NativeDiagnosticResult readNativeDiagnosticSnapshot()noexcept{

@@ -28,6 +28,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncInitialized_=false;
+ dk::app::IMcpSession* mcpSession_=nullptr;
  bool(*manualSave_)(void*)noexcept=nullptr;void* manualSaveContext_=nullptr;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
  dk::win32::ClipboardSnapshot bufferClipboard_;
@@ -163,6 +164,13 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
 public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
+ dk::app::IMcpSession* mcpSession()const noexcept override{return mcpSession_;}
+ void bindMcpSession(dk::app::IMcpSession* session)noexcept override{
+  mcpSession_=session;
+  if(session&&dk_native::panel&&dk_native::settingsOpen&&dk_native::settingsPage==dk_native::mcpPage){
+   dk_native::refreshAccess(dk_native::panel);InvalidateRect(dk_native::panel,nullptr,FALSE);
+  }
+ }
  void bindManualSave(bool(*save)(void*)noexcept,void* context)noexcept override{manualSave_=save;manualSaveContext_=context;}
  void bindClipboardWriter(dk::win32::Win32ClipboardPayloadWriter* writer)noexcept override{bufferWriter_=writer;}
  void bindBufferCapture(dk::app::Win32NativeRuntime* runtime)noexcept override{bufferCapture_=runtime;}
@@ -457,6 +465,7 @@ public:
     AppendMenuW(popup,MF_STRING,16,chinese?L"清空未保护条目":L"Delete unprotected clips");
     AppendMenuW(popup,MF_STRING,12,chinese?L"导入旧版设置":L"Import legacy preferences");
     AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");
+    AppendMenuW(popup,MF_STRING,17,chinese?L"MCP 诊断":L"MCP diagnostics");
    }
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
@@ -468,12 +477,12 @@ public:
  HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"MCP 诊断",L"MCP diagnostics"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
    for(const auto& item:expected){
-    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=16)))continue;
+    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=17)))continue;
     MENUITEMINFOW info{sizeof(info)};wchar_t label[128]{};
     info.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING;info.dwTypeData=label;info.cch=128;
     if(!GetMenuItemInfoW(menu,position++,TRUE,&info)){good=false;break;}
@@ -493,7 +502,7 @@ public:
   SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=16)))return;
+  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=17)))return;
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
@@ -506,6 +515,7 @@ public:
    else if(cmd==16)actionResult(deleteAllUnprotectedHistory(owner_));
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
+   else if(cmd==17){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::mcpPage);}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
    else if(cmd==10){
     const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
@@ -606,7 +616,7 @@ int rejectCompetingLaunch()noexcept{
  }
  return 1;
 }
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,bool exposeDiagnostics=false){
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
  const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
@@ -625,7 +635,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
    if(!explicitPolicy){
    NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved));
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
-   ui.activate(false);const auto result=host.run(exposeDiagnostics);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+   ui.activate(false);const auto result=host.run(diagnosticsMode);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
    }
   }
  }
@@ -636,7 +646,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
- ui.activate(false);const auto result=host.run(exposeDiagnostics);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+ ui.activate(false);const auto result=host.run(diagnosticsMode);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
 }
 // Import into a fresh independent profile, never into the active legacy file
 // or an existing native profile. Only a fully committed and checked import
@@ -985,7 +995,11 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}
   }
   if(exposeDiagnostics&&restored)return warning(L"MCP diagnostics are not available in a remembered review. Use --fresh for standalone mode.");
-  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,exposeDiagnostics);
+  if(!reviewRequested&&!restored){
+   const auto mode=isolatedPeer||noConsentPrompt?dk::app::McpLaunch::restricted:
+    exposeDiagnostics?dk::app::McpLaunch::commandLine:dk::app::McpLaunch::off;
+   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode);
+  }
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";
    for(int i=1;i<argc;++i){

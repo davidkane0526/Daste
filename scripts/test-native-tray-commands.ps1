@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Replay')]
 param(
  [Parameter(Mandatory=$true,ParameterSetName='Replay')][System.Diagnostics.Process]$App,
+ [Parameter(Mandatory=$true,ParameterSetName='Replay')][System.Diagnostics.Process]$McpBroker,
  [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Producer,
  [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Database,
  [Parameter(Mandatory=$true,ParameterSetName='Replay')][string]$Output,
@@ -254,7 +255,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,6,7,13,16,12,8,9,10,3)
+ $order=@(1,2,4,5,11,14,15,6,7,13,16,12,8,17,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -284,6 +285,75 @@ function Dialog([int]$button,[string]$contains=''){
 function Click-Dialog([IntPtr]$h,[int]$button){
  if(-not [DasteTrayFixture]::Click($h,$button)){throw "Visible enabled button $button unavailable"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "dialog $button closed")
+}
+# The same stdio client stays connected while real settings actions revoke
+# and grant access. No new application endpoints or hidden control messages.
+function Mcp-Request([int]$number,[string]$method,$parameters){
+ $wire=@{jsonrpc='2.0';id=$number;method=$method;params=$parameters}|ConvertTo-Json -Compress -Depth 8
+ $McpBroker.StandardInput.WriteLine($wire);$McpBroker.StandardInput.Flush()
+ $reply=$McpBroker.StandardOutput.ReadLineAsync()
+ if(-not $reply.Wait(7000) -or $McpBroker.HasExited){throw "MCP request $number did not complete"}
+ $message=$reply.Result | ConvertFrom-Json
+ if($message.id -ne $number -or $null -eq $message.result){throw "Invalid MCP response $number"}
+ return $message.result
+}
+function Assert-McpBridge([int]$id,[string]$expected){
+ $r=Mcp-Request $id 'tools/call' @{name='daste_status';arguments=@{}}
+ $s=$r.structuredContent
+ if($r.isError -or $s.bridge -ne $expected){throw "MCP expected $expected, got $($s.bridge)"}
+ if($expected -eq 'live'){
+  if($s.host -ne 'running' -or $s.hostVersion -le 0 -or $s.ageMs -gt 2500){throw 'Stale or incomplete live host'}
+ }elseif($null -ne $s.host -or $null -ne $s.ageMs){throw 'Disabled bridge exposed a sample'}
+ foreach($tool in @('daste_health','daste_performance')){
+  $id++
+  $report=Mcp-Request $id 'tools/call' @{name=$tool;arguments=@{}}
+  if($expected -eq 'live'){
+   if($report.isError -or $null -eq $report.structuredContent -or $report.structuredContent.ageMs -gt 2500){throw "No current $tool"}
+  }elseif(-not $report.isError -or $null -ne $report.structuredContent){throw "Revoked client retained $tool"}
+ }
+}
+function Set-McpConsent([IntPtr]$window,[int]$answer){
+ if([DasteTrayFixture]::Pid($window) -ne $pidUnderTest -or [DasteTrayFixture]::GetProp($window,'Daste.SettingsPage').ToInt64() -ne 18){throw 'Not on the MCP page'}
+ $before=[DasteTrayFixture]::GetProp($window,'Daste.AccessToken')
+ if(-not [DasteTrayFixture]::Key($window,0x0d)){throw 'Cannot open MCP confirmation'}
+ $dialog=Wait-For {
+  $h=[DasteTrayFixture]::FindDialog($pidUnderTest,'MCP diagnostics',$answer,'Enable MCP diagnostics for this session only?')
+  if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.PromptDefault').ToInt64() -eq 7){$h}
+ } 'MCP consent with No as default'
+ if([DasteTrayFixture]::GetProp($dialog,'Daste.PromptButtons').ToInt64() -ne 2){throw 'Unexpected MCP consent controls'}
+ Click-Dialog $dialog $answer
+ # The modal loop can finish before the owner has processed the answer.
+ [void](Wait-For {
+  [DasteTrayFixture]::IsWindowEnabled($window) -and
+  [DasteTrayFixture]::GetProp($window,'Daste.AccessToken') -ne $before
+ } 'MCP page updated after consent')
+}
+function Test-McpSettings {
+ $window=Panel
+ if($McpBroker.HasExited -or $App.HasExited -or $App.Path -ne $McpBroker.Path){throw 'Different MCP client image'}
+ $init=Mcp-Request 2 'initialize' @{protocolVersion='2025-11-25';capabilities=@{};clientInfo=@{name='daste-replay';version='1'}}
+ if($init.protocolVersion -ne '2025-11-25'){throw 'MCP initialization failed'}
+ $McpBroker.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+ $McpBroker.StandardInput.Flush()
+ Assert-McpBridge 10 'unavailable' # merely opening the tray page is not opt-in
+ if(-not [DasteTrayFixture]::Key($window,0x75)){throw 'MCP settings index failed'}
+ [void](Wait-For {[DasteTrayFixture]::GetProp($window,'Daste.SettingsIndexPainted').ToInt64() -eq 1} 'settings categories')
+ foreach($key in @(0x24,0x23,0x0d)){if(-not [DasteTrayFixture]::Key($window,$key)){throw 'MCP keyboard navigation failed'}}
+ [void](Wait-For {
+  [DasteTrayFixture]::GetProp($window,'Daste.SettingsIndex') -eq [IntPtr]::Zero -and
+  [DasteTrayFixture]::GetProp($window,'Daste.SettingsPage').ToInt64() -eq 18
+ } 'MCP category opened by keyboard')
+ Set-McpConsent $window 7
+ Assert-McpBridge 20 'unavailable'
+ Set-McpConsent $window 6
+ Assert-McpBridge 30 'live'
+ $before=[DasteTrayFixture]::GetProp($window,'Daste.AccessToken')
+ if(-not [DasteTrayFixture]::Key($window,0x0d)){throw 'Cannot disable MCP'}
+ [void](Wait-For {[DasteTrayFixture]::GetProp($window,'Daste.AccessToken') -ne $before} 'MCP control updated')
+ Assert-McpBridge 40 'unavailable'
+ Set-McpConsent $window 6
+ Assert-McpBridge 50 'live'
+ Note 'MCP tray and category: off, declined, live, revoked, re-enabled on one stdio client'
 }
 function Acknowledge-Dialog([string]$contains){
  if([string]::IsNullOrWhiteSpace($contains)){throw 'Acknowledgement requires expected message text'}
@@ -493,6 +563,9 @@ try{
  Note 'actual preference import saved mapped key'
  Select-Tray 8
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]14){$true}} 'sync settings')
+ Select-Tray 17
+ [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]18){$true}} 'MCP settings')
+ Test-McpSettings
  Select-Tray 9
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
  Note 'sync settings and manual update request reached; no server response asserted'
@@ -500,5 +573,5 @@ try{
  Decline-About
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
- Note 'PASS all 13 tray commands via actual menu and dialogs'
+ Note 'PASS all 14 tray commands via actual menu and dialogs'
 }catch{Note "FAIL $($_.Exception.Message)";Trace-Windows;throw}

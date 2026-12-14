@@ -12,7 +12,7 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 ## 开发
 
-[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：从 Alpha 192 起可查看监听、同步和进程指标，默认关闭，不共享剪贴板内容。
+[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：Alpha 192 通过命令行开启；当前源码另提供「托盘 → MCP 诊断」和设置页入口。默认关闭，仅本次运行有效，不共享剪贴板内容。
 
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 

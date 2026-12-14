@@ -4,7 +4,8 @@
 namespace dk_native {
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
- if(settingsPage==displayPage){
+ if(settingsPage==mcpPage)mcpSetting(hwnd,choice);
+ else if(settingsPage==displayPage){
   if(choice==6){
    HMENU menu=CreatePopupMenu();if(!menu)return;
    const wchar_t* labels[]={language?L"关闭 HDR":L"Off",language?L"自动（推荐）":L"Auto (recommended)",language?L"开启 / 重新尝试":L"On / retry"};
@@ -87,6 +88,7 @@ std::wstring settingValue(int i){
  if(settingsPage==systemPage&&i==6)return language?L"合并历史 / 恢复备份":L"Merge history / restore backup";
  if(settingsPage==systemPage&&i==3)return dk::panel::PanelProfile::GetDBPath();
  auto on=[](bool b){return tr(b?L"On":L"Off");};
+ if(settingsPage==mcpPage)return mcpSettingValue(i);
  if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
  if(settingsPage==appearancePage){

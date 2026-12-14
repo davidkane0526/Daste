@@ -4,6 +4,14 @@
 
 ## 启用一次
 
+**当前源码中的界面入口（Alpha 192 发布包没有此菜单）**：正常启动独立版，在托盘菜单点 **MCP 诊断**，或在 **设置 → 所有设置分类（F6）→ MCP 诊断** 打开同一页。打开页面、查看「共享范围」或「客户端配置」都不会授权。
+
+1. 点 **MCP 共享**，确认仅本次运行开启。默认选项是「否」。**本机通道** 显示「已就绪」表示可以接入，不代表已有客户端连接；「已关闭」表示未共享。「不可用」时检查启动模式或是否已有其他实例。预览旧库、导入、隔离对端等受限模式不允许开启；启动失败不会自动重试。
+2. 点 **客户端配置** 查看本次运行的完整程序路径和唯一参数。它不会写剪贴板、修改客户端或自动注册服务。按下方第 2、3 步连接并验证，不需要重启。
+3. 再点 **MCP 共享** 可立即关闭，不必退出 Daste。已连接的客户端也无法继续获取新指标。正常重启后默认关闭，授权不写入配置。
+
+**命令行入口（含 Alpha 192）**
+
 1. 退出托盘中的 Daste。确认准备使用的可执行文件来自可信构建，打开它所在目录的 PowerShell，正常权限运行：
 
    ```powershell
@@ -29,7 +37,7 @@
 
 3. 让客户端调用 `daste_status`。只有 `bridge: "live"` 才有实时数据。可试：“先查 Daste 监听器和同步工作者状态，再查内存和句柄。区分观测与推测，不要读取剪贴板或修改设置。”
 
-**关闭**：在托盘退出主程序，再不带 `--mcp-diagnostics` 正常启动。授权不写入设置，不随登录恢复。关闭 MCP 客户端连接会结束对应的管道进程，但不会替你关掉正在运行的主程序共享。更新或替换程序文件前，请先关闭 MCP 连接和主程序。
+**没有菜单时关闭**：在托盘退出主程序，再不带 `--mcp-diagnostics` 正常启动。授权不写入设置，不随登录恢复。关闭 MCP 客户端连接会结束对应的管道进程，但不会替你关掉正在运行的主程序共享。更新或替换程序文件前，请先关闭 MCP 连接和主程序。
 
 ## 工具与边界
 
@@ -46,7 +54,7 @@
 
 ### 无法连接时
 
-- `unavailable`：未能读到共享。可能没有启动带授权的主程序，也可能连接短暂忙碌。先检查托盘和启动命令，再稍后重试，不能据此判定进程已崩溃。
+- `unavailable`：未能读到共享。可能没有启动带授权的主程序，也可能连接短暂忙碌。先检查「本机通道」或启动命令，再稍后重试，不能据此判定进程已崩溃。
 - `denied`：检查两端是否为同一份可执行文件、同一 Windows 登录会话和同一权限级别。不要提升权限或关闭检查。
 - `stale`：宿主状态样本已超过 2,500 ms；等待界面恢复再查。`invalid`：帧版本或字段校验不符，确认两端用同一个构建。上述情况下，健康及性能工具返回工具错误，不提供缓存旧值。
 - 客户端连接后马上退出：检查版本、管道支持、完整路径和唯一参数 `--mcp-stdio`。旧版不认识此开关，不要把旧版当成服务器。
@@ -58,4 +66,5 @@
 - [2026-07-28 stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)：每个请求在 `params._meta` 中提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。支持 `server/discover`，无需先握手。也支持 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 和 [2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 的 `initialize` → `notifications/initialized`。仅声明工具能力，支持 `ping`、`tools/list`、`tools/call`。
 - 一行一个 UTF-8 JSON-RPC 对象，最大 65,536 字节，最多 24 层、2,048 个值，字符串或整数 ID 的内容最多 256 字节。串行处理，EOF 退出，不接受批处理。无请求内容回显（协议 ID 除外），不支持后台长任务。主程序不存在、未授权或连接失败时，不会读取历史库替代数据。
 - 非精简 CMake 构建执行 `ctest --test-dir build -C Release -R "native_diagnostic_snapshot|mcp_stdio_protocol" --output-on-failure`。协议模拟夹具仅用于测试，不进入安装包。完整 Windows 验收另测安装目录中的真实 EXE、宿主之前启动管道进程、显式授权后的连接和普通重启后的拒绝。
+- Windows 托管隔离回放由 `scripts/compare-native-binaries.ps1` 调用真实托盘与对话框测试。验收要求：从托盘和设置分类进入、默认拒绝、确认开启、同一 stdio 客户端在关闭后无法读取、重新开启后正常、退出再无参数启动仍关闭且旧偏好保留。仅全部满足后生成 `candidate-mcp-settings.json`。不要在日常桌面或真实历史库上运行回放。
 - 如果开发环境已装官方 Python MCP SDK，可在仓库目录执行 `python -B tests/integration/McpSdkTest.py C:\Apps\Daste\Daste.exe`。这是可选的客户端互通验证，不是运行依赖，也不代表已连接某个 AI 产品。

@@ -1,5 +1,6 @@
 #define DASTE_DIAGNOSTIC_BRIDGE_TEST 1
 #include "../../DK/Adapters/Win32NativeDiagnosticBridge.h"
+#include "../../DK/Services/NativeMcpSession.h"
 #include <iostream>
 #include <string_view>
 
@@ -13,7 +14,61 @@ static NativeDiagnosticSnapshot fixture(){
  s.syncOnline=3;s.syncFault=true;s.trayVisible=true;
  return s;
 }
+static int sessionPolicy(){
+ struct FakeBridge {
+  bool ready=false,allow=false;
+  int starts=0,updates=0,stops=0;
+  bool start(bool consent,const NativeDiagnosticSnapshot&)noexcept{
+   ++starts;ready=consent&&allow;return ready;
+  }
+  bool running()const noexcept{return ready;}
+  void publish(const NativeDiagnosticSnapshot&)noexcept{++updates;}
+  void stop()noexcept{++stops;ready=false;}
+ } bridge;
+ unsigned samples=0;
+ auto sample=[&]()noexcept{++samples;return fixture();};
+ {
+  NativeMcpSession locked(bridge,sample,McpLaunch::restricted);
+  locked.enable(true);locked.disable();
+  CHECK(locked.state()==McpSharing::restricted&&!locked.refresh()&&!samples&&!bridge.starts);
+ }
+ {
+  NativeMcpSession session(bridge,sample,McpLaunch::off);
+  session.enable(false); // decline
+  CHECK(session.state()==McpSharing::disabled&&!session.refresh()&&!samples&&!bridge.starts);
+  session.enable(true); // failed start, no automatic retry or cached permission
+  CHECK(session.state()==McpSharing::failed&&samples==1&&bridge.starts==1&&!bridge.ready);
+  bridge.allow=true;
+  for(int i=0;i<1000;++i)CHECK(!session.refresh());
+  session.enable(false);CHECK(samples==1&&!bridge.ready);
+  session.enable(true);session.enable(true);
+  CHECK(session.state()==McpSharing::live&&bridge.ready&&samples==2&&bridge.starts==2);
+  CHECK(!session.refresh()&&bridge.updates==1&&samples==3);
+  bridge.ready=false; // worker exited
+  CHECK(session.refresh()&&session.state()==McpSharing::failed&&!session.refresh());
+  CHECK(samples==3&&bridge.starts==2);
+  for(int i=0;i<10000;++i){
+   session.enable(true);CHECK(bridge.ready&&session.state()==McpSharing::live);
+   session.disable();session.disable();
+   CHECK(!bridge.ready&&session.state()==McpSharing::disabled&&!session.refresh());
+  }
+  CHECK(samples==10003&&bridge.updates==1&&bridge.stops==10002);
+  session.enable(true);CHECK(bridge.ready);
+ }
+ CHECK(!bridge.ready);
+ {
+  NativeMcpSession restart(bridge,sample,McpLaunch::off);
+  CHECK(restart.state()==McpSharing::disabled&&!restart.refresh()&&!bridge.ready);
+ }
+ {
+  NativeMcpSession cli(bridge,sample,McpLaunch::commandLine);
+  CHECK(cli.state()==McpSharing::live&&bridge.ready);
+  cli.disable();CHECK(!bridge.ready&&!cli.refresh());
+ }
+ CHECK(!bridge.ready);return 0;
+}
 static int portable(){
+ CHECK(!sessionPolicy());
  using namespace diagnostic_wire;
  CHECK(diagnosticListener(false,false,false)==ListenerState::stopped);
  CHECK(diagnosticListener(true,false,true)==ListenerState::paused);
@@ -108,12 +163,15 @@ static int windows(){
  }
  auto sample=fixture();
  NativeDiagnosticBridge host;
- CHECK(!host.start(false,sample));
+ CHECK(!host.start(false,sample)&&!host.running());
  CHECK(readNativeDiagnosticSnapshot().status==DiagnosticStatus::unavailable);
  {
   // Separate test namespace, no connection to an installed Daste.
   Handle existing(self.createServer());CHECK(existing);
-  CHECK(!host.start(true,sample)); // reject a pre-existing name
+  CHECK(!host.start(true,sample)&&!host.running()); // reject a pre-existing name
+  auto take=[&]()noexcept{return sample;};
+  NativeMcpSession unavailable(host,take,McpLaunch::off);
+  unavailable.enable(true);CHECK(unavailable.state()==McpSharing::failed&&!host.running());
   Handle writer(CreateFileW(self.name().c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,0,nullptr));
   CHECK(!writer);
   CHECK(readNativeDiagnosticSnapshot().status==DiagnosticStatus::denied); // same PID
@@ -128,7 +186,7 @@ static int windows(){
   CHECK(op.finish(silent.value,connected,nullptr,300,true));
   CHECK(!rc);
  }
- CHECK(host.start(true,sample));
+ CHECK(host.start(true,sample)&&host.running());
  CHECK(!child(L"--live",&host,&sample));
  CHECK(!child(L"--ignore",&host,&sample));
  sample.listener=ListenerState::paused;host.publish(sample);
@@ -137,7 +195,19 @@ static int windows(){
  CHECK(!child(L"--stale"));
  const auto then=GetTickCount64();
  host.stop();host.stop();
- CHECK(GetTickCount64()-then<2000);
+ CHECK(GetTickCount64()-then<2000&&!host.running());
+ auto take=[&]()noexcept{return sample;};
+ {
+  NativeMcpSession ui(host,take,McpLaunch::off);
+  ui.enable(false);CHECK(!host.running());
+  for(int i=0;i<2;++i){
+   ui.enable(true);CHECK(host.running()&&ui.state()==McpSharing::live);
+   CHECK(!child(L"--paused",&host,&sample));
+   ui.disable();CHECK(!host.running()&&readNativeDiagnosticSnapshot().status==DiagnosticStatus::unavailable);
+  }
+  ui.enable(true);CHECK(host.running());
+ }
+ CHECK(!host.running());
  CHECK(readNativeDiagnosticSnapshot().status==DiagnosticStatus::unavailable);
  try{NativeDiagnosticBridge owner;CHECK(owner.start(true,sample));throw 1;}catch(int){}
  CHECK(readNativeDiagnosticSnapshot().status==DiagnosticStatus::unavailable);

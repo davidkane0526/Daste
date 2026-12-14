@@ -161,7 +161,9 @@ void drawSettings(float w,float h){
     else on=i==0?startupState()==1:dk::panel::backend().captureControl().requested();
    }
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
-   if(readOnly)toggle=false;else if(settingsPage>=syncPage)toggle=syncToggle(i,on);else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
+   if(readOnly)toggle=false;
+   else if(settingsPage==mcpPage){toggle=i==0;on=mcpState()==dk::app::McpSharing::live;}
+   else if(settingsPage>=syncPage)toggle=syncToggle(i,on);else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
    if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
    else{drawSettingLabel(settingName(i),r,r.left+14,r.right-42,palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+14,r.top+25,r.right-42,r.bottom-4),palette.cardMuted);}
