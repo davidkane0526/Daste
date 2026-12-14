@@ -1,0 +1,416 @@
+# Real Alpha 191 -> Alpha 192 on a dedicated, disposable GitHub-hosted VM.
+# -PreChannel: pin the artifacts to this build, invoke the installed 191 helper
+# with the real 191 PID and owner HWND. This is NOT evidence of UI discovery.
+# After channel promotion, use a fresh runner and the original MSAA update path.
+param(
+    [switch]$PreChannel,
+    [string]$TargetSource=$env:GITHUB_SHA,
+    [string]$ExpectedPackageSha256,
+    [string]$ExpectedSetupSha256
+)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'davidkane0526/Daste' -or
+    $env:GITHUB_REF -cne 'refs/heads/main' -or ($env:GITHUB_EVENT_NAME -cne 'push' -and !($PreChannel -and $env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch')) -or
+    $env:DASTE_E2E_PUBLISHED_UPGRADE -cne '191-192' -or $PSVersionTable.PSEdition -ne 'Desktop') {
+    throw 'Only the dedicated disposable Windows CI job may run this test.'
+}
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+if (!$local -or $local -ne $env:LOCALAPPDATA -or !$env:RUNNER_TEMP) { throw 'Unexpected profile root' }
+foreach ($name in @('Daste','DasteNative','Ditto','Programs\Daste')) {
+    if (Test-Path -LiteralPath (Join-Path $local $name)) { throw 'Refusing an existing profile or installation' }
+}
+if (Get-Process -Name Daste,Ditto,DasteNative,DasteNativeCandidate -ErrorAction SilentlyContinue) {
+    throw 'Existing clipboard manager'
+}
+$nonce = [Guid]::NewGuid().ToString('N')
+$work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "published-upgrade-$nonce")
+$install = Join-Path $work.FullName 'Installed Daste'
+$db = Join-Path $local 'Daste\History.db'
+$exe = Join-Path $install 'Daste.exe'
+$ui = Join-Path $install 'ui\Daste.ui.json'
+$errorFile = Join-Path $install 'DasteUpdate.last-error.txt'
+$reportPath = Join-Path $env:RUNNER_TEMP 'daste-191-192.json'
+if ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
+    throw 'Expected the exact Alpha 192 source SHA'
+}
+$route = if ($PreChannel) { 'original-191-embedded-helper' } else { 'published-191-ui-live-channel' }
+$report = [ordered]@{
+    result='incomplete'; run=$env:GITHUB_RUN_ID; harness_commit=$env:GITHUB_SHA; route=$route
+    from='6e4f9468c6eeffe0a26ea5b2ec138fbb9d6c4e01'; to=$TargetSource
+    steps=@()
+}
+function Record([string]$Step) {
+    $report.steps += $Step
+    [IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 4))
+    Write-Host $Step
+}
+function Digest([string]$File) {
+    return (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+function Verified-Hash([string]$Name) {
+    $files = @(Get-ChildItem -LiteralPath 'build/verified' -Recurse -File -Filter $Name)
+    $sums = @(Get-ChildItem -LiteralPath 'build/verified' -Recurse -File -Filter "$Name.sha256")
+    if ($files.Count -ne 1 -or $sums.Count -ne 1) { throw "Missing or ambiguous CI artifact $Name" }
+    $hash = Digest $files[0].FullName
+    if ([IO.File]::ReadAllText($sums[0].FullName).Trim() -cne "$hash  $Name") { throw "CI checksum mismatch: $Name" }
+    return $hash
+}
+function Read-Asset([string]$Url, [string]$Destination) {
+    # Allow brief propagation of freshly published public assets, not a different version.
+    for ($attempt=1; $attempt -le 4; ++$attempt) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination -TimeoutSec 180
+            return
+        } catch {
+            if ($attempt -eq 4) { throw }
+            Start-Sleep -Seconds 6
+        }
+    }
+}
+function Release-Body([int]$Version,[string]$Name,[string]$Hash) {
+    if ($Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw "Missing approved digest for $Name" }
+    $base = "https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.$Version"
+    $dest = Join-Path $work.FullName $Name
+    Read-Asset "$base/$Name.sha256" "$dest.sha256"
+    if ([IO.File]::ReadAllText("$dest.sha256").Trim() -cne "$Hash  $Name") { throw "Wrong checksum entry for $Name" }
+    Read-Asset "$base/$Name" $dest
+    if ((Digest $dest) -cne $Hash) { throw "Wrong release bytes for $Name" }
+    return $dest
+}
+function Inventory([string]$Directory,[int]$Version,[string]$Source) {
+    $expected = @('AcrylicRuntime','Daste.exe','Daste-version.txt','DasteUpdate.ps1','LICENSE.txt','READ-FIRST.md','source-commit.txt','ui')
+    $names = @(Get-ChildItem -LiteralPath $Directory -Force | ForEach-Object Name)
+    if (Compare-Object $expected $names) { throw 'Unexpected top-level inventory outside the Alpha 191 update contract' }
+    if ([IO.File]::ReadAllText((Join-Path $Directory 'Daste-version.txt')).Trim() -cne "DASTE-STANDALONE $Version" -or
+        [IO.File]::ReadAllText((Join-Path $Directory 'source-commit.txt')).Trim() -cne $Source) { throw 'Release version or source mismatch' }
+    $map = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -Recurse -File -Force) {
+        $relative = $file.FullName.Substring($Directory.Length+1).Replace('\','/')
+        if ($map.ContainsKey($relative)) { throw 'Duplicate release path' }
+        $map[$relative] = Digest $file.FullName
+    }
+    if (!$map['ui/Daste.ui.json'] -or !$map['AcrylicRuntime/DasteAcrylicBridge.dll']) { throw 'Missing UI or runtime asset' }
+    return $map
+}
+function Check-Install($Map,[string]$UiDigest) {
+    if ([IO.File]::ReadAllText((Join-Path $install 'Daste-installed.txt')).Trim() -cne 'DASTE-STANDALONE-INSTALLED 1' -or
+        !(Test-Path -LiteralPath (Join-Path $install 'unins000.exe') -PathType Leaf)) { throw 'Not an installed Daste' }
+    foreach ($name in $Map.Keys) {
+        $expected = if ($name -eq 'ui/Daste.ui.json') { $UiDigest } else { $Map[$name] }
+        if ((Digest (Join-Path $install $name)) -cne $expected) { throw "Installed byte mismatch: $name" }
+    }
+}
+function Check-Channel {
+    $channel = Join-Path $work.FullName 'channel.txt'
+    $url = 'https://raw.githubusercontent.com/davidkane0526/Daste/main/ui/daste-release.txt'
+    $expected = if ($PreChannel) { 'DASTE-STANDALONE 1 191' } else { 'DASTE-STANDALONE 1 192' }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{'Cache-Control'='no-cache'} -OutFile $channel -TimeoutSec 45
+        $value = [IO.File]::ReadAllText($channel).Trim()
+        if ($value -ceq $expected) { $report.channel=$value; return }
+        if ($PreChannel -or $value -cne 'DASTE-STANDALONE 1 191') { throw 'Unexpected live update channel' }
+        Start-Sleep -Seconds 10
+    } while ($timer.Elapsed.TotalSeconds -lt 420)
+    throw 'Public raw channel did not propagate to Alpha 192'
+}
+function Wait-Until([string]$Name, [scriptblock]$Check, [int]$Seconds=45) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
+        if (Test-Path -LiteralPath $errorFile) { throw [IO.File]::ReadAllText($errorFile) }
+        if ($helper -and $helper.HasExited -and $helper.ExitCode -ne 0) { throw "Embedded 191 helper failed with code $($helper.ExitCode)" }
+        $value = & $Check
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Timed out: $Name"
+}
+function Check-History([string]$Mode) {
+    # Match only this newly created DB, require an initialized standalone identity,
+    # and add one favorite in the native named-format storage used by Daste.
+    $fixture = @'
+import hashlib, pathlib, sqlite3, sys
+mode, file, nonce, receipt = sys.argv[1:]
+path = pathlib.Path(file)
+if path.resolve() != path or not path.is_file():
+    raise RuntimeError("Unexpected DB path")
+title = nonce + "-\u6d4b\u8bd5"
+data = (title + "\0").encode("utf-16le")
+db = sqlite3.connect(path.as_uri() + ("?mode=rw" if mode == "seed" else "?mode=ro"), uri=True)
+if db.execute("PRAGMA application_id").fetchone() != (1145131860,) or not db.execute(
+    "SELECT value FROM native_settings WHERE key='DasteStandaloneIdentityV1' AND kind=1").fetchone():
+    raise RuntimeError("Not a standalone profile")
+if mode == "seed":
+    if db.execute("SELECT count(*) FROM clips").fetchone() != (0,):
+        raise RuntimeError("CI DB was not empty")
+    with db:
+        row = db.execute("INSERT INTO clips(origin,title,rank,favorite,kind) VALUES(1,?,1,1,1)", (title,)).lastrowid
+        db.execute("INSERT INTO imported_formats VALUES(?,0,'CF_UNICODETEXT',?)", (row,data))
+actual = db.execute("SELECT c.title,c.favorite,f.format_name,f.bytes FROM clips c JOIN imported_formats f ON f.clip_id=c.id").fetchall()
+if actual != [(title,1,"CF_UNICODETEXT",data)] or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+    raise RuntimeError("History/format data changed or SQLite integrity check failed")
+bindings = db.execute("SELECT key, kind, hex(value) FROM native_settings WHERE key IN ('DasteStandaloneIdentityV1','DasteStandaloneNamedConsentV1','DasteStandalonePolicyV1') ORDER BY key").fetchall()
+if len(bindings) < 2 or not any(b[0] == "DasteStandalonePolicyV1" for b in bindings):
+    raise RuntimeError("Persistent profile or capture policy missing")
+fingerprint = hashlib.sha256(repr(bindings).encode("ascii")).hexdigest()
+if mode == "seed":
+    pathlib.Path(receipt).write_text(fingerprint, encoding="ascii")
+elif pathlib.Path(receipt).read_text(encoding="ascii") != fingerprint:
+    raise RuntimeError("Synthetic profile identity or capture policy changed")
+db.close()
+'@
+    $receipt = Join-Path $work.FullName 'profile-digest.txt'
+    $fixture | python - $Mode $db $nonce $receipt
+    if ($LASTEXITCODE) { throw "History check failed: $Mode" }
+}
+
+# Use existing MSAA controls. Only the pre-channel gate substitutes the
+# helper launch for channel discovery. Never send global mouse or key events.
+Add-Type -AssemblyName Accessibility
+Add-Type -ReferencedAssemblies @('System.dll',[Accessibility.IAccessible].Assembly.Location) -TypeDefinition @'
+using System;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using Accessibility;
+public static class PublishedDaste {
+    delegate bool Visitor(IntPtr w, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visitor fn, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Visitor fn, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint id);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr w, uint msg, UIntPtr wp, StringBuilder str, uint flags, uint timeout, out UIntPtr count);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr w, int id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr w, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr w, string key);
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr w, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible result);
+
+    static bool Match(IntPtr w, int id, string type) {
+        uint owner; GetWindowThreadProcessId(w, out owner);
+        var name = new StringBuilder(128);
+        return owner == (uint)id && GetClassName(w,name,128)>0 && String.Equals(name.ToString(),type,StringComparison.OrdinalIgnoreCase);
+    }
+    static IntPtr Find(int id, string type, bool visible) {
+        IntPtr result=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr w, IntPtr ignored) {
+            if ((!visible || IsWindowVisible(w)) && Match(w,id,type)) { result=w; return false; }
+            return true;
+        },IntPtr.Zero);
+        return result;
+    }
+    public static long Owner(int id) {
+        return Find(id,"Daste.NativePanel.Owner.1",false).ToInt64();
+    }
+    public static bool Ready(int id, int rows, int version) {
+        IntPtr w=Find(id,"DasteEmbeddedHistory",true);
+        // The program stores count + 1 only after presenting a loaded frame.
+        return w!=IntPtr.Zero && GetProp(w,"Daste.RenderRows").ToInt64()==rows+1 &&
+               GetProp(w,"Daste.ProgramVersion").ToInt64()==version;
+    }
+    public static bool Close(int id) {
+        IntPtr w=Find(id,"Daste.NativePanel.Owner.1",false);
+        return w!=IntPtr.Zero && PostMessage(w,0x10,IntPtr.Zero,IntPtr.Zero);
+    }
+    static string Label(IntPtr w) {
+        var text=new StringBuilder(2048); UIntPtr count;
+        return SendMessageTimeout(w,13,(UIntPtr)2048,text,2,1000,out count)==IntPtr.Zero ? "" : text.ToString();
+    }
+    public static bool Confirm(int id, bool upgrade) {
+        var w=Find(id,"#32770",true);
+        if (w==IntPtr.Zero || Label(w)!="Daste") return false;
+        IntPtr yes=GetDlgItem(w,6);
+        if (yes==IntPtr.Zero || GetDlgItem(w,7)==IntPtr.Zero || !Match(yes,id,"Button")) return false;
+        bool expected=false;
+        EnumChildWindows(w, delegate(IntPtr child, IntPtr ignored) {
+            string text=Label(child);
+            expected=upgrade
+                ? (text=="Download the new version and restart automatically after verification?" ||
+                   text=="\u4e0b\u8f7d\u65b0\u7248\u672c\u5e76\u5728\u6821\u9a8c\u6210\u529f\u540e\u81ea\u52a8\u91cd\u542f\uff1f")
+                : (text.Contains("Start Daste with its independent native database?") &&
+                   text.Contains("dasteupgradefixture.exe") && text.Contains("Text only"));
+            return !expected;
+        },IntPtr.Zero);
+        return expected && PostMessage(w,0x111,(IntPtr)6,yes);
+    }
+    public static bool Activate(int id, string pattern) {
+        IntPtr w=Find(id,"DasteEmbeddedHistory",true);
+        if (w==IntPtr.Zero) return false;
+        Guid iid=typeof(IAccessible).GUID;
+        IAccessible panel;
+        if (AccessibleObjectFromWindow(w,0xfffffffcU,ref iid,out panel)!=0 || panel==null) return false;
+        try {
+            for (int i=1; i<=panel.accChildCount; i++) {
+                string name=panel.get_accName(i);
+                if (name!=null && Regex.IsMatch(name,pattern) && (Convert.ToInt32(panel.get_accState(i)) & (1|0x10000))==0) {
+                    panel.accDoDefaultAction(i);
+                    return true;
+                }
+            }
+        } catch (COMException) {
+            // A remote-check result may have invalidated the snapshot.
+            return false;
+        } finally { Marshal.ReleaseComObject(panel); }
+        return false;
+    }
+}
+'@
+function Wait-Frame([Diagnostics.Process]$App, [int]$Rows, [int]$Version) {
+    Wait-Until 'painted history frame' {
+        if ($App.HasExited) { throw 'Daste exited before presenting its history' }
+        [PublishedDaste]::Ready($App.Id, $Rows, $Version)
+    } | Out-Null
+}
+function Close-App([Diagnostics.Process]$App) {
+    $null = $App.Handle  # Keep a waitable handle even for the updater-owned process.
+    if (![PublishedDaste]::Close($App.Id) -or !$App.WaitForExit(30000) -or $App.ExitCode -ne 0) {
+        throw 'Daste did not close normally'
+    }
+}
+function Open-Action([string]$Pattern) {
+    Wait-Until "UI control $Pattern" {
+        if ($old.HasExited) { throw 'Alpha 191 exited before update confirmation' }
+        [PublishedDaste]::Activate($old.Id, $Pattern)
+    } 80 | Out-Null
+}
+
+function Check-Mcp([string]$Mode) {
+    # Use the same checks as the existing isolated packaged-app replay.
+    $previous = $env:DASTE_CI_BINARY_PARITY
+    try {
+        $env:DASTE_CI_BINARY_PARITY = '1'
+        python -B tests/integration/McpStdioTest.py $Mode $exe
+        if ($LASTEXITCODE) { throw "MCP state mismatch: $Mode" }
+    } finally { $env:DASTE_CI_BINARY_PARITY = $previous }
+}
+
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$helper = $null
+Record 'Disposable hosted VM: no prior clipboard manager, installation or profile'
+if ($PreChannel) {
+    $ExpectedPackageSha256 = Verified-Hash 'Daste-alpha192-win-x64.zip'
+    $ExpectedSetupSha256 = Verified-Hash 'Daste-alpha192-setup-x64.exe'
+}
+if ($ExpectedPackageSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or $ExpectedSetupSha256 -cnotmatch '\A[0-9a-f]{64}\z') {
+    throw 'Both approved Alpha 192 SHA-256 values are required'
+}
+$report.package_sha256=$ExpectedPackageSha256
+$report.setup_sha256=$ExpectedSetupSha256
+Check-Channel
+Record "Confirmed $($report.channel) for $route"
+$setup = Release-Body 191 'Daste-alpha191-setup-x64.exe' '8100c30d686eeef2de5fc3ec71b6aac2fee33d038fa4fdd84f45616b9f427516'
+$zip = Release-Body 191 'Daste-alpha191-win-x64.zip' '01b632de2f16ad66a0947e355c3513114b2220b5034921d2da65d0a93f91dde1'
+$targetZip = Release-Body 192 'Daste-alpha192-win-x64.zip' $ExpectedPackageSha256
+# Do not run this copy of setup. The original 191 updater retrieves its own
+# copy and checksum from the normal release URLs on both routes.
+$null = Release-Body 192 'Daste-alpha192-setup-x64.exe' $ExpectedSetupSha256
+$portable = Join-Path $work.FullName 'Rollback 191'
+$candidate = Join-Path $work.FullName 'Published 192'
+Expand-Archive -LiteralPath $zip -DestinationPath $portable
+Expand-Archive -LiteralPath $targetZip -DestinationPath $candidate
+$oldMap = Inventory $portable 191 $report.from
+$newMap = Inventory $candidate 192 $report.to
+if ($oldMap.Count -ne 289 -or
+    $oldMap['Daste.exe'] -cne '5291f1d84d6cab78cca9cb8245a66ba49570483ba537f73ac073be7b96f72372' -or
+    $oldMap['DasteUpdate.ps1'] -cne '9e16d922c4fc55dfc7405f3a486b50fa8d1874a3f7959f61a0bc52c8bdc9092a') {
+    throw 'Wrong published Alpha 191 program or updater'
+}
+if (Compare-Object @($oldMap.Keys) @($newMap.Keys)) { throw 'Release inventory changed across versions' }
+$report.inventory_files=$oldMap.Count
+$report.previous_updater=$oldMap['DasteUpdate.ps1']
+$report.new_exe=$newMap['Daste.exe']
+$report.new_updater=$newMap['DasteUpdate.ps1']
+Record 'Verified four public packages and sidecars, source commits, original helper and inventory parity'
+$setupProcess = Start-Process -FilePath $setup -ArgumentList @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=',('/DIR="'+$install+'"')) -PassThru
+if (!$setupProcess.WaitForExit(180000) -or $setupProcess.ExitCode -ne 0) { throw 'Alpha 191 installation failed' }
+Check-Install $oldMap $oldMap['ui/Daste.ui.json']
+[IO.File]::AppendAllText($ui,' ')
+$uiHash = Digest $ui
+$manual = Join-Path $install 'manual-backup'
+$null = [IO.Directory]::CreateDirectory($manual)
+$sentinel = Join-Path $manual 'settings.txt'
+[IO.File]::WriteAllText($sentinel,$nonce)
+$first = Start-Process -FilePath $exe -ArgumentList '--fresh --basic-formats --allow dasteupgradefixture.exe' -PassThru
+Wait-Until 'CI-only text capture prompt' { [PublishedDaste]::Confirm($first.Id, $false) } | Out-Null
+Wait-Frame $first 0 191
+Close-App $first
+Check-History 'seed'
+$old = Start-Process -FilePath $exe -ArgumentList '--fresh' -PassThru
+Wait-Frame $old 1 191
+Record 'Installed 191 rendered a single synthetic Unicode favorite; profile and UI fingerprints recorded'
+
+if ($PreChannel) {
+    $owner = [PublishedDaste]::Owner($old.Id)
+    if (!$owner) { throw 'Missing original Daste 191 owner window' }
+    $updater = Join-Path $install 'DasteUpdate.ps1'
+    if ((Digest $updater) -cne $report.previous_updater) { throw 'Installed 191 helper changed' }
+    $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$updater+'"'),
+                   '-Current','191','-Target','192','-ParentId',$old.Id,'-HostHandle',$owner,'-Chinese','0','-Embedded')
+    $helper = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WorkingDirectory $install -NoNewWindow -PassThru
+    Record 'Pre-channel: invoked original installed 191 helper with live 191 PID/HWND, not UI discovery'
+} else {
+    Open-Action '^(Settings|\u8bbe\u7f6e)$'
+    Open-Action '^(System|\u7cfb\u7edf)$'
+    Open-Action '^(Updates|\u66f4\u65b0): .*Alpha 192$'
+    Record 'Live channel: the original installed 191 UI advertised Alpha 192'
+    Open-Action '^(Download and install|\u4e0b\u8f7d\u5e76\u5b89\u88c5)$'
+    Wait-Until '191 update confirmation' { [PublishedDaste]::Confirm($old.Id, $true) } | Out-Null
+    Record 'Live channel: confirmed original UI; no direct invocation of the updater or 192 installer'
+}
+Wait-Until '191 graceful shutdown' { $old.HasExited } 420 | Out-Null
+if ($old.ExitCode -ne 0) { throw 'Alpha 191 exited abnormally' }
+# Do not mistake the self-test process or the old process for a successful launch.
+$new = Wait-Until 'restarted 192 with a painted history frame' {
+    foreach ($p in [Diagnostics.Process]::GetProcessesByName('Daste')) {
+        if ($p.Id -ne $old.Id -and [PublishedDaste]::Ready($p.Id,1,192) -and $p.MainModule.FileName -eq $exe) { return $p }
+    }
+} 450
+$report.previous_pid=$old.Id
+$report.restarted_pid=$new.Id
+Record 'New 192 PID rendered the favorite in the original install path'
+$receipt = Join-Path $install 'DasteUpdate.last-success.txt'
+$cleanup = Join-Path $install 'DasteUpdate.last-cleanup.json'
+Wait-Until '191 updater commit and cleanup' {
+    if ($new.HasExited) { throw 'New app exited during startup confirmation' }
+    if ($helper -and !$helper.HasExited) { return $false }
+    if (!(Test-Path -LiteralPath $receipt) -or !(Test-Path -LiteralPath $cleanup)) { return $false }
+    if ([IO.File]::ReadAllText($receipt).Trim() -cne "Verified Alpha 192; PID $($new.Id)") { throw 'Wrong readiness receipt' }
+    if (Get-ChildItem -LiteralPath $install -Force -Directory -Filter '.daste-update-*') { return $false }
+    if (Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'DasteUpdate-*') { return $false }
+    return $true
+} 150 | Out-Null
+$summary = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cleanup))
+if ($summary.schema -cne 'daste-cleanup/1' -or $summary.removed -ne 1 -or $summary.bytes -le 0 -or $summary.retained -ne 0) {
+    throw 'Updater did not confirm removal of exactly one resolved transaction'
+}
+$report.removed_bytes=$summary.bytes
+Check-Install $newMap $uiHash
+if ([IO.File]::ReadAllText($sentinel) -cne $nonce) { throw 'Manual backup changed' }
+Wait-Frame $new 1 192
+Check-Mcp 'disabled'
+Close-App $new
+Check-History 'verify'
+Record '192 matched every release byte except preserved UI. History, favorites, capture policy, identity, manual backup and cleanup verified. MCP stayed off.'
+# Confirm session-only opt-in and a subsequent ordinary restart with no live bridge.
+$diagnostic = Start-Process -FilePath $exe -ArgumentList '--fresh --mcp-diagnostics' -PassThru
+Wait-Frame $diagnostic 1 192
+Check-Mcp 'live'
+Close-App $diagnostic
+$normal = Start-Process -FilePath $exe -ArgumentList '--fresh' -PassThru
+Wait-Frame $normal 1 192
+Check-Mcp 'disabled'
+Close-App $normal
+Check-History 'verify'
+Record 'Explicit MCP opt-in live; ordinary restart back to unavailable'
+# Do not downgrade in place. Reopen the isolated profile from the separate 191 archive.
+$fallback = Start-Process -FilePath (Join-Path $portable 'Daste.exe') -ArgumentList '--fresh' -PassThru
+Wait-Frame $fallback 1 191
+Close-App $fallback
+Check-History 'verify'
+Check-Install $newMap $uiHash
+Check-Channel
+$report.result='passed'
+Record 'Separate 191 fallback reopened the synthetic profile; 192 installation intact and channel unchanged for this gate'
+# Cleanup belongs to the disposable hosted VM; no profile or dump is uploaded.

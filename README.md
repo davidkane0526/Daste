@@ -2,7 +2,7 @@
 
 Daste 是一款面向 Windows 的剪贴板管理器。支持本地历史、搜索、置顶、收藏、分组、图片与富文本预览，以及授权设备间的加密同步。程序使用 C++20、Win32、Direct2D 和 SQLite。
 
-[下载与校验](docs/RELEASES.md) · [升级说明](docs/RELEASE_ALPHA190.md) · [Windows 验收清单](docs/WINDOWS_BACKEND_ACCEPTANCE.md) · [构建状态](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)
+[下载与校验](docs/RELEASES.md) · [升级说明](docs/RELEASE_ALPHA192.md) · [Windows 验收清单](docs/WINDOWS_BACKEND_ACCEPTANCE.md) · [构建状态](https://github.com/davidkane0526/Daste/actions/workflows/windows-build-on-demand.yml)
 
 ## 安装与更新
 
@@ -12,7 +12,7 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 ## 开发
 
-[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：开发构建支持查看监听、同步和进程指标，默认关闭；已发布的 Alpha 191 不含此入口。
+[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：从 Alpha 192 起可查看监听、同步和进程指标，默认关闭，不共享剪贴板内容。
 
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 

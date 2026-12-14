@@ -158,7 +158,9 @@ def snapshot(command, mode, hosted=False):
                              {"schemaVersion", "ageMs", "uptimeSeconds", "processKnown"})
         if hosted:
             assert health["listener"] == "running" and status["trayVisible"] is True
-            assert status["hostVersion"] > 0 and perf["processKnown"] and perf["handles"] > 0
+            marker = Path(command[0]).with_name("Daste-version.txt").read_text(encoding="ascii").strip()
+            assert status["hostVersion"] > 0 and marker == f'DASTE-STANDALONE {status["hostVersion"]}'
+            assert perf["processKnown"] and perf["handles"] > 0
         else:
             assert health["listener"] == "paused" and health["listenerRestarts"] == 1
             assert perf["uptimeSeconds"] == 123
