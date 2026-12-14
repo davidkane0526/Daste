@@ -20,7 +20,10 @@ struct SyncServiceRequest {
  AutoCapturePolicy capturePolicy; // exact consent for this peer
  bool startupRestore=false; // must match an already pinned history file
  HistoryBackendKind historyBackend=HistoryBackendKind::ditto;
-
+ // Only when address is the relay endpoint name: the user's relay server and
+ // its access key (port is the relay port). Never saved in the startup record.
+ std::wstring relayHost;
+ std::string relayKey;
 };
 inline LiveProtocol liveProtocol(const SyncServiceRequest& r)noexcept{return !r.automaticTextTransfer?LiveProtocol::connectivity:r.capturePolicy.richText?LiveProtocol::textImageRich:r.capturePolicy.images?LiveProtocol::textAndImage:LiveProtocol::text;}
 // Same standalone C++20 implementation unit as the one-shot connection.

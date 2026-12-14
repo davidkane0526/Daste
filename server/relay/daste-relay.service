@@ -1,0 +1,23 @@
+[Unit]
+Description=Daste relay (blind TCP rendezvous for Daste sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=daste-relay
+Group=daste-relay
+ExecStart=/usr/bin/env python3 /opt/daste-relay/daste_relay.py --host 0.0.0.0 --port @PORT@ --key-file /etc/daste-relay/key
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

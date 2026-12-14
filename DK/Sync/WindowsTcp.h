@@ -4,6 +4,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -70,6 +71,46 @@ public:
   }
   if(out.cancelled())return {};
   return out;
+ }
+ // Relay only: resolve a DNS name or numeric address and try each result.
+ // Name resolution itself cannot be cancelled; the connect step can.
+ static std::optional<TcpSocket> connectHost(const std::wstring& host,std::uint16_t port,Deadline deadline,std::shared_ptr<const std::atomic_bool> stop={}){
+  if(!port||host.empty()||host.size()>253||Clock::now()>=deadline||(stop&&stop->load()))return {};
+  IN_ADDR v4{};IN6_ADDR v6{};
+  if(InetPtonW(AF_INET,host.c_str(),&v4)==1||InetPtonW(AF_INET6,host.c_str(),&v6)==1)return connectNumeric(host,port,deadline,stop);
+  ADDRINFOW hints{};hints.ai_family=AF_UNSPEC;hints.ai_socktype=SOCK_STREAM;hints.ai_protocol=IPPROTO_TCP;
+  ADDRINFOW* found=nullptr;
+  if(GetAddrInfoW(host.c_str(),nullptr,&hints,&found)!=0||!found)return {};
+  struct Free{ADDRINFOW* p;~Free(){if(p)FreeAddrInfoW(p);}} release{found};
+  for(auto* a=found;a&&Clock::now()<deadline&&!(stop&&stop->load());a=a->ai_next){
+   wchar_t text[64]{};
+   if(a->ai_family==AF_INET){if(!InetNtopW(AF_INET,&reinterpret_cast<sockaddr_in*>(a->ai_addr)->sin_addr,text,64))continue;}
+   else if(a->ai_family==AF_INET6){if(!InetNtopW(AF_INET6,&reinterpret_cast<sockaddr_in6*>(a->ai_addr)->sin6_addr,text,64))continue;}
+   else continue;
+   if(auto s=connectNumeric(text,port,deadline,stop))return s;
+  }
+  return {};
+ }
+ // Long-lived relay waits: ask the OS to probe an idle connection.
+ bool keepAlive()noexcept{
+  if(s_==INVALID_SOCKET)return false;
+  BOOL on=TRUE;if(setsockopt(s_,SOL_SOCKET,SO_KEEPALIVE,reinterpret_cast<const char*>(&on),sizeof(on))!=0)return false;
+  tcp_keepalive k{1,30000,5000};DWORD n=0;
+  return WSAIoctl(s_,SIO_KEEPALIVE_VALS,&k,sizeof(k),nullptr,0,&n,nullptr,nullptr)==0;
+ }
+ // Relay preamble only: one byte. 1 = byte read, 0 = deadline passed with the
+ // socket still open, -1 = closed, failed or cancelled (socket closed).
+ int readByte(std::uint8_t& out,Deadline deadline){
+  if(s_==INVALID_SOCKET)return -1;
+  bool failed=false;
+  while(wait(false,deadline,&failed)){
+   char c=0;const int n=recv(s_,&c,1,0);
+   if(n==SOCKET_ERROR&&WSAGetLastError()==WSAEWOULDBLOCK)continue;
+   if(n<=0){close();return -1;}
+   out=static_cast<std::uint8_t>(c);return 1;
+  }
+  if(failed||cancelled()){close();return -1;}
+  return 0;
  }
  // Explicit IPv4 interface only: never bind to all adapters. Port zero is for fixtures.
  static std::optional<TcpSocket> listenNumeric(const std::wstring& address,std::uint16_t port,std::shared_ptr<const std::atomic_bool> stop={},int* bindError=nullptr){

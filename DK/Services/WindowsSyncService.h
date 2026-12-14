@@ -11,7 +11,8 @@
 
 namespace dk::sync::win {
 // Explicit LAN or Tailscale IPv4; loopback is allowed for fixtures.
-// No wildcard, public endpoint, or unauthenticated fallback.
+// No wildcard, public endpoint, or unauthenticated fallback. A public server
+// is only reached as the user's configured relay (relayEndpoint).
 inline bool privateSyncAddress(const std::wstring& address){
  return privateIpv4(address);
 }
@@ -40,7 +41,8 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     (request.role==PeerConnectionRole::connect&&!request.port))return finish(Phase::denied);
  try {
   WinsockRuntime runtime;if(!runtime.ok())return finish(Phase::failed,SyncFault::transport);
-  if(!privateSyncAddress(request.address))return finish(Phase::denied);
+  const bool relay=relayEndpoint(request.address);
+  if(relay?!relayHostValid(request.relayHost)||!core::validPin(request.relayKey)||!request.port:!privateSyncAddress(request.address))return finish(Phase::denied);
   auto path=request.sidecarDatabasePath;
   if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(Phase::failed);path=*p;}
@@ -68,6 +70,13 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   WindowsAutomaticPorts ports(store.database(),history?history->get():nullptr,protector,request.peer,*control);
   CaptureQueuePump pump(autoCaptureMailbox.core(),capture.epoch,ports,ports,authority,*control,request.queueNewNotepadText||request.automaticTextTransfer);
   RuntimeSyncPlan plan{{std::string(request.address.begin(),request.address.end()),request.port,request.role},liveProtocol(request)};
+  if(relay){
+   const bool listening=request.role==PeerConnectionRole::listen;
+   auto room=listening?relaySyncRoom(request.local.pin,request.peer.pin):relaySyncRoom(request.peer.pin,request.local.pin);
+   if(!room)return finish(Phase::failed,SyncFault::transport);
+   WindowsRelaySyncConnection network({request.relayHost,request.port,request.relayKey},*room,cert.get(),request.peer.pin,stop,gate);
+   return runPersistentSync(plan,network,authority,ports,ports,*control,[&]{pump();});
+  }
   WindowsSyncConnection network(cert.get(),request.peer.pin,stop,gate);
   return runPersistentSync(plan,network,authority,ports,ports,*control,[&]{pump();});
  }catch(...){return finish(Phase::failed,SyncFault::storage);}

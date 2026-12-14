@@ -20,6 +20,11 @@ int main(){
  secretText.insert(secretText.end(),{0,0});
  assert(secret.add(ClipboardFormatId::unicodeText,std::move(secretText))==ClipboardPayloadStatus::ok);
  assert(!projectAutoPayload(secret,false)&&!autoCaptureAllowed(L"notepad.exe",secret,false));
+ ClipboardPayload relaySecret;std::vector<std::uint8_t> relayText;
+ for(char c:std::string("DASTE3|relay.example.com|7443|key")){relayText.push_back(static_cast<std::uint8_t>(c));relayText.push_back(0);}
+ relayText.insert(relayText.end(),{0,0});
+ assert(relaySecret.add(ClipboardFormatId::unicodeText,std::move(relayText))==ClipboardPayloadStatus::ok);
+ assert(!projectAutoPayload(relaySecret,false)&&!autoCaptureAllowed(L"notepad.exe",relaySecret,false));
  assert(!autoCaptureAllowed(L"notepad.exe",p,true)&&!autoCaptureAllowed(L"keepass.exe",p,false));
  assert(!box.submit(0,L"db",1,3,L"notepad.exe",p));
  auto stop=std::make_shared<std::atomic_bool>(false);auto epoch=box.begin(L"db",stop);assert(epoch);

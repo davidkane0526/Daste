@@ -644,6 +644,13 @@ if(BUILD_TESTING)
     add_test(NAME verify_native_import COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/VerifyNativeImportTest.py")
     add_test(NAME snapshot_fixture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/SnapshotTest.py" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/migrate_snapshot.py" "${CMAKE_CURRENT_SOURCE_DIR}/DK/Storage/migrations/001.sql")
     add_test(NAME migration_fixture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/MigrationTest.py" "${CMAKE_CURRENT_SOURCE_DIR}/DK/Storage/migrations/001.sql")
+    # The blind relay server that users run on their own machine.
+    add_test(NAME daste_relay COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/server/relay/test_daste_relay.py")
+    set_tests_properties(daste_relay PROPERTIES TIMEOUT 60)
+    if(TEST windows_peer_connection)
+      set_tests_properties(windows_peer_connection PROPERTIES ENVIRONMENT
+        "DASTE_RELAY_PYTHON=${Python3_EXECUTABLE};DASTE_RELAY_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/server/relay/daste_relay.py")
+    endif()
   else()
     message(STATUS "Python3 not found: migration_fixture test NOT RUN")
   endif()

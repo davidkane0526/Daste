@@ -3,6 +3,7 @@
 #include "../Sync/WindowsTcp.h"
 #include "../Sync/SchannelHandshake.h"
 #include "../Sync/SecureChannel.h"
+#include "../Sync/WindowsRelay.h"
 #include <functional>
 namespace dk::sync::win {
 class WindowsAuthenticatedChannel final:public AuthenticatedChannelPort{
@@ -51,6 +52,52 @@ public:
  std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint& e,Deadline end)override{
   if(!gate_())return {};
   return wrap(TcpSocket::connectNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,end,stop_),false);
+ }
+};
+// Both devices dial out to the user's relay. The listening role keeps one
+// authenticated waiting connection open; when the relay joins a partner it
+// becomes the TLS server side of the usual pinned session.
+class WindowsRelaySyncConnection final:public SyncConnectionPort{
+ RelayTarget target_;std::string room_;
+ std::optional<TcpSocket> waiting_;bool broken_=false;
+ PCCERT_CONTEXT certificate_;std::string pin_;
+ std::shared_ptr<const std::atomic_bool> stop_;
+ std::function<bool()> gate_;
+ std::unique_ptr<AuthenticatedChannelPort> wrap(std::optional<TcpSocket> socket,bool server){
+  if(!socket||!gate_())return {};
+  return std::make_unique<WindowsAuthenticatedChannel>(std::move(*socket),certificate_,pin_,server,gate_);
+ }
+ bool dialWaiting(){
+  waiting_=relayDial(target_,RelayRole::listen,room_,std::chrono::steady_clock::now()+std::chrono::seconds(10),stop_);
+  return waiting_.has_value();
+ }
+public:
+ WindowsRelaySyncConnection(RelayTarget target,std::string room,PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate)
+ :target_(std::move(target)),room_(std::move(room)),certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
+ SyncFault listenerFault()const noexcept override{return SyncFault::transport;}
+ bool lostListener()const noexcept override{return broken_;}
+ void resetListener()noexcept override{waiting_.reset();broken_=false;}
+ std::optional<std::uint16_t> ensureListener(const RuntimeEndpoint&)override{
+  if(!gate_())return {};
+  if(!waiting_&&!dialWaiting())return {};
+  return target_.port;
+ }
+ std::unique_ptr<AuthenticatedChannelPort> accept(Deadline end)override{
+  if(!gate_())return {};
+  if(!waiting_&&!dialWaiting()){broken_=true;return {};}
+  switch(relayAwait(*waiting_,end)){
+  case RelayWait::pending:return {};
+  case RelayWait::failed:waiting_.reset();broken_=true;return {};
+  case RelayWait::paired:break;
+  }
+  auto joined=std::move(waiting_);waiting_.reset();
+  return wrap(std::move(joined),true);
+ }
+ std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint&,Deadline end)override{
+  if(!gate_())return {};
+  auto socket=relayDial(target_,RelayRole::connect,room_,end,stop_);
+  if(!socket||relayAwait(*socket,end)!=RelayWait::paired)return {};
+  return wrap(std::move(socket),false);
  }
 };
 }

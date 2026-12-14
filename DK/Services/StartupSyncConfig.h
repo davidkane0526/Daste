@@ -56,7 +56,7 @@ inline std::vector<SyncServiceRequest> decodeStartupSync(std::wstring_view s,boo
   if(!startupValid(r))return {};
   for(const auto& x:out){
    if(x.local!=r.local||x.historyDatabasePath!=r.historyDatabasePath||x.peer.id==r.peer.id||x.peer.pin==r.peer.pin||
-     (!allowPortReuse&&x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port))return {};
+     (!allowPortReuse&&x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port&&r.address!=L"relay"))return {};
   }
   out.push_back(std::move(r));
  }

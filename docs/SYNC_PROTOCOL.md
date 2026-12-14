@@ -2,7 +2,7 @@
 
 ## 范围与拓扑
 
-Windows 多设备共享，无需 iCloud。每台独立 SQLite，禁止共享数据库文件。P0 支持局域网直连及 Tailscale 跨网络直连（可能经 Tailscale relay）；手动地址配对优先，发现仅用于找到候选设备，不用于认证。可选自建中转存储在 P2；两台设备都离线且没有在线副本时无法即时同步，恢复在线后补齐。Tailscale 不替代应用身份认证。
+Windows 多设备共享，无需 iCloud。每台独立 SQLite，禁止共享数据库文件。P0 支持局域网直连及 Tailscale 跨网络直连（可能经 Tailscale relay）；手动地址配对优先，发现仅用于找到候选设备，不用于认证。另可经用户自己的中转服务器互联（见 RELAY_SERVER.md）：服务器只盲转发两条外连 TCP，双向 pin 的 TLS 端到端运行，服务器不接触明文；可选自建中转存储在 P2；两台设备都离线且没有在线副本时无法即时同步，恢复在线后补齐。Tailscale 不替代应用身份认证。
 
 ```mermaid
 flowchart LR
@@ -199,3 +199,12 @@ The singleton sync preference row defaults to disabled. Sending local captures a
 ## Alpha 123 — Secure Sync settings integration
 
 The Secure Sync page reads the local device ID/name and default-off consent from the sidecar using a dedicated background task. The worker owns its SQLite connection and returns an immutable value snapshot; the UI rechecks the active history database path before applying it. A local device-name edit is persisted to the sidecar. The UI explicitly reports that the transport is not connected. Sending and receive-to-clipboard remain disabled and are not user-toggleable until pairing and transport are implemented.
+
+
+## 经中转服务器（DASTE3）
+
+邀请码 `DASTE3|中转主机|中转端口|过期时间|设备 ID|证书指纹|邀请密钥|模式|中转访问密钥`。中转主机为小写域名或公网 IPv4，访问密钥为 64 位十六进制且不得等于邀请密钥或证书指纹。DASTE2 只接受私有 IPv4，且不得带访问密钥。
+
+保存的设备记录用地址名 `relay` 表示“经中转”，端口为中转端口；实际主机、端口和访问密钥在每次启动连接时从当前设置读取（配置项 DasteSyncRelayHost / DasteSyncRelayPort / DasteSyncRelayKey），不写入启动记录。多个经中转的设备可以同时处于监听角色，因为各自房间不同。
+
+线路协议、房间计算和部署见 RELAY_SERVER.md。服务器只做认证和转发，TLS 握手、证书 pin、信任复查与原直连完全相同；访问密钥错误或服务器不可达时连接失败并按原退避重试，不会降级为明文。

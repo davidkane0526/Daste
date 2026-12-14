@@ -7,11 +7,15 @@ inline constexpr std::size_t autoImageLimit=8u*1024u*1024u;
 // Prevent the secret invitation itself from entering automatic delivery,
 // even if copied from an allowed text editor. Local history is unchanged.
 inline bool containsInvitationSecret(const std::vector<std::uint8_t>& bytes)noexcept{
- constexpr char marker[]="DASTE2|";
- for(std::size_t i=0;i+2*(sizeof(marker)-1)<=bytes.size();i+=2){
-  bool match=true;
-  for(std::size_t n=0;n<sizeof(marker)-1;++n)if(bytes[i+2*n]!=static_cast<std::uint8_t>(marker[n])||bytes[i+2*n+1]!=0){match=false;break;}
-  if(match)return true;
+ // DASTE2 direct invitations and DASTE3 relay invitations (which also carry
+ // the relay access key).
+ for(const char* marker:{"DASTE2|","DASTE3|"}){
+  constexpr std::size_t length=7;
+  for(std::size_t i=0;i+2*length<=bytes.size();i+=2){
+   bool match=true;
+   for(std::size_t n=0;n<length;++n)if(bytes[i+2*n]!=static_cast<std::uint8_t>(marker[n])||bytes[i+2*n+1]!=0){match=false;break;}
+   if(match)return true;
+  }
  }
  return false;
 }
@@ -41,7 +45,7 @@ inline std::optional<ClipboardPayload> projectAutoPayload(const ClipboardPayload
    const auto* companion=p.find(format);if(!companion||companion->bytes.size()>65536)continue;
    const auto& bytes=companion->bytes;
    std::string_view value(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-   if(value.find("DASTE2|")!=value.npos||containsInvitationSecret(bytes))continue;
+   if(value.find("DASTE2|")!=value.npos||value.find("DASTE3|")!=value.npos||containsInvitationSecret(bytes))continue;
    if(!value.empty()&&value.back()=='\0')value.remove_suffix(1);
    const bool safe=format==ClipboardFormatId::html?
     companion->encoding==ClipboardDataEncoding::htmlClipboard&&passiveClipboardHtml(bytes):

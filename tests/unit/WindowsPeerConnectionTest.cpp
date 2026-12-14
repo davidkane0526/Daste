@@ -14,6 +14,7 @@
 #include <cassert>
 #include <thread>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace dk::sync;
 using namespace dk::sync::win;
@@ -48,6 +49,34 @@ void approve(const std::wstring& history,const std::wstring& path,
  r.pairingStarted=dk::core::PairingSession::Clock::now();r.explicitlyConfirmed=true;
  const auto s=runWindowsSyncSettingsJob(r);assert(s.ready&&s.trustChangeSucceeded&&!s.preferences.enabled);
 }
+// Starts the user's relay server (server/relay/daste_relay.py) on loopback.
+struct RelayFixture{
+ PROCESS_INFORMATION process{};std::wstring keyFile,portFile;std::string key;std::uint16_t port=0;
+ bool start(){
+  wchar_t python[1024]{},script[1024]{};
+  if(!GetEnvironmentVariableW(L"DASTE_RELAY_PYTHON",python,1024)||!GetEnvironmentVariableW(L"DASTE_RELAY_SCRIPT",script,1024))return false;
+  auto secret=createInviteSecret();assert(secret);key=*secret;
+  keyFile=tempPath();portFile=tempPath();
+  {HANDLE f=CreateFileW(keyFile.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);assert(f!=INVALID_HANDLE_VALUE);
+   DWORD written=0;assert(WriteFile(f,key.data(),static_cast<DWORD>(key.size()),&written,nullptr)&&written==key.size());CloseHandle(f);}
+  std::wstring command=L"\""+std::wstring(python)+L"\" -I -B \""+script+L"\" --host 127.0.0.1 --port 0 --key-file \""+keyFile+L"\" --port-file \""+portFile+L"\"";
+  STARTUPINFOW startup{};startup.cb=sizeof(startup);
+  assert(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process));
+  const auto end=std::chrono::steady_clock::now()+20s;
+  while(std::chrono::steady_clock::now()<end){
+   HANDLE f=CreateFileW(portFile.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(f!=INVALID_HANDLE_VALUE){char text[16]{};DWORD n=0;ReadFile(f,text,15,&n,nullptr);CloseHandle(f);const auto value=std::atoi(text);if(value>0&&value<65536){port=static_cast<std::uint16_t>(value);return true;}}
+   assert(WaitForSingleObject(process.hProcess,0)==WAIT_TIMEOUT);
+   std::this_thread::sleep_for(50ms);
+  }
+  assert(!"relay server did not start");return false;
+ }
+ ~RelayFixture(){
+  if(process.hProcess){TerminateProcess(process.hProcess,0);WaitForSingleObject(process.hProcess,5000);CloseHandle(process.hProcess);CloseHandle(process.hThread);}
+  if(!keyFile.empty())DeleteFileW(keyFile.c_str());
+  if(!portFile.empty())DeleteFileW(portFile.c_str());
+ }
+};
 }
 int main(){
  using Phase=PeerConnectionPhase;
@@ -194,6 +223,62 @@ int main(){
   assert(receiver.wait_for(5s)==std::future_status::ready&&receiver.get().phase==S::stopped);
   assert(!lc->boundPort.load());
  }
+  // Through the user's relay server: both devices dial out, the server only
+  // forwards bytes, and the same pinned TLS session runs end to end.
+  {
+   RelayFixture relay;
+   if(!relay.start()){std::fprintf(stderr,"Relay fixture NOT RUN: Python or relay script unavailable\n");}
+   else{
+    using S=SyncServicePhase;
+    SyncServiceRequest listen{history,bPath,L"relay",relay.port,PeerConnectionRole::listen,B,A,true};
+    SyncServiceRequest connect{history,aPath,L"relay",relay.port,PeerConnectionRole::connect,A,B,true};
+    listen.relayHost=connect.relayHost=L"127.0.0.1";listen.relayKey=connect.relayKey=relay.key;
+    auto noKey=connect;noKey.relayKey.clear();
+    assert(runSyncService(noKey,std::make_shared<SyncServiceControl>()).phase==S::denied);
+    auto waitFor=[&](auto condition,std::chrono::seconds limit=20s){auto end=std::chrono::steady_clock::now()+limit;while(!condition()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(20ms);assert(condition());};
+    // A wrong access key is refused by the server and never authenticates.
+    auto wrongKey=connect;wrongKey.relayKey=std::string(64,'7');
+    auto wk=std::make_shared<SyncServiceControl>();
+    auto wrongRun=std::async(std::launch::async,[&]{return runSyncService(wrongKey,wk);});
+    std::this_thread::sleep_for(3s);assert(!wk->authenticatedSessions.load()&&!wk->heartbeats.load());
+    wk->cancel();assert(wrongRun.wait_for(15s)==std::future_status::ready);
+    auto lc=std::make_shared<SyncServiceControl>(),cc=std::make_shared<SyncServiceControl>();
+    auto receiver=std::async(std::launch::async,[&]{return runSyncService(listen,lc);});
+    auto sender=std::async(std::launch::async,[&]{return runSyncService(connect,cc);});
+    waitFor([&]{return lc->heartbeats.load()>=2&&cc->heartbeats.load()>=2;},40s);
+    assert(lc->authenticatedSessions.load()>=1&&cc->authenticatedSessions.load()>=1);
+    cc->reconnect.store(true);
+    waitFor([&]{return lc->authenticatedSessions.load()>=2&&cc->authenticatedSessions.load()>=2;},40s);
+    cc->cancel();lc->cancel();
+    assert(sender.wait_for(15s)==std::future_status::ready&&sender.get().phase==S::stopped);
+    assert(receiver.wait_for(15s)==std::future_status::ready&&receiver.get().phase==S::stopped);
+    // A fresh pair of devices enrolls through the relay with a DASTE3 code.
+    const auto cPath=tempPath(),dPath=tempPath();
+    const auto c=runWindowsSyncSettingsJob({history,cPath,"Fixture C",{}});
+    const auto d=runWindowsSyncSettingsJob({history,dPath,"Fixture D",{}});
+    assert(c.ready&&d.ready);
+    const dk::core::DeviceIdentity C{c.deviceId,c.certificatePin},D{d.deviceId,d.certificatePin};
+    auto secret=createInviteSecret();assert(secret);
+    PairingInvite offer{D,L"127.0.0.1",relay.port,inviteNow()+inviteLifetime,*secret,false,false,true,relay.key};
+    const auto code=encodeInvite(offer,inviteNow());assert(code.rfind(L"DASTE3|",0)==0);
+    auto decoded=decodeInvite(code,inviteNow());assert(decoded&&decoded->relay);
+    InviteRequest inviter{history,dPath,D,offer,true,true};
+    InviteRequest joiner{history,cPath,C,*decoded,false,true};
+    auto ic=std::make_shared<InviteControl>();
+    auto pending=std::async(std::launch::async,[&]{return runWindowsPairingInvite(inviter,ic);});
+    waitFor([&]{return ic->phase.load()==InvitePhase::listening;});
+    auto wrong=joiner;wrong.invitation.secret=std::string(64,'0');
+    assert(runWindowsPairingInvite(wrong,std::make_shared<InviteControl>()).phase!=InvitePhase::paired);
+    auto paired=runWindowsPairingInvite(joiner,std::make_shared<InviteControl>());
+    if(paired.phase!=InvitePhase::paired)ic->cancel();
+    assert(paired.phase==InvitePhase::paired&&paired.peer==D);
+    assert(pending.wait_for(15s)==std::future_status::ready);
+    auto accepted=pending.get();assert(accepted.phase==InvitePhase::paired&&accepted.peer==C);
+    {PayloadStore cs(cPath,history),ds(dPath,history);assert(currentProbeTrust(cs.database(),C,D)&&currentProbeTrust(ds.database(),D,C));}
+    cleanup(cPath,C);cleanup(dPath,D);
+    std::fprintf(stderr,"Relay fixture passed on port %u\n",static_cast<unsigned>(relay.port));
+   }
+  }
  // Alpha 126 opt-in payload protocol over the real CNG/Schannel channel.
  // These bytes test transport only; no image decoder or history import runs.
  {

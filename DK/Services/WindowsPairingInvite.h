@@ -3,6 +3,7 @@
 #include "PairingInvite.h"
 #include "../Sync/DeviceTrustStore.h"
 #include "../Sync/SecureChannel.h"
+#include "../Sync/WindowsRelay.h"
 #include <iphlpapi.h>
 #include <thread>
 #pragma comment(lib,"iphlpapi.lib")
@@ -105,9 +106,18 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
   auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
   const auto deadline=Clock::now()+std::chrono::seconds(r.invitation.expires-now);
   auto gate=[&]{return !control->stop.load()&&Clock::now()<deadline&&inviteNow()<r.invitation.expires&&inviteLocalIdentity(store.database(),r.local);};
+  const bool relay=r.invitation.relay;
+  const RelayTarget target{r.invitation.address,r.invitation.port,r.invitation.relayKey};
+  const auto room=relay?relayInviteRoom(r.invitation.secret):std::optional<std::string>{};
+  if(relay&&!room)return finish(P::failed);
   if(!r.listen){
    const auto end=(std::min)(deadline,Clock::now()+std::chrono::seconds(20));
-   auto socket=TcpSocket::connectNumeric(r.invitation.address,invitePort(r.invitation),end,stop);if(!socket)return fail(P::failed,SyncFault::transport);
+   std::optional<TcpSocket> socket;
+   if(relay){
+    socket=relayDial(target,RelayRole::connect,*room,end,stop);
+    if(socket&&relayAwait(*socket,end)!=RelayWait::paired)socket.reset();
+   }else socket=TcpSocket::connectNumeric(r.invitation.address,invitePort(r.invitation),end,stop);
+   if(!socket)return fail(P::failed,SyncFault::transport);
    // Never transmit the bearer until the inviter's exact certificate is proven.
    InviteChannel channel(std::move(*socket),std::make_unique<SchannelHandshake>(false,cert.get(),r.invitation.inviter.pin),false,gate);
    if(!channel.start(end))return fail(P::failed,SyncFault::handshake);
@@ -120,16 +130,36 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
    if(!ready||*ready!=(invitePrefix+"READY")||!gate()||!currentProbeTrust(store.database(),r.local,r.invitation.inviter))return finish(P::failed);
    return finish(P::paired,r.invitation.inviter);
   }
-  int error=0;
-  auto listener=TcpSocket::listenNumeric(r.invitation.address,invitePort(r.invitation),stop,&error);
-  if(!listener||listener->localPort()!=invitePort(r.invitation))
-   return fail(P::failed,error==WSAEADDRINUSE?SyncFault::portBusy:error==WSAEADDRNOTAVAIL?SyncFault::addressMissing:SyncFault::bindFailed);
+  std::optional<TcpSocket> listener,waiting;
+  auto dialRelay=[&]{waiting=relayDial(target,RelayRole::listen,*room,(std::min)(deadline,Clock::now()+std::chrono::seconds(10)),stop);return waiting.has_value();};
+  if(relay){
+   // The relay must be reachable before the code is shown to the user.
+   if(!dialRelay())return fail(P::failed,SyncFault::transport);
+  }else{
+   int error=0;
+   listener=TcpSocket::listenNumeric(r.invitation.address,invitePort(r.invitation),stop,&error);
+   if(!listener||listener->localPort()!=invitePort(r.invitation))
+    return fail(P::failed,error==WSAEADDRINUSE?SyncFault::portBusy:error==WSAEADDRNOTAVAIL?SyncFault::addressMissing:SyncFault::bindFailed);
+  }
   control->boundPort.store(invitePort(r.invitation));control->phase.store(P::listening);
   std::optional<core::DeviceIdentity> claimed;
   while(gate()){
-   bool broken=false;
-   auto socket=listener->acceptOne((std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)),&broken);
-   if(broken)return fail(P::failed,SyncFault::bindFailed);
+   std::optional<TcpSocket> socket;
+   if(relay){
+    if(!waiting&&!dialRelay()){
+     // Keep the invitation alive across a relay restart or network change.
+     for(int n=0;n<20&&gate();++n)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+     continue;
+    }
+    const auto state=relayAwait(*waiting,(std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)));
+    if(state==RelayWait::pending)continue;
+    if(state==RelayWait::failed){waiting.reset();continue;}
+    socket=std::move(waiting);waiting.reset();
+   }else{
+    bool broken=false;
+    socket=listener->acceptOne((std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)),&broken);
+    if(broken)return fail(P::failed,SyncFault::bindFailed);
+   }
    if(!socket)continue;
    const auto end=(std::min)(deadline,Clock::now()+std::chrono::seconds(15));
    // This is a dedicated enrollment-only listener. The remote TLS certificate
@@ -156,7 +186,7 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
          const auto commit=readInviteMessage(channel,end);
          if(commit&&*commit==(invitePrefix+"COMMITTED")&&gate()&&currentProbeTrust(store.database(),r.local,peer)&&
             writeInviteMessage(channel,(invitePrefix+"READY"),end)){
-          channel.close();listener->close();return finish(P::paired,peer);
+          channel.close();if(listener)listener->close();return finish(P::paired,peer);
          }
         }
        }

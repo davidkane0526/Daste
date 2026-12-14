@@ -177,10 +177,28 @@ void forgetRememberedPeer(const dk::core::DeviceIdentity& peer){
  auto entries=rememberedSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==peer;}),entries.end());saveRememberedSync(entries);
  pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());
 }
+// The user's relay server. Saved peers reached through it store only the
+// "relay" endpoint name; the current host, port and key are filled in at start.
+struct RelaySettings{std::wstring host;std::uint16_t port=0;std::string key;};
+std::optional<RelaySettings> savedRelay(){
+ const auto host=dk::panel::PanelProfile::GetProfileString(L"DasteSyncRelayHost",L"");
+ const auto port=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncRelayPort",0);
+ const auto key=dk::panel::PanelProfile::GetProfileString(L"DasteSyncRelayKey",L"");
+ RelaySettings r{std::wstring(host.c_str(),host.size()),static_cast<std::uint16_t>(port>0&&port<=65535?port:0),{}};
+ for(wchar_t c:std::wstring(key.c_str(),key.size())){if(c>0x7f)return std::nullopt;r.key.push_back(static_cast<char>(c));}
+ if(!dk::sync::relayHostValid(r.host)||!r.port||!dk::core::validPin(r.key))return std::nullopt;
+ return r;
+}
+bool saveRelay(const RelaySettings& r){
+ if(!dk::sync::relayHostValid(r.host)||!r.port||!dk::core::validPin(r.key))return false;
+ dk::panel::PanelProfile::SetProfileLong(L"DasteSyncRelayPort",r.port);
+ return dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayHost",r.host)&&
+        dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayKey",std::wstring(r.key.begin(),r.key.end()));
+}
 bool savePeerStartup(const dk::sync::SyncServiceRequest& request,bool enabled){
  auto entries=loadStartupSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==request.peer;}),entries.end());
  if(enabled){if(!dk::sync::startupValid(request)||entries.size()>=8)return false;
-  for(const auto& r:entries)if(r.local!=request.local||r.historyDatabasePath!=request.historyDatabasePath||(r.role==dk::sync::PeerConnectionRole::listen&&request.role==r.role&&r.address==request.address&&r.port==request.port))return false;
+  for(const auto& r:entries)if(r.local!=request.local||r.historyDatabasePath!=request.historyDatabasePath||(r.role==dk::sync::PeerConnectionRole::listen&&request.role==r.role&&r.address==request.address&&r.port==request.port&&!dk::sync::relayEndpoint(r.address)))return false;
   entries.push_back(request);}
  return saveStartupSync(entries);
 }
@@ -308,7 +326,12 @@ void CALLBACK liveSyncTick(HWND owner,UINT,UINT_PTR id,DWORD)noexcept{
    InvalidateRect(panel,nullptr,FALSE);
  }catch(...){/* Keep the worker and timer alive if presenting status fails. */}
 }
-bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& request,bool interactive){
+bool startLiveRequest(HWND owner,const dk::sync::SyncServiceRequest& saved,bool interactive){
+ auto request=saved;
+ if(dk::sync::relayEndpoint(request.address)){
+  const auto relay=savedRelay();if(!relay)return false;
+  request.relayHost=relay->host;request.port=relay->port;request.relayKey=relay->key;
+ }
  if(!owner||!IsWindow(owner)||request.historyBackend!=dk::sync::HistoryBackendKind::native||!nativeCaptureActive())return false;
  const bool fresh=!liveSync.active();
  if(!fresh&&owner!=liveSyncHost)return false;
@@ -793,8 +816,10 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  inviteControl.reset();
  const auto request=pendingInvite;pendingInvite={};
  if(result.phase==InvitePhase::paired&&nativeCaptureActive()&&dk::sameDatabasePath(current,request.historyDatabasePath)){
-  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.invitation.address,request.invitation.port,
+  SyncServiceRequest live{request.historyDatabasePath,request.sidecarDatabasePath,request.invitation.relay?std::wstring(relayEndpointName):request.invitation.address,request.invitation.port,
    request.listen?PeerConnectionRole::listen:PeerConnectionRole::connect,request.local,result.peer,true,true,true,invitePolicy};live.historyBackend=HistoryBackendKind::native;
+  // A joiner learns the relay from the invitation and keeps it for later starts.
+  if(request.invitation.relay&&!request.listen)saveRelay({request.invitation.address,request.invitation.port,request.invitation.relayKey});
   // Enrollment succeeded independently of starting the worker. Preserve its
   // exact authorization/endpoint so a transient start failure can be retried.
   if(persistSyncProfile()&&startupValid(live)){
@@ -815,7 +840,24 @@ void CALLBACK inviteTick(HWND owner,UINT,UINT_PTR id,DWORD){
  }
  if(panel&&IsWindow(panel)&&IsWindowVisible(panel)){status=inviteStatus;InvalidateRect(panel,nullptr,FALSE);}
 }
-void startInvitation(HWND hwnd,bool listen){
+bool editRelaySettings(HWND hwnd){
+ const auto current=savedRelay();
+ std::wstring host=current?current->host:L"",portText=current?std::to_wstring(current->port):L"7443",keyText=current?std::wstring(current->key.begin(),current->key.end()):L"";
+ if(!syncInput(hwnd,language?L"中转服务器地址":L"Relay server address",language?L"填服务器的域名或公网 IP，例如 relay.example.com":L"Domain or public IP of your relay server, e.g. relay.example.com",host,host,100))return false;
+ for(auto& c:host)c=autoLower(c);
+ while(!host.empty()&&host.back()==L' ')host.pop_back();
+ if(!syncInput(hwnd,language?L"中转服务器端口":L"Relay server port",language?L"安装脚本默认使用 7443":L"The install script uses 7443 by default",portText,portText,5))return false;
+ if(!syncInput(hwnd,language?L"中转访问密钥":L"Relay access key",language?L"服务器安装完成时显示的 64 位密钥":L"The 64-character key shown when the server was installed",keyText,keyText,64))return false;
+ RelaySettings r{host,0,{}};
+ unsigned port=0;bool digits=!portText.empty()&&portText.size()<=5;
+ for(wchar_t c:portText){if(c<L'0'||c>L'9'){digits=false;break;}port=port*10+static_cast<unsigned>(c-L'0');}
+ if(digits&&port&&port<=65535)r.port=static_cast<std::uint16_t>(port);
+ for(wchar_t c:keyText){if(c>0x7f){r.key.clear();break;}r.key.push_back(static_cast<char>(c>=L'A'&&c<=L'F'?c-L'A'+L'a':c));}
+ if(!saveRelay(r)){prompt(hwnd,language?L"中转服务器设置无效：请检查地址、端口和 64 位密钥。":L"Invalid relay settings. Check the address, port and 64-character key.",L"Daste",MB_OK);return false;}
+ prompt(hwnd,language?L"中转服务器已保存。已配对的“经服务器”设备下次连接时使用新设置。":L"Relay server saved. Devices paired through the server use it on their next connection.",L"Daste",MB_OK);
+ return true;
+}
+void startInvitation(HWND hwnd,bool listen,bool viaRelay=false){
  if(!sameDatabase()||!nativeCaptureActive())return;
  using namespace dk::sync;
  if(inviteTask.valid()){prompt(hwnd,tr(L"An invitation is already active. Cancel it first."),L"Daste",MB_OK);return;}
@@ -828,16 +870,23 @@ void startInvitation(HWND hwnd,bool listen){
  InviteRequest r;r.historyDatabasePath.assign(db.c_str(),db.size());r.local={syncDeviceId,syncCertificatePin};r.listen=listen;r.confirmed=true;r.sidecarDatabasePath=nativeSidecar();
  std::wstring code;
  if(listen){
-  std::wstring address=suggestedSyncAddress();
-  if(!privateIpv4(address)&&!syncInput(hwnd,L"Local IPv4 address",L"Use this computer's Tailscale or LAN IPv4 address. Do not use 0.0.0.0.",address, address,15))return;
-  auto reserved=rememberedSync();
-  for(const auto& worker:liveSync.workers())reserved.push_back(worker->request());
-  const unsigned port=nextInvitationPort(defaultSyncPort(),reserved);
-  if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+  std::wstring address;unsigned port=0;std::string relayKey;
+  if(viaRelay){
+   auto relay=savedRelay();
+   if(!relay&&(!editRelaySettings(hwnd)||!(relay=savedRelay())))return;
+   address=relay->host;port=relay->port;relayKey=relay->key;
+  }else{
+   address=suggestedSyncAddress();
+   if(!privateIpv4(address)&&!syncInput(hwnd,L"Local IPv4 address",L"Use this computer's Tailscale or LAN IPv4 address. Do not use 0.0.0.0.",address, address,15))return;
+   auto reserved=rememberedSync();
+   for(const auto& worker:liveSync.workers())reserved.push_back(worker->request());
+   port=nextInvitationPort(defaultSyncPort(),reserved);
+   if(!privateIpv4(address)||!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return;}
+  }
   auto secret=randomInviteSecret();if(!secret){prompt(hwnd,tr(L"Could not generate secure invitation."),L"Daste",MB_OK);return;}
   const auto mode=dk::panel::PanelProfile::GetProfileLong(L"DasteSyncInviteImages",1);
   const bool images=mode!=0;
-  r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images,mode==2};
+  r.invitation={r.local,address,static_cast<std::uint16_t>(port),inviteNow()+inviteLifetime,*secret,images,mode==2,viaRelay,relayKey};
   code=encodeInvite(r.invitation,inviteNow());if(code.empty())return;
  }else{
   if(!syncInput(hwnd,L"Join invitation",L"Paste the secret invitation from your other computer.",L"",code,512))return;
@@ -852,7 +901,7 @@ void startInvitation(HWND hwnd,bool listen){
  policy.images=r.invitation.images;policy.richText=r.invitation.richText;
  if(!autoPolicyValid(policy)){prompt(hwnd,tr(L"Invalid application list."),L"Daste",MB_OK);return;}
  std::wstring consent=tr(L"Authorize one trusted device and automatic bidirectional sync to history?")+
-  std::wstring(L"\n")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+(policy.allowed==allKnownSyncApps?(language?L"所有可识别的应用（隐私与排除规则仍有效）":L"All identified applications (privacy and exclusion rules still apply)"):policy.allowed)+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+(policy.richText?(language?L"文本、图片及安全富文本（双方须使用新版本）":L"Text, images and passive rich text (both devices require the new version)"):tr(policy.images?L"Text and images":L"Text only"));
+  std::wstring(L"\n")+(r.invitation.relay?(language?L"经中转服务器 ":L"Through relay server "):L"")+r.invitation.address+L":"+std::to_wstring(r.invitation.port)+L"\n"+tr(L"Automatic sync allowed apps")+L": "+(policy.allowed==allKnownSyncApps?(language?L"所有可识别的应用（隐私与排除规则仍有效）":L"All identified applications (privacy and exclusion rules still apply)"):policy.allowed)+L"\n"+tr(L"Automatic sync excluded apps")+L": "+policy.excluded+L"\n"+(policy.richText?(language?L"文本、图片及安全富文本（双方须使用新版本）":L"Text, images and passive rich text (both devices require the new version)"):tr(policy.images?L"Text and images":L"Text only"));
  const bool resume=persistSyncProfile();
  if(resume)consent+=language?L"\n启动 Daste 时自动恢复此设备的同步，可能发送先前排队的条目。":L"\nResume sync for this device at Daste startup; previously queued clips may be sent.";
  if(prompt(hwnd,consent.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
@@ -886,8 +935,10 @@ void chooseDeviceTransfer(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  const bool active=liveSync.active();
  AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6983,tr(L"Create invitation"));
+ AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6990,language?L"创建经服务器的邀请（不在同一网络时用）":L"Create invitation through server (different networks)");
  AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6984,tr(L"Join invitation"));
  AppendMenuW(menu,MF_STRING,6985,tr(L"Invitation status"));
+ AppendMenuW(menu,MF_STRING,6991,language?L"中转服务器设置":L"Relay server settings");
  AppendMenuW(menu,MF_STRING|(inviteTask.valid()?0:MF_GRAYED),6986,tr(L"Cancel invitation"));
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
  AppendMenuW(menu,MF_STRING|(active?MF_GRAYED:0),6970,tr(L"Connection test"));
@@ -909,6 +960,8 @@ void chooseDeviceTransfer(HWND hwnd){
  busy=false;DestroyMenu(menu);
  if(selected==6983)startInvitation(hwnd,true);
  else if(selected==6984)startInvitation(hwnd,false);
+ else if(selected==6990)startInvitation(hwnd,true,true);
+ else if(selected==6991)editRelaySettings(hwnd);
  else if(selected==6985)invitationStatus(hwnd);
  else if(selected==6986&&inviteControl&&confirmOption(hwnd,L"Cancel this invitation?"))inviteControl->cancel();
  else if(selected==6970)startPeerConnection(hwnd);
@@ -934,11 +987,13 @@ void syncSetupSetting(HWND hwnd,int choice){
   if(choice==0){
    HMENU menu=CreatePopupMenu();if(!menu)return;
    AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6983,tr(L"Create invitation"));
-   AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6984,tr(L"Join invitation"));
+   AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6990,language?L"创建经服务器的邀请（不在同一网络时用）":L"Create invitation through server (different networks)");
+ AppendMenuW(menu,MF_STRING|(inviteTask.valid()?MF_GRAYED:0),6984,tr(L"Join invitation"));
    AppendMenuW(menu,MF_STRING,6985,tr(L"Invitation status"));
+ AppendMenuW(menu,MF_STRING,6991,language?L"中转服务器设置":L"Relay server settings");
    AppendMenuW(menu,MF_STRING|(inviteTask.valid()?0:MF_GRAYED),6986,tr(L"Cancel invitation"));
    RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
-   if(selected==6983)startInvitation(hwnd,true);else if(selected==6984)startInvitation(hwnd,false);else if(selected==6985)invitationStatus(hwnd);else if(selected==6986&&inviteControl&&confirmOption(hwnd,L"Cancel this invitation?"))inviteControl->cancel();
+   if(selected==6983)startInvitation(hwnd,true);else if(selected==6990)startInvitation(hwnd,true,true);else if(selected==6991)editRelaySettings(hwnd);else if(selected==6984)startInvitation(hwnd,false);else if(selected==6985)invitationStatus(hwnd);else if(selected==6986&&inviteControl&&confirmOption(hwnd,L"Cancel this invitation?"))inviteControl->cancel();
    return;
   }
   if(choice==1){

@@ -1,5 +1,6 @@
 #pragma once
 #include "SyncServiceOwner.h"
+#include "SyncDeviceConfig.h"
 #include <algorithm>
 #include <vector>
 
@@ -27,7 +28,8 @@ public:
    const auto& x=w->request();
    if(x.local!=r.local||x.historyDatabasePath!=r.historyDatabasePath||x.sidecarDatabasePath!=r.sidecarDatabasePath||x.historyBackend!=r.historyBackend||
       x.peer.id==r.peer.id||x.peer.pin==r.peer.pin)return false;
-   if(x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port)return false;
+   // Relay peers each use their own room on the server, so they never share a port.
+   if(x.role==PeerConnectionRole::listen&&r.role==PeerConnectionRole::listen&&x.address==r.address&&x.port==r.port&&!relayEndpoint(r.address))return false;
   }
   auto w=std::make_unique<SyncServiceOwner>();
   // Reserve before starting a thread; never leave a started unowned worker.

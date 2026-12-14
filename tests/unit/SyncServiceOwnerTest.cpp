@@ -104,6 +104,20 @@ int main(){
  assert(!nextInvitationPort(0,{r})&&!nextInvitationPort(65535,{r}));
  assert(!decodeInvite(code,now+inviteLifetime)&&!decodeInvite(code+L"|extra",now)&&!decodeInvite(L"DASTE2|bad",now));
  assert(!inviteSecretMatches(invite.secret,std::string(64,'e'))&&inviteSecretMatches(invite.secret,invite.secret));
+ // Relay invitations carry the relay host, its port and access key; no +1 invite port.
+ PairingInvite relayInvite{r.local,L"relay.example.com",7443,now+inviteLifetime,std::string(64,'f'),true,false,true,std::string(64,'9')};
+ const auto relayCode=encodeInvite(relayInvite,now);const auto relayParsed=decodeInvite(relayCode,now);
+ assert(relayCode.rfind(L"DASTE3|",0)==0&&relayParsed&&relayParsed->relay&&relayParsed->relayKey==relayInvite.relayKey&&relayParsed->address==relayInvite.address&&invitePort(*relayParsed)==7443);
+ assert(!decodeInvite(relayCode+L"|extra",now)&&!decodeInvite(relayCode.substr(0,relayCode.rfind(L'|')),now));
+ auto relayWrongKey=relayInvite;relayWrongKey.relayKey=relayInvite.secret;assert(encodeInvite(relayWrongKey,now).empty());
+ auto relayNoKey=relayInvite;relayNoKey.relayKey.clear();assert(encodeInvite(relayNoKey,now).empty());
+ auto relayName=relayInvite;relayName.address=L"relay";assert(encodeInvite(relayName,now).empty());
+ auto directKey=invite;directKey.relayKey=std::string(64,'9');assert(encodeInvite(directKey,now).empty());
+ assert(relayHostValid(L"20.205.120.210")&&relayHostValid(L"a.b")&&!relayHostValid(L"localhost")&&!relayHostValid(L"Upper.Case")&&!relayHostValid(L"0.1.2.3")&&!relayHostValid(L"224.0.0.1")&&!relayHostValid(L"a..b"));
+ // Several devices can listen through the same relay; each uses its own room.
+ auto relayA=r;relayA.address=L"relay";relayA.port=7443;auto relayB=other;relayB.address=L"relay";relayB.port=7443;
+ assert(decodeStartupSync(encodeStartupSync({relayA,relayB})).size()==2);
+ {SyncServiceFleet relayFleet;assert(relayFleet.start(relayA,run)&&relayFleet.start(relayB,run));relayFleet.shutdown();}
  assert(fleet.cancelPeer(r.peer)&&!fleet.cancelPeer({"unknown",std::string(64,'d')}));
  fleet.shutdown();assert(!fleet.active());
  int failures=0;
