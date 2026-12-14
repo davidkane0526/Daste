@@ -5,6 +5,7 @@
 #include <cwchar>
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include "../UI/Renderer/WindowsOwnerName.h"
+#include "../UI/Renderer/WindowsAppNames.h"
 #include <map>
 #include <mutex>
 namespace dk::win32 {
@@ -15,7 +16,7 @@ class NativeCaptureAdmission final:public ICaptureAdmission{
  // If an actual owner exists but cannot be identified, do not substitute an
  // unrelated application. Source is uncertain, so no network transmission.
  HWND fallback_=nullptr;ClipboardCaptureToken fallbackToken_{};
- std::map<std::wstring,std::string> names_; // full image path -> friendly name
+ std::map<std::wstring,std::string> names_; // image path | AUMID -> friendly name
  std::mutex namesLock_;
  HWND sourceWindow(const ClipboardCaptureToken& token){
   const auto owner=reinterpret_cast<HWND>(static_cast<std::uintptr_t>(token.owner));
@@ -24,6 +25,8 @@ class NativeCaptureAdmission final:public ICaptureAdmission{
   return fallback_;
  }
 public:
+ // Start reading the shell's application names before the first copy.
+ NativeCaptureAdmission(){try{dk::appnames::Catalog::get().current();}catch(...){}}
  sync::CaptureSource source(const ClipboardCaptureToken& token)override{
   const auto ignore=RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
   if(!token.valid()||!ignore||IsClipboardFormatAvailable(ignore)||localClipboardPrivacyExcluded())return {{},true,false};
@@ -50,20 +53,32 @@ public:
   // observed owner; captureOwnerIcon retains the executable fallback.
   return dk::captureOwnerIcon(owner,pid);
  }
+ // The name Windows shows the user for this program (Start menu, packaged app
+ // or installed-programs entry), then the file's own description.
  std::string displayName(const ClipboardCaptureToken& token)override{
   const auto owner=sourceWindow(token);DWORD pid=0;if(!owner||!GetWindowThreadProcessId(owner,&pid)||!pid||pid==GetCurrentProcessId())return {};
   HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};
-  std::wstring image(32768,L'\0');DWORD size=static_cast<DWORD>(image.size());const auto ok=QueryFullProcessImageNameW(process,0,image.data(),&size);CloseHandle(process);
+  std::wstring image(32768,L'\0');DWORD size=static_cast<DWORD>(image.size());const auto ok=QueryFullProcessImageNameW(process,0,image.data(),&size);
+  const auto aumid=ok?dk::appnames::processAumid(process):std::wstring{};CloseHandle(process);
   if(!ok||!size||size>=image.size())return {};
   image.resize(size);for(auto& c:image)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+32);
-  {std::lock_guard guard(namesLock_);if(auto it=names_.find(image);it!=names_.end())return it->second;}
-  const auto name=dk::executableDisplayName(image.c_str());std::string utf;
+  const auto key=image+L"|"+aumid;
+  {std::lock_guard guard(namesLock_);if(auto it=names_.find(key);it!=names_.end())return it->second;}
+  auto index=dk::appnames::Catalog::get().current(std::chrono::milliseconds(2500));
+  std::wstring name=index?dk::appnames::nameForProcess(*index,image,aumid):std::wstring{};
+  if(name.empty()&&index){ // newly installed software: rebuild once, in the background
+   if(auto fresh=dk::appnames::Catalog::get().current(std::chrono::milliseconds(0),true);fresh&&fresh!=index)name=dk::appnames::nameForProcess(*fresh,image,aumid);
+  }
+  const bool known=!name.empty();
+  if(!known)name=dk::executableDisplayName(image.c_str());
+  std::string utf;
   if(!name.empty()){
    const int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),nullptr,0,nullptr,nullptr);
    if(n>0&&n<=256){utf.resize(n);if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),utf.data(),n,nullptr,nullptr))utf.clear();}
   }
+  if(!known)return utf; // not cached: Windows may list it once the catalog is (re)built
   std::lock_guard guard(namesLock_);if(names_.size()>=256)names_.clear();
-  names_.emplace(std::move(image),utf);return utf;
+  names_.emplace(key,utf);return utf;
  }
 };
 }

@@ -70,7 +70,7 @@
 
 共享图标支持合法预乘 alpha（透明边缘），旧不透明 BGRA 仍兼容。图标优先请求高 DPI 大图标，使用黑白背景两次 GDI 合成恢复透明度；不支持的窗口仍使用类型图标。
 
-原生 v2 可写打开时创建可选表 `native_source_names(source TEXT PRIMARY KEY, name TEXT NOT NULL)`，以本地来源 ID（如 `win32:chrome.exe`）为键，保存收录时从程序自身读到的显示名称（Windows 注册的 FriendlyAppName，否则取版本信息里的 FileDescription，按当前界面语言优先），最多 64 个字符。只用于卡片标题，不参与去重、规则匹配或同步。没有名称的旧记录按 App Paths 注册的程序路径现场读取，仍取不到则显示首字母大写的 exe 名。旧快照缺少此表时照常读取。
+原生 v2 可写打开时创建可选表 `native_app_names(source TEXT PRIMARY KEY, name TEXT NOT NULL)`，以本地来源 ID（如 `win32:chrome.exe`）为键，保存收录时按程序完整路径取到的、Windows 给用户看的软件名，最多 64 个字符。名称来自系统本身而不是逐个软件适配，依次是：商店应用的 AUMID；开始菜单和桌面快捷方式显示的名字（含 desktop.ini 本地化名）；AppsFolder 里的应用；已安装程序列表的 DisplayName（去掉版本号）；以及位于这些程序安装目录里的辅助进程（取所属软件的名字）；都取不到时才用程序自带的 FriendlyAppName 或 FileDescription。只用于卡片标题，不参与去重、规则匹配或同步。没有名称的旧记录按 exe 文件名在同一份系统名单里现场查找（同名 exe 对应多个软件时不猜），再退到 App Paths 注册信息，仍取不到则显示首字母大写的 exe 名。Alpha 196 及以前写入的旧表 `native_source_names` 只存了程序文件描述，打开时删除，旧卡片改按系统名单重新显示。旧快照缺少这些表时照常读取。
 
 
 Existing DB adoption: first-run Daste checks configured portable path first, then the installed Ditto registry DBPath3, roaming Ditto.Settings and Ditto.db, and executable-adjacent Ditto.db. Read-only schema validation before selecting; incompatible existing selected DB fails closed without upstream ValidDB rename/drop/recreate. Compatible DB is opened using the pinned core connection, auxiliary Daste tables only, missing metadata retains format-specific placeholder. On adoption automatic retention disabled; running Ditto concurrently is not recommended. Older schemas require separate compatibility work, not automatic migration. No Daste metadata deletion on uninstall.

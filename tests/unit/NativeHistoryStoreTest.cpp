@@ -726,7 +726,12 @@ int main(int argc,char** argv){
    auto restored=store.readLocalNamed(first.id);assert(restored&&restored->size()==2&&restored->back().bytes[1]==255);
    assert(store.readPlainPayload(first.id).payload==text);
   }
+  // Alpha 196 kept program descriptions in native_source_names; that table
+  // is dropped so Windows' own names are used for older cards.
+  {auto check=open(namedPath);exec(check.get(),"CREATE TABLE native_source_names(source TEXT PRIMARY KEY,name TEXT NOT NULL);INSERT INTO native_source_names VALUES('win32:word.exe','WINWORD description');");}
   {NativeHistoryStore reopened(namedPath);assert(reopened.count()==2&&reopened.readLocalNamed(1)->back().bytes[1]==255);
+   {auto check=open(namedPath);assert(scalar(check.get(),"SELECT count(*) FROM sqlite_master WHERE name='native_source_names'")==0);
+    assert(scalar(check.get(),"SELECT count(*) FROM native_app_names WHERE source='win32:word.exe' AND name='Microsoft Word'")==1);}
    {NativeHistoryRepository icons(namedPath);auto page=icons.queryLayers("",0,48,0).second;assert(page.rows.size()==2&&page.rows.front().ownerExe=="word.exe"&&page.rows.front().appIcon&&page.rows.front().appIcon->width==64);assert(page.rows[0].appIcon==page.rows[1].appIcon);
      assert(page.rows[0].ownerLabel=="Microsoft Word"&&page.rows[1].ownerLabel=="Microsoft Word");
      const auto originalIcon=page.rows.front().appIcon;

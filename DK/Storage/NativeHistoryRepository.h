@@ -14,6 +14,7 @@
 #ifdef _WIN32
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include "../UI/Renderer/WindowsOwnerName.h"
+#include "../UI/Renderer/WindowsAppNames.h"
 #include "../Adapters/Win32MetafileThumbnail.h"
 #include "../Adapters/Win32ExtendedHdrPixels.h"
 #endif
@@ -44,20 +45,26 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
 #endif
   std::shared_ptr<const Thumbnail> result;if(!image.bgra.empty())result=std::make_shared<const Thumbnail>(std::move(image));if(result)icons_.emplace(source,result);return result;
  }
- // Friendly name stored at capture time; for older rows, the local App Paths
- // registration. Empty means the card shows the file name instead.
+ // The name recorded at capture (resolved from the full program path), else
+ // the name Windows shows for this file name (Start menu, installed
+ // programs), else the file's own description through App Paths. Empty means
+ // the card shows the file name instead.
  std::string applicationName(const std::string& source,const std::string& name){
   if(name.empty()||source.rfind("win32:",0)!=0)return {};auto it=names_.find(source);if(it!=names_.end())return it->second;
-  std::string label;try{auto q=sqlite_write::prepare(db(),"SELECT name FROM native_source_names WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)label=S::columnText(q.get(),0);}catch(...){}
+  std::string label;try{auto q=sqlite_write::prepare(db(),"SELECT name FROM native_app_names WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)label=S::columnText(q.get(),0);}catch(...){}
 #ifdef _WIN32
+  bool settled=true;
   if(label.empty()){if(auto known=registered_.find(name);known!=registered_.end()){label=known->second;}else try{
    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),nullptr,0);
    if(n>0&&n<=128){std::wstring exe(n,L'\0');if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),exe.data(),n)){
-    auto wideName=registeredOwnerName(exe);
+    std::wstring wideName;
+    if(auto index=dk::appnames::Catalog::get().current())wideName=dk::appnames::nameForFile(*index,exe);else settled=false;
+    if(wideName.empty())wideName=registeredOwnerName(exe);
     int m=wideName.empty()?0:WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wideName.data(),static_cast<int>(wideName.size()),nullptr,0,nullptr,nullptr);
     if(m>0&&m<=256){label.resize(m);if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wideName.data(),static_cast<int>(wideName.size()),label.data(),m,nullptr,nullptr))label.clear();}
    }}
-   if(registered_.size()>=512)registered_.clear();registered_.emplace(name,label);
+   // Until the shell's names are read, do not remember a fallback.
+   if(settled){if(registered_.size()>=512)registered_.clear();registered_.emplace(name,label);}
   }catch(...){label.clear();}}
 #endif
   for(unsigned char c:label)if(c<32||c==127){label.clear();break;}
