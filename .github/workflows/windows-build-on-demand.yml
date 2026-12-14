@@ -39,7 +39,7 @@ permissions:
 
 jobs:
   portable-core:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '0fc639cdfa31467357691734cc0e41125c09e362' || !contains(github.event.head_commit.message, '[recheck-191-192]')
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '448923e3761cf0ab71d58ab7267b3419530abf5b' || !contains(github.event.head_commit.message, '[recheck-192-193]')
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +88,7 @@ jobs:
           retention-days: 7
 
   native-tests:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '0fc639cdfa31467357691734cc0e41125c09e362' || !contains(github.event.head_commit.message, '[recheck-191-192]')
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '448923e3761cf0ab71d58ab7267b3419530abf5b' || !contains(github.event.head_commit.message, '[recheck-192-193]')
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
@@ -333,9 +333,9 @@ jobs:
 
   # A single follow-up from the exact release source may exercise the
   # existing immutable binaries. Fail closed for any production source diff.
-  recheck-published-updater192:
-    name: Recheck the published 191 to 192 installer transaction
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '0fc639cdfa31467357691734cc0e41125c09e362' && contains(github.event.head_commit.message, '[recheck-191-192]')
+  recheck-published-updater193:
+    name: Recheck the published 192 to 193 installer transaction
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '448923e3761cf0ab71d58ab7267b3419530abf5b' && contains(github.event.head_commit.message, '[recheck-192-193]')
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
     permissions:
@@ -349,20 +349,20 @@ jobs:
       - name: Require a harness-only change; verify the pinned public binaries
         shell: powershell
         env:
-          DASTE_E2E_PUBLISHED_UPGRADE: '191-192'
+          DASTE_E2E_PUBLISHED_UPGRADE: '192-193'
         run: |
           $ErrorActionPreference='Stop'
           $source=(& git rev-parse 'HEAD~1').Trim()
-          if($LASTEXITCODE -or $source -cne '0fc639cdfa31467357691734cc0e41125c09e362'){throw 'Expected published Alpha 192 as parent'}
+          if($LASTEXITCODE -or $source -cne '448923e3761cf0ab71d58ab7267b3419530abf5b'){throw 'Expected published Alpha 193 as parent'}
           $changed=@(& git diff --name-only $source HEAD)
-          if($LASTEXITCODE -or ($changed -join ',') -cne '.github/workflows/windows-build-on-demand.yml,scripts/test-alpha192-in-app-update.ps1'){throw 'Only the workflow and upgrade test may differ'}
-          .\scripts\test-alpha192-in-app-update.ps1 -PreChannel -RecheckPublished -TargetSource $source -ExpectedPackageSha256 '57e1948abfcf4ebc3b06eda46311ae154f5decd3fb3f17e7188a65b4bb77ff44' -ExpectedSetupSha256 '3c2d55e8660de89d80e7865e4fa5f821834a3b808918c228a66098f0d694a497'
+          if($LASTEXITCODE -or ($changed -join ',') -cne '.github/workflows/windows-build-on-demand.yml,scripts/test-alpha193-in-app-update.ps1'){throw 'Only the workflow and upgrade test may differ'}
+          .\scripts\test-alpha193-in-app-update.ps1 -PreChannel -RecheckPublished -TargetSource $source -ExpectedPackageSha256 '785d35658a9e9c5880ba114f55d1e2ac496207443b8fbee8a3d7b8b17d6d89cc' -ExpectedSetupSha256 'a7782b652f15218e9e54ce6fdcebee5fd399621436f4b7d0008807101ce2c509'
       - name: Preserve published-upgrade recheck evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: published-upgrade191-192-prechannel
-          path: ${{ runner.temp }}/daste-191-192.json
+          name: published-upgrade192-193-prechannel
+          path: ${{ runner.temp }}/daste-192-193.json
           if-no-files-found: error
           retention-days: 14
 
@@ -378,7 +378,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Run the previous desktop app against the promoted channel
         shell: powershell
         env:
@@ -386,16 +386,21 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding UTF8 | ConvertFrom-Json
-          $source=(& git rev-parse 'HEAD~1').Trim()
-          if($LASTEXITCODE -or $source -notmatch '^[0-9a-f]{40}$' -or $event.before -ne $source){throw 'Unexpected promotion parent'}
-          $changed=@(& git diff --name-only $source HEAD)
-          if($LASTEXITCODE -or ($changed -join ',') -cne 'docs/RELEASES.md,ui/daste-release.txt'){throw 'Expected only release metadata'}
+          $parent=(& git rev-parse 'HEAD~1').Trim()
+          if($LASTEXITCODE -or $parent -notmatch '^[0-9a-f]{40}$' -or $event.before -ne $parent){throw 'Unexpected promotion parent'}
+          $source=(& git rev-parse 'HEAD~2').Trim()
+          if($LASTEXITCODE -or $source -cne '448923e3761cf0ab71d58ab7267b3419530abf5b'){throw 'Wrong Alpha 193 source'}
+          $testFiles=@(& git diff --name-only $source $parent)
+          if($LASTEXITCODE -or ($testFiles -join ',') -cne '.github/workflows/windows-build-on-demand.yml,scripts/test-alpha193-in-app-update.ps1'){throw 'Unexpected change after publication'}
+          $changed=@(& git diff --name-only $parent HEAD)
+          if($LASTEXITCODE -or ($changed -join ',') -ne 'docs/RELEASES.md,ui/daste-release.txt'){throw 'Expected only release metadata'}
           if((Get-Content -LiteralPath ui/daste-release.txt -Raw).Trim() -cne 'DASTE-STANDALONE 1 193'){throw 'Incorrect program channel'}
           $message=$event.head_commit.message
           if($message -cnotmatch '(?m)^Daste-Zip-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed archive digest'}
           $zip=$Matches[1]
           if($message -cnotmatch '(?m)^Daste-Setup-Sha256: ([a-f0-9]{64})\r?$'){throw 'Missing confirmed installer digest'}
           $setup=$Matches[1]
+          if($zip -cne '785d35658a9e9c5880ba114f55d1e2ac496207443b8fbee8a3d7b8b17d6d89cc' -or $setup -cne 'a7782b652f15218e9e54ce6fdcebee5fd399621436f4b7d0008807101ce2c509'){throw 'Unapproved release digests'}
           .\scripts\test-alpha193-in-app-update.ps1 -TargetSource $source -ExpectedPackageSha256 $zip -ExpectedSetupSha256 $setup
       - name: Preserve public channel evidence
         if: always()

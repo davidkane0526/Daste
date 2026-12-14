@@ -4,6 +4,7 @@
 # After channel promotion, use a fresh runner and the original MSAA update path.
 param(
     [switch]$PreChannel,
+    [switch]$RecheckPublished,
     [string]$TargetSource=$env:GITHUB_SHA,
     [string]$ExpectedPackageSha256,
     [string]$ExpectedSetupSha256
@@ -31,7 +32,14 @@ $exe = Join-Path $install 'Daste.exe'
 $ui = Join-Path $install 'ui\Daste.ui.json'
 $errorFile = Join-Path $install 'DasteUpdate.last-error.txt'
 $reportPath = Join-Path $env:RUNNER_TEMP 'daste-192-193.json'
-if ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
+if ($RecheckPublished) {
+    if (!$PreChannel -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+        $TargetSource -cne '448923e3761cf0ab71d58ab7267b3419530abf5b' -or
+        $ExpectedPackageSha256 -cne '785d35658a9e9c5880ba114f55d1e2ac496207443b8fbee8a3d7b8b17d6d89cc' -or
+        $ExpectedSetupSha256 -cne 'a7782b652f15218e9e54ce6fdcebee5fd399621436f4b7d0008807101ce2c509') {
+        throw 'Recheck requires the original approved public Alpha 193 binaries'
+    }
+} elseif ($TargetSource -cnotmatch '\A[0-9a-f]{40}\z' -or ($PreChannel -and $TargetSource -cne $env:GITHUB_SHA)) {
     throw 'Expected the exact Alpha 193 source SHA'
 }
 $route = if ($PreChannel) { 'original-192-embedded-helper' } else { 'published-192-ui-live-channel' }
@@ -238,6 +246,18 @@ public static class PublishedDaste {
         return expected && PostMessage(w,0x111,(IntPtr)6,yes);
     }
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern uint GetProcessId(IntPtr process);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint length);
+    public static bool ExactImage(IntPtr process, int pid, string expected) {
+        // Use the actual retained process handle, not a potentially stale PID
+        // or the loader's module enumeration during process initialization.
+        if (process==IntPtr.Zero || pid<=0 || GetProcessId(process)!=(uint)pid) return false;
+        var path=new StringBuilder(32768);
+        uint size=(uint)path.Capacity;
+        if (!QueryFullProcessImageName(process,0,path,ref size) || size==0 || size!=(uint)path.Length) return false;
+        return String.Equals(path.ToString(),expected,StringComparison.OrdinalIgnoreCase);
+    }
     public static long PanelState(int id, string property) {
         var w=Find(id,"DasteEmbeddedHistory",true);
         return w==IntPtr.Zero || !IsWindowEnabled(w) ? -1 : GetProp(w,property).ToInt64();
@@ -362,6 +382,14 @@ function Toggle-Sharing([int]$Answer) {
         $now -gt 0 -and $now -ne $before
     } 15 | Out-Null
 }
+function Confirm-ClientIdentity {
+    Wait-Until 'same live installed executable for GUI and MCP client' {
+        if ($new.HasExited -or $McpBroker.HasExited -or $new.Id -eq $McpBroker.Id) { throw 'MCP host or client stopped or reused the same PID' }
+        [PublishedDaste]::ExactImage($new.Handle,$new.Id,$exe) -and
+            [PublishedDaste]::ExactImage($McpBroker.Handle,$McpBroker.Id,$exe)
+    } 8 | Out-Null
+    if ((Digest $exe) -cne $report.new_exe) { throw 'MCP executable changed' }
+}
 function Check-InstalledMcp {
     $info=[Diagnostics.ProcessStartInfo]::new($exe,'--mcp-stdio')
     $info.UseShellExecute=$false
@@ -369,14 +397,23 @@ function Check-InstalledMcp {
     $info.RedirectStandardInput=$true
     $info.RedirectStandardOutput=$true
     $info.RedirectStandardError=$true
-    $McpBroker=[Diagnostics.Process]::Start($info)
+    # .NET Framework can emit the console encoding preamble when opening
+    # redirected stdin. Keep the pipe BOM-free on the disposable worker.
+    $inputEncoding=[Console]::InputEncoding
+    $hasPreamble=$inputEncoding.GetPreamble().Length -gt 0
+    try {
+        if ($hasPreamble) { [Console]::InputEncoding=[Text.UTF8Encoding]::new($false) }
+        $McpBroker=[Diagnostics.Process]::Start($info)
+    } finally { if ($hasPreamble) { [Console]::InputEncoding=$inputEncoding } }
     try {
         $null=$McpBroker.Handle
-        if ($new.HasExited -or $McpBroker.MainModule.FileName -ne $exe) { throw 'Wrong MCP client' }
+        if ($new.HasExited) { throw 'Updated desktop app stopped before MCP initialization' }
         $init=Mcp-Request 1 'initialize' @{protocolVersion='2025-11-25';capabilities=@{};clientInfo=@{name='upgrade-replay';version='1'}}
         if ($init.protocolVersion -ne '2025-11-25') { throw 'MCP initialization failed' }
         Write-RpcLine '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+        Confirm-ClientIdentity
         Assert-McpBridge 10 'unavailable'
+        Record 'Initialized a distinct client and verified both live image handles against installed 193; sharing still off'
         Wait-Until '193 Settings' { [PublishedDaste]::Activate($new.Id,'^(Settings|\u8bbe\u7f6e)$') } 30 | Out-Null
         Wait-Until '193 Settings visible' { [PublishedDaste]::PanelState($new.Id,'Daste.SettingsPage') -eq 1 } 15 | Out-Null
         if (![PublishedDaste]::Key($new.Id,0x75)) { throw 'Settings index not reachable' }
@@ -389,12 +426,15 @@ function Check-InstalledMcp {
         Assert-McpBridge 20 'unavailable'
         Toggle-Sharing 7
         Assert-McpBridge 30 'unavailable'
+        Record 'Settings opened with MCP off; rejected default-No prompt and confirmed no disclosure'
         Toggle-Sharing 6
         Assert-McpBridge 40 'live'
         Toggle-Sharing 0
         Assert-McpBridge 50 'unavailable'
+        Record 'Explicit grant observed live; same client lost status samples, health and performance on revocation'
         Toggle-Sharing 6
         Assert-McpBridge 60 'live'
+        Confirm-ClientIdentity
         $report.mcp_client_pid=$McpBroker.Id
     } finally {
         $McpBroker.StandardInput.BaseStream.Close()
@@ -408,7 +448,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $helper = $null
 Record 'Disposable hosted VM: no prior clipboard manager, installation or profile'
-if ($PreChannel) {
+if ($PreChannel -and !$RecheckPublished) {
     $ExpectedPackageSha256 = Verified-Hash 'Daste-alpha193-win-x64.zip'
     $ExpectedSetupSha256 = Verified-Hash 'Daste-alpha193-setup-x64.exe'
 }
@@ -521,6 +561,7 @@ Check-Install $newMap $uiHash
 if ([IO.File]::ReadAllText($sentinel) -cne $nonce) { throw 'Manual backup changed' }
 Wait-Frame $new 1 193
 Check-Mcp 'disabled'
+Record 'Installed 193 hash, ready PID, resolved cleanup, protected UI and manual backup verified; default MCP disabled'
 Check-InstalledMcp
 # Exit while sharing is enabled. An ordinary restart must not inherit the grant.
 Close-App $new
