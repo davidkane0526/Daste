@@ -9,6 +9,7 @@
 #include "../../DK/Adapters/Win32ClipboardSnapshot.h"
 #include "Win32ClipboardChangeSource.h"
 #include "Win32NativeCaptureSession.h"
+#include "Win32McpSetupClipboard.h"
 #include "../../DK/Storage/NativeHistoryRepository.h"
 #include "../../DK/Adapters/Win32StandaloneProfile.h"
 #include "../../DK/Adapters/Win32NativeHostGuard.h"
@@ -719,6 +720,38 @@ int main(int argc,char** argv) {
     if(GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,16)&&wcscmp(ci,L"true")==0&&
        GetEnvironmentVariableW(L"DASTE_REAL_CLIPBOARD_TEST",opt,16)&&wcscmp(opt,L"1")==0){
      struct Clear{~Clear(){OleSetClipboard(nullptr);}} clear;
+     // Real Win32 publication, on the disposable runner only. No tokens,
+     // user clip reads, or app-only grants. Repeat in the existing OLE gate.
+     wchar_t runner[32]{};
+     if(GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",runner,32)&&wcscmp(runner,L"github-hosted")==0){
+      const auto window=[](){return CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);};
+      auto ours=window(),other=window();assert(ours&&other);
+      McpSetupClipboard clip;
+      assert(!clip.copy(ours,{},true));
+      auto publish=[&]{
+       assert(clip.copy(ours,L"Synthetic private MCP config",true));
+       assert(GetClipboardOwner()==ours&&IsClipboardFormatAvailable(CF_UNICODETEXT));
+      };
+      publish();clip.clear(ours);assert(!IsClipboardFormatAvailable(CF_UNICODETEXT));
+      for(auto replacement:{other,ours}){
+       publish();
+       assert(OpenClipboard(replacement)&&EmptyClipboard());
+       constexpr wchar_t sample[]=L"Ordinary replacement";
+       auto data=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(sample));assert(data);
+       auto bytes=GlobalLock(data);assert(bytes);std::memcpy(bytes,sample,sizeof(sample));GlobalUnlock(data);
+       assert(SetClipboardData(CF_UNICODETEXT,data)&&CloseClipboard());
+       const auto generation=GetClipboardSequenceNumber();
+       clip.clear(ours);
+       assert(GetClipboardOwner()==replacement&&GetClipboardSequenceNumber()==generation);
+       assert(OpenClipboard(replacement));auto retained=GetClipboardData(CF_UNICODETEXT);
+       assert(retained&&GlobalSize(retained)>=sizeof(sample));auto view=GlobalLock(retained);
+       assert(view&&!std::memcmp(view,sample,sizeof(sample)));GlobalUnlock(retained);
+       assert(CloseClipboard());
+      }
+      publish();clip.clear(ours);assert(!IsClipboardFormatAvailable(CF_UNICODETEXT));
+      DestroyWindow(ours);DestroyWindow(other);
+      std::fprintf(stderr,"MCP private copy: cleared after publication; other-owner and same-owner replacements preserved\n");
+     }
      // Real OLE clipboard, synthetic provider: verify structured-storage
      // compound-document round trip, snapshot preservation, and fail-closed TYMED_FILE.
      {

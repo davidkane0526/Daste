@@ -423,12 +423,12 @@ function Set-McpHttp([IntPtr]$panel,[int]$answer){
 }
 # Use only the private temporary configuration from the hosted fixture.
 # Do not put the token on a command line, in a log, artifact or environment.
-function Test-McpHttpConfig([IntPtr]$panel,[IntPtr]$dialog){
+function Test-McpHttpConfig([IntPtr]$panel,[IntPtr]$dialog,[int]$initialRows){
  $stage='copy'
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
  $client=[Net.Http.HttpClient]::new($handler)
- $client.Timeout=[TimeSpan]::FromSeconds(8)
+ $client.Timeout=[TimeSpan]::FromSeconds(24) # the local card decision can take up to 20 s
  try{
   $url=Copy-McpSetting $panel $dialog 2845
   if($url -cne 'http://127.0.0.1:38473/mcp' -or (Get-McpField $dialog 2843) -cne $url){throw 'address'}
@@ -482,13 +482,51 @@ function Test-McpHttpConfig([IntPtr]$panel,[IntPtr]$dialog){
   } 'fresh MCP activity, not merely ready')
   $stage='parallel STDIO host'
   Assert-McpBridge 84 'live'
+  $stage='before card capture'
+  # Use the same live instance and original session for both transports.
+  # Verify capture isolation before deliberately creating the two fixtures.
+  Close-McpSetup $panel $dialog
+  Start-Sleep -Milliseconds 800
+  if([int](Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne $initialRows){throw 'MCP setup copy was captured'}
+  $http=[pscustomobject]@{Client=$client;Url=$url}
+  $stage='text card consent'
+  Test-McpTextSelection $panel $http
+  $stage='image card consent'
+  Test-McpImageSelection $panel $http
   $stage='end HTTP session'
   $r=$client.DeleteAsync([string]$url).GetAwaiter().GetResult()
   try{if([int]$r.StatusCode -ne 204){throw 'delete session'}}finally{$r.Dispose()}
+  $stage='reject deleted session'
+  $probe='{"jsonrpc":"2.0","id":318,"method":"tools/call","params":{"name":"daste_read_selected_text","arguments":{}}}'
+  $r=Send-FixtureRpc $probe 404
+  $r.Dispose()
+  $stage='return to MCP settings'
+  $before=[DasteTrayFixture]::GetProp($panel,'Daste.AccessToken')
+  Select-Tray 17
+  [void](Wait-For {
+   (Panel) -eq $panel -and [DasteTrayFixture]::GetProp($panel,'Daste.AccessToken') -ne $before -and
+   [DasteTrayFixture]::GetProp($panel,'Daste.SettingsPage').ToInt64() -eq 18
+  } 'real MCP page after sharing')
+  $stage='reject previous token after rotation'
+  # HTTP -> address -> token. Never send credentials to an unbound port.
+  foreach($key in @(0x28,0x28,0x0d)){Send-McpKey $panel $key}
+  Confirm-Mcp 'AI connection (MCP)' 'Rotate the access token?' 6
+  [void](Wait-For {[DasteTrayFixture]::IsWindowEnabled($panel)} 'rotation applied')
+  foreach($key in @(0x26,0x26)){Send-McpKey $panel $key}
+  $dialog=Open-McpSetup $panel
+  $r=Send-FixtureRpc $probe 401
+  $r.Dispose()
+  # Replace the fixture clipboard through a real protected Copy, so the
+  # existing stop/clear test still covers an actual, current credential.
+  $fresh=((Copy-McpSetting $panel $dialog 2847 6)|ConvertFrom-Json).mcpServers.daste
+  if($fresh.url -cne $url -or $fresh.headers.Authorization -cnotmatch '^Bearer [A-Za-z0-9._~-]{32,256}$' -or $fresh.headers.Authorization -ceq $config.headers.Authorization){throw 'rotation'}
+  $fresh=$null
+  Close-McpSetup $panel $dialog
+  Assert-McpBridge 320 'live'
  }catch{throw "MCP private HTTP check failed at $stage (configuration withheld)"}
  finally{
   $client.Dispose()
-  $toml=$null;$raw=$null;$token=$null;$config=$null;$sessionId=$null
+  $toml=$null;$raw=$null;$token=$null;$config=$null;$sessionId=$null;$fresh=$null;$http=$null
  }
 }
 function Test-McpOnboarding([IntPtr]$panel){
@@ -512,30 +550,52 @@ function Test-McpOnboarding([IntPtr]$panel){
  Set-McpHttp $panel 6
  $d=Open-McpSetup $panel
  if(-not (Get-McpField $d 2850).Contains('No tool reply')){throw 'MCP falsely indicated an active client'}
- Test-McpHttpConfig $panel $d
- Close-McpSetup $panel $d
+ Test-McpHttpConfig $panel $d $rows
  Set-McpHttp $panel 0
  [void](Wait-For {[DasteTrayFixture]::GetClipboardOwner() -ne $panel -or -not [DasteTrayFixture]::HasText()} 'secret clipboard cleared on stop')
  Assert-McpBridge 90 'unavailable'
+ # A socket refusal (not a timeout, exception or unauthorized response)
+ # proves that Stop both removed the listener. No credential leaves here.
+ $socket=[Net.Sockets.TcpClient]::new()
+ try{
+  try{$socket.Connect([Net.IPAddress]::Loopback,38473);throw 'MCP listener survived stop'}
+  catch [Net.Sockets.SocketException]{if($_.Exception.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionRefused){throw}}
+ }finally{$socket.Dispose()}
  Start-Sleep -Milliseconds 800
- if((Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne $rows){throw 'MCP setup copy was captured'}
+ if([int](Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne ([int]$rows+2)){throw 'Only the two synthetic cards should have been added'}
  [ordered]@{sha=$env:GITHUB_SHA;default_local=$true;http_default_no=$true;stdio_path=$true;stdio_arguments=$true;copy_requires_click=$true;secret_confirmed=$true;privacy_markers=4;history_unchanged=$true;sync_veto=$true;secret_cleared=$true;http_session=$true;http_live=$true;also_stdio_live=$true;activity_label=$true;stop_revoked=$true} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-onboarding.json') -Encoding utf8
- Note 'MCP: protected config copy, real HTTP handshake and reply, concurrent STDIO, revoke, no added history'
+ Note 'MCP: protected config copy, real HTTP handshake and reply, concurrent STDIO, revoke, no config in history'
 }
-function Test-McpCardDecisions([IntPtr]$panel,[bool]$image){
+function Test-McpCardDecisions([IntPtr]$panel,[bool]$image,$http=$null){
  $tool=if($image){'daste_read_selected_image'}else{'daste_read_selected_text'}
  $title=if($image){'Share image preview (MCP)'}else{'Share one text (MCP)'}
  $kind=if($image){2}else{1}
  $base=if($image){120}else{100}
+ $origin='A local STDIO client'
+ if($http){$base+=100;$origin='An authenticated HTTP client, possibly remote'}
  foreach($decision in @(7,6)){
   if($image -or $decision -eq 6){Start-Sleep -Milliseconds 1100} # transport request cooldown
-  $check=Mcp-Request ($base+$decision) 'tools/call' @{name='daste_status';arguments=@{}}
+  Note "MCP: $origin, $tool, decision $decision"
+  if($http){
+   $diagnostic=@{jsonrpc='2.0';id=$base+$decision;method='tools/call';params=@{name='daste_status';arguments=@{}}}|ConvertTo-Json -Compress -Depth 8
+   $r=Send-FixtureRpc $diagnostic 200
+   try{$m=$r.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json}finally{$r.Dispose()}
+   if($m.id -ne ($base+$decision) -or $null -eq $m.result -or $m.result.structuredContent.ageMs -gt 2500){throw 'No current HTTP host'}
+   $check=$m.result
+  }else{
+   $check=Mcp-Request ($base+$decision) 'tools/call' @{name='daste_status';arguments=@{}}
+  }
   if($check.isError -or $check.structuredContent.bridge -ne 'live'){throw 'No fresh same-client diagnostic'}
   $request=@{jsonrpc='2.0';id=$base+10+$decision;method='tools/call';params=@{name=$tool;arguments=@{}}}|ConvertTo-Json -Compress -Depth 8
-  $McpBroker.StandardInput.WriteLine($request)
-  $McpBroker.StandardInput.Flush()
-  $reply=$McpBroker.StandardOutput.ReadLineAsync()
+  if($http){
+   $body=[Net.Http.StringContent]::new($request,[Text.Encoding]::UTF8,'application/json')
+   $reply=$http.Client.PostAsync([string]$http.Url,$body)
+  }else{
+   $McpBroker.StandardInput.WriteLine($request)
+   $McpBroker.StandardInput.Flush()
+   $reply=$McpBroker.StandardOutput.ReadLineAsync()
+  }
   $menu=[IntPtr]::Zero
   $until=[DateTime]::UtcNow.AddSeconds(6)
   do{
@@ -548,14 +608,27 @@ function Test-McpCardDecisions([IntPtr]$panel,[bool]$image){
    [void](Wait-For {-not [DasteTrayFixture]::IsWindow($m)} 'ordinary popup dismissed' 2)
   }while([DateTime]::UtcNow -lt $until)
   if($menu -eq [IntPtr]::Zero){throw 'No matching one-time request in popup'}
+  if($http){
+   # The same STDIO broker answers while an independent HTTP call is
+   # awaiting the user's decision. It must not consume the HTTP ticket.
+   $parallel=Mcp-Request ($base+50+$decision) 'tools/call' @{name='daste_status';arguments=@{}}
+   if($parallel.isError -or $parallel.structuredContent.bridge -cne 'live' -or $parallel.structuredContent.ageMs -gt 2500 -or $reply.IsCompleted){throw 'Pending client isolation failed'}
+  }
   Send-McpKey $menu 0x24
   Send-McpKey $menu 0x0d
-  Confirm-Mcp $title 'A local STDIO client' $decision
+  Confirm-Mcp $title $origin $decision
   if(-not $reply.Wait(7000)){throw 'Selected card response did not complete'}
-  $message=$reply.Result|ConvertFrom-Json
+  if($http){
+   $r=$reply.GetAwaiter().GetResult()
+   try{
+    if([int]$r.StatusCode -ne 200){throw 'HTTP selection failed'}
+    $wire=$r.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+   }finally{$r.Dispose();$body.Dispose()}
+  }else{$wire=$reply.Result}
+  $message=$wire|ConvertFrom-Json
   if($message.id -ne ($base+10+$decision) -or $null -eq $message.result){throw 'Invalid selected card result'}
   if($decision -eq 7){
-   if(-not $message.result.isError -or $null -ne $message.result.structuredContent -or $reply.Result.Contains('Daste MCP selected sample') -or $message.result.content[0].type -eq 'image'){throw 'Declined request disclosed data'}
+   if(-not $message.result.isError -or $null -ne $message.result.structuredContent -or $wire.Contains('Daste MCP selected sample') -or $message.result.content.Count -ne 1 -or $message.result.content[0].type -cne 'text' -or $null -ne $message.result.content[0].data -or $message.result.content[0].text -cnotlike 'No approved *'){throw 'Declined request disclosed data'}
   }elseif($image){
    $content=$message.result.content[0]
    $fields=$message.result.structuredContent
@@ -584,7 +657,7 @@ assert pos==len(image)
   }
  }
 }
-function Test-McpImageSelection([IntPtr]$panel){
+function Test-McpImageSelection([IntPtr]$panel,$http){
  $search=[DasteTrayFixture]::GetProp($panel,'Daste.SearchEdit')
  if([DasteTrayFixture]::Pid($search) -ne $pidUnderTest -or -not [DasteTrayFixture]::Search($search,'McpNoMatchingFixtureCard')){throw 'No image fixture search'}
  [void](Wait-For {[DasteTrayFixture]::GetProp($panel,'Daste.RenderRows').ToInt64() -eq 1} 'empty search before image fixture')
@@ -605,11 +678,12 @@ function Test-McpImageSelection([IntPtr]$panel){
   [DasteTrayFixture]::GetProp($panel,'Daste.SelectedCard') -eq [DasteTrayFixture]::GetProp($panel,'Daste.PinnedCount')
  } 'newest unpinned synthetic card')
  Test-McpCardDecisions $panel $true
- [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;default_no=$true;decline_sanitized=$true;real_png_preview=$true;metadata_stripped=$true;transparent_rgb_discarded=$true} |
+ Test-McpCardDecisions $panel $true $http
+ [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;http_client=$true;default_no=$true;decline_sanitized=$true;real_png_preview=$true;metadata_stripped=$true;transparent_rgb_discarded=$true} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-selected-image.json') -Encoding utf8
  Note 'MCP image card: default No, no data on denial, approved preview stripped metadata and hidden color'
 }
-function Test-McpTextSelection([IntPtr]$panel){
+function Test-McpTextSelection([IntPtr]$panel,$http){
  # A real external producer and the normal search/menu path. No live user
  # clipboard, database mutation, fabricated ticket or hidden grant messages.
  $serial=[DasteTrayFixture]::GetProp($panel,'Daste.AccessToken')
@@ -631,7 +705,8 @@ function Test-McpTextSelection([IntPtr]$panel){
   [DasteTrayFixture]::GetProp($panel,'Daste.SelectedCard').ToInt64() -eq 1
  } 'one visible synthetic card')
  Test-McpCardDecisions $panel $false
- [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;default_no=$true;decline_sanitized=$true;one_text_exact=$true} |
+ Test-McpCardDecisions $panel $false $http
+ [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;http_client=$true;default_no=$true;decline_sanitized=$true;one_text_exact=$true} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-selected-text.json') -Encoding utf8
  Note 'MCP selected card: default No, no data on denial, then exactly one approved synthetic text'
 }
@@ -663,8 +738,8 @@ function Test-McpSettings {
  Assert-McpBridge 40 'unavailable'
  Set-McpConsent $window 6
  Assert-McpBridge 50 'live'
- Test-McpTextSelection $window
- Test-McpImageSelection $window
+ [ordered]@{sha=$env:GITHUB_SHA;protocol='2025-11-25';http_text_approved=$true;http_text_denied=$true;http_image_approved=$true;http_image_denied=$true;http_prompt_origin=$true;parallel_stdio=$true;deleted_session=404;rotated_credential=401;stopped_port_refused=$true;stdio_reenabled=$true} |
+  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-http-cards.json') -Encoding utf8
  Note 'MCP tray and category: off, declined, live, revoked, re-enabled on one stdio client'
 }
 function Acknowledge-Dialog([string]$contains){
