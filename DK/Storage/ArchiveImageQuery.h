@@ -21,7 +21,7 @@ inline const std::string& importedKindSql(){
   "CASE WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 "
   "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 ELSE 1 END "
   "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND "
-  "(f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','Daste.Media.V1/Bitmap','Daste.Media.V1/EnhancedMetafile') OR f.format_name COLLATE NOCASE IN "+namesSql(false)+
+  "(f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','CF_TIFF','Daste.Media.V1/Bitmap','Daste.Media.V1/DisplayBitmap','Daste.Media.V1/EnhancedMetafile','Daste.Media.V1/DisplayEnhancedMetafile','Daste.Media.V1/Metafile','Daste.Media.V1/DisplayMetafile') OR f.format_name COLLATE NOCASE IN "+namesSql(false)+
   " OR f.format_name COLLATE NOCASE IN "+namesSql(true)+")) THEN 2 "
   "WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 "
   "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 "

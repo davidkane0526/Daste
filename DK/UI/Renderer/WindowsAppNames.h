@@ -249,7 +249,7 @@ struct Builder{
    for(auto& [path,list]:paths[origin]){
     std::sort(list.begin(),list.end(),better);
     const auto& best=list.front();
-    if(best.arguments&&std::any_of(list.begin(),list.end(),[&](const Candidate& c){return c.name!=best.name;}))continue;
+    if((best.arguments||origin!=0)&&std::any_of(list.begin(),list.end(),[&](const Candidate& c){return c.name!=best.name;}))continue;
     index.byPath[origin].emplace(path,best.name);
     const auto file=fileOf(path);
     if(auto it=files.find(file);it!=files.end()&&it->second!=best.name)ambiguous.insert(file);else files.emplace(file,best.name);

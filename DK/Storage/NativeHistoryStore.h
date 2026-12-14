@@ -265,6 +265,18 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
    integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);
    int displayKind=kind(record.payload);auto title=description(record.payload);
+   // The raw named capture can retain Unicode text even when the portable
+   // projection only contains a bitmap. Prefer that real text for the card.
+   if(displayKind!=4){
+    for(const auto& f:record.named)if(f.name=="CF_UNICODETEXT"&&f.bytes.size()>=2&&(f.bytes[0]||f.bytes[1])){
+     ClipboardPayload text;
+     if(text.addCopy(ClipboardFormatId::unicodeText,f.bytes.data(),(std::min)(f.bytes.size(),std::size_t{2048})&~std::size_t{1})==ClipboardPayloadStatus::ok){
+      title=description(text);displayKind=kind(text);
+      if(displayKind==1&&(record.payload.contains(ClipboardFormatId::richText)||record.payload.contains(ClipboardFormatId::html)||std::any_of(record.named.begin(),record.named.end(),[](const auto& item){return item.name=="Rich Text Format"||item.name=="HTML Format";})))displayKind=5;
+     }
+     break;
+    }
+   }
    std::u16string oleDescriptorTitle;
    bool hasOleStorage=false;
    for(const auto& f:record.named){
@@ -334,8 +346,15 @@ public:
   if(!nativeNumber(raw,"DasteContentKindRevision",0)){
    Tx tx(raw);
    if(!nativeNumber(raw,"DasteContentKindRevision",0)){
+    // Restore a text summary only if the old projection used a placeholder.
+    auto missing=sqlite_write::prepare(raw,"SELECT clips.id,substr(f.bytes,1,2048) FROM clips JOIN imported_formats f ON f.clip_id=clips.id WHERE clips.is_group=0 AND clips.kind=2 AND clips.title IN('[Image]','[Clipboard data]','') AND f.format_name='CF_UNICODETEXT' AND length(f.bytes)>=2 AND substr(f.bytes,1,2)<>x'0000'");
+    int missingStep=0;while((missingStep=sqlite3_step(missing.get()))==SQLITE_ROW){
+     ClipboardPayload text;const auto n=static_cast<std::size_t>(sqlite3_column_bytes(missing.get(),1));
+     if(text.addCopy(ClipboardFormatId::unicodeText,static_cast<const std::uint8_t*>(sqlite3_column_blob(missing.get(),1)),n&~std::size_t{1})!=ClipboardPayloadStatus::ok)continue;
+     auto update=sqlite_write::prepare(raw,"UPDATE clips SET title=? WHERE id=?");text16(update.get(),1,description(text));sqlite_write::integer(update.get(),2,sqlite3_column_int64(missing.get(),0));sqlite_write::changed(raw,update.get(),1);
+    }sqlite_write::require(missingStep==SQLITE_DONE);missing.reset();
     const std::string corrected=archive_image::importedKindSql();
-    exec(raw,("UPDATE clips SET kind="+corrected+" WHERE is_group=0 AND kind=2 AND ("+corrected+") IN(1,3,4,5)").c_str());
+    exec(raw,("UPDATE clips SET kind="+corrected+" WHERE is_group=0 AND kind=2 AND EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id) AND ("+corrected+") IN(1,3,4,5)").c_str());
     auto rows=sqlite_write::prepare(raw,"SELECT id,payload FROM clips WHERE is_group=0 AND kind=2 AND payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id)");
     int step=0;while((step=sqlite3_step(rows.get()))==SQLITE_ROW){
      const auto value=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(rows.get(),1)));

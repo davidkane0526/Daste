@@ -166,9 +166,41 @@ static void approvedTextOnly(const std::string& file){
   }
   std::filesystem::remove(file);
 }
+static void mixedCardClassification(const std::string& file){
+ std::filesystem::remove(file);
+ ClipId richId=0,plainId=0,imageId=0;
+ std::vector<std::uint8_t> dib(44);dib[0]=40;dib[4]=dib[8]=dib[12]=1;dib[14]=32;dib[40]=72;
+ const std::vector<std::uint8_t> text{65,0,0,0};
+ {
+  NativeHistoryStore store(file);
+  ClipboardPayload image;assert(image.addCopy(ClipboardFormatId::dib,dib.data(),dib.size())==ClipboardPayloadStatus::ok);
+  // Office can supply a picture, an editable text format and Unicode.
+  richId=store.saveLocal({image,"win32:powerpnt.exe",1000,{{"CF_DIB",dib},{"CF_UNICODETEXT",text},{"Rich Text Format",{'{','r','}',0}}}}).id;
+  plainId=store.saveLocal({image,"win32:powerpnt.exe",1001,{{"CF_DIB",dib},{"CF_UNICODETEXT",text}}}).id;
+  imageId=store.saveLocal({image,"win32:powerpnt.exe",1002,{{"CF_DIB",dib}}}).id;
+  assert(richId>0&&plainId>0&&imageId>0);
+  NativeHistoryRepository repo(file,true);
+  auto rich=repo.queryLayers("",0,10,5).second;auto plain=repo.queryLayers("",0,10,1).second;auto images=repo.queryLayers("",0,10,2).second;
+  assert(rich.rows.size()==1&&rich.rows[0].id==richId&&rich.rows[0].summary=="A");
+  assert(plain.rows.size()==1&&plain.rows[0].id==plainId&&plain.rows[0].summary=="A");
+  assert(images.rows.size()==1&&images.rows[0].id==imageId);
+  const auto bytes=store.readLocalNamed(richId);assert(bytes&&bytes->size()==3&&(*bytes)[0].bytes==dib);
+ }
+ // Simulate an older DB that labeled every mixed record as an image.
+ {auto raw=open(file);exec(raw.get(),"UPDATE clips SET kind=2,title='[Image]';DELETE FROM native_settings WHERE key='DasteContentKindRevision'");}
+ {NativeHistoryStore upgrade(file);NativeHistoryRepository repo(file,true);
+  auto rich=repo.queryLayers("type:rich",0,10,0).second;auto plain=repo.queryLayers("",0,10,1).second;auto images=repo.queryLayers("",0,10,2).second;
+  assert(rich.rows.size()==1&&rich.rows[0].id==richId&&rich.rows[0].summary=="A");
+  assert(plain.rows.size()==1&&plain.rows[0].id==plainId&&plain.rows[0].summary=="A");
+  assert(images.rows.size()==1&&images.rows[0].id==imageId);
+  const auto bytes=upgrade.readLocalNamed(richId);assert(bytes&&bytes->size()==3&&(*bytes)[0].bytes==dib);
+ }
+ std::filesystem::remove(file);
+}
 int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
  approvedTextOnly(base+"-one-card.db");
+ mixedCardClassification(base+"-mixed-card.db");
  archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
