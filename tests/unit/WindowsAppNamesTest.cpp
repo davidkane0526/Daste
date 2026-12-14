@@ -79,7 +79,8 @@ int main(){
  installed(regKey,L"Hidden",L"Hidden Runtime",L"\""+hidden.wstring()+L"\"",{},1);
  // Shared folders and the Windows folder never name every file inside them.
  const auto one=shared/L"one.exe";touch(one);shortcut(menu/L"One.lnk",one);
- const auto explorer=win/L"explorer.exe";touch(explorer);shortcut(menu/L"文件资源管理器.lnk",explorer);
+ const auto explorer=win/L"explorer.exe";touch(explorer);shortcut(menu/L"Origin 2024 示例数据.lnk",explorer,L"D:\\Examples");
+ shortcut(menu/L"文件资源管理器.lnk",explorer);
 
  Roots roots;
  roots.shortcuts={{menu.wstring(),0},{desk.wstring(),1}};
@@ -103,7 +104,9 @@ int main(){
  assert(nameForFile(index,L"hidden.exe").empty()&&nameForProcess(index,hidden.wstring()).empty());
  assert(nameForProcess(index,one.wstring())==L"One");
  assert(nameForProcess(index,(shared/L"other.exe").wstring()).empty());
- assert(nameForProcess(index,explorer.wstring())==L"文件资源管理器");
+ assert(nameForProcess(index,explorer.wstring())==dk::explorerDisplayName());
+ assert(nameForFile(index,L"explorer.exe")==dk::explorerDisplayName());
+ assert(nameForProcess(index,(apps/L"Unrelated"/L"weixin.exe").wstring()).empty());
  assert(nameForProcess(index,(win/L"notepad.exe").wstring()).empty());
  assert(nameForFile(index,L"..\\weixin.exe").empty()&&nameForFile(index,L"").empty());
  assert(nameForProcess(index,L"relative\\weixin.exe").empty());

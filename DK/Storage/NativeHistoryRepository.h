@@ -50,7 +50,16 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  // programs), else the file's own description through App Paths. Empty means
  // the card shows the file name instead.
  std::string applicationName(const std::string& source,const std::string& name){
-  if(name.empty()||source.rfind("win32:",0)!=0)return {};auto it=names_.find(source);if(it!=names_.end())return it->second;
+  if(name.empty()||source.rfind("win32:",0)!=0)return {};
+#ifdef _WIN32
+  // Older captures may already contain a folder shortcut's misleading name.
+  if(_stricmp(name.c_str(),"explorer.exe")==0){
+   const auto label=explorerDisplayName();
+   const int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,label.data(),static_cast<int>(label.size()),nullptr,0,nullptr,nullptr);
+   if(n>0){std::string utf(n,'\0');if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,label.data(),static_cast<int>(label.size()),utf.data(),n,nullptr,nullptr))return utf;}
+  }
+#endif
+  auto it=names_.find(source);if(it!=names_.end())return it->second;
   std::string label;try{auto q=sqlite_write::prepare(db(),"SELECT name FROM native_app_names WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)label=S::columnText(q.get(),0);}catch(...){}
 #ifdef _WIN32
   bool settled=true;

@@ -63,10 +63,14 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
  }
  static int kind(const ClipboardPayload& p){
   if(p.contains(ClipboardFormatId::fileDrop))return 4;
-  if(p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5))return 2;
-  auto d=description(p);if(d.rfind(u"https://",0)==0||d.rfind(u"http://",0)==0)return 3;
-  if(p.contains(ClipboardFormatId::richText)||p.contains(ClipboardFormatId::html))return 5;
-  return p.contains(ClipboardFormatId::unicodeText)||p.contains(ClipboardFormatId::ansiText)?1:6;
+  const bool image=p.contains(ClipboardFormatId::png)||p.contains(ClipboardFormatId::dib)||p.contains(ClipboardFormatId::dibV5);
+  const bool rich=p.contains(ClipboardFormatId::richText)||p.contains(ClipboardFormatId::html);
+  const auto* u=p.find(ClipboardFormatId::unicodeText);const auto* a=p.find(ClipboardFormatId::ansiText);
+  const bool text=(u&&u->bytes.size()>=2&&(u->bytes[0]||u->bytes[1]))||(!u&&a&&!a->bytes.empty()&&a->bytes[0]);
+  if(text){auto d=description(p);if(d.rfind(u"https://",0)==0||d.rfind(u"http://",0)==0)return 3;return rich?5:1;}
+  if(image)return 2;
+  if(rich)return 5;
+  return u||a?1:6;
  }
  static double nextRank(sqlite3* db,const char* sql){
   auto q=sqlite_write::prepare(db,sql);sqlite_write::require(sqlite3_step(q.get())==SQLITE_ROW);
@@ -325,6 +329,21 @@ public:
    }sqlite_write::require(step==SQLITE_DONE);q.reset();
    }
    tx.commit();
+  }
+  // Correct legacy image-first classification once, without modifying payloads.
+  if(!nativeNumber(raw,"DasteContentKindRevision",0)){
+   Tx tx(raw);
+   if(!nativeNumber(raw,"DasteContentKindRevision",0)){
+    const std::string corrected=archive_image::importedKindSql();
+    exec(raw,("UPDATE clips SET kind="+corrected+" WHERE is_group=0 AND kind=2 AND ("+corrected+") IN(1,3,4,5)").c_str());
+    auto rows=sqlite_write::prepare(raw,"SELECT id,payload FROM clips WHERE is_group=0 AND kind=2 AND payload IS NOT NULL AND NOT EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id)");
+    int step=0;while((step=sqlite3_step(rows.get()))==SQLITE_ROW){
+     const auto value=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(rows.get(),1)),static_cast<std::size_t>(sqlite3_column_bytes(rows.get(),1)));
+     if(!value||kind(*value)==2||kind(*value)==6)continue;
+     auto update=sqlite_write::prepare(raw,"UPDATE clips SET kind=? WHERE id=?");sqlite_write::integer(update.get(),1,kind(*value));sqlite_write::integer(update.get(),2,sqlite3_column_int64(rows.get(),0));sqlite_write::changed(raw,update.get(),1);
+    }sqlite_write::require(step==SQLITE_DONE);rows.reset();
+    exec(raw,"INSERT INTO native_settings(key,kind,number,value) VALUES('DasteContentKindRevision',0,1,NULL) ON CONFLICT(key) DO UPDATE SET kind=0,number=1,value=NULL");
+   }tx.commit();
   }
   auto check=sqlite_write::prepare(raw,"SELECT id,origin,payload,legacy_id,parent_id,kind FROM clips LIMIT 0");sqlite_write::require(sqlite3_step(check.get())==SQLITE_DONE);
  }

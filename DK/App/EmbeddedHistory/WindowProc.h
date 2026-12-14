@@ -592,9 +592,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(iconRect,8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
        const bool showActions=i==hovered||selection.contains(i);
        const float titleRight=right-(showActions||row.favorite?67.f:pinned?37.f:10.f);
-       renderer.cardHeaderText(row.ownerExe.empty()?std::wstring(tr(kinds[k])):!row.ownerLabel.empty()?row.ownerLabel:dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,iconRect.top,titleRight,iconRect.bottom),palette.ink,false);
+       const auto ownerTitle=_wcsicmp(row.ownerExe.c_str(),L"explorer.exe")==0?std::wstring(language?L"文件资源管理器":L"File Explorer"):row.ownerExe.empty()?std::wstring(tr(kinds[k])):!row.ownerLabel.empty()?row.ownerLabel:dk::displayOwner(row.ownerExe);
+       renderer.cardHeaderText(ownerTitle,D2D1::RectF(x+53,iconRect.top,titleRight,iconRect.bottom),palette.ink,false);
        const auto timestamp=tr(row.time.c_str());
-       const auto metadata=row.partial?std::wstring(language?L"部分格式未保存":L"Incomplete formats")+L" · "+timestamp:row.ownerExe.empty()?std::wstring(timestamp):std::wstring(tr(kinds[k]))+L" \u00b7 "+timestamp;
+       const auto metadata=std::wstring(tr(kinds[k]))+L" \u00b7 "+timestamp;
        renderer.cardHeaderText(metadata,D2D1::RectF(x+53,iconRect.top,right-10,iconRect.bottom),palette.cardMuted,true);
        if(showActions||row.favorite||pinned){
          auto drawQuick=[&](int button,bool on,int glyph,float left,UINT32 active){
@@ -645,6 +646,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
           else renderer.cardBodyText(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
          renderer.label(std::to_wstring(row.summaryChars)+tr(L" characters")+L"  \u00b7  "+dk::sizeLabel(row.bytes),D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
        }
+       if(row.partial&&!recessed)renderer.label(L"\u26a0",D2D1::RectF(right-57,cardTop+32,right-39,cardTop+51),palette.cardMuted);
        if(selection.contains(i)){
          const float progress=highContrast||i!=visualSelection?1.f:focusReveal;
          renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),i==layout.selected?dk::blendRgb(palette.line,palette.selection,.72f+.28f*progress):palette.selection,i==layout.selected?uiStyle.selectionStroke/10.f*(.72f+.28f*progress):uiStyle.selectionStroke/10.f*.72f);

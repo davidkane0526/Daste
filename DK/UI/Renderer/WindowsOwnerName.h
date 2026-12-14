@@ -36,13 +36,19 @@ inline std::wstring versionDescription(const wchar_t* image){
  if(!VerQueryValueW(data.data(),key,reinterpret_cast<void**>(&text),&chars)||!text||!chars)return {};
  return std::wstring(text,wcsnlen(text,chars));
 }
-// The name Windows shows for the program ("Open with", Task Manager).
+// Explorer is a shared shell host; shortcuts to arbitrary folders must never
+// determine its application name. Localize the canonical name, not the folder.
+inline std::wstring explorerDisplayName(){
+ return PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE?L"文件资源管理器":L"File Explorer";
+}
+// Use the executable's own metadata, not a document association's name.
 inline std::wstring executableDisplayName(const wchar_t* image){
  if(!image||!image[0])return {};
  try{
-  wchar_t buffer[260]{};DWORD length=static_cast<DWORD>(sizeof(buffer)/sizeof(*buffer));
-  if(SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_BYEXENAME,ASSOCSTR_FRIENDLYAPPNAME,image,nullptr,buffer,&length))){
-   auto value=cleanOwnerName(buffer,image);if(!value.empty())return value;
+  const auto* tail=wcsrchr(image,L'\\');
+  if(tail&&_wcsicmp(tail+1,L"explorer.exe")==0){
+   wchar_t windows[MAX_PATH]{};const auto n=GetWindowsDirectoryW(windows,MAX_PATH);
+   if(n&&n<MAX_PATH&&_wcsicmp((std::wstring(windows)+L"\\explorer.exe").c_str(),image)==0)return explorerDisplayName();
   }
   return cleanOwnerName(versionDescription(image),image);
  }catch(...){}

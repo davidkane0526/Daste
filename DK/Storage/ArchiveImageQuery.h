@@ -16,10 +16,13 @@ inline std::string namesSql(bool extended){
 }
 inline const std::string& importedKindSql(){
  static const std::string sql=
-  "CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND "
-  "(f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP') OR f.format_name COLLATE NOCASE IN "+namesSql(false)+
+  "CASE WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_HDROP','Daste.Media.V1/FileGroupW','Daste.Media.V1/FileGroupA','Ditto File Data')) THEN 4 "
+  "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND ((f.format_name='CF_UNICODETEXT' AND length(f.bytes)>=2 AND substr(f.bytes,1,2)<>x'0000') OR (f.format_name IN('CF_TEXT','CF_OEMTEXT') AND length(f.bytes)>=1 AND substr(f.bytes,1,1)<>x'00'))) THEN "
+  "CASE WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 "
+  "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 ELSE 1 END "
+  "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND "
+  "(f.format_name IN('CF_DIB','CF_DIBV5','CF_BITMAP','Daste.Media.V1/Bitmap','Daste.Media.V1/EnhancedMetafile') OR f.format_name COLLATE NOCASE IN "+namesSql(false)+
   " OR f.format_name COLLATE NOCASE IN "+namesSql(true)+")) THEN 2 "
-  "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name='CF_HDROP') THEN 4 "
   "WHEN lower(title) LIKE 'https://%' OR lower(title) LIKE 'http://%' THEN 3 "
   "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('HTML Format','Rich Text Format')) THEN 5 "
   "WHEN EXISTS(SELECT 1 FROM imported_formats f WHERE f.clip_id=clips.id AND f.format_name IN('CF_UNICODETEXT','CF_TEXT')) THEN 1 ELSE 6 END";

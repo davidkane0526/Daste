@@ -87,6 +87,7 @@ struct Index{
  std::unordered_map<std::wstring,std::wstring> byAumid;         // lower AUMID -> name
  std::unordered_map<std::wstring,std::wstring> byPath[3];       // per origin: exact exe path -> name
  std::unordered_map<std::wstring,std::wstring> byFile[3];       // per origin: unique exe file name -> name
+ std::wstring windowsDir; // trusted Windows root, not a shortcut target
  std::vector<DirEntry> dirs;                                    // application folders
 };
 struct Roots{
@@ -163,8 +164,11 @@ struct Builder{
   std::vector<wchar_t> args(4096);if(FAILED(shell->GetArguments(args.data(),static_cast<int>(args.size()))))args[0]=0;
   const std::wstring arguments(args.data());
   const auto name=shortcutName(link);if(name.empty())return;
+  // A shortcut opening a document, folder or sample is not an app identity.
+  const auto started=processStart(arguments);
+  if(!arguments.empty()&&started.empty())return;
   paths[0][path].push_back({name,!arguments.empty(),rank});
-  if(auto started=processStart(arguments);!started.empty())extraFiles[started].push_back({name,false,rank});
+  if(!started.empty())extraFiles[started].push_back({name,false,rank});
  }
  void scanShortcuts(const std::wstring& root,int rank){
   IShellLinkW* shell=nullptr;
@@ -266,7 +270,7 @@ struct Builder{
 inline Index buildIndex(const Roots& roots){
  detail::Builder b;
  for(const auto& g:roots.genericDirs){auto n=normalPath(g);if(!n.empty())b.generic.push_back(n);}
- b.windows=normalPath(roots.windowsDir);
+ b.windows=normalPath(roots.windowsDir);b.index.windowsDir=b.windows;
  for(const auto& [dir,rank]:roots.shortcuts)try{b.scanShortcuts(dir,rank);}catch(...){}
  if(roots.appsFolder)try{b.scanApps();}catch(...){}
  for(const auto& u:roots.uninstall)try{b.scanUninstall(u);}catch(...){}
@@ -281,8 +285,9 @@ inline std::wstring nameForFileLower(const Index& index,const std::wstring& file
 // Name for a running process, from its full image path and, for packaged
 // apps, its application user model ID.
 inline std::wstring nameForProcess(const Index& index,const std::wstring& image,const std::wstring& aumid={}){
- if(!aumid.empty())if(auto it=index.byAumid.find(lower(aumid));it!=index.byAumid.end())return it->second;
  const auto path=normalPath(image);if(path.empty())return {};
+ if(!index.windowsDir.empty()&&path==index.windowsDir+L"\\explorer.exe")return explorerDisplayName();
+ if(!aumid.empty())if(auto it=index.byAumid.find(lower(aumid));it!=index.byAumid.end())return it->second;
  for(int origin=0;origin<3;++origin)if(auto it=index.byPath[origin].find(path);it!=index.byPath[origin].end())return it->second;
  // A helper or launched process inside an application's folder
  // (C:\...\DingDing\main\current\DingTalk.exe under the launcher's folder).
@@ -293,11 +298,13 @@ inline std::wstring nameForProcess(const Index& index,const std::wstring& image,
   if(!best||rankOf(e)>rankOf(*best)||(rankOf(e)==rankOf(*best)&&e.name.size()<best->name.size()))best=&e;
  }
  if(best)return best->name;
- return nameForFileLower(index,fileOf(path));
+ // A basename match across unrelated installations is not process identity.
+ return {};
 }
 // Name for an executable file name alone (history rows keep only that).
 inline std::wstring nameForFile(const Index& index,const std::wstring& exe){
  const auto file=lower(exe);if(file.empty()||file.find_first_of(L"\\/:")!=std::wstring::npos)return {};
+ if(file==L"explorer.exe")return explorerDisplayName();
  return nameForFileLower(index,file);
 }
 
