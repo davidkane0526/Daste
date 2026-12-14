@@ -12,6 +12,8 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 ## 开发
 
+[本机只读 MCP 诊断](docs/MCP_DIAGNOSTICS.md)：开发构建支持查看监听、同步和进程指标，默认关闭；已发布的 Alpha 191 不含此入口。
+
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 
 - [DK/Core](DK/Core) 和 [DK/Services](DK/Services) 包含核心算法和服务接口。

@@ -13,6 +13,7 @@
 #include <commdlg.h>
 #include <filesystem>
 #include "NativeDiagnostics.h"
+#include "../Adapters/Win32McpStdio.h"
 #include "Win32NativeAppHost.h"
 #include "../Adapters/Win32NativeStartupChoice.h"
 #include "../Adapters/Win32ClipboardSnapshot.h"
@@ -173,6 +174,23 @@ public:
   if(syncInitialized_){dk_native::liveSync.reconnect(true);return;}
   syncInitialized_=true;
   dk_native::restoreSyncService(owner_);
+ }
+ dk::app::DiagnosticSyncStats diagnosticSync()const noexcept override{
+  if(!persistentSync_||!syncInitialized_)return {};
+  dk::app::DiagnosticSyncStats stats;stats.known=true;
+  // Include unresolved startup failures even when the failed worker is gone.
+  stats.fault=dk_native::lastSyncFailure!=dk::sync::SyncState::off;
+  // Active is worker state, not the saved sync switch.
+  using P=dk::sync::SyncServicePhase;
+  for(const auto& worker:dk_native::liveSync.workers()){
+   const auto phase=worker->phase();
+   ++stats.workers;
+   if(phase==P::online)++stats.online;
+   if(phase!=P::idle&&phase!=P::stopping&&phase!=P::stopped&&phase!=P::denied&&phase!=P::failed)stats.enabled=true;
+   if(phase==P::denied||phase==P::failed||worker->fault()!=dk::sync::SyncFault::none||
+      worker->issue()!=dk::sync::SyncIssue::none)stats.fault=true;
+  }
+  return stats;
  }
  void notifySyncStatus(const wchar_t* title,const wchar_t* text)noexcept override{
   if(shell_&&backend_)shell_->showNotification(title,text);
@@ -588,7 +606,7 @@ int rejectCompetingLaunch()noexcept{
  }
  return 1;
 }
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false){
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,bool exposeDiagnostics=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
  const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
@@ -607,7 +625,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
    if(!explicitPolicy){
    NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved));
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
-   ui.activate(false);const auto result=host.run();if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+   ui.activate(false);const auto result=host.run(exposeDiagnostics);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
    }
   }
  }
@@ -618,7 +636,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
  NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
- ui.activate(false);const auto result=host.run();if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+ ui.activate(false);const auto result=host.run(exposeDiagnostics);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
 }
 // Import into a fresh independent profile, never into the active legacy file
 // or an existing native profile. Only a fully committed and checked import
@@ -870,11 +888,14 @@ static void cleanupResolvedUpdates()noexcept{
  }catch(...){}
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+ int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
+ struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
+ // No GUI, diagnostics files, profile initialization, host lease or updater
+ // is allowed on the stateless broker path (even for invalid combinations).
+ const auto mcpExit=dk::win32::tryMcpStdio(argc,argv);if(mcpExit>=0)return mcpExit;
  dk::diagnostics::Session diagnosticSession;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  try{
-  int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
-  struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
   const auto diagnosticMode=argc==3?std::wstring_view(argv[1]):std::wstring_view{};
   if(diagnosticMode==L"--diagnostics-crash-test"||diagnosticMode==L"--diagnostics-worker-test"||diagnosticMode==L"--diagnostics-cpp-test"){
    wchar_t allowed[8]{};if(GetEnvironmentVariableW(L"DASTE_DIAGNOSTICS_TEST",allowed,8)!=1||allowed[0]!=L'1')return 51;
@@ -928,7 +949,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    return warning(L"--no-consent-prompt requires an explicit --profile-dir.");
   if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return rejectCompetingLaunch();
   if(dk::win32::customProfileDirectory().empty())cleanupResolvedUpdates();
-  bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true;
+  bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true,exposeDiagnostics=false;
   if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){
    const auto source=chooseSource();if(source.empty())return 0;
    return migrateStandalone(source,{L"*",{},true});
@@ -942,20 +963,29 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    else if(arg==L"--source"&&i+1<argc){reviewRequested=true;++i;}
    else if(arg==L"--import"&&i+1<argc){if(!importSource.empty())return warning(L"Choose one import source.");importSource=argv[++i];if(importSource.empty())return warning(L"Import source is empty.");}
    else if(arg==L"--fresh"){freshRequested=true;}
+   else if(arg==L"--mcp-diagnostics"){
+    if(exposeDiagnostics)return warning(L"Specify --mcp-diagnostics only once.");
+    exposeDiagnostics=true;
+   }
    else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
    else if(arg==L"--local-formats"){namedCapture=true;explicitPolicy=true;standalone.images=true;}
    else if(arg==L"--basic-formats"){namedCapture=false;standalone.images=false;explicitPolicy=true;}
-   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
+   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--mcp-diagnostics] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
   }
+  if(exposeDiagnostics&&(isolatedPeer||noConsentPrompt||reviewRequested||!importSource.empty()))
+   return warning(L"--mcp-diagnostics requires a regular standalone session.");
   if(!importSource.empty()){
    if(freshRequested||reviewRequested)return warning(L"Choose import, fresh profile or review separately. Enable extended local formats on the next launch.");
    return migrateStandalone(importSource,standalone);
   }
   if(freshRequested&&reviewRequested)return warning(L"Choose fresh native history or an imported review, not both.");
   dk::win32::NativeReviewLaunch launch;bool restored=false;
-  if(argc==1&&dk::win32::customProfileDirectory().empty()){if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}}
-  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt);
+  if((argc==1||(argc==2&&exposeDiagnostics))&&dk::win32::customProfileDirectory().empty()){
+   if(auto saved=dk::win32::loadReviewLaunch()){launch=*saved;restored=true;}
+  }
+  if(exposeDiagnostics&&restored)return warning(L"MCP diagnostics are not available in a remembered review. Use --fresh for standalone mode.");
+  if(!reviewRequested&&!restored)return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,exposeDiagnostics);
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";
    for(int i=1;i<argc;++i){

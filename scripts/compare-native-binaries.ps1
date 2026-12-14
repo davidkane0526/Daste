@@ -150,6 +150,34 @@ function Test-DuplicateLaunch($incumbent,[string]$exe,[IntPtr]$panel){
   if(-not $peer.HasExited){$peer.Kill();$peer.WaitForExit()}
  }
 }
+function Start-McpProbe([string]$exe) {
+ # Establish a real broker before the host. It must not take the GUI lease,
+ # initialize a profile, or prevent this identical image from starting.
+ $start=[Diagnostics.ProcessStartInfo]::new($exe,'--mcp-stdio')
+ $start.UseShellExecute=$false
+ $start.RedirectStandardInput=$true
+ $start.RedirectStandardOutput=$true
+ $start.RedirectStandardError=$true
+ $start.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+ $broker=[Diagnostics.Process]::Start($start)
+ try{
+  $broker.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"ping"}')
+  $broker.StandardInput.Flush()
+  $reply=$broker.StandardOutput.ReadLineAsync()
+  if(-not $reply.Wait(7000)){throw 'MCP preflight timed out'}
+  $message=$reply.Result|ConvertFrom-Json
+  if($message.id -ne 1 -or $null -eq $message.result){throw 'Invalid MCP preflight'}
+  return $broker
+ }catch{
+  if(-not $broker.HasExited){$broker.Kill();$broker.WaitForExit()}
+  throw
+ }
+}
+function Test-McpSnapshot([string]$exe,[string]$mode) {
+ & python -B (Join-Path $PSScriptRoot '../tests/integration/McpStdioTest.py') $mode $exe
+ if($LASTEXITCODE){throw "MCP $mode snapshot check failed"}
+ [ordered]@{sha=$env:GITHUB_SHA;mode=$mode;passed=$true}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $outputPath "candidate-mcp-$mode.json") -Encoding utf8
+}
 function Replay([string]$exe,[string]$kind){
  $env:DASTE_CI_OLD_PROFILE=if($kind -eq 'old'){'1'}else{'0'}
  $profile=Join-Path $env:LOCALAPPDATA $(if($kind -eq 'old'){'DasteNative'}else{'Daste'})
@@ -158,10 +186,15 @@ function Replay([string]$exe,[string]$kind){
  Invoke-Producer '--ci-prepare-binary-profile'
  $db=Join-Path $profile 'History.db'
  if(-not(Test-Path -LiteralPath $db -PathType Leaf)){throw 'Prepared DB missing'}
- $p=$null
+ $p=$null;$broker=$null
  try{
-  if($kind -eq 'candidate'){$env:DASTE_CI_RESTORE_TRACE=Join-Path $outputPath 'candidate-restore-trace.log'}
-  $p=Start-Process -FilePath $exe -ArgumentList '--fresh' -WorkingDirectory (Split-Path $exe) -PassThru
+  $launch=@('--fresh')
+  if($kind -eq 'candidate'){
+   $env:DASTE_CI_RESTORE_TRACE=Join-Path $outputPath 'candidate-restore-trace.log'
+   $broker=Start-McpProbe $exe
+   $launch+='--mcp-diagnostics'
+  }
+  $p=Start-Process -FilePath $exe -ArgumentList $launch -WorkingDirectory (Split-Path $exe) -PassThru
   $deadline=[DateTime]::UtcNow.AddSeconds(45)
   $panel=[IntPtr]::Zero
   while([DateTime]::UtcNow -lt $deadline){
@@ -171,7 +204,13 @@ function Replay([string]$exe,[string]$kind){
    Start-Sleep -Milliseconds 150
   }
   if($panel -eq [IntPtr]::Zero){throw "$kind actual panel never appeared"}
-  if($kind -eq 'candidate'){Test-DuplicateLaunch $p $exe $panel}
+  if($kind -eq 'candidate'){
+   if($broker.HasExited){throw 'MCP broker exited during normal host startup'}
+   $broker.StandardInput.Close()
+   if(-not $broker.WaitForExit(5000) -or $broker.ExitCode -ne 0){throw 'MCP broker failed to stop at EOF'}
+   Test-DuplicateLaunch $p $exe $panel
+   Test-McpSnapshot $exe 'live'
+  }
   Invoke-Producer '--ci-copy-parity'
   Invoke-Producer '--ci-copy-burst'
   Invoke-Producer '--ci-copy-public'
@@ -249,6 +288,7 @@ function Replay([string]$exe,[string]$kind){
     $panel=[BinaryReplayWindow]::Find([uint32]$p.Id,'DasteEmbeddedHistory',$true);if($panel -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 150
    }
    if($panel -eq [IntPtr]::Zero){throw 'Candidate record shortcut panel unavailable'}
+   Test-McpSnapshot $exe 'disabled'
    foreach($action in @('direct','group')){
     $env:DASTE_CI_BUFFER_ACTION=$action
     $env:DASTE_CI_PASTE_EXPECTED='Daste burst 03'
@@ -297,6 +337,7 @@ function Replay([string]$exe,[string]$kind){
    if(-not $p.HasExited){throw 'Tray Exit did not terminate candidate'}
   }
  }finally{
+  if($broker -and -not $broker.HasExited){$broker.Kill();$broker.WaitForExit()}
   if($p -and -not $p.HasExited){
    Stop-Process -Id $p.Id -Force -ErrorAction Stop
    $p.WaitForExit()

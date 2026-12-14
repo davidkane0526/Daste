@@ -9,6 +9,7 @@
 #include "../Storage/NativeTrialJournal.h"
 #include "../Adapters/WindowsTextHistory.h"
 #include "../Adapters/Win32NativeHostGuard.h"
+#include "../Adapters/Win32NativeDiagnosticBridge.h"
 #include "../Adapters/Win32StandaloneProfile.h"
 #include "../Services/HistoryCommitted.h"
 #include "../Services/AutoCaptureMailbox.h"
@@ -19,6 +20,7 @@ public:
  virtual bool open(IApplicationBackend&)=0;
  virtual void activate(bool menu)noexcept=0;
  virtual void captureReady()noexcept{}
+ virtual DiagnosticSyncStats diagnosticSync()const noexcept{return {};}
  virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void historyShortcut(HistoryShortcut)noexcept{}
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
@@ -142,20 +144,44 @@ public:
  }
  bool trayRecoverySelfTest()noexcept{return GetCurrentThreadId()==owner_&&platform_&&platform_->shell().trayRecoverySelfTest();}
  bool forgetReview()noexcept{try{return runtime_&&NativeStartupSelection(runtime_->backend().settings()).clearReview();}catch(...){return false;}}
- int run()noexcept{
+ int run(bool exposeDiagnostics=false)noexcept{
   if(GetCurrentThreadId()!=owner_||lifecycle_.state()!=NativeApplicationState::running)return 1;
   const UINT_PTR monitor=SetTimer(nullptr,0,500,nullptr);
   if(!monitor){diagnostics::line("host_monitor_timer_failed",GetLastError());stop();return 1;}
   diagnostics::line("host_running");
+  // Session-only opt-in. Sample on the owner thread on the existing monitor
+  // tick; the IPC worker never dereferences UI, runtime or storage objects.
+  win32::NativeDiagnosticBridge bridge;
+  const auto started=exposeDiagnostics?GetTickCount64():0;
+  std::uint32_t restarts=0;
+  auto sample=[&]()noexcept{
+   NativeDiagnosticSnapshot s{};
+#ifdef DASTE_STANDALONE_VERSION
+   s.version=DASTE_STANDALONE_VERSION;
+#endif
+   s.uptimeSeconds=diagnostic_wire::bounded((GetTickCount64()-started)/1000);
+   s.host=HostState::running;
+   auto& capture=platform_->captureStatus();
+   s.listener=diagnosticListener(runtime_->running(),capture.requested(),capture.connected());
+   s.listenerRestarts=restarts;s.trayVisible=platform_->shell().trayVisible();
+   const auto stats=ui_.diagnosticSync();
+   s.syncKnown=stats.known;s.syncEnabled=stats.enabled;s.syncFault=stats.fault;
+   s.syncWorkers=stats.workers;s.syncOnline=stats.online;
+   return s;
+  };
+  const bool sharing=exposeDiagnostics&&!source_&&!review_&&bridge.start(true,sample());
+  if(exposeDiagnostics&&!sharing)diagnostics::line("mcp_bridge_unavailable");
   MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
     if(!platform_->shell().retryTrayRecovery())diagnostics::line("tray_recovery_exhausted");
+    if(sharing)bridge.publish(sample());
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
     if(!runtime_->running()){
      platform_->captureStatus().connected(false);
      if(!source_&&!review_&&lease_&&*lease_&&runtime_->recoverLostListener(state==win32::OtherHostState::absent)){
       platform_->captureStatus().connected(true);ui_.captureReady();
+      if(sharing){++restarts;bridge.publish(sample());}
       previousPid=0;consecutive=0;scanUnknown=false;continue;
      }
      diagnostics::line("capture_runtime_stopped");lost=true;break;
@@ -172,7 +198,7 @@ public:
   }
   if(result<0)diagnostics::line("get_message_failed",GetLastError());
   else if(!lost)diagnostics::line("message_loop_quit",static_cast<DWORD>(msg.wParam));
-  KillTimer(nullptr,monitor);stop();diagnostics::line("host_stopped",result<0||lost?1:0);return result<0||lost?1:static_cast<int>(msg.wParam);
+  KillTimer(nullptr,monitor);bridge.stop();stop();diagnostics::line("host_stopped",result<0||lost?1:0);return result<0||lost?1:static_cast<int>(msg.wParam);
  }
  bool stop()noexcept{
   if(GetCurrentThreadId()!=owner_||!lifecycle_.stop())return false;

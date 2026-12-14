@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "Win32McpRole.h"
 #include <tlhelp32.h>
 #include <cwchar>
 #include <filesystem>
@@ -95,7 +96,9 @@ inline OtherHostState otherClipboardHostState(DWORD* foundPid=nullptr,bool ignor
    // A second launch of the same standalone executable is denied by our
    // host mutex; its startup warning may remain open for minutes. It is
    // not a second listener and must not terminate the existing host.
-   if(ignoreSameBinary&&_wcsicmp(e.szExeFile,L"Daste.exe")==0){
+   // A marker alone never exempts a process: require the same full image.
+   // Host startup and imports still take the independent native host lease.
+   if(_wcsicmp(e.szExeFile,L"Daste.exe")==0&&(ignoreSameBinary||isBrokerRole(e.th32ProcessID))){
     wchar_t ownPath[32768]{},peerPath[32768]{};DWORD size=32768;
     const DWORD ownLength=GetModuleFileNameW(nullptr,ownPath,32768);
     HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,e.th32ProcessID);

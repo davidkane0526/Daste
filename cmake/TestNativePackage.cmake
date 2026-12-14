@@ -37,6 +37,14 @@ if(NOT dependency_result EQUAL 0)
   message(FATAL_ERROR "Standalone PE dependency verification failed: ${dependency_result}")
 endif()
 set(smoke_arg --self-test)
+# Test the installed GUI-subsystem executable over inherited OS pipes. No
+# fixture binary, interpreter or separate runtime is part of the product.
+execute_process(COMMAND "${PYTHON_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_LIST_DIR}/../tests/integration/McpStdioTest.py" packaged "${PACKAGE_DIR}/Daste.exe"
+  RESULT_VARIABLE mcp_result TIMEOUT 30)
+if(NOT "${mcp_result}" STREQUAL "0")
+  message(FATAL_ERROR "Packaged MCP protocol check failed: ${mcp_result}")
+endif()
 if(EXISTS "${PACKAGE_DIR}/AcrylicRuntime/DasteAcrylicBridge.dll")
   set(smoke_arg --self-test-acrylic)
 endif()

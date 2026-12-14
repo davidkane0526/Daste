@@ -1,0 +1,48 @@
+#pragma once
+#include "Win32McpRole.h"
+#include "Win32NativeDiagnosticBridge.h"
+#include "../Services/McpProtocol.h"
+#include <cwchar>
+#include <string_view>
+
+namespace dk::win32 {
+// A GUI-subsystem executable can inherit anonymous pipes without a Windows
+// console. Never attach to a console, open a profile, log a request or start
+// the host to answer a query. Disk file redirection is not a supported mode.
+inline int runMcpStdio() noexcept {
+ try {
+  const auto input=GetStdHandle(STD_INPUT_HANDLE),output=GetStdHandle(STD_OUTPUT_HANDLE);
+  if(GetFileType(input)!=FILE_TYPE_PIPE || GetFileType(output)!=FILE_TYPE_PIPE || input==output)return 65;
+  BrokerRole role;
+  if(!role)return 66;
+  const auto send=[output](std::string_view bytes) {
+   while(!bytes.empty()) {
+    DWORD wrote=0;
+    if(!WriteFile(output,bytes.data(),static_cast<DWORD>(bytes.size()),&wrote,nullptr)||!wrote)return false;
+    bytes.remove_prefix(wrote);
+   }
+   return true;
+  };
+  mcp::Framer framer;
+  char bytes[4096];
+  for(;;) {
+   DWORD got=0;
+   if(!ReadFile(input,bytes,sizeof(bytes),&got,nullptr)) {
+    const auto e=GetLastError();return e==ERROR_BROKEN_PIPE||e==ERROR_NO_DATA?0:67;
+   }
+   if(!got)return 0;
+   if(!framer.feed({bytes,got},readNativeDiagnosticSnapshot,send))return 68;
+  }
+ } catch(...) {return 69;}
+}
+// Negative means "not the broker". Never treat a combined or misspelled
+// broker invocation as a normal app start, migration or settings operation.
+inline int tryMcpStdio(int argc,wchar_t* const* argv) noexcept {
+ for(int i=1;i<argc;++i) {
+  if(_wcsnicmp(argv[i],L"--mcp",5)!=0||std::wstring_view(argv[i])==L"--mcp-diagnostics")continue;
+  if(argc!=2||std::wstring_view(argv[1])!=L"--mcp-stdio")return 64;
+  return runMcpStdio();
+ }
+ return -1;
+}
+}
