@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Output)
+param([Parameter(Mandatory=$true)][string]$Output,[switch]$Incremental)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Force $Output | Out-Null
@@ -9,7 +9,8 @@ if(-not $msbuild){throw 'MSBuild missing'}
 $bridge=Join-Path $root 'DK/UI/Renderer/NativeAcrylicBridge/DasteAcrylicBridge.vcxproj'
 $obj=Join-Path $root 'build/standalone-acrylic-obj'
 New-Item -ItemType Directory -Force $obj | Out-Null
-& $msbuild $bridge /restore /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:WindowsAppSDKSelfContained=true "/p:OutDir=$Output/" "/p:IntDir=$obj/"
+$target=if($Incremental){'/t:Build'}else{'/t:Rebuild'}
+& $msbuild $bridge /restore $target /p:Configuration=Release /p:Platform=x64 /p:WindowsAppSDKSelfContained=true "/p:OutDir=$Output/" "/p:IntDir=$obj/"
 if($LASTEXITCODE){throw 'Acrylic bridge build failed'}
 foreach($required in @('DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.dll')){
  if(-not(Test-Path (Join-Path $Output $required) -PathType Leaf)){throw "Missing private runtime $required"}

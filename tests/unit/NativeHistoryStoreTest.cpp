@@ -189,7 +189,7 @@ static void mixedCardClassification(const std::string& file){
  // Simulate an older DB that labeled every mixed record as an image.
  {auto raw=open(file);exec(raw.get(),"UPDATE clips SET kind=2,title='[Image]';DELETE FROM native_settings WHERE key='DasteContentKindRevision'");}
  {NativeHistoryStore upgrade(file);NativeHistoryRepository repo(file,true);
-  auto rich=repo.queryLayers("type:rich",0,10,0).second;auto plain=repo.queryLayers("",0,10,1).second;auto images=repo.queryLayers("",0,10,2).second;
+  auto rich=repo.queryLayers("? type:rich",0,10,0).second;auto plain=repo.queryLayers("",0,10,1).second;auto images=repo.queryLayers("",0,10,2).second;
   assert(rich.rows.size()==1&&rich.rows[0].id==richId&&rich.rows[0].summary=="A");
   assert(plain.rows.size()==1&&plain.rows[0].id==plainId&&plain.rows[0].summary=="A");
   assert(images.rows.size()==1&&images.rows[0].id==imageId);
