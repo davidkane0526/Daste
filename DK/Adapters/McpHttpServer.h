@@ -16,8 +16,10 @@ public:
  McpHttpServer& operator=(const McpHttpServer&)=delete;
  McpHttpStatus status()const noexcept override;
  bool start(const McpHttpOptions&,bool confirmed)noexcept override;
+ bool start(const McpHttpOptions&,bool confirmed,const std::string& credential,std::int64_t expiresUnix)noexcept override;
  void stop()noexcept override;
  bool rotate(bool confirmed)noexcept override;
+ bool rotate(bool confirmed,std::int64_t expiresUnix)noexcept override;
  std::string configuration(bool confirmed)const override;
  std::string credential(bool confirmed)const override;
 };

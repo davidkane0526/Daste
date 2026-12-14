@@ -11,6 +11,7 @@ struct LocalClipboardRecord{
  LocalNamedFormats named;
  bool namedSyncEligible=false;bool localOnly=false;
  std::vector<std::uint8_t> sourceIcon;
+ std::string sourceName; // Display-only friendly name of the source application (UTF-8).
  std::int64_t destinationGroup=0; // Explicit copy-to-group; never deduplicate against existing clips.
  bool partial=false,uncertainSource=false;
 };

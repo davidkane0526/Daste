@@ -29,7 +29,10 @@ inline std::wstring displayOwner(std::wstring_view name){
    auto lower=[](wchar_t c){return c>=L'A'&&c<=L'Z'?c+32:c;};
    if(lower(name[name.size()-3])==L'e'&&lower(name[name.size()-2])==L'x'&&lower(name.back())==L'e')name.remove_suffix(4);
  }
- return std::wstring(name);
+ std::wstring value(name);
+ // File names are often lower case ("chrome"); show them as a name ("Chrome").
+ if(!value.empty()&&value.front()>=L'a'&&value.front()<=L'z')value.front()=static_cast<wchar_t>(value.front()-32);
+ return value;
 }
 inline std::wstring sizeLabel(std::int64_t bytes){
  if(bytes<0)return L"";

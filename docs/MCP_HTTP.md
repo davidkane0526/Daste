@@ -30,8 +30,11 @@ command/file interface.
    }
    ```
    Do not put the token in the URL, a command line, logs, a screenshot or
-   a public configuration. The server requires an ephemeral, locally
-   generated 256-bit bearer token on **every request**. This is pre-shared
+   a public configuration. The server requires a locally generated
+   256-bit bearer token on **every request**. Its lifetime is the owner's
+   choice (this run only, 1/7/30 days, or no limit, the default); within it the
+   token is kept DPAPI-protected for the current Windows user and reused when
+   HTTP starts again. An expired token gets 401 and the next start issues a new one. This is pre-shared
    bearer authentication, not an OAuth authorization server. Client apps
    must support custom headers; browser CORS access is intentionally off.
 4. Connect and call `daste_status`. Accessing a selected item also needs a
@@ -41,8 +44,8 @@ command/file interface.
 5. **Rotate** invalidates the old token, outstanding requests and all HTTP
    sessions. Copy the new credentials to intended clients. **HTTP + STDIO
    → Stop both** turns off both transports. Turn **Local STDIO** back on if
-   needed. Ordinary restarts do not restore HTTP credentials
-   or grant consent. A client retaining an old configuration must reconnect.
+   needed. Ordinary restarts do not start HTTP or grant
+   consent; they reuse the saved token only while its lifetime allows. A client retaining an old configuration must reconnect.
    On stop, also disable any separately managed reverse proxy.
 
 Status shows open legacy sessions plus currently routed stateless requests.

@@ -13,6 +13,7 @@
 #include "../UI/Renderer/OwnerIcon.h"
 #ifdef _WIN32
 #include "../UI/Renderer/WindowsOwnerIcon.h"
+#include "../UI/Renderer/WindowsOwnerName.h"
 #include "../Adapters/Win32MetafileThumbnail.h"
 #include "../Adapters/Win32ExtendedHdrPixels.h"
 #endif
@@ -23,6 +24,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
  NativeHistoryStore store_;
  const std::atomic_bool* cancelled_=nullptr;
  std::unordered_map<std::string,std::shared_ptr<const Thumbnail>> icons_;
+ std::unordered_map<std::string,std::string> names_,registered_;
  static std::string ownerName(std::string source){
   if(source.rfind("sync:",0)==0){
    source.erase(0,5);
@@ -41,6 +43,25 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(image.bgra.empty())image=registeredOwnerIcon(name);
 #endif
   std::shared_ptr<const Thumbnail> result;if(!image.bgra.empty())result=std::make_shared<const Thumbnail>(std::move(image));if(result)icons_.emplace(source,result);return result;
+ }
+ // Friendly name stored at capture time; for older rows, the local App Paths
+ // registration. Empty means the card shows the file name instead.
+ std::string applicationName(const std::string& source,const std::string& name){
+  if(name.empty()||source.rfind("win32:",0)!=0)return {};auto it=names_.find(source);if(it!=names_.end())return it->second;
+  std::string label;try{auto q=sqlite_write::prepare(db(),"SELECT name FROM native_source_names WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)label=S::columnText(q.get(),0);}catch(...){}
+#ifdef _WIN32
+  if(label.empty()){if(auto known=registered_.find(name);known!=registered_.end()){label=known->second;}else try{
+   int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),nullptr,0);
+   if(n>0&&n<=128){std::wstring exe(n,L'\0');if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,name.data(),static_cast<int>(name.size()),exe.data(),n)){
+    auto wideName=registeredOwnerName(exe);
+    int m=wideName.empty()?0:WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wideName.data(),static_cast<int>(wideName.size()),nullptr,0,nullptr,nullptr);
+    if(m>0&&m<=256){label.resize(m);if(!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wideName.data(),static_cast<int>(wideName.size()),label.data(),m,nullptr,nullptr))label.clear();}
+   }}
+   if(registered_.size()>=512)registered_.clear();registered_.emplace(name,label);
+  }catch(...){label.clear();}}
+#endif
+  for(unsigned char c:label)if(c<32||c==127){label.clear();break;}
+  if(names_.size()>=512)names_.clear();names_.emplace(source,label);return label;
  }
  using S=NativeHistoryStore;
  sqlite3* db()const{return store_.db_.get();}
@@ -128,7 +149,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   if(!pinned)integer(q.get(),5,before);integer(q.get(),6,static_cast<std::int64_t>(limit+1));int rc;
   while((rc=sqlite3_step(q.get()))==SQLITE_ROW){
    if(p.rows.size()==limit){p.more=true;break;}
-   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());
+   PanelRow r{};r.id=sqlite3_column_int64(q.get(),0);r.summary=S::columnText(q.get(),1);r.date=sqlite3_column_int64(q.get(),2);r.kind=sqlite3_column_int(q.get(),3);r.favorite=sqlite3_column_int64(q.get(),4)>0;const auto source=S::columnText(q.get(),5);r.ownerExe=ownerName(source);r.appIcon=applicationIcon(source,r.ownerExe);r.ownerLabel=applicationName(source,r.ownerExe);r.sortOrder=sqlite3_column_double(q.get(),6);r.stickyOrder=sqlite3_column_double(q.get(),7);r.crc=sqlite3_column_int64(q.get(),8);r.partial=sqlite3_column_int(q.get(),9)!=0;r.summaryChars=static_cast<int>(r.summary.size());
    if(r.partial){
     auto formats=prepare(db(),"SELECT substr(format_name,1,80),length(bytes) FROM imported_formats WHERE clip_id=? ORDER BY ordinal");
     integer(formats.get(),1,r.id);
@@ -215,7 +236,7 @@ public:
   if(!validHistoryQuery({std::string(text),before,limit})||kind<0||kind>6||board<0)throw std::invalid_argument("panel query");
   // Share icons only within a coherent view snapshot. A separate capture
    // connection may have updated pixels since the previous query.
-   icons_.clear();
+   icons_.clear();names_.clear();
    S::Tx tx(db(),"BEGIN");auto pins=page(text,0,200,kind,board,favorites,true),ordinary=page(text,before,limit,kind,board,favorites,false);
   auto q=prepare(db(),"SELECT id,substr(title,1,128) FROM clips WHERE is_group=1 ORDER BY title COLLATE NOCASE,id LIMIT 100");int rc;while((rc=sqlite3_step(q.get()))==SQLITE_ROW)ordinary.boards.push_back({sqlite3_column_int64(q.get(),0),S::columnText(q.get(),1)});require(rc==SQLITE_DONE);q.reset();pins.boards=ordinary.boards;tx.commit();return {std::move(pins),std::move(ordinary)};
  }

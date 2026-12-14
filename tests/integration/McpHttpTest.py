@@ -327,6 +327,27 @@ def consent(s):
                 assert s.auth != before
 
 
+def lifetime(s):
+    # The owner can keep one token across restarts. A lapsed deadline refuses
+    # every request with 401; a malformed stored token is never accepted.
+    before = s.auth
+    s.config(s.command("keep"))
+    assert s.auth == before
+    s.post(*modern("tools/list"))
+    s.config(s.command("keep-malformed"))
+    assert s.auth != before
+    probe, headers = modern("tools/list")
+    s.post(probe, {**headers, "Authorization": before}, 401)
+    s.post(*modern("tools/list"))
+    kept = s.auth
+    s.config(s.command("keep-lapsed"))
+    assert s.auth == kept
+    s.post(*modern("tools/list"), expected=401)
+    s.config(s.command("rotate"))
+    assert s.auth != kept
+    s.post(*modern("tools/list"))
+
+
 def previews(s):
     call = modern("tools/call", {"name": "daste_read_selected_image"})
     resource = "daste://clipboard/selected-image"
@@ -403,6 +424,7 @@ if __name__ == "__main__":
         boundaries(owner)
         versions(owner)
         previews(owner)
+        lifetime(owner)
         consent(owner)
     proxy()
     print("PASS: loopback HTTP, legacy/current, framing, origin, auth, session limits, real grant cancellation, proxy policy")

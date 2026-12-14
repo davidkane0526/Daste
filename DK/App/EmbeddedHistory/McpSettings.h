@@ -1,8 +1,11 @@
-// Part of EmbeddedHistory.h. No network work, persistent credential or client
-// registration lives here; the host owns the single, session-scoped service.
+// Part of EmbeddedHistory.h. No network work or client registration lives
+// here; the host owns the single, session-scoped service. The only persisted
+// credential is the owner-chosen long-lived token, protected with DPAPI.
 #pragma once
 #include "../../Adapters/Win32McpSetupClipboard.h"
 #include "../../UI/Renderer/McpSetupDialog.h"
+#include "../../Sync/WindowsIdentity.h"
+#include <ctime>
 
 namespace dk_native {
 dk::app::McpHttpOptions mcpDraft;
@@ -16,6 +19,67 @@ dk::app::McpHttpStatus mcpHttpStatus(){
  return control?control->status():dk::app::McpHttpStatus{};
 }
 bool mcpHttpActive(){return mcpHttpStatus().state==dk::app::HttpState::running;}
+// Access token lifetime chosen by the owner, in days: 0 = this run only,
+// -1 = no limit (default). The service itself still stops at exit.
+long mcpTokenLifetime(){
+ const auto days=dk::panel::PanelProfile::GetProfileLong(L"DasteMcpTokenLifetimeDays",-1);
+ return days==0||days==1||days==7||days==30?days:-1;
+}
+std::wstring mcpLifetimeLabel(long days){
+ if(days==0)return language?L"仅本次运行":L"This run only";
+ if(days<0)return language?L"不限":L"No limit";
+ return std::to_wstring(days)+(language?L" 天":(days==1?L" day":L" days"));
+}
+std::int64_t mcpUnixNow(){return static_cast<std::int64_t>(std::time(nullptr));}
+std::int64_t mcpExpiry(std::int64_t created,long days){return days>0?created+static_cast<std::int64_t>(days)*86400:0;}
+struct McpSavedToken{
+ std::string token;std::int64_t created=0;
+ ~McpSavedToken(){if(!token.empty())SecureZeroMemory(token.data(),token.size());}
+};
+void mcpForgetToken(){dk::panel::PanelProfile::SetProfileString(L"DasteMcpTokenV1",L"");}
+bool mcpSaveToken(const std::string& token,std::int64_t created){
+ if(token.size()!=64||created<=0)return false;
+ std::string plain=std::to_string(created)+"|"+token;
+ auto sealed=dk::sync::win::protect(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(plain.data()),plain.size()),true);
+ SecureZeroMemory(plain.data(),plain.size());
+ if(!sealed)return false;
+ const auto hex=dk::sync::win::hex(*sealed);
+ return dk::panel::PanelProfile::SetProfileString(L"DasteMcpTokenV1",std::wstring(hex.begin(),hex.end()));
+}
+std::unique_ptr<McpSavedToken> mcpLoadToken(){
+ const auto text=dk::panel::PanelProfile::GetProfileString(L"DasteMcpTokenV1",L"");
+ if(text.empty()||text.size()%2||text.size()>8192)return {};
+ std::vector<std::uint8_t> sealed;sealed.reserve(text.size()/2);
+ auto digit=[](wchar_t c){return c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:-1;};
+ for(std::size_t i=0;i<text.size();i+=2){const int a=digit(text[i]),b=digit(text[i+1]);if(a<0||b<0)return {};sealed.push_back(static_cast<std::uint8_t>(a*16+b));}
+ auto plain=dk::sync::win::protect(sealed,false);if(!plain)return {};
+ struct Wipe{std::vector<std::uint8_t>& v;~Wipe(){if(!v.empty())SecureZeroMemory(v.data(),v.size());}} wipe{*plain};
+ const std::string_view view(reinterpret_cast<const char*>(plain->data()),plain->size());
+ const auto bar=view.find('|');if(bar==std::string_view::npos||bar==0||bar>18||view.size()-bar-1!=64)return {};
+ std::int64_t created=0;for(char c:view.substr(0,bar)){if(c<'0'||c>'9')return {};created=created*10+(c-'0');}
+ for(char c:view.substr(bar+1))if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return {};
+ auto saved=std::make_unique<McpSavedToken>();saved->token=std::string(view.substr(bar+1));saved->created=created;return saved;
+}
+// Start HTTP, reusing the saved token while its lifetime allows.
+bool mcpStartHttp(dk::app::IMcpHttpControl* http,const dk::app::McpHttpOptions& options){
+ const long days=mcpTokenLifetime();
+ if(days==0){mcpForgetToken();return http->start(options,true,std::string{},0);}
+ const auto now=mcpUnixNow();
+ auto saved=mcpLoadToken();
+ if(saved&&(saved->created>now+86400||(days>0&&mcpExpiry(saved->created,days)<=now)))saved.reset();
+ const auto created=saved?saved->created:now;
+ if(!http->start(options,true,saved?saved->token:std::string{},mcpExpiry(created,days)))return false;
+ if(!saved){auto token=http->credential(true);mcpSaveToken(token,created);if(!token.empty())SecureZeroMemory(token.data(),token.size());}
+ return true;
+}
+bool mcpRotateHttp(dk::app::IMcpHttpControl* http){
+ const long days=mcpTokenLifetime();const auto now=mcpUnixNow();
+ if(!http->rotate(true,mcpExpiry(now,days)))return false;
+ if(days==0)mcpForgetToken();
+ else{auto token=http->credential(true);mcpSaveToken(token,now);if(!token.empty())SecureZeroMemory(token.data(),token.size());}
+ return true;
+}
+void mcpChooseLifetime(HWND hwnd,dk::app::IMcpSession* session);
 bool mcpSettingsOwner(HWND h,dk::app::IMcpSession* session){
  return IsWindow(h)&&h==panel&&settingsOpen&&settingsPage==mcpPage&&session==currentMcp();
 }
@@ -38,7 +102,7 @@ std::wstring mcpSettingValue(int i){
    if(options.scope==HttpScope::tailscale)return L"Tailscale HTTPS";
    return L"127.0.0.1";
   case 3:return std::to_wstring(options.port);
-  case 4:return running?(language?L"•••• · 更换":L"•••• · Rotate"):(language?L"启动时生成":L"Auto on start");
+  case 4:return running?(language?L"•••• · 更换":L"•••• · Rotate"):(language?L"有效期：":L"Valid: ")+mcpLifetimeLabel(mcpTokenLifetime());
   case 5:
    if(!enabled)return tr(L"Off");
    if(running)return L"HTTP "+std::to_wstring(http.activeClients)+(session->recentClient()?
@@ -129,8 +193,8 @@ void mcpChooseScope(HWND hwnd,dk::app::IMcpSession* session){
  for(auto label:labels){
   AppendMenuW(menu,MF_STRING|(i==static_cast<int>(mcpDraft.scope)?MF_CHECKED:0),7260+i,label);++i;
  }
- RECT r{};GetWindowRect(hwnd,&r);
- const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
+ POINT pt{};GetCursorPos(&pt);
+ busy=true;const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;
  DestroyMenu(menu);
  if(selected<7260||selected>7262||!mcpSettingsOwner(hwnd,session)||mcpHttpActive())return;
  const auto scope=static_cast<HttpScope>(selected-7260);
@@ -150,6 +214,22 @@ void mcpChooseScope(HWND hwnd,dk::app::IMcpSession* session){
   prompt(hwnd,language?L"请只填主机名和可选端口，不要输入协议、路径或 Token。":L"Enter only a host and optional port. No scheme, path or token.",label,MB_OK|MB_ICONWARNING);return;
  }
  mcpDraft.authority=utf8(d.value);mcpDraft.scope=scope;
+}
+void mcpChooseLifetime(HWND hwnd,dk::app::IMcpSession* session){
+ HMENU menu=CreatePopupMenu();if(!menu)return;
+ const long values[]={0,1,7,30,-1};const long current=mcpTokenLifetime();
+ for(int i=0;i<5;++i){
+  auto label=mcpLifetimeLabel(values[i]);
+  if(values[i]<0)label+=language?L"（默认）":L" (default)";
+  AppendMenuW(menu,MF_STRING|(values[i]==current?MF_CHECKED:0),7270+i,label.c_str());
+ }
+ POINT pt{};GetCursorPos(&pt);
+ busy=true;const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;
+ DestroyMenu(menu);
+ if(selected<7270||selected>7274||!mcpSettingsOwner(hwnd,session)||mcpHttpActive())return;
+ const long days=values[selected-7270];
+ dk::panel::PanelProfile::SetProfileLong(L"DasteMcpTokenLifetimeDays",days);
+ if(days==0)mcpForgetToken();
 }
 void mcpSetting(HWND hwnd,int choice){
  using namespace dk::app;
@@ -200,7 +280,7 @@ void mcpSetting(HWND hwnd,int choice){
   if(prompt(hwnd,language?L"更换访问 Token？现有 HTTP 会话将断开。需重新复制配置，原 Token 将失效。":
    L"Rotate the access token? This disconnects HTTP sessions and revokes the old token. Copy a new configuration.",
    title,MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES||!mcpSettingsOwner(hwnd,session)||!mcpHttpActive())return;
-  if(http->rotate(true))mcpClipboard.clear(hwnd);
+  if(mcpRotateHttp(http))mcpClipboard.clear(hwnd);
   else prompt(hwnd,language?L"未能更换 Token，请停止服务并重启。":L"Rotation failed. Stop and restart the service.",title,MB_OK|MB_ICONWARNING);
   return;
  }
@@ -221,8 +301,7 @@ void mcpSetting(HWND hwnd,int choice){
   mcpDraft.port=port;return;
  }
  if(choice==4){
-  prompt(hwnd,language?L"启动 HTTP 时自动生成本次 Token。可在「客户端配置」复制，或点击这里更换。停止服务时立即失效。":
-   L"Starting HTTP generates a session token. Copy it in Client setup or rotate it here. Stopping the service revokes it.",title,MB_OK);return;
+  mcpChooseLifetime(hwnd,session);return;
  }
  if(choice!=0)return;
  const auto options=mcpDraft;
@@ -236,12 +315,19 @@ void mcpSetting(HWND hwnd,int choice){
    L"\nContinue only with a trusted, access-controlled proxy on this PC. Daste does not install or verify it.";
  }
  question+=language?
-  L"\n\n持有 Token 的 HTTP 客户端和本机 STDIO 可读取运行指标并发给模型。分享单条文本或图片预览须逐次确认。停止或退出即撤销。":
-  L"\n\nToken holders and local STDIO clients can read metrics and send them to a model. Each text or preview needs separate consent. Stop or exit to revoke.";
+  L"\n\n持有 Token 的 HTTP 客户端和本机 STDIO 可读取运行指标并发给模型。分享单条文本或图片预览须逐次确认。停止或退出即断开。":
+  L"\n\nToken holders and local STDIO clients can read metrics and send them to a model. Each text or preview needs separate consent. Stop or exit to disconnect.";
+ const long days=mcpTokenLifetime();
+ if(days==0)question+=language?L"\nToken 仅本次运行有效，停止或退出即作废。":L"\nThe token is valid for this run only and ends when you stop or exit.";
+ else{
+  question+=language?L"\nToken 有效期：":L"\nToken lifetime: ";question+=mcpLifetimeLabel(days);
+  question+=language?L"。重新启动后沿用同一个 Token，客户端无需重新配置；要作废请在运行时点「访问 Token → 更换」。":
+   L". Restarts reuse the same token, so clients keep working. To revoke it, choose Access token > Rotate while running.";
+ }
  if(prompt(hwnd,question.c_str(),title,MB_YESNO|MB_DEFBUTTON2|(remote?MB_ICONWARNING:MB_ICONQUESTION))!=IDYES||
     !mcpSettingsOwner(hwnd,session)||session->http()!=http||mcpHttpActive())return;
  if(!enabled)session->enable(true);
- if(session->state()==McpSharing::live&&http->start(options,true))return;
+ if(session->state()==McpSharing::live&&mcpStartHttp(http,options))return;
  const auto failure=http->status().state;
  if(!enabled)session->disable();
  prompt(hwnd,failure==HttpState::invalid?

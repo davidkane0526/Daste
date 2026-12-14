@@ -114,8 +114,19 @@ int main(int argc,char** argv){
   }else if(cmd=="allow")std::cout<<host.shareSelectedText(host.selectionRequest(),L"",true);
   else if(cmd=="image")std::cout<<host.giveImage();
   else if(cmd=="deny"){host.cancelSelection(host.selectionRequest());std::cout<<"denied";}
-  else if(cmd=="rotate"){if(!service.rotate(true))return 7;std::cout<<service.configuration(true);}
+  else if(cmd=="rotate"){if(!service.rotate(true,0))return 7;std::cout<<service.configuration(true);}
   else if(cmd=="start"){if(!service.start(opts,true))return 8;std::cout<<service.configuration(true);}
+  else if(cmd=="keep"||cmd=="keep-lapsed"||cmd=="keep-malformed"){
+   // Owner-selected lifetime: reuse the issued token across a restart.
+   auto token=service.credential(true);if(token.size()!=64)return 10;
+   if(cmd=="keep-malformed")token[0]='G';
+   service.stop();
+   if(service.start(opts,true,token,-1)||service.status().state==HttpState::running)return 11;
+   const bool ok=service.start(opts,true,token,cmd=="keep-lapsed"?1:0);
+   std::fill(token.begin(),token.end(),'\0');
+   if(!ok)return 12;
+   std::cout<<service.configuration(true);
+  }
   else if(cmd=="stop"||cmd=="disable"){
    if(cmd=="disable")host.disable();
    service.stop();

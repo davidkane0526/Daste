@@ -11,6 +11,8 @@ public:
  virtual sync::CaptureSource source(const ClipboardCaptureToken&)=0;
  virtual bool syncAllowed(const ClipboardCaptureToken&){return true;}
  virtual std::vector<std::uint8_t> icon(const ClipboardCaptureToken&){return {};}
+ // Friendly UTF-8 application name for display only; never synced or matched.
+ virtual std::string displayName(const ClipboardCaptureToken&){return {};}
 };
 // Owner-thread snapshot/read; store and notification may run on a dedicated
 // capture worker. No window, Ditto, or database API in this coordinator.
@@ -85,7 +87,7 @@ public:
    // Preserve order and avoid racing a read against our own SQLite commit.
    complete(notify,true);
    if(!store_.prepareLocal(record))return {S::rejected};
-   try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed)record.sourceIcon=admission_.icon(observed.token);}catch(...){}
+   try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed){record.sourceIcon=admission_.icon(observed.token);record.sourceName=admission_.displayName(observed.token);}}catch(...){}
    if(cancel&&cancel->load())return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    if(writer_&&!manual&&!cancel){

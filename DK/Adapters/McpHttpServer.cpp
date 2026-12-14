@@ -1,6 +1,7 @@
 #include "McpHttpSocket.h"
 #include "McpHttpServer.h"
 #include "../Services/NativeMcpSession.h"
+#include <chrono>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -85,7 +86,12 @@ using namespace mcp_http;
 struct McpHttpServer::Impl {
  IMcpSession& host;
  McpHttpOptions opts;
- std::string origin,secret;
+ std::string origin,secret,preset;
+ std::atomic<std::int64_t> expires=0; // unix seconds; 0 = no limit
+ bool lapsed()const noexcept{
+  const auto limit=expires.load();
+  return limit>0&&std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()>=limit;
+ }
  Network network;Socket listener;
  std::atomic<bool> running=false;
  std::atomic<std::uint64_t> epoch=1;
@@ -100,7 +106,7 @@ struct McpHttpServer::Impl {
   running=false;
   {std::lock_guard guard(registry);revokeAll();}
   for(auto& thread:workers)if(thread.joinable())thread.join();
-  wipe(secret);
+  wipe(secret);wipe(preset);
  }
  bool valid(std::uint64_t ticket)const noexcept{
   return running&&ticket==epoch&&host.state()==McpSharing::live;
@@ -117,8 +123,16 @@ struct McpHttpServer::Impl {
   const auto now=Clock::now();
   for(auto& p:sessions)if(p&&now-p->last>(p->ready?600s:30s))drop(p);
  }
+ static bool wellFormed(const std::string& value)noexcept{
+  if(value.size()!=64)return false;
+  for(char c:value)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+  return true;
+ }
  bool rekey(){
-  auto fresh=nonce();if(fresh.size()!=64)return false;
+  std::string fresh;
+  if(wellFormed(preset))fresh.swap(preset);else fresh=nonce();
+  wipe(preset);preset.clear();
+  if(fresh.size()!=64)return false;
   std::lock_guard guard(registry);
   revokeAll();wipe(secret);secret.swap(fresh);
   return true;
@@ -253,7 +267,8 @@ struct McpHttpServer::Impl {
    auto ok=[&]{return valid();};
    int status=receive(socket,req,ok,[&](const Request& input){
     std::lock_guard guard(server.registry);
-    return input.check(server.opts,server.origin,server.secret);
+    const int status=input.check(server.opts,server.origin,server.secret);
+    return status==0&&server.lapsed()?401:status;
    });
    if(status<0||!valid())return;
    if(status)reply.status=status;
@@ -298,11 +313,16 @@ McpHttpStatus McpHttpServer::status()const noexcept{
  McpHttpStatus result;result.state=impl_?HttpState::failed:last_;return result;
 }
 bool McpHttpServer::start(const McpHttpOptions& options,bool confirmed)noexcept{
+ return start(options,confirmed,std::string{},0);
+}
+bool McpHttpServer::start(const McpHttpOptions& options,bool confirmed,const std::string& credential,std::int64_t expiresUnix)noexcept{
  if(impl_)return false;
  if(!confirmed||host_.state()!=McpSharing::live){last_=HttpState::denied;return false;}
  try{
   auto candidate=std::make_unique<Impl>(host_);
   candidate->opts=options;
+  if(expiresUnix<0){last_=HttpState::invalid;return false;}
+  candidate->expires=expiresUnix;candidate->preset=credential;
   if(!normalize(candidate->opts,candidate->origin)){last_=HttpState::invalid;return false;}
   if(!candidate->open()){last_=HttpState::unavailable;return false;}
   impl_=std::move(candidate);last_=HttpState::running;return true;
@@ -310,8 +330,11 @@ bool McpHttpServer::start(const McpHttpOptions& options,bool confirmed)noexcept{
 }
 void McpHttpServer::stop()noexcept{impl_.reset();last_=HttpState::off;}
 bool McpHttpServer::rotate(bool confirmed)noexcept{
- if(!confirmed||!impl_||host_.state()!=McpSharing::live)return false;
- try{if(impl_->rekey())return true;}catch(...){}
+ return rotate(confirmed,impl_?impl_->expires.load():0);
+}
+bool McpHttpServer::rotate(bool confirmed,std::int64_t expiresUnix)noexcept{
+ if(!confirmed||!impl_||host_.state()!=McpSharing::live||expiresUnix<0)return false;
+ try{if(impl_->rekey()){impl_->expires=expiresUnix;return true;}}catch(...){}
  stop();last_=HttpState::failed;return false;
 }
 std::string McpHttpServer::credential(bool confirmed)const{

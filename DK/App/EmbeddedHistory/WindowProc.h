@@ -592,7 +592,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(iconRect,8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
        const bool showActions=i==hovered||selection.contains(i);
        const float titleRight=right-(showActions||row.favorite?67.f:pinned?37.f:10.f);
-       renderer.cardHeaderText(row.ownerExe.empty()?std::wstring(tr(kinds[k])):dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,iconRect.top,titleRight,iconRect.bottom),palette.ink,false);
+       renderer.cardHeaderText(row.ownerExe.empty()?std::wstring(tr(kinds[k])):!row.ownerLabel.empty()?row.ownerLabel:dk::displayOwner(row.ownerExe),D2D1::RectF(x+53,iconRect.top,titleRight,iconRect.bottom),palette.ink,false);
        const auto timestamp=tr(row.time.c_str());
        const auto metadata=row.partial?std::wstring(language?L"部分格式未保存":L"Incomplete formats")+L" · "+timestamp:row.ownerExe.empty()?std::wstring(timestamp):std::wstring(tr(kinds[k]))+L" \u00b7 "+timestamp;
        renderer.cardHeaderText(metadata,D2D1::RectF(x+53,iconRect.top,right-10,iconRect.bottom),palette.cardMuted,true);

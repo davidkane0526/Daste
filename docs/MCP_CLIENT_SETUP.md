@@ -11,7 +11,7 @@
 
 本机地址默认是 `http://127.0.0.1:38473/mcp`。这里是 Streamable HTTP，不用在末尾添加 `/sse`。如果端口被占用，先停服务，修改「本机端口」（1024–65535）再启动，重新复制配置。
 
-**不要把含 Token 的配置粘到 AI 对话、终端命令、共享仓库或云文档。** 其他本机应用有可能读取系统剪贴板。Daste 在复制前写入隐私标记，防止自己的自动收录与同步；若剪贴板仍是这一次复制的私密内容，约 60 秒后尝试清除。停止、更换 Token 或退出会撤销授权，不能撤回已经发给客户端的数据。每次重新启动 HTTP 或更换 Token 后，需要更新客户端凭证。其他用户若共用同一 Token，就具有同样的访问权限。
+**不要把含 Token 的配置粘到 AI 对话、终端命令、共享仓库或云文档。** 其他本机应用有可能读取系统剪贴板。Daste 在复制前写入隐私标记，防止自己的自动收录与同步；若剪贴板仍是这一次复制的私密内容，约 60 秒后尝试清除。停止、更换 Token 或退出会撤销授权，不能撤回已经发给客户端的数据。点「访问 Token」可设有效期：仅本次运行、1 天、7 天、30 天或不限（默认）。有效期内重新启动 HTTP 或重启 Daste 会沿用同一个 Token，客户端无需改配置；Token 用 Windows DPAPI 加密后保存在本机历史库，只有当前 Windows 用户能解开。到期后下次启动会换新 Token；要立即作废，在运行时点「访问 Token → 更换」。HTTP 服务仍需每次运行手动启动。其他用户若共用同一 Token，就具有同样的访问权限。
 
 ## 备用：本机 STDIO
 
@@ -42,7 +42,7 @@
 
 ## English quick start
 
-Tray → **AI connection (MCP)** → **MCP over HTTP → Start**, then **Client setup**. Copy the URL and Bearer token into a trusted client, or use the generated private JSON / Codex TOML. Never paste credentials into a chat. Save, restart the client and call `daste_status` with `{}`: check for `bridge: "live"`. A ready service is not proof of a connection. Multiple clients share the same running app. Stop or rotate to revoke HTTP access; refresh credentials after every new HTTP start.
+Tray → **AI connection (MCP)** → **MCP over HTTP → Start**, then **Client setup**. Copy the URL and Bearer token into a trusted client, or use the generated private JSON / Codex TOML. Never paste credentials into a chat. Save, restart the client and call `daste_status` with `{}`: check for `bridge: "live"`. A ready service is not proof of a connection. Multiple clients share the same running app. Stop to disconnect; rotate to revoke the token. Click **Access token** while HTTP is off to choose its lifetime: this run only, 1, 7 or 30 days, or no limit (default). Within that lifetime a restart reuses the same token, stored DPAPI-protected for the current Windows user, so clients keep working. HTTP still has to be started each run.
 
 For same-machine STDIO use **Local STDIO** and the displayed executable with one argument, `--mcp-stdio`. No URL or token is needed. LAN/Tailscale requires a separately configured, restricted HTTPS proxy on the same machine. Daste never binds to all interfaces or enables a public service.
 

@@ -227,7 +227,7 @@ std::unique_ptr<Worker> makePanelWorker(HWND hwnd,std::shared_ptr<dk::IHistoryRe
        if(q.detailId){out.detail=repository->detail(q.detailId,cancelled);finish();return out;}
        auto layers=repository->queryLayers(q.query,q.before,48,q.kind,q.board,q.favorites,cancelled);auto& pins=layers.first;auto& result=layers.second;
        out.pinned=pins.rows.size();out.pinsMore=pins.more;out.more=result.more;out.boards=std::move(result.boards);
-       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars,row.crc,row.partial,wide(row.savedFormats)});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
+       auto append=[&](auto& rows){for(auto& row:rows)out.rows.push_back({row.id,wide(row.summary),row.kind,timeLabel(row.date),std::move(row.preview),row.favorite,wide(row.ownerExe),std::move(row.appIcon),row.sortOrder,row.stickyOrder,row.bytes,row.summaryChars,row.crc,row.partial,wide(row.savedFormats),wide(row.ownerLabel)});};out.rows.reserve(pins.rows.size()+result.rows.size());append(pins.rows);append(result.rows);
        finish();return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
 }

@@ -70,6 +70,8 @@
 
 共享图标支持合法预乘 alpha（透明边缘），旧不透明 BGRA 仍兼容。图标优先请求高 DPI 大图标，使用黑白背景两次 GDI 合成恢复透明度；不支持的窗口仍使用类型图标。
 
+原生 v2 可写打开时创建可选表 `native_source_names(source TEXT PRIMARY KEY, name TEXT NOT NULL)`，以本地来源 ID（如 `win32:chrome.exe`）为键，保存收录时从程序自身读到的显示名称（Windows 注册的 FriendlyAppName，否则取版本信息里的 FileDescription，按当前界面语言优先），最多 64 个字符。只用于卡片标题，不参与去重、规则匹配或同步。没有名称的旧记录按 App Paths 注册的程序路径现场读取，仍取不到则显示首字母大写的 exe 名。旧快照缺少此表时照常读取。
+
 
 Existing DB adoption: first-run Daste checks configured portable path first, then the installed Ditto registry DBPath3, roaming Ditto.Settings and Ditto.db, and executable-adjacent Ditto.db. Read-only schema validation before selecting; incompatible existing selected DB fails closed without upstream ValidDB rename/drop/recreate. Compatible DB is opened using the pinned core connection, auxiliary Daste tables only, missing metadata retains format-specific placeholder. On adoption automatic retention disabled; running Ditto concurrently is not recommended. Older schemas require separate compatibility work, not automatic migration. No Daste metadata deletion on uninstall.
 

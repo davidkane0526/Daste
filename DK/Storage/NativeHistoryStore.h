@@ -150,7 +150,14 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    integer(q.get(),1,keep);integer(q.get(),2,limit-(keep>0?1:0));require(sqlite3_step(q.get())==SQLITE_DONE);
   }
  }
+ static bool validSourceName(const std::string& name){
+  if(name.empty()||name.size()>256)return false;
+  for(unsigned char c:name)if(c<32||c==127)return false;
+  return true;
+ }
  static void rememberSourceIcon(sqlite3* db,const LocalClipboardRecord& record){
+  if(record.source.rfind("win32:",0)==0&&validSourceName(record.sourceName))
+   try{auto q=sqlite_write::prepare(db,"INSERT INTO native_source_names(source,name) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET name=excluded.name");text(q.get(),1,record.source);text(q.get(),2,record.sourceName);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}catch(...){}
   if(!validOwnerIconPixels(record.sourceIcon.data(),record.sourceIcon.size()))return;
   try{auto q=sqlite_write::prepare(db,"INSERT INTO native_source_icons(source,pixels) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET pixels=excluded.pixels");text(q.get(),1,record.source);blob(q.get(),2,record.sourceIcon);sqlite_write::require(sqlite3_step(q.get())==SQLITE_DONE);}catch(...){}
  }
@@ -295,7 +302,7 @@ public:
     "PRAGMA application_id=1145131860;PRAGMA user_version=1;");
    tx.commit();
   }else sqlite_write::require(id==appId&&(scalar(raw,"PRAGMA user_version")==1||scalar(raw,"PRAGMA user_version")==2));
-  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);CREATE TABLE IF NOT EXISTS native_copy_buffers(slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 4),clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS native_history_shortcuts(clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,action INTEGER NOT NULL CHECK(action IN(0,1)),code INTEGER NOT NULL CHECK(code BETWEEN 1 AND 65535),global_scope INTEGER NOT NULL CHECK(global_scope IN(0,1)),PRIMARY KEY(clip_id,action));");
+  exec(raw,"PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY,kind INTEGER NOT NULL CHECK(kind IN(0,1)),number INTEGER,value TEXT);CREATE TABLE IF NOT EXISTS native_source_icons(source TEXT PRIMARY KEY,pixels BLOB NOT NULL);CREATE TABLE IF NOT EXISTS native_source_names(source TEXT PRIMARY KEY,name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64));CREATE TABLE IF NOT EXISTS native_copy_buffers(slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 0 AND 4),clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS native_history_shortcuts(clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,action INTEGER NOT NULL CHECK(action IN(0,1)),code INTEGER NOT NULL CHECK(code BETWEEN 1 AND 65535),global_scope INTEGER NOT NULL CHECK(global_scope IN(0,1)),PRIMARY KEY(clip_id,action));");
   auto journal=sqlite_write::prepare(raw,"PRAGMA journal_mode");sqlite_write::require(sqlite3_step(journal.get())==SQLITE_ROW);
   const auto mode=columnText(journal.get(),0);sqlite_write::require(mode!="off"&&mode!="memory"||path==":memory:");
   journal.reset();
