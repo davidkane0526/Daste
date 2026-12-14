@@ -9,21 +9,48 @@ Tests live isolated Daste.exe capture + sentinel wipe + Ctrl+Alt+F8 replay again
   5. Explorer CF_HDROP Chinese multi-file round-trip & TaskbarCreated tray resilience
   6. Content exclusion rule (excluded text dropped, non-matching text captured & replayed)
 
-SAFETY: Always runs Daste.exe with --profile-dir <isolated> --isolated-peer --no-consent-prompt.
-Never reads, writes, or launches against %LOCALAPPDATA%\Daste or %LOCALAPPDATA%\DasteNative.
+SAFETY: A Daste profile does NOT isolate the system clipboard. Requires a
+dedicated disposable Windows VM with no personal files, Office already licensed,
+clipboard redirection and cloud clipboard disabled by the operator. A second
+sign-in or a virtual desktop on an existing Windows installation is not enough.
+This script never changes Windows/Office configuration to obtain isolation.
 #>
 param(
     [string]$DasteExe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'build\native-tests\Release\Daste.exe'),
-    [string]$PythonExe = 'D:\Code\Language\Python\python.exe',
-    [string]$WorkRoot = 'C:\Users\DK\.gemini\antigravity\scratch\daste-compat-profile',
-    [string]$ReportPath = 'C:\Users\DK\.gemini\antigravity\scratch\daste-compat-profile\compat-report.json'
+    [string]$PythonExe = 'python.exe',
+    [string]$WorkRoot = (Join-Path ([IO.Path]::GetTempPath()) 'DasteAcceptance'),
+    [string]$ReportPath,
+    [switch]$OfficeOnly,
+    [switch]$DisposableVM,
+    [switch]$ClipboardSharingOff,
+    [switch]$PreflightOnly,
+    [string]$ExpectedSourceSha,
+    [string]$ExpectedExeSha256
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NativeOfficeFixtures.ps1')
+. (Join-Path $PSScriptRoot 'OfficeAcceptanceGuard.ps1')
 
-if (-not (Test-Path -LiteralPath $DasteExe)) { throw "Daste.exe not found: $DasteExe" }
-if (-not (Test-Path -LiteralPath $PythonExe)) { $PythonExe = (Get-Command python.exe).Source }
+if (-not $DisposableVM -or -not $ClipboardSharingOff) {
+    throw 'No desktop actions taken. Run only in a disposable guest with clipboard sharing disabled; see -DisposableVM and -ClipboardSharingOff.'
+}
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'A disposable Windows guest is required' }
+Assert-DisposableDesktop (Get-DesktopFacts)
+$DasteExe = (Get-Item -LiteralPath $DasteExe -ErrorAction Stop).FullName
+if ($OfficeOnly -or $ExpectedSourceSha -or $ExpectedExeSha256) {
+    Assert-CandidateIdentity $DasteExe $ExpectedSourceSha $ExpectedExeSha256
+}
+$wordImage = Get-OfficeImage 'WINWORD'
+$excelImage = Get-OfficeImage 'EXCEL'
+$PythonExe = (Get-Command $PythonExe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+if ($PythonExe -match '\\WindowsApps\\') { throw 'A local Python 3 installation with sqlite3 is required' }
+& $PythonExe -I -c 'import sqlite3,sys;sys.exit(0 if sys.version_info >= (3,8) else 1)'
+if ($LASTEXITCODE -ne 0) { throw 'Python 3.8+ with sqlite3 is required' }
+if ($PreflightOnly) {
+    [ordered]@{status='ready_not_run';word_version=$wordImage.VersionInfo.ProductVersion;excel_version=$excelImage.VersionInfo.ProductVersion;exe_sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $DasteExe).Hash} | ConvertTo-Json
+    return
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
@@ -91,54 +118,45 @@ public static class DasteCompatWin32 {
         for (int i = keys.Length - 1; i >= 0; i--) keybd_event(keys[i], 0, 2, UIntPtr.Zero);
     }
 
-    public static bool SetSentinel(string text) {
-        uint ignoreFmt = RegisterClipboardFormat("Clipboard Viewer Ignore");
-        for (int attempt = 0; attempt < 25; attempt++) {
-            if (OpenClipboard(IntPtr.Zero)) {
-                try {
-                    EmptyClipboard();
-                    byte[] utf16 = Encoding.Unicode.GetBytes(text + "\0");
-                    IntPtr hText = GlobalAlloc(0x0002, (UIntPtr)utf16.Length);
-                    IntPtr pText = GlobalLock(hText);
-                    Marshal.Copy(utf16, 0, pText, utf16.Length);
-                    GlobalUnlock(hText);
-                    if (SetClipboardData(13, hText) == IntPtr.Zero) GlobalFree(hText);
+    [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] private static extern IntPtr CreateWindowExW(
+        uint ex, string cls, string title, uint style, int x, int y, int w, int h,
+        IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr h);
 
-                    byte[] ign = Encoding.ASCII.GetBytes("Ignore\0");
-                    IntPtr hIgn = GlobalAlloc(0x0002, (UIntPtr)ign.Length);
-                    IntPtr pIgn = GlobalLock(hIgn);
-                    Marshal.Copy(ign, 0, pIgn, ign.Length);
-                    GlobalUnlock(hIgn);
-                    if (SetClipboardData(ignoreFmt, hIgn) == IntPtr.Zero) GlobalFree(hIgn);
-                    return true;
-                } finally {
-                    CloseClipboard();
-                }
-            }
-            System.Threading.Thread.Sleep(50);
-        }
-        return false;
+    private static bool Put(uint format, byte[] data) {
+        var mem = GlobalAlloc(0x0002, (UIntPtr)data.Length);
+        if (mem == IntPtr.Zero) return false;
+        try {
+            var buf = GlobalLock(mem);
+            if (buf == IntPtr.Zero) return false;
+            try { Marshal.Copy(data, 0, buf, data.Length); }
+            finally { GlobalUnlock(mem); }
+            if (SetClipboardData(format, mem) == IntPtr.Zero) return false;
+            mem = IntPtr.Zero; // ownership transferred
+            return true;
+        } finally { if (mem != IntPtr.Zero) GlobalFree(mem); }
     }
 
-    public static bool SetPlainUnicode(string text) {
-        for (int attempt = 0; attempt < 25; attempt++) {
-            if (OpenClipboard(IntPtr.Zero)) {
-                try {
-                    EmptyClipboard();
-                    byte[] utf16 = Encoding.Unicode.GetBytes(text + "\0");
-                    IntPtr hText = GlobalAlloc(0x0002, (UIntPtr)utf16.Length);
-                    IntPtr pText = GlobalLock(hText);
-                    Marshal.Copy(utf16, 0, pText, utf16.Length);
-                    GlobalUnlock(hText);
-                    if (SetClipboardData(13, hText) == IntPtr.Zero) GlobalFree(hText);
-                    return true;
-                } finally {
-                    CloseClipboard();
+    public static bool SetSentinel(string text) {
+        uint ignoreFmt = RegisterClipboardFormat("Clipboard Viewer Ignore");
+        if (ignoreFmt == 0) return false;
+        // OpenClipboard(NULL) can leave no owner after EmptyClipboard.
+        var hwnd = CreateWindowExW(0, "STATIC", "Daste test sentinel", 0, 0, 0, 1, 1,
+            IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (hwnd == IntPtr.Zero) return false;
+        try {
+            for (int i=0; i<25; i++) {
+                if (OpenClipboard(hwnd)) {
+                    try {
+                        return EmptyClipboard() && Put(ignoreFmt, Encoding.ASCII.GetBytes("Ignore\0"))
+                            && Put(13, Encoding.Unicode.GetBytes(text + "\0"));
+                    } finally { CloseClipboard(); }
                 }
+                System.Threading.Thread.Sleep(50);
             }
-            System.Threading.Thread.Sleep(50);
-        }
-        return false;
+            return false;
+        } finally { DestroyWindow(hwnd); }
     }
 
     public static string[] ListFormats() {
@@ -175,14 +193,16 @@ public static class DasteCompatWin32 {
 
 $runId = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + ([Guid]::NewGuid().ToString('N').Substring(0, 6))
 $runRoot = Join-Path $WorkRoot $runId
-New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
+$runRoot = (New-Item -ItemType Directory -Path $runRoot -ErrorAction Stop).FullName
+if (-not $ReportPath) { $ReportPath = Join-Path $runRoot 'compat-report.json' }
+if (Test-Path -LiteralPath $ReportPath) { throw 'Refusing to overwrite an existing report' }
 
 function Invoke-PyDb([string]$DbPath, [string]$ScriptCode, [string[]]$ExtraArgs = @()) {
     $tmpPy = Join-Path $runRoot ('helper_' + [Guid]::NewGuid().ToString('N') + '.py')
     Set-Content -LiteralPath $tmpPy -Value $ScriptCode -Encoding UTF8
     try {
         $argsList = @($tmpPy, $DbPath) + $ExtraArgs
-        $out = & $PythonExe @argsList 2>&1
+        $out = & $PythonExe -I @argsList 2>&1
         if ($LASTEXITCODE -ne 0) { throw "Python DB helper failed ($LASTEXITCODE): $($out -join ' ')" }
         return ($out -join "`n").Trim()
     } finally {
@@ -190,11 +210,37 @@ function Invoke-PyDb([string]$DbPath, [string]$ScriptCode, [string[]]$ExtraArgs 
     }
 }
 
+function Start-DasteProcess([string]$ProfileDir) {
+    $launchArgs = @('--profile-dir', ('"' + $ProfileDir + '"'), '--isolated-peer', '--no-consent-prompt', '--fresh')
+    if ($OfficeOnly) { $launchArgs += @('--allow', 'winword.exe;excel.exe', '--local-formats') }
+    if ($OfficeOnly -or $ExpectedSourceSha -or $ExpectedExeSha256) {
+        Assert-CandidateIdentity $DasteExe $ExpectedSourceSha $ExpectedExeSha256
+    }
+    $started = [DateTime]::UtcNow
+    $proc = Start-Process -FilePath $DasteExe -ArgumentList $launchArgs -PassThru
+    Assert-FreshProcess $proc $DasteExe $started
+    return $proc
+}
+
+function Stop-DasteProcess($Process) {
+    if (-not $Process -or $Process.HasExited) { return }
+    $hostW = [DasteCompatWin32]::FindWindowByPidAndClass([uint32]$Process.Id, 'Daste.NativePanel.Owner.1')
+    if ($hostW -ne [IntPtr]::Zero) {
+        Assert-WindowOwner $Process $hostW
+        [void][DasteCompatWin32]::PostMessage($hostW, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+    if (-not $Process.WaitForExit(5000)) {
+        # Only the original Start-Process object with its retained process handle.
+        if (-not $Process.HasExited) { $Process.Kill() }
+        if (-not $Process.WaitForExit(3000)) { throw 'Isolated Daste did not exit' }
+    }
+}
+
 function Start-IsolatedDaste([string]$ProfileDir, [hashtable]$ExtraSettings = @{}) {
-    New-Item -ItemType Directory -Path $ProfileDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $ProfileDir -ErrorAction Stop | Out-Null
     $dbPath = Join-Path $ProfileDir 'History.db'
     # First boot to create schema cleanly
-    $p0 = Start-Process -FilePath $DasteExe -ArgumentList @('--profile-dir', $ProfileDir, '--isolated-peer', '--no-consent-prompt', '--fresh') -PassThru
+    $p0 = Start-DasteProcess $ProfileDir
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(25)
         $panelHwnd = [IntPtr]::Zero
@@ -209,11 +255,7 @@ function Start-IsolatedDaste([string]$ProfileDir, [hashtable]$ExtraSettings = @{
         if ($panelHwnd -eq [IntPtr]::Zero) { throw "Daste init panel window did not appear" }
         Start-Sleep -Milliseconds 400
     } finally {
-        if (-not $p0.HasExited) {
-            $hostW = [DasteCompatWin32]::FindWindowByPidAndClass([uint32]$p0.Id, 'Daste.NativePanel.Owner.1')
-            if ($hostW -ne [IntPtr]::Zero) { [DasteCompatWin32]::PostMessage($hostW, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-            if (-not $p0.WaitForExit(5000)) { Stop-Process -Id $p0.Id -Force -ErrorAction SilentlyContinue }
-        }
+        Stop-DasteProcess $p0
     }
 
     # Configure deterministic isolated acceptance settings in History.db (native_settings: kind=0 int, kind=1 text)
@@ -256,39 +298,32 @@ finally:
     Invoke-PyDb $dbPath $pySet @($jsonArg) | Out-Null
 
     # Second boot with deterministic hotkey & settings active
-    $p = Start-Process -FilePath $DasteExe -ArgumentList @('--profile-dir', $ProfileDir, '--isolated-peer', '--no-consent-prompt', '--fresh') -PassThru
-    $deadline = [DateTime]::UtcNow.AddSeconds(25)
-    $panelHwnd = [IntPtr]::Zero
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if ($p.HasExited) { throw "Daste exited early on launch: $($p.ExitCode)" }
-        $panelHwnd = [DasteCompatWin32]::FindWindowByPidAndClass([uint32]$p.Id, 'DasteEmbeddedHistory')
-        if ($panelHwnd -ne [IntPtr]::Zero) { break }
-        Start-Sleep -Milliseconds 150
-    }
-    if ($panelHwnd -eq [IntPtr]::Zero) {
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-        throw "Daste panel did not appear on second boot"
-    }
-    Start-Sleep -Milliseconds 500
-    return @{ Process = $p; ProfileDir = $ProfileDir; DbPath = $dbPath; PanelHwnd = $panelHwnd }
-}
-
-function Stop-IsolatedDaste($Ctx) {
-    if ($Ctx -and $Ctx.Process -and -not $Ctx.Process.HasExited) {
-        $hostW = [DasteCompatWin32]::FindWindowByPidAndClass([uint32]$Ctx.Process.Id, 'Daste.NativePanel.Owner.1')
-        if ($hostW -ne [IntPtr]::Zero) { [DasteCompatWin32]::PostMessage($hostW, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-        if (-not $Ctx.Process.WaitForExit(5000)) {
-            Stop-Process -Id $Ctx.Process.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 300
+    $p = Start-DasteProcess $ProfileDir
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($p.HasExited) { throw "Daste exited early on launch: $($p.ExitCode)" }
+            $panelHwnd = [DasteCompatWin32]::FindWindowByPidAndClass([uint32]$p.Id, 'DasteEmbeddedHistory')
+            if ($panelHwnd -ne [IntPtr]::Zero) {
+                Assert-WindowOwner $p $panelHwnd
+                Start-Sleep -Milliseconds 500
+                return @{ Process = $p; ProfileDir = $ProfileDir; DbPath = $dbPath; PanelHwnd = $panelHwnd }
+            }
+            Start-Sleep -Milliseconds 150
         }
+        throw 'Daste panel did not appear on second boot'
+    } catch {
+        Stop-DasteProcess $p
+        throw
     }
 }
 
-function Wait-LatestClip([string]$DbPath, [int]$PrevMaxId, [int]$TimeoutSec = 15) {
+function Wait-LatestClip([string]$DbPath, [int]$PrevMaxId, [int]$TimeoutSec = 15, [string]$Marker = '-') {
     $py = @'
 import json, sqlite3, sys
+from pathlib import Path
 db_path, prev = sys.argv[1], int(sys.argv[2])
-con = sqlite3.connect("file:" + db_path + "?mode=ro", uri=True, timeout=3)
+con = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
 try:
     row = con.execute("SELECT id, source, EXISTS(SELECT 1 FROM native_partial_clips p WHERE p.clip_id=clips.id), coalesce(length(payload), 0) FROM clips WHERE is_group=0 AND id>? ORDER BY id DESC LIMIT 1", (prev,)).fetchone()
     if not row:
@@ -296,14 +331,16 @@ try:
     else:
         cid, src, partial, pbytes = row
         fmts = con.execute("SELECT format_name, length(bytes) FROM imported_formats WHERE clip_id=? ORDER BY ordinal", (cid,)).fetchall()
-        print(json.dumps({"id": cid, "source": src, "partial": partial, "payload_bytes": pbytes, "formats": [{"name": f[0], "bytes": f[1]} for f in fmts]}))
+        marker = sys.argv[3]
+        matched = marker != "-" and bool(con.execute("SELECT 1 FROM imported_formats WHERE clip_id=? AND format_name='CF_UNICODETEXT' AND instr(bytes,?)>0", (cid,marker.encode("utf-16-le"))).fetchone())
+        print(json.dumps({"id": cid, "marker_matched": matched, "source": src, "partial": partial, "payload_bytes": pbytes, "formats": [{"name": f[0], "bytes": f[1]} for f in fmts]}))
 finally:
     con.close()
 '@
     $until = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     while ([DateTime]::UtcNow -lt $until) {
         try {
-            $res = Invoke-PyDb $DbPath $py @([string]$PrevMaxId)
+            $res = Invoke-PyDb $DbPath $py @([string]$PrevMaxId, $Marker)
             if ($res -and $res -ne 'NONE') {
                 return ($res | ConvertFrom-Json)
             }
@@ -316,7 +353,8 @@ finally:
 function Get-ClipCount([string]$DbPath) {
     $py = @'
 import sqlite3, sys
-con = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=3)
+from pathlib import Path
+con = sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
 try:
     r = con.execute("SELECT count(*), coalesce(max(id), 0) FROM clips WHERE is_group=0").fetchone()
     print(f"{r[0]},{r[1]}")
@@ -327,7 +365,7 @@ finally:
     return @{ Count = [int]$parts[0]; MaxId = [int]$parts[1] }
 }
 
-function Invoke-DasteReplayPos1([IntPtr]$ExternalHwnd, [int]$TimeoutSec = 10) {
+function Invoke-DasteReplayPos1($Ctx, [IntPtr]$ExternalHwnd, [int]$TimeoutSec = 10, $Owner = $null) {
     $sentinel = 'DasteCompatSentinel-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     if (-not [DasteCompatWin32]::SetSentinel($sentinel)) { throw "Failed to install sentinel clipboard" }
     Start-Sleep -Milliseconds 200
@@ -335,6 +373,13 @@ function Invoke-DasteReplayPos1([IntPtr]$ExternalHwnd, [int]$TimeoutSec = 10) {
         [DasteCompatWin32]::FocusWindow($ExternalHwnd)
         Start-Sleep -Milliseconds 200
     }
+    if ([Windows.Forms.Clipboard]::GetText() -cne $sentinel -or
+        [DasteCompatWin32]::ListFormats() -notcontains 'Clipboard Viewer Ignore') {
+        throw 'Sentinel was not installed; refusing to count the original clipboard as a replay'
+    }
+    $Ctx['sentinel_verified'] = $true
+    if ($Owner) { Assert-WindowOwner $Owner.Process $ExternalHwnd }
+    if ([DasteCompatWin32]::GetForegroundWindow() -ne $ExternalHwnd) { throw 'Unexpected foreground window before replay' }
     $before = [DasteCompatWin32]::GetClipboardSequenceNumber()
     # Ctrl + Alt + F8
     [DasteCompatWin32]::SendChord([byte[]]@(0x11, 0x12, 0x77))
@@ -342,7 +387,11 @@ function Invoke-DasteReplayPos1([IntPtr]$ExternalHwnd, [int]$TimeoutSec = 10) {
     while ([DateTime]::UtcNow -lt $until) {
         if ([DasteCompatWin32]::GetClipboardSequenceNumber() -ne $before) {
             Start-Sleep -Milliseconds 300
-            return [DasteCompatWin32]::ListFormats()
+            Assert-WindowOwner $Ctx.Process ([DasteCompatWin32]::GetClipboardOwner())
+            $Ctx['replay_owner_verified'] = $true
+            $formats = [DasteCompatWin32]::ListFormats()
+            if (-not $formats -or $formats -contains 'OPEN_CLIPBOARD_FAILED') { throw 'No replay format evidence' }
+            return $formats
         }
         Start-Sleep -Milliseconds 100
     }
@@ -352,43 +401,68 @@ function Invoke-DasteReplayPos1([IntPtr]$ExternalHwnd, [int]$TimeoutSec = 10) {
 $report = [ordered]@{
     timestamp_utc = [DateTime]::UtcNow.ToString('o')
     os_build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber + '.' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
-    word_version = (Get-Item 'C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE').VersionInfo.ProductVersion
-    excel_version = (Get-Item 'C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE').VersionInfo.ProductVersion
-    origin_version = if (Test-Path 'E:\Originlab 2026\Origin64.exe') { (Get-Item 'E:\Originlab 2026\Origin64.exe').VersionInfo.ProductVersion } else { 'not-found' }
-    explorer_version = (Get-Item 'C:\Windows\explorer.exe').VersionInfo.ProductVersion
-    daste_exe = $DasteExe
+    word_version = $wordImage.VersionInfo.ProductVersion
+    excel_version = $excelImage.VersionInfo.ProductVersion
+    origin_version = if (-not $OfficeOnly -and (Test-Path 'E:\Originlab 2026\Origin64.exe')) { (Get-Item 'E:\Originlab 2026\Origin64.exe').VersionInfo.ProductVersion } else { 'not-tested' }
+    explorer_version = (Get-Item (Join-Path $env:SystemRoot 'explorer.exe')).VersionInfo.ProductVersion
+    scope = if ($OfficeOnly) { 'office-only' } else { 'desktop' }
+    source_sha = $ExpectedSourceSha
+    exe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $DasteExe).Hash.ToLowerInvariant()
+    desktop_guard = 'operator-confirmed-disposable-vm'
+    clipboard_sharing = 'operator-confirmed-disabled'
+    status = 'incomplete'
     cases = [ordered]@{}
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
 
 function Run-Case([string]$Name, [hashtable]$ExtraSettings, [scriptblock]$Body) {
+    $isOffice = $Name -in @('Word_RichText', 'Excel_Formulas', 'Word_EmbeddedExcelOLE')
+    if ($OfficeOnly -and -not $isOffice) { return }
     Write-Output "=== Running Case: $Name ==="
     $caseDir = Join-Path $runRoot $Name
     $ctx = $null
     try {
-        $ctx = Start-IsolatedDaste $caseDir $ExtraSettings
-        $res = & $Body $ctx $caseDir
+        Assert-DisposableDesktop (Get-DesktopFacts)
+        try {
+            $ctx = Start-IsolatedDaste $caseDir $ExtraSettings
+            $res = & $Body $ctx $caseDir
+        } finally {
+            if ($ctx) { Stop-DasteProcess $ctx.Process }
+        }
+        if ($res -isnot [Collections.IDictionary]) { throw 'Missing a single structured case result' }
+        if ($isOffice) {
+            if (-not $ctx.sentinel_verified -or -not $ctx.replay_owner_verified) { throw 'Replay proof missing' }
+            $res['sentinel_verified'] = $ctx.sentinel_verified
+            $res['replay_owner_verified'] = $ctx.replay_owner_verified
+            # Never kill a lingering Office server to make a later test pass.
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+            $end = [DateTime]::UtcNow.AddSeconds(10)
+            while ((Get-Process -Name WINWORD,EXCEL -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $end) {
+                Start-Sleep -Milliseconds 250
+            }
+            Assert-DisposableDesktop (Get-DesktopFacts)
+        }
         $res['status'] = 'passed'
         $report.cases[$Name] = $res
         Write-Output "PASS: $Name"
     } catch {
         $err = $_.Exception.Message
-        $report.cases[$Name] = [ordered]@{ status = 'failed'; error = $err }
+        # Keep paths, document data and arbitrary COM text out of the transferable report.
+        $report.cases[$Name] = [ordered]@{ status = 'failed'; error_type = $_.Exception.GetType().Name; line = $_.InvocationInfo.ScriptLineNumber }
         $failures.Add("$Name`: $err")
         Write-Output "FAIL: $Name => $err"
-    } finally {
-        Stop-IsolatedDaste $ctx
     }
 }
 
 # 1. Microsoft Word Rich Text
 Run-Case 'Word_RichText' @{} {
     param($ctx, $caseDir)
-    $word = $null; $src = $null; $dst = $null
+    $owner = $null; $word = $null; $src = $null; $dst = $null
     try {
         $marker = 'DasteWord' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-        $word = New-Object -ComObject Word.Application
+        $owner = Open-FixtureOffice 'Word'
+        $word = $owner.App
         $word.Visible = $true
         $word.DisplayAlerts = 0
         $src = $word.Documents.Add()
@@ -396,12 +470,14 @@ Run-Case 'Word_RichText' @{} {
         Set-WordFixture $src $marker
         $src.Activate()
         $wordHwnd = [IntPtr]$word.ActiveWindow.Hwnd
+        Assert-WindowOwner $owner.Process $wordHwnd
         [DasteCompatWin32]::FocusWindow($wordHwnd)
         Start-Sleep -Milliseconds 400
         $prev = (Get-ClipCount $ctx.DbPath).MaxId
         $src.Content.Copy()
-        $clip = Wait-LatestClip $ctx.DbPath $prev 15
-        $replayedFmts = Invoke-DasteReplayPos1 $wordHwnd 12
+        $clip = Wait-LatestClip $ctx.DbPath $prev 15 $marker
+        Assert-OfficeCapture $clip 'win32:winword.exe'
+        $replayedFmts = Invoke-DasteReplayPos1 $ctx $wordHwnd 12 $owner
         $dst.Activate()
         Start-Sleep -Milliseconds 300
         $dst.Range(0, 0).Paste()
@@ -413,22 +489,21 @@ Run-Case 'Word_RichText' @{} {
             stored_format_count = $clip.formats.Count;
             stored_formats = @($clip.formats | ForEach-Object { "$($_.name)($($_.bytes)B)" });
             replayed_formats = $replayedFmts;
-            target = $ver
+            marker_matched = $clip.marker_matched; target = $ver
         }
     } finally {
-        if ($dst) { try { $dst.Close($false) } catch {} }
-        if ($src) { try { $src.Close($false) } catch {} }
-        if ($word) { try { $word.Quit() } catch {} }
+        Close-FixtureOffice $owner $src $dst
     }
 }
 
 # 2. Microsoft Excel Formulas & Recalculation
 Run-Case 'Excel_Formulas' @{} {
     param($ctx, $caseDir)
-    $excel = $null; $src = $null; $dst = $null
+    $owner = $null; $excel = $null; $src = $null; $dst = $null
     try {
         $marker = 'DasteExcel' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-        $excel = New-Object -ComObject Excel.Application
+        $owner = Open-FixtureOffice 'Excel'
+        $excel = $owner.App
         $excel.Visible = $true
         $excel.DisplayAlerts = $false
         $src = $excel.Workbooks.Add()
@@ -437,14 +512,18 @@ Run-Case 'Excel_Formulas' @{} {
         Set-ExcelFixture $sheet $marker
         $src.Activate()
         $excelHwnd = [IntPtr]$excel.Hwnd
+        Assert-WindowOwner $owner.Process $excelHwnd
         [DasteCompatWin32]::FocusWindow($excelHwnd)
         $sheet.Range('A1:C3').Select() | Out-Null
         Start-Sleep -Milliseconds 400
         $prev = (Get-ClipCount $ctx.DbPath).MaxId
         # Use real interactive Ctrl+C (Excel COM Range.Copy marks ExcludeClipboardContentFromMonitorProcessing)
+        Assert-WindowOwner $owner.Process $excelHwnd
+        if ([DasteCompatWin32]::GetForegroundWindow() -ne $excelHwnd) { throw 'Unexpected foreground window before Excel copy' }
         [DasteCompatWin32]::SendChord([byte[]]@(0x11, 0x43))
-        $clip = Wait-LatestClip $ctx.DbPath $prev 15
-        $replayedFmts = Invoke-DasteReplayPos1 $excelHwnd 12
+        $clip = Wait-LatestClip $ctx.DbPath $prev 15 $marker
+        Assert-OfficeCapture $clip 'win32:excel.exe'
+        $replayedFmts = Invoke-DasteReplayPos1 $ctx $excelHwnd 12 $owner
         $dst.Activate()
         Start-Sleep -Milliseconds 300
         $target = $dst.Worksheets.Item(1)
@@ -457,21 +536,20 @@ Run-Case 'Excel_Formulas' @{} {
             stored_format_count = $clip.formats.Count;
             stored_formats = @($clip.formats | ForEach-Object { "$($_.name)($($_.bytes)B)" });
             replayed_formats = $replayedFmts;
-            target = $ver
+            marker_matched = $clip.marker_matched; target = $ver
         }
     } finally {
-        if ($dst) { try { $dst.Close($false) } catch {} }
-        if ($src) { try { $src.Close($false) } catch {} }
-        if ($excel) { try { $excel.Quit() } catch {} }
+        Close-FixtureOffice $owner $src $dst
     }
 }
 
 # 3. Word Embedded Excel OLE Object (TYMED_ISTORAGE round-trip!)
 Run-Case 'Word_EmbeddedExcelOLE' @{} {
     param($ctx, $caseDir)
-    $word = $null; $src = $null; $dst = $null
+    $owner = $null; $word = $null; $src = $null; $dst = $null
     try {
-        $word = New-Object -ComObject Word.Application
+        $owner = Open-FixtureOffice 'Word'
+        $word = $owner.App
         $word.Visible = $true
         $word.DisplayAlerts = 0
         $src = $word.Documents.Add()
@@ -483,17 +561,20 @@ Run-Case 'Word_EmbeddedExcelOLE' @{} {
         $shape.OLEFormat.DoVerb(-3) # wdOLEVerbHide / open in-place/server
         Start-Sleep -Milliseconds 800
         $embWb = $shape.OLEFormat.Object
-        $embWb.Worksheets.Item(1).Range('A1').Value2 = 'DasteOLEExcelCell'
+        $marker = 'DasteOLE' + [Guid]::NewGuid().ToString('N')
+        $embWb.Worksheets.Item(1).Range('A1').Value2 = $marker
         $embWb.Worksheets.Item(1).Range('A2').Formula = '=21*2'
         $src.Activate()
         $wordHwnd = [IntPtr]$word.ActiveWindow.Hwnd
+        Assert-WindowOwner $owner.Process $wordHwnd
         [DasteCompatWin32]::FocusWindow($wordHwnd)
         Start-Sleep -Milliseconds 500
         $prev = (Get-ClipCount $ctx.DbPath).MaxId
         $src.InlineShapes.Item(1).Range.Copy()
         $clip = Wait-LatestClip $ctx.DbPath $prev 15
+        Assert-OfficeCapture $clip 'win32:winword.exe' -Embedded
         $hasStorage = @($clip.formats | Where-Object { $_.name -like 'Daste.Media.V1/Storage/*' }).Count -gt 0
-        $replayedFmts = Invoke-DasteReplayPos1 $wordHwnd 12
+        $replayedFmts = Invoke-DasteReplayPos1 $ctx $wordHwnd 12 $owner
         $dst.Activate()
         Start-Sleep -Milliseconds 300
         $dst.Range(0, 0).Paste()
@@ -504,6 +585,7 @@ Run-Case 'Word_EmbeddedExcelOLE' @{} {
         $classType = ''
         $editableVal = ''
         $editableFormulaVal = 0
+        $formulaPreserved = $false
         if ($shapeType -eq 1) {
             $classType = [string]$pasted.OLEFormat.ClassType
             $pasted.OLEFormat.DoVerb(-3)
@@ -511,10 +593,11 @@ Run-Case 'Word_EmbeddedExcelOLE' @{} {
             $pWb = $pasted.OLEFormat.Object
             $editableVal = [string]$pWb.Worksheets.Item(1).Range('A1').Value2
             $editableFormulaVal = [double]$pWb.Worksheets.Item(1).Range('A2').Value2
+            $formulaPreserved = $pWb.Worksheets.Item(1).Range('A2').Formula -eq '=21*2'
         }
-        $ok = ($hasStorage -and $shapeType -eq 1 -and $classType -like 'Excel.Sheet*' -and $editableVal -eq 'DasteOLEExcelCell' -and $editableFormulaVal -eq 42)
+        $ok = ($hasStorage -and $shapeType -eq 1 -and $classType -like 'Excel.Sheet*' -and $editableVal -ceq $marker -and $editableFormulaVal -eq 42 -and $formulaPreserved)
         if (-not $ok) {
-            throw "Embedded Excel OLE verification failed: hasStorage=$hasStorage shapeType=$shapeType classType=$classType val=$editableVal fval=$editableFormulaVal"
+            throw 'Embedded Excel OLE object did not preserve its marker, formula or editable storage'
         }
         return [ordered]@{
             clip_id = $clip.id; source = $clip.source; partial = $clip.partial;
@@ -523,40 +606,47 @@ Run-Case 'Word_EmbeddedExcelOLE' @{} {
             replayed_formats = $replayedFmts;
             pasted_shape_type = $shapeType;
             ole_class_type = $classType;
-            editable_cell_matched = ($editableVal -eq 'DasteOLEExcelCell');
+            editable_cell_matched = ($editableVal -ceq $marker); formula_preserved = $formulaPreserved;
             editable_formula_value = $editableFormulaVal
         }
     } finally {
-        if ($dst) { try { $dst.Close($false) } catch {} }
-        if ($src) { try { $src.Close($false) } catch {} }
-        if ($word) { try { $word.Quit() } catch {} }
-        Start-Sleep -Milliseconds 400
-        Get-Process EXCEL -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Close-FixtureOffice $owner $src $dst
+        # An embedded EXCEL server is owned by Word, not by this script. Never kill it.
     }
 }
 
 # 4. OriginLab 2026 Graph OLE (Ctrl+J -> TYMED_ISTORAGE -> Word) & Worksheet Data
 Run-Case 'OriginLab2026_GraphOLE_And_Worksheet' @{} {
     param($ctx, $caseDir)
-    $origin = $null; $word = $null; $dst = $null
+    $origin = $null; $word = $null; $dst = $null; $owner = $null; $proc = $null
     try {
+        if (Get-Process -Name Origin64 -ErrorAction SilentlyContinue) { throw 'Origin was already running' }
+        $since = [DateTime]::UtcNow
         $origin = New-Object -ComObject Origin.ApplicationSI
+        $instances = @(Get-Process -Name Origin64 -ErrorAction Stop)
+        if ($instances.Count -ne 1) { throw 'Ambiguous Origin process' }
+        Assert-FreshProcess $instances[0] $instances[0].Path $since
+        $proc = $instances[0]
         $origin.Visible = 2
         $origin.Execute('doc -s; newbook name:=CompatBook; col(A)={11,22,33,44}; col(B)={101,202,303,404}; plotxy iy:=(1,2) plot:=200 ogl:=[<new>];') | Out-Null
         Start-Sleep -Milliseconds 1200
-        $proc = Get-Process Origin64 | Select-Object -First 1
+        $proc.Refresh()
+        Assert-WindowOwner $proc $proc.MainWindowHandle
         [DasteCompatWin32]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
         [DasteCompatWin32]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
         Start-Sleep -Milliseconds 500
 
         # 4a: Ctrl+J OLE Graph Copy -> Daste capture -> Sentinel -> Ctrl+Alt+F8 -> Blank Word Doc
         $prev = (Get-ClipCount $ctx.DbPath).MaxId
+        Assert-WindowOwner $proc $proc.MainWindowHandle
+        if ([DasteCompatWin32]::GetForegroundWindow() -ne $proc.MainWindowHandle) { throw 'Unexpected foreground window before Origin copy' }
         [DasteCompatWin32]::SendChord([byte[]]@(0x11, 0x4A))
         $graphClip = Wait-LatestClip $ctx.DbPath $prev 15
         $hasStorage = @($graphClip.formats | Where-Object { $_.name -like 'Daste.Media.V1/Storage/*' }).Count -gt 0
-        $replayedGraphFmts = Invoke-DasteReplayPos1 $proc.MainWindowHandle 12
+        $replayedGraphFmts = Invoke-DasteReplayPos1 $ctx $proc.MainWindowHandle 12
 
-        $word = New-Object -ComObject Word.Application
+        $owner = Open-FixtureOffice 'Word'
+        $word = $owner.App
         $word.Visible = $true
         $word.DisplayAlerts = 0
         $dst = $word.Documents.Add()
@@ -582,7 +672,7 @@ Run-Case 'OriginLab2026_GraphOLE_And_Worksheet' @{} {
         $prev2 = (Get-ClipCount $ctx.DbPath).MaxId
         [Windows.Forms.Clipboard]::SetText($wksMarker)
         $wksClip = Wait-LatestClip $ctx.DbPath $prev2 15
-        $replayedWksFmts = Invoke-DasteReplayPos1 $proc.MainWindowHandle 12
+        $replayedWksFmts = Invoke-DasteReplayPos1 $ctx $proc.MainWindowHandle 12
         $restoredText = [Windows.Forms.Clipboard]::GetText()
         $wksOk = ($restoredText -eq $wksMarker)
 
@@ -604,14 +694,11 @@ Run-Case 'OriginLab2026_GraphOLE_And_Worksheet' @{} {
             worksheet_replay_matched = $wksOk
         }
     } finally {
-        if ($dst) { try { $dst.Close($false) } catch {} }
-        if ($word) { try { $word.Quit() } catch {} }
-        if ($origin) {
-            try { $origin.IsModified = $false } catch {}
-            try { $origin.Exit() | Out-Null } catch {}
+        Close-FixtureOffice $owner $null $dst
+        if ($origin -and $proc -and -not $proc.HasExited) {
+            Assert-WindowOwner $proc $proc.MainWindowHandle
+            $origin.Exit() | Out-Null
         }
-        Start-Sleep -Milliseconds 500
-        Stop-Process -Name Origin64 -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -640,7 +727,7 @@ Run-Case 'Explorer_CF_HDROP_And_Tray' @{} {
         [void]$col.Add($f2)
         [Windows.Forms.Clipboard]::SetFileDropList($col)
         $clip = Wait-LatestClip $ctx.DbPath $prev 15
-        $replayedFmts = Invoke-DasteReplayPos1 $form.Handle 12
+        $replayedFmts = Invoke-DasteReplayPos1 $ctx $form.Handle 12
         $restored = @([Windows.Forms.Clipboard]::GetFileDropList())
         $hdropOk = ($restored.Count -eq 2 -and $restored[0] -eq $f1 -and $restored[1] -eq $f2)
         if (-not $hdropOk) { throw "CF_HDROP Chinese file list mismatch: $($restored -join '; ')" }
@@ -691,7 +778,7 @@ Run-Case 'ContentExclusion_Rule' @{
         $prev = (Get-ClipCount $ctx.DbPath).MaxId
         [Windows.Forms.Clipboard]::SetText($allowed)
         $clip = Wait-LatestClip $ctx.DbPath $prev 15
-        $null = Invoke-DasteReplayPos1 $form.Handle 12
+        $null = Invoke-DasteReplayPos1 $ctx $form.Handle 12
         $restored = [Windows.Forms.Clipboard]::GetText()
         if ($restored -ne $allowed) { throw "Allowed text replay mismatch" }
         return [ordered]@{
@@ -704,9 +791,16 @@ Run-Case 'ContentExclusion_Rule' @{
     }
 }
 
+if ($failures.Count -eq 0) {
+    try {
+        if ($OfficeOnly -and $report.cases.Count -ne 3) { throw 'Incomplete Office case set' }
+        Assert-OfficeResults $report.cases
+    } catch { $failures.Add($_.Exception.Message) }
+}
+$report.status = if ($failures.Count -gt 0) { 'failed' } else { 'passed' }
 $reportDir = Split-Path -Parent $ReportPath
 New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
-$report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+$report | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $ReportPath -Encoding UTF8 -NoClobber
 Write-Output "Report saved to: $ReportPath"
 $report | ConvertTo-Json -Depth 6
 

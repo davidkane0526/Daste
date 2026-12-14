@@ -25,4 +25,25 @@ int main(){
  assert(p.update(0,good)&&p.desired(true,8)==0);
  p.fail();assert(p.request(false)&&p.desired(true,8)==0);
  assert(p.request(true)&&p.update(2,good)&&p.desired(true,8)==1000);
+
+ good.advancedColor2(0x33,2);
+ auto wide=good;wide.advancedColor2(0x43,1);
+ assert(!p.update(2,good)&&p.signal()==HdrSignal::Active);
+ // Simulate a resume with the same monitor, white level and recycled handle.
+ // Only an actual reset releases the failure latch. Repeated paints and shows
+ // remain on SDR, and duplicate notifications cause only one new attempt.
+ for(unsigned i=0;i<100000;++i){
+  p.fail();assert(p.blocked()&&!p.update(2,good)&&p.desired(true,8)==0);
+  p.displayReset();p.displayReset();assert(p.blocked()&&p.desired(true,8)==0);
+  assert(p.update(2,good)&&!p.blocked()&&p.desired(true,8)==1000);
+  assert(!p.update(2,good));
+  p.fail();assert(!p.update(2,good)&&p.desired(true,8)==0);
+  p.displayReset();assert(p.update(2,wide)&&p.signal()==HdrSignal::WideOnly&&p.desired(true,8)==0);
+  p.displayReset();assert(!p.update(2,wide)&&p.desired(true,8)==0);
+  assert(p.update(0,good)&&p.signal()==HdrSignal::Unknown&&p.desired(true,8)==0);
+  assert(p.update(3,good)&&p.desired(true,8)==1000);
+  assert(p.update(2,good)&&p.desired(true,8)==1000);
+ }
+ p.displayReset();assert(p.request(false)&&p.signal()==HdrSignal::Unknown&&p.desired(true,8)==0);
+ assert(p.request(true)&&p.update(2,good)&&!p.update(2,good));
 }

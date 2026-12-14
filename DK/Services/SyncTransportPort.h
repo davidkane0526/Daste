@@ -19,6 +19,11 @@ class SyncConnectionPort{
 public:
  using Deadline=AuthenticatedChannelPort::Deadline;
  virtual ~SyncConnectionPort()=default;
+ // Only the owning worker closes/reopens a listener. A normal accept timeout
+ // is not a broken socket and must not cause a rebind.
+ virtual SyncFault listenerFault()const noexcept{return SyncFault::bindFailed;}
+ virtual bool lostListener()const noexcept{return false;}
+ virtual void resetListener()noexcept{}
  virtual std::optional<std::uint16_t> ensureListener(const RuntimeEndpoint&)=0;
  virtual std::unique_ptr<AuthenticatedChannelPort> accept(Deadline)=0;
  virtual std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint&,Deadline)=0;

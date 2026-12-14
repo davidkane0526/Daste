@@ -27,7 +27,11 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
  using Phase=SyncServicePhase;
  if(!control)return {Phase::denied};
  Phase idle=Phase::idle;if(!control->phase.compare_exchange_strong(idle,Phase::starting))return {Phase::denied};
- auto finish=[&](Phase p){if(control->stop.load())p=Phase::stopped;control->boundPort.store(0);control->phase.store(p);return SyncServiceResult{p};};
+ auto finish=[&](Phase p,SyncFault problem=SyncFault::configuration){
+  if(control->stop.load())p=Phase::stopped;
+  control->fault.store(p==Phase::stopped?SyncFault::none:problem);
+  control->boundPort.store(0);control->phase.store(p);return SyncServiceResult{p};
+ };
  if(control->stop.load())return finish(Phase::stopped);
  if(!request.explicitlyConfirmed||request.historyDatabasePath.empty()||
     !core::validIdentity(request.local)||!core::validIdentity(request.peer)||
@@ -35,17 +39,17 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
     (request.role!=PeerConnectionRole::connect&&request.role!=PeerConnectionRole::listen)||
     (request.role==PeerConnectionRole::connect&&!request.port))return finish(Phase::denied);
  try {
-  WinsockRuntime runtime;if(!runtime.ok())return finish(Phase::failed);
+  WinsockRuntime runtime;if(!runtime.ok())return finish(Phase::failed,SyncFault::transport);
   if(!privateSyncAddress(request.address))return finish(Phase::denied);
   auto path=request.sidecarDatabasePath;
   if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(Phase::failed);path=*p;}
-  if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied);
+  if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(Phase::denied,SyncFault::profile);
   PayloadStore store(path,request.historyDatabasePath);sqlite3_busy_timeout(store.database(),200);
   WindowsSyncAuthority authority(store.database(),request,*control);
   auto gate=[&]{return authority.authorized();};
-  if(!gate())return finish(Phase::denied);
-  auto cert=findLocalCertificate(request.local.pin);if(!cert)return finish(Phase::denied);
+  if(!gate())return finish(Phase::denied,SyncFault::trust);
+  auto cert=findLocalCertificate(request.local.pin);if(!cert)return finish(Phase::denied,SyncFault::certificate);
   auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
   // A runtime-only queue authorization is bound to one existing physical
   // history file. No history scan; only new successful local insertions.
@@ -54,10 +58,11 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   struct CaptureLease{std::uint64_t epoch=0;~CaptureLease(){if(epoch)autoCaptureMailbox.end(epoch);}} capture;
   if(request.queueNewNotepadText||request.automaticTextTransfer){
    history=std::make_unique<WindowsHistorySelection>(request.historyDatabasePath,path,request.historyBackend,protector);
-   if(!history->bind(store.database(),request.startupRestore)||!gate())return finish(Phase::denied);
+   if(!history->bind(store.database(),request.startupRestore))return finish(Phase::denied,SyncFault::profile);
+   if(!gate())return finish(Phase::denied,SyncFault::trust);
    if(request.queueNewNotepadText){
     capture.epoch=autoCaptureMailbox.begin(request.historyDatabasePath,stop,request.capturePolicy,request.peer,request.local.id+":"+request.local.pin+":"+history->scope());
-    if(!capture.epoch)return finish(Phase::denied);
+    if(!capture.epoch)return finish(Phase::denied,SyncFault::capture);
    }
   }
   WindowsAutomaticPorts ports(store.database(),history?history->get():nullptr,protector,request.peer,*control);
@@ -65,6 +70,6 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   RuntimeSyncPlan plan{{std::string(request.address.begin(),request.address.end()),request.port,request.role},liveProtocol(request)};
   WindowsSyncConnection network(cert.get(),request.peer.pin,stop,gate);
   return runPersistentSync(plan,network,authority,ports,ports,*control,[&]{pump();});
- }catch(...){return finish(Phase::failed);}
+ }catch(...){return finish(Phase::failed,SyncFault::storage);}
 }
 }

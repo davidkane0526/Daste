@@ -16,6 +16,45 @@
 #include <stdexcept>
 using namespace dk;
 namespace {
+#ifdef _WIN32
+// In-memory shell API; no real tray icon, clipboard or Explorer changes.
+struct TrayFixture{
+ static inline int addCalls=0,modifyCalls=0,failures=0;
+ static BOOL WINAPI notify(DWORD op,PNOTIFYICONDATAW){
+  if(op==NIM_ADD){++addCalls;if(failures>0){--failures;return FALSE;}return TRUE;}
+  if(op==NIM_MODIFY){++modifyCalls;return FALSE;}
+  return op==NIM_DELETE;
+ }
+ static void run(){
+  win32::HostWindow owner;assert(owner.start([](void*,UINT)noexcept{},nullptr));
+  unsigned resumes=0;
+  assert(owner.attachShell([](void* ptr,UINT msg,WPARAM,LPARAM)noexcept{
+   if(msg==WM_POWERBROADCAST)++*static_cast<unsigned*>(ptr);
+  },&resumes));
+  SendMessageW(owner.window(),WM_POWERBROADCAST,PBT_APMSUSPEND,0);assert(resumes==0);
+  SendMessageW(owner.window(),WM_POWERBROADCAST,PBT_APMRESUMEAUTOMATIC,0);
+  SendMessageW(owner.window(),WM_POWERBROADCAST,PBT_APMRESUMESUSPEND,0);assert(resumes==2);
+  auto icon=LoadIconW(nullptr,IDI_APPLICATION);assert(icon);
+  win32::NativeTray tray(notify);failures=1;
+  // Without an activation shortcut do not start an inaccessible host.
+  assert(!tray.start(owner.window(),icon,true,false));failures=2;
+  assert(tray.start(owner.window(),icon,true,true)&&!tray.visible());
+  assert(tray.retryRecovery()&&!tray.visible());
+  assert(tray.retryRecovery()&&tray.visible());
+  failures=2;assert(!tray.recover()&&tray.retryRecovery()&&!tray.visible());
+  assert(tray.retryRecovery()&&tray.visible());
+  failures=20;assert(!tray.recover());
+  for(int i=0;i<5;++i)assert(tray.retryRecovery());
+  assert(!tray.retryRecovery()&&!tray.visible());
+  const int before=addCalls;for(int i=0;i<20;++i)assert(tray.retryRecovery());
+  assert(addCalls==before&&modifyCalls>0);
+  failures=0;assert(tray.recover()&&tray.visible());
+  failures=1;assert(!tray.recover()&&tray.setVisible(false));
+  const int hidden=addCalls;assert(tray.retryRecovery()&&tray.recover()&&!tray.visible()&&addCalls==hidden);
+  assert(tray.stop()&&owner.stop());
+ }
+};
+#endif
 // Deliberately independent of Ditto, OS APIs, or the live database. An
 // alternate provider with a single in-memory clip exercises the real public
 // composition and native-loader-independent path. Not a shipping backend.
@@ -304,6 +343,16 @@ int main(int argc,char** argv){
   assert(!composeHtml({rtf("Version:1.0\r\nStartFragment:0000000000\r\nEndFragment:0000000001\r\n")},u""));
   bool wrong=false;try{panel.reader("wrong");}catch(const std::invalid_argument&){wrong=true;}assert(wrong);
 #ifdef _WIN32
+  TrayFixture::run();
+  // Validate the actual Windows argv parser without touching HKCU.
+  {
+   const std::wstring exe=L"C:\\Program Files\\Daste\\Daste.exe";
+   const std::wstring profile=L"D:\\Test space\\\u4e34\u65f6";
+   const auto cmd=app::nativeStartupCommand(exe,profile+L"\\",false);
+   int argc=0;auto args=CommandLineToArgvW(cmd.c_str(),&argc);
+   assert(args&&argc==3&&exe==args[0]&&std::wstring_view(args[1])==L"--profile-dir"&&profile==args[2]);
+   LocalFree(args);
+  }
   app::Win32NativeRuntime runtime(nativePath,ports,{{"win32:notepad.exe"},{},false});
   assert(!runtime.start(false,true)&&!runtime.start(true,false)&&runtime.stop());
   // A destroyed message-only HWND is not a functioning listener. Keep

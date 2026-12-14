@@ -175,14 +175,27 @@ class NativeTray{
  HWND host_=nullptr;DWORD owner_=GetCurrentThreadId();
  NOTIFYICONDATAW data_{};
  bool visible_=true,added_=false;
+ unsigned retries_=0;
+ using Notify=decltype(&Shell_NotifyIconW);
+ Notify notify_;
+ bool restore()noexcept{
+  data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
+  return added_=notify_(NIM_ADD,&data_)||notify_(NIM_MODIFY,&data_);
+ }
 public:
+ explicit NativeTray(Notify notify=&Shell_NotifyIconW)noexcept:notify_(notify){}
  ~NativeTray(){stop();}
- bool start(HWND host,HICON icon,bool visible=true){
+ bool start(HWND host,HICON icon,bool visible=true,bool activationAvailable=false){
   if(GetCurrentThreadId()!=owner_||host_||!IsWindow(host)||!icon)return false;
   data_={};data_.cbSize=sizeof(data_);data_.hWnd=host;data_.uID=1;data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;data_.uCallbackMessage=WM_APP+52;data_.hIcon=icon;
   const wchar_t name[]=L"Daste";for(unsigned i=0;i<sizeof(name)/sizeof(*name);++i)data_.szTip[i]=name[i];
-  visible_=visible;added_=false;
-  if(visible_){if(!Shell_NotifyIconW(NIM_ADD,&data_))return false;added_=true;}
+  visible_=visible;added_=false;retries_=0;
+  if(visible_){
+   added_=notify_(NIM_ADD,&data_)!=FALSE;
+   // During login Explorer may not have a taskbar yet. Only defer if
+   // the user still has a working activation shortcut.
+   if(!added_){if(!activationAvailable)return false;retries_=6;}
+  }
   host_=host;return true;
  }
  bool setVisible(bool visible)noexcept{
@@ -190,11 +203,11 @@ public:
   if(visible==visible_&&(visible_==added_))return true;
   if(visible){
    data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
-   if(!added_&&!Shell_NotifyIconW(NIM_ADD,&data_)&&!Shell_NotifyIconW(NIM_MODIFY,&data_))return false;
-   visible_=added_=true;return true;
+   if(!added_&&!notify_(NIM_ADD,&data_)&&!notify_(NIM_MODIFY,&data_))return false;
+   retries_=0;visible_=added_=true;return true;
   }
-  if(added_)Shell_NotifyIconW(NIM_DELETE,&data_);
-  visible_=added_=false;return true;
+  if(added_)notify_(NIM_DELETE,&data_);
+  retries_=0;visible_=added_=false;return true;
  }
  bool visible()const noexcept{return visible_&&added_;}
  bool showBalloon(const wchar_t* title,const wchar_t* info)noexcept{
@@ -204,10 +217,24 @@ public:
   note.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
   wcsncpy_s(note.szInfoTitle,title,_TRUNCATE);
   wcsncpy_s(note.szInfo,info,_TRUNCATE);
-  return Shell_NotifyIconW(NIM_MODIFY,&note)!=FALSE;
+  return notify_(NIM_MODIFY,&note)!=FALSE;
  }
- bool recover()noexcept{if(GetCurrentThreadId()!=owner_||!host_)return false;if(!visible_)return true;data_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;added_=Shell_NotifyIconW(NIM_ADD,&data_)||Shell_NotifyIconW(NIM_MODIFY,&data_);return added_;}
- bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){if(added_)Shell_NotifyIconW(NIM_DELETE,&data_);added_=false;host_=nullptr;}return true;}
+ bool recover()noexcept{
+  if(GetCurrentThreadId()!=owner_||!host_)return false;
+  retries_=0;
+  if(!visible_||restore())return true;
+  retries_=6;return false;
+ }
+ // Reuse the host's existing 500 ms monitor. No shell call during normal
+ // operation. Report exhaustion once; a later broadcast can retry afresh.
+ bool retryRecovery()noexcept{
+  if(!retries_)return true;
+  if(GetCurrentThreadId()!=owner_||!host_)return false;
+  --retries_;
+  if(!visible_||added_||restore()){retries_=0;return true;}
+  return retries_!=0;
+ }
+ bool stop()noexcept{if(GetCurrentThreadId()!=owner_)return false;if(host_){if(added_)notify_(NIM_DELETE,&data_);retries_=0;added_=false;host_=nullptr;}return true;}
  bool activation(LPARAM message)const noexcept{return host_&&(message==WM_LBUTTONUP||message==WM_LBUTTONDBLCLK);}
  bool menu(LPARAM message)const noexcept{return host_&&message==WM_RBUTTONUP;}
 };
@@ -222,7 +249,7 @@ class NativeShell{
  static void dispatch(void* context,UINT msg,WPARAM wp,LPARAM lp)noexcept{
   auto& self=*static_cast<NativeShell*>(context);
   if(!self.action_)return;
-  if(msg==RegisterWindowMessageW(L"TaskbarCreated")){self.tray_.recover();return;}
+  if(msg==WM_POWERBROADCAST||msg==RegisterWindowMessageW(L"TaskbarCreated")){self.tray_.recover();return;}
   if((msg==WM_HOTKEY&&self.keys_.activation(wp))||(msg==WM_APP+52&&self.tray_.activation(lp)))self.action_(self.context_,false);
   else if(msg==WM_HOTKEY){auto slot=self.keys_.command(wp);if(slot&&self.command_)self.command_(self.context_,*slot);else if(self.historyCommand_){auto history=self.keys_.historyCommand(wp,lp);if(history)self.historyCommand_(self.context_,*history);}}
   else if(msg==WM_APP+52&&self.tray_.menu(lp))self.action_(self.context_,true);
@@ -236,7 +263,7 @@ public:
   action_=action;context_=context;command_=command;historyCommand_=historyCommand;
   if(!host_.attachShell(dispatch,this)||!keys_.start(host_.window())){stop();return false;}
   const bool wantTray=settings_.integer(u"DasteNativeShowTrayIcon",1)!=0||!keys_.hasRegisteredActivation();
-  if(!tray_.start(host_.window(),icon,wantTray)){stop();return false;}
+  if(!tray_.start(host_.window(),icon,wantTray,keys_.hasRegisteredActivation())){stop();return false;}
   if(wantTray&&settings_.integer(u"DasteNativeStartupTooltip",0)!=0){
    const bool chinese=settings_.integer(u"DasteLanguage",1)==1;
    auto primary=keys_.binding({});
@@ -254,6 +281,7 @@ public:
   if(!visible&&!keys_.hasRegisteredActivation())return false;
   return tray_.setVisible(visible);
  }
+ bool retryTrayRecovery()noexcept{return !host_.window()||tray_.retryRecovery();}
  bool trayVisible()const noexcept{return tray_.visible();}
  bool showNotification(const wchar_t* title,const wchar_t* info)noexcept{return tray_.showBalloon(title,info);}
  // Disposable installed-app smoke only: remove the real shell icon,

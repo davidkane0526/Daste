@@ -112,7 +112,11 @@ public:
     bool hdrRequested()const noexcept{return hdrPolicy_.requested();}
     bool hdrBlocked()const noexcept{return hdrPolicy_.blocked();}
     std::uint32_t hdrWhiteLevel()const noexcept{return acrylic_.hdrWhiteLevel();}
+    display::HdrSignal hdrSignal()const noexcept{
+        return hdrRequested()&&wantsAcrylic_&&display::hdrMaterial(materialMode_)&&!hdrDirty_?hdrPolicy_.signal():display::HdrSignal::Unknown;
+    }
     void invalidateHdrDisplay()noexcept{hdrDirty_=true;}
+    void resetHdrDisplay()noexcept{hdrPolicy_.displayReset();invalidateHdrDisplay();}
     void syncBackdrop(){acrylic_.syncBackdrop();}
     void requestHdr(bool enabled){
         if(!hdrPolicy_.request(enabled))return;
@@ -133,6 +137,7 @@ public:
             hdrDirty_=false;
             const auto changed=hdrPolicy_.update(key,display::query(monitor).capability);
             const auto white=hdrPolicy_.desired(wantsAcrylic_,materialMode_);
+            if(changed&&white)acrylicFailed_=false;
             if(target_&&(white!=hdrWhiteLevel()||(changed&&white))){discard();acrylicFailed_=false;}
           }
         }else if(hdrActive()){discard();acrylicFailed_=false;}

@@ -155,7 +155,8 @@ int main(){
   SyncServiceRequest listen{history,bPath,L"127.0.0.1",0,PeerConnectionRole::listen,B,A,true};
   SyncServiceRequest connect{history,aPath,L"127.0.0.1",1,PeerConnectionRole::connect,A,B,true};
   auto unapproved=listen;unapproved.explicitlyConfirmed=false;
-  assert(runSyncService(unapproved,std::make_shared<SyncServiceControl>()).phase==S::denied);
+  auto refused=std::make_shared<SyncServiceControl>();
+  assert(runSyncService(unapproved,refused).phase==S::denied&&refused->fault.load()==SyncFault::configuration);
   auto publicEndpoint=connect;publicEndpoint.address=L"8.8.8.8";
   assert(runSyncService(publicEndpoint,std::make_shared<SyncServiceControl>()).phase==S::denied);
   auto lc=std::make_shared<SyncServiceControl>();
@@ -167,6 +168,14 @@ int main(){
   auto receiver=std::async(std::launch::async,[&]{return runSyncService(listen,lc);});
   await([&]{return lc->phase.load()==S::listening&&lc->boundPort.load()!=0;});
   connect.port=lc->boundPort.load();
+  // A second listener cannot reuse the live socket. This is an explicit,
+  // temporary loopback fixture; no interface probing or firewall changes.
+  auto busy=listen;busy.port=connect.port;
+  auto blocked=std::make_shared<SyncServiceControl>();
+  auto collision=std::async(std::launch::async,[&]{return runSyncService(busy,blocked);});
+  await([&]{return blocked->fault.load()==SyncFault::portBusy||blocked->fault.load()==SyncFault::bindFailed;});
+  blocked->cancel();assert(collision.wait_for(5s)==std::future_status::ready&&collision.get().phase==S::stopped);
+  assert(lc->boundPort.load()==connect.port&&!blocked->boundPort.load());
   auto cc=std::make_shared<SyncServiceControl>();
   auto sender=std::async(std::launch::async,[&]{return runSyncService(connect,cc);});
   await([&]{return lc->heartbeats.load()>=2&&cc->heartbeats.load()>=2;});
@@ -177,6 +186,9 @@ int main(){
   auto again=std::make_shared<SyncServiceControl>();
   auto second=std::async(std::launch::async,[&]{return runSyncService(connect,again);});
   await([&]{return lc->authenticatedSessions.load()>=2&&again->heartbeats.load()>=1;});
+  again->reconnect.store(true);
+  await([&]{return lc->authenticatedSessions.load()>=3&&again->authenticatedSessions.load()>=2;},20s);
+  assert(again->fault.load()==SyncFault::none&&lc->fault.load()==SyncFault::none);
   again->cancel();lc->cancel();
   assert(second.wait_for(5s)==std::future_status::ready&&second.get().phase==S::stopped);
   assert(receiver.wait_for(5s)==std::future_status::ready&&receiver.get().phase==S::stopped);

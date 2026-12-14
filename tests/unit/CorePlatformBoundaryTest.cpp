@@ -87,7 +87,28 @@ void checkCaptureOrder(){
  assert(controlB.skippedClips.load()==2&&!controlC.skippedClips.load());
  mailbox.end(leaseB);mailbox.end(leaseC);
 }
+// A quiet accept timeout must leave the socket alone. A broken listener
+// (e.g. a stale interface after resume) must close, rebind and then accept.
+struct BrokenListener:Network{
+ using Network::Network;
+ int resets=0;bool broken=false;
+ bool lostListener()const noexcept{return broken;}
+ void resetListener()noexcept{++resets;broken=false;}
+ std::unique_ptr<AuthenticatedChannelPort> accept(Deadline)override{
+  ++accepts;
+  if(accepts==2)broken=true;
+  if(accepts==3)control.cancel();
+  return {};
+ }
+};
+void checkListenerRecovery(){
+ Authority auth;Store store;SyncServiceControl c;BrokenListener n(c);
+ RuntimeSyncPlan plan{{"127.0.0.1",42620,PeerConnectionRole::listen},LiveProtocol::text};
+ assert(runPersistentSync(plan,n,auth,store,store,c,[]{}).phase==SyncServicePhase::stopped);
+ assert(n.listens==2&&n.resets==1&&n.accepts==3&&!c.boundPort.load());
+}
 int main(){
+ checkListenerRecovery();
  checkCaptureOrder();
  CaptureMailbox mailbox;Authority auth;Store store;SyncServiceControl control;
  CapturePolicy policy{{"app:editor","app:notes"},{"app:notes"},false};

@@ -5,6 +5,11 @@
 #include <limits>
 #include <string_view>
 namespace dk {
+inline bool hdrFloatProfileAllowed(bool avif,HRESULT result,UINT contexts)noexcept{
+ // AVIF requires positive confirmation that no profile overrides scRGB.
+ // Preserve the pre-existing JPEG XR exception for unsupported queries.
+ return !contexts&&(avif?result==S_OK:SUCCEEDED(result)||result==WINCODEC_ERR_UNSUPPORTEDOPERATION);
+}
 // Only exact named in-memory clipboard image formats. Never open paths,
 // auto-discover arbitrary codecs, or interpret an untagged integer image as HDR.
 inline Thumbnail extendedHdrThumbnail(std::string_view name,const std::uint8_t* data,std::size_t size,unsigned edge,const std::atomic<bool>* cancelled=nullptr){
@@ -25,12 +30,16 @@ inline Thumbnail extendedHdrThumbnail(std::string_view name,const std::uint8_t* 
   if(FAILED(decoder->GetFrameCount(&frames))||frames!=1||FAILED(frame->GetSize(&w,&h))||!w||!h||w>8192||h>8192||
      std::uint64_t(w)*h>imagePixelLimit||FAILED(frame->GetPixelFormat(&format)))return {};
   const bool pq=IsEqualGUID(format,GUID_WICPixelFormat32bppR10G10B10A2HDR10)!=FALSE;
-  const bool floating=jxr&&(IsEqualGUID(format,GUID_WICPixelFormat64bppRGBAHalf)||IsEqualGUID(format,GUID_WICPixelFormat64bppRGBHalf)||
-      IsEqualGUID(format,GUID_WICPixelFormat128bppRGBAFloat)||IsEqualGUID(format,GUID_WICPixelFormat128bppRGBFloat)||IsEqualGUID(format,GUID_WICPixelFormat96bppRGBFloat));
+  // Windows HEIF extension can decode AVIF PQ/HLG directly to linear
+  // scRGB half. Never apply PQ a second time or request a conversion from
+  // ordinary integer SDR. Restrict this path to an actual AVIF major brand.
+  const bool avifHalf=!jxr&&std::memcmp(data+8,"avif",4)==0&&IsEqualGUID(format,GUID_WICPixelFormat64bppRGBAHalf);
+  const bool floating=avifHalf||(jxr&&(IsEqualGUID(format,GUID_WICPixelFormat64bppRGBAHalf)||IsEqualGUID(format,GUID_WICPixelFormat64bppRGBHalf)||
+      IsEqualGUID(format,GUID_WICPixelFormat128bppRGBAFloat)||IsEqualGUID(format,GUID_WICPixelFormat128bppRGBFloat)||IsEqualGUID(format,GUID_WICPixelFormat96bppRGBFloat)));
   if(!pq&&!floating)return {}; // no guessed HEIF gain map or ordinary 8-bit decoder output
   if(floating){
    UINT contexts=0;const auto hr=frame->GetColorContexts(0,nullptr,&contexts);
-   if((FAILED(hr)&&hr!=WINCODEC_ERR_UNSUPPORTEDOPERATION)||contexts)return {}; // unknown profile: don't assume scRGB
+   if(!hdrFloatProfileAllowed(avifHalf,hr,contexts))return {}; // unknown profile: don't assume scRGB
   }
   ComPtr<IWICFormatConverter> converter;IWICBitmapSource* source=frame.Get();
   if(floating&&!IsEqualGUID(format,GUID_WICPixelFormat128bppRGBAFloat)){

@@ -33,11 +33,18 @@ void runLiveSession(Channel& channel,Turns& turns,SyncAuthorityPort& authority,S
  using Clock=std::chrono::steady_clock;using namespace std::chrono_literals;
  auto allowed=[&]{return !control.stop.load()&&authority.authorized();};
  const auto context=liveContext(protocol,server,authority.local(),authority.peer());
- if(context.empty()||!allowed()||!channel.start(Clock::now()+10s))return;
+ if(context.empty()){control.fault.store(SyncFault::configuration);return;}
+ if(!allowed())return;
+ if(!channel.start(Clock::now()+10s)){control.fault.store(SyncFault::handshake);return;}
  bool verified=false;
  for(std::uint64_t seq=1;seq!=(std::numeric_limits<std::uint64_t>::max)()&&allowed();++seq){
   pump();
-  if(!allowed()||!liveHeartbeat(channel,server,context,seq,Clock::now()+6s))break;
+  if(!allowed()||control.reconnect.load())break;
+  if(!liveHeartbeat(channel,server,context,seq,Clock::now()+6s)){
+   control.fault.store(verified?SyncFault::transport:SyncFault::handshake);break;
+  }
+  control.fault.store(SyncFault::none);
+  if(control.issue.load()==SyncIssue::transport)control.issue.store(SyncIssue::none);
   if(!verified){verified=true;control.authenticatedSessions.fetch_add(1);}
   control.heartbeats.fetch_add(1);control.phase.store(SyncServicePhase::online);
   if(protocol!=LiveProtocol::connectivity){

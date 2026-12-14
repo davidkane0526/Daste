@@ -18,6 +18,7 @@ public:
  virtual ~INativeApplicationUi()=default;
  virtual bool open(IApplicationBackend&)=0;
  virtual void activate(bool menu)noexcept=0;
+ virtual void captureReady()noexcept{}
  virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void historyShortcut(HistoryShortcut)noexcept{}
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
@@ -98,6 +99,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
    runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_,platform_->captureStatus().captureEnabled());
    if(lifecycle_.start(true,true)){
     if(remember&&(!win32::saveStandaloneNamedConsent(candidate_,approved,namedCapture_)||!win32::saveStandalonePolicy(candidate_,approved))){stop();return false;}
+    ui_.captureReady();
     return true;
    }
   }catch(...){if(lifecycle_.state()==NativeApplicationState::running)stop();}
@@ -148,11 +150,12 @@ public:
   MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
+    if(!platform_->shell().retryTrayRecovery())diagnostics::line("tray_recovery_exhausted");
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
     if(!runtime_->running()){
      platform_->captureStatus().connected(false);
      if(!source_&&!review_&&lease_&&*lease_&&runtime_->recoverLostListener(state==win32::OtherHostState::absent)){
-      platform_->captureStatus().connected(true);
+      platform_->captureStatus().connected(true);ui_.captureReady();
       previousPid=0;consecutive=0;scanUnknown=false;continue;
      }
      diagnostics::line("capture_runtime_stopped");lost=true;break;

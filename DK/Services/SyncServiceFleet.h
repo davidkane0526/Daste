@@ -39,12 +39,18 @@ public:
  bool purgePeer(const core::DeviceIdentity& peer)noexcept{for(const auto& w:workers_)if(w->request().peer==peer&&(w->request().queueNewNotepadText||w->request().automaticTextTransfer)){w->purge();return true;}return false;}
  void cancel()noexcept{for(const auto& w:workers_)w->cancel();}
  void purge()noexcept{for(const auto& w:workers_)if(w->request().queueNewNotepadText||w->request().automaticTextTransfer)w->purge();}
- bool poll(){
+ bool reconnect(bool includeOnline=false)noexcept{
+  bool requested=false;
+  for(const auto& w:workers_)if(w->reconnect(includeOnline))requested=true;
+  return requested;
+ }
+ template<class Done> bool poll(Done done){
   for(auto it=workers_.begin();it!=workers_.end();){
-   if((*it)->poll()){last_=(*it)->phase();it=workers_.erase(it);}else ++it;
+   if((*it)->poll(done)){last_=(*it)->phase();it=workers_.erase(it);}else ++it;
   }
   return workers_.empty();
  }
+ bool poll(){return poll([](const auto&,auto,auto){});}
  void shutdown()noexcept{
   cancel();for(const auto& w:workers_)w->shutdown();workers_.clear();last_=SyncServicePhase::stopped;
  }

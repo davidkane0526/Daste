@@ -34,6 +34,7 @@ class IStartupPort{
 public:
  virtual ~IStartupPort()=default;
  virtual StartupState state()=0;
+ virtual bool canChange(StartupState)const noexcept{return true;}
  // Explicit confirmation to remove a foreign/mismatched entry remains UI work.
  virtual StartupChange setEnabled(bool enabled)=0;
 };

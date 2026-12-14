@@ -29,6 +29,14 @@ public:
  std::uint64_t received()const noexcept{return control_?control_->receivedClips.load():0;}
  std::uint64_t skipped()const noexcept{return control_?control_->skippedClips.load():0;}
  SyncIssue issue()const noexcept{return control_?control_->issue.load():SyncIssue::none;}
+ SyncFault fault()const noexcept{return control_?control_->fault.load():SyncFault::none;}
+ bool reconnect(bool includeOnline=false)noexcept{
+  if(!control_||control_->stop.load()||!request_.explicitlyConfirmed)return false;
+  const auto p=phase();
+  if(p==SyncServicePhase::denied||p==SyncServicePhase::failed||p==SyncServicePhase::stopped||
+     (!includeOnline&&p==SyncServicePhase::online))return false;
+  control_->reconnect.store(true);return true;
+ }
  void purge()noexcept{if(control_)control_->purgeAutomatic.store(true);}
  template<class Run> bool start(const SyncServiceRequest& request,Run run){
   if(active()||!request.explicitlyConfirmed)return false;
@@ -41,11 +49,13 @@ public:
   control_=std::move(c);return true;
  }
  void cancel()noexcept{if(control_)control_->cancel();}
- bool poll(){
+ template<class Done> bool poll(Done done){
   if(!active()||task_.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return false;
   try{last_=task_.get().phase;}catch(...){last_=SyncServicePhase::failed;}
-  control_.reset();request_={};return true;
+  auto finished=std::move(control_);auto request=std::move(request_);
+  done(request,last_,finished->fault.load());return true;
  }
+ bool poll(){return poll([](const auto&,auto,auto){});}
  void shutdown()noexcept{
   cancel();task_.drain();control_.reset();request_={};last_=SyncServicePhase::stopped;
  }

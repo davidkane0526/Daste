@@ -89,6 +89,16 @@ int main(){
  queue.item=richItem;
  {Channel c;auto a=ack;a.kind=wire::Kind::PayloadAck;c.frame(*wire::encode(a,wire::Protocol::PayloadV2));AutomaticSyncEngine e(c,auth,queue,history,control,true,true);assert(e.sendTurn(end,10)&&queue.pending()==0);auto sent=wire::decode(c.outgoing.back(),wire::Protocol::PayloadV2);assert(sent&&sent->data==envelope);}
  assert(liveContext(LiveProtocol::textImageRich,false,auth.a,auth.b)=="DASTE-LIVE/4 A B ");
+ // A failed handshake is not a delivered clip or a transport interruption
+ // after verification. One fresh heartbeat clears the previous link fault.
+ {Channel c;SyncServiceControl x;AutomaticSyncEngine e(c,auth,queue,history,x,false);ReconnectBackoff backoff;
+  auto run=[&](bool keepGoing){runLiveSession(c,e,auth,x,backoff,LiveProtocol::connectivity,false,[]{},[&](auto){return keepGoing;});};
+  c.available=false;run(false);assert(x.fault.load()==SyncFault::handshake&&!x.heartbeats.load());
+  c.available=true;const auto live=liveContext(LiveProtocol::connectivity,false,auth.a,auth.b);
+  c.raw(live+"PONG 1");run(true);assert(x.fault.load()==SyncFault::transport&&x.heartbeats.load()==1);
+  c.raw(live+"PONG 1");run(false);assert(x.fault.load()==SyncFault::none&&x.heartbeats.load()==2);
+  x.reconnect.store(true);run(true);assert(x.heartbeats.load()==2&&!x.sentClips.load()&&!x.receivedClips.load());
+ }
  const auto ctx=liveContext(LiveProtocol::text,false,auth.a,auth.b);
  assert(ctx=="DASTE-LIVE/2 A B "&&ctx==liveContext(LiveProtocol::text,true,auth.b,auth.a));
  {Channel c;c.raw(ctx+"PONG 1");assert(liveHeartbeat(c,false,ctx,1,end)&&c.outgoing.size()==2);}

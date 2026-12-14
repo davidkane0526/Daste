@@ -90,6 +90,7 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
   if(control->stop.load())p=P::cancelled;
   control->boundPort.store(0);control->phase.store(p);return InviteResult{p,std::move(peer)};
  };
+ auto fail=[&](P p,SyncFault f){control->fault.store(f);return finish(p);};
  const std::string invitePrefix=r.invitation.richText?"DASTE-INVITE/2|":"DASTE-INVITE/1|";
  const auto now=inviteNow();
  if(!r.confirmed||!core::validIdentity(r.local)||!inviteValid(r.invitation,now)||r.historyDatabasePath.empty()||
@@ -97,19 +98,19 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
  try{
   auto path=r.sidecarDatabasePath;
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(P::failed);path=*p;}
-  if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return finish(P::denied);
+  if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return fail(P::denied,SyncFault::profile);
   PayloadStore store(path,r.historyDatabasePath);sqlite3_busy_timeout(store.database(),200);
-  auto cert=findLocalCertificate(r.local.pin);if(!cert||!inviteLocalIdentity(store.database(),r.local))return finish(P::denied);
+  auto cert=findLocalCertificate(r.local.pin);if(!cert||!inviteLocalIdentity(store.database(),r.local))return fail(P::denied,SyncFault::certificate);
   WinsockRuntime runtime;if(!runtime.ok())return finish(P::failed);
   auto stop=std::shared_ptr<const std::atomic_bool>(control,&control->stop);
   const auto deadline=Clock::now()+std::chrono::seconds(r.invitation.expires-now);
   auto gate=[&]{return !control->stop.load()&&Clock::now()<deadline&&inviteNow()<r.invitation.expires&&inviteLocalIdentity(store.database(),r.local);};
   if(!r.listen){
    const auto end=(std::min)(deadline,Clock::now()+std::chrono::seconds(20));
-   auto socket=TcpSocket::connectNumeric(r.invitation.address,invitePort(r.invitation),end,stop);if(!socket)return finish(P::failed);
+   auto socket=TcpSocket::connectNumeric(r.invitation.address,invitePort(r.invitation),end,stop);if(!socket)return fail(P::failed,SyncFault::transport);
    // Never transmit the bearer until the inviter's exact certificate is proven.
    InviteChannel channel(std::move(*socket),std::make_unique<SchannelHandshake>(false,cert.get(),r.invitation.inviter.pin),false,gate);
-   if(!channel.start(end))return finish(P::failed);
+   if(!channel.start(end))return fail(P::failed,SyncFault::handshake);
    const auto claim=invitePrefix+r.invitation.secret+"|"+r.local.id+"|"+r.local.pin;
    if(!writeInviteMessage(channel,claim,end))return finish(P::failed);
    auto reply=readInviteMessage(channel,end);
@@ -119,11 +120,16 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
    if(!ready||*ready!=(invitePrefix+"READY")||!gate()||!currentProbeTrust(store.database(),r.local,r.invitation.inviter))return finish(P::failed);
    return finish(P::paired,r.invitation.inviter);
   }
-  auto listener=TcpSocket::listenNumeric(r.invitation.address,invitePort(r.invitation),stop);if(!listener||listener->localPort()!=invitePort(r.invitation))return finish(P::failed);
+  int error=0;
+  auto listener=TcpSocket::listenNumeric(r.invitation.address,invitePort(r.invitation),stop,&error);
+  if(!listener||listener->localPort()!=invitePort(r.invitation))
+   return fail(P::failed,error==WSAEADDRINUSE?SyncFault::portBusy:error==WSAEADDRNOTAVAIL?SyncFault::addressMissing:SyncFault::bindFailed);
   control->boundPort.store(invitePort(r.invitation));control->phase.store(P::listening);
   std::optional<core::DeviceIdentity> claimed;
   while(gate()){
-   auto socket=listener->acceptOne((std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)));
+   bool broken=false;
+   auto socket=listener->acceptOne((std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)),&broken);
+   if(broken)return fail(P::failed,SyncFault::bindFailed);
    if(!socket)continue;
    const auto end=(std::min)(deadline,Clock::now()+std::chrono::seconds(15));
    // This is a dedicated enrollment-only listener. The remote TLS certificate

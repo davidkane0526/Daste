@@ -117,7 +117,7 @@ std::unique_ptr<Worker> worker;
 bool persistSyncProfile(){return dk::panel::services().allowsPersistentNativeSync();}
 bool nativeCaptureActive(){return dk::panel::backend().captureControl().connected();}
 void stopLiveSync();
-void restoreSyncService(HWND owner);
+void restoreSyncService(HWND owner)noexcept;
 void chooseDeviceTransfer(HWND hwnd);
 bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
 void requestPreview(HWND hwnd);

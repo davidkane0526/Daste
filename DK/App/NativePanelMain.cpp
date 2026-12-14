@@ -7,6 +7,7 @@
 #endif
 #include <winsock2.h>
 #include <windows.h>
+#include <wtsapi32.h>
 #include <sqlite3.h>
 #include <shellapi.h>
 #include <commdlg.h>
@@ -25,7 +26,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  DWORD lastPid_=0,lastTid_=0;
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
- bool persistentSync_=false,syncRestored_=false;
+ bool persistentSync_=false,syncInitialized_=false;
  bool(*manualSave_)(void*)noexcept=nullptr;void* manualSaveContext_=nullptr;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
  dk::win32::ClipboardSnapshot bufferClipboard_;
@@ -56,6 +57,10 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  static void CALLBACK foregroundEvent(HWINEVENTHOOK,DWORD,HWND hwnd,LONG,LONG,DWORD,DWORD)noexcept{if(instance_)instance_->remember(hwnd);}
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_CLOSE){dk::diagnostics::line("owner_close_requested");PostQuitMessage(0);return 0;}
+  if(msg==WM_POWERBROADCAST&&wp==PBT_APMRESUMEAUTOMATIC&&instance_&&instance_->persistentSync_){
+   // Wake only existing, authorized workers. Never restore a paused device.
+   dk_native::liveSync.reconnect(true);return TRUE;
+  }
   if(msg==WM_TIMER&&wp==quickTimer&&instance_){instance_->completeQuickPaste();return 0;}
   if(msg==WM_TIMER&&wp==restoreTimer&&instance_){instance_->completeBufferRestore();return 0;}
   if(msg==WM_TIMER&&wp==copyTimer&&instance_){instance_->completeBufferCopy();return 0;}
@@ -163,6 +168,15 @@ public:
  void bindNativeShell(dk::win32::NativeShell* shell)noexcept override{shell_=shell;}
  bool setTrayIconVisible(bool visible)noexcept override{return shell_&&shell_->setTrayVisible(visible);}
  bool trayIconVisible()const noexcept override{return shell_&&shell_->trayVisible();}
+ void captureReady()noexcept override{
+  if(!persistentSync_||!owner_||!backend_)return;
+  if(syncInitialized_){dk_native::liveSync.reconnect(true);return;}
+  syncInitialized_=true;
+  dk_native::restoreSyncService(owner_);
+ }
+ void notifySyncStatus(const wchar_t* title,const wchar_t* text)noexcept override{
+  if(shell_&&backend_)shell_->showNotification(title,text);
+ }
  void notifySyncClipReceived(std::int64_t)noexcept override{
   if(!shell_||!backend_)return;
   const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
@@ -501,7 +515,7 @@ public:
  void activate(bool menu)noexcept override{
   if(!owner_||!backend_)return;
   try{
-   if(!menu){dk_native::show(owner_);if(persistentSync_&&!syncRestored_&&dk_native::nativeCaptureActive()){syncRestored_=true;dk_native::restoreSyncService(owner_);}return;}
+   if(!menu){dk_native::show(owner_);return;}
    HMENU popup=buildTrayMenu();if(!popup)return;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    POINT pt{};GetCursorPos(&pt);SetForegroundWindow(owner_);UINT cmd=0;bool shown=false;
@@ -530,7 +544,7 @@ public:
   if(importTask_.valid()){try{importTask_.wait();(void)importTask_.get();}catch(...){}dk_native::busy=false;}
   if(foreground_){UnhookWinEvent(foreground_);foreground_=nullptr;}if(instance_==this)instance_=nullptr;
   if(backend_){try{dk_native::shutdownSyncService();dk_native::close();}catch(...){}dk::panel::unbindHost(*this);}
-  if(owner_){DestroyWindow(owner_);owner_=nullptr;}backend_=nullptr;lastRoot_=lastFocus_=nullptr;
+  if(owner_){DestroyWindow(owner_);owner_=nullptr;}backend_=nullptr;syncInitialized_=false;lastRoot_=lastFocus_=nullptr;
  }
  dk::IApplicationBackend& backend()noexcept override{return *backend_;}
  void resolvePasteTarget(HWND& root,HWND& child,DWORD)noexcept override{
@@ -557,6 +571,23 @@ std::wstring chooseSource(){
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
 int warning(const wchar_t* text){dk::diagnostics::line("application_warning");MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
+// Never wait for acknowledgement here. A second copy in another folder
+// remains visible to the incumbent's competing-host scan while it is alive.
+// A session-local, asynchronous OS notice does not keep the rejected PID up.
+int rejectCompetingLaunch()noexcept{
+ dk::diagnostics::line("launch_blocked_by_host");
+ wchar_t title[]=L"Daste";
+ wchar_t english[]=L"Daste could not start. Close other Daste or Ditto instances first.";
+ wchar_t chinese[]=L"Daste 未启动。请先退出其他 Daste 或 Ditto 实例。";
+ auto* text=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE?chinese:english;
+ DWORD response=0;
+ if(!WTSSendMessageW(WTS_CURRENT_SERVER_HANDLE,WTS_CURRENT_SESSION,title,sizeof(title)-sizeof(wchar_t),
+    text,static_cast<DWORD>(wcslen(text)*sizeof(wchar_t)),MB_OK|MB_ICONINFORMATION,2,&response,FALSE)){
+  dk::diagnostics::line("launch_notice_failed",GetLastError());
+  MessageBeep(MB_ICONINFORMATION);
+ }
+ return 1;
+}
 int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  const auto attr=GetFileAttributesW(path.c_str());
@@ -895,7 +926,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   }
   if(noConsentPrompt&&dk::win32::customProfileDirectory().empty())
    return warning(L"--no-consent-prompt requires an explicit --profile-dir.");
-  if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return warning(L"Close other Daste and Ditto instances before starting the native candidate.");
+  if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return rejectCompetingLaunch();
   if(dk::win32::customProfileDirectory().empty())cleanupResolvedUpdates();
   bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true;
   if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){

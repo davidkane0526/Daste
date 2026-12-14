@@ -211,7 +211,12 @@ class NativeMenu {
    case WM_MOUSEACTIVATE:if(self->parent_)return MA_NOACTIVATE;break;
    case WM_ACTIVATE:if(!self->parent_&&LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
    case WM_CANCELMODE:case WM_CAPTURECHANGED:if(!self->parent_)self->finish();return 0;
-   case WM_CLOSE:self->finish();return 0;
+   // A transient popup must not retain the previous display's swap chain
+   // or execute a selection against stale monitor coordinates.
+   case WM_POWERBROADCAST:
+     if(wp!=PBT_APMRESUMEAUTOMATIC)break;
+     self->finish();return TRUE;
+   case WM_DISPLAYCHANGE:case WM_CLOSE:self->finish();return 0;
    }
    return DefWindowProcW(hwnd,msg,wp,lp);
  }

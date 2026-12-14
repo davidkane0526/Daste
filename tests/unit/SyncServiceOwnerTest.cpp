@@ -2,11 +2,50 @@
 #include "StartupSyncConfig.h"
 #include "SyncDeviceConfig.h"
 #include "PairingInvite.h"
+#include "../../DK/UI/SyncStatusText.h"
+#include <cwchar>
 #include <cassert>
 #include <chrono>
 #include <thread>
 using namespace dk::sync;
+void checkProgress(){
+ using P=SyncServicePhase;using S=SyncState;using F=SyncFault;
+ SyncSample s;s.queue=s.automatic=true;s.phase=P::listening;
+ SyncProgress ui(100);assert(ui.observe(s,8099)==S::off&&ui.observe(s,8100)==S::listening);
+ s.phase=P::backoff;s.fault=F::transport;
+ assert(syncState(s)==S::unreachable&&ui.observe(s,18000)==S::off);
+ s.phase=P::online;s.fault=F::none;
+ assert(ui.observe(s,20000)==S::off&&ui.observe(s,22999)==S::off&&ui.observe(s,23000)==S::waitingForCopy);
+ // A later rejected capture needs guidance even after the idle advice.
+ s.filtered=true;assert(ui.observe(s,24000)==S::filtered&&ui.observe(s,24100)==S::off);s.filtered=false;
+ s.captureEnabled=false;assert(syncState(s)==S::capturePaused);s.captureEnabled=true;
+ s.pending=1;assert(syncState(s)==S::pending);
+ s.issue=SyncIssue::quarantined;assert(syncState(s)==S::quarantined&&ui.observe(s,26000)==S::off);
+ s.issue=SyncIssue::none;s.pending=0;s.sent=1;
+ assert(ui.observe(s,27000)==S::firstSent&&ui.observe(s,27250)==S::off);
+ s.sent=2;assert(syncState(s)==S::transferred&&ui.observe(s,30000)==S::off);
+ SyncProgress receive;s.sent=0;s.received=1;
+ assert(receive.observe(s,1)==S::firstReceived&&receive.observe(s,2)==S::off);
+ SyncProgress both;s.sent=1;assert(both.observe(s,2)==S::firstBoth);
+ SyncProgress background(0,false);assert(background.observe(s,0)==S::off);
+ s.phase=P::connecting;s.fault=F::handshake;
+ assert(background.observe(s,10)==S::off&&background.observe(s,30009)==S::off&&background.observe(s,30010)==S::handshake);
+ assert(background.observe(s,90000)==S::off);
+ s.phase=P::denied;s.fault=F::trust;assert(syncState(s)==S::trust);
+ s.fault=F::configuration;assert(syncState(s)==S::configuration);
+ s.fault=F::profile;assert(syncState(s)==S::profile);
+ s.phase=P::backoff;s.fault=F::addressMissing;assert(syncState(s)==S::addressMissing);
+ s.fault=F::portBusy;assert(syncState(s)==S::portBusy);
+ s.fault=F::none;s.issue=SyncIssue::storageError;assert(syncState(s)==S::storage);
+ s.phase=P::online;s.automatic=false;assert(syncState(s)==S::queueOnly);
+ s.queue=false;assert(syncState(s)==S::connectedOnly);
+ for(int i=0;i<=static_cast<int>(S::inviteFailed);++i)for(bool zh:{true,false}){
+  const auto c=syncCopy(static_cast<S>(i),zh);
+  assert(c.title[0]&&c.help[0]&&std::wcslen(c.title)<64&&std::wcslen(c.help)<256);
+ }
+}
 int main(){
+ checkProgress();
  SyncServiceOwner owner;SyncServiceRequest r;
  auto run=[](const SyncServiceRequest&,const std::shared_ptr<SyncServiceControl>& c){
   c->boundPort.store(42620);c->heartbeats.store(1);c->phase.store(SyncServicePhase::online);
@@ -19,7 +58,8 @@ int main(){
  const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(2);
  while(owner.phase()!=SyncServicePhase::online&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(std::chrono::milliseconds(1));
  assert(owner.phase()==SyncServicePhase::online&&owner.boundPort()==42620&&owner.heartbeats()==1);
- owner.cancel();assert(owner.phase()==SyncServicePhase::stopping);
+ assert(!owner.reconnect()&&owner.reconnect(true));
+ owner.cancel();assert(owner.phase()==SyncServicePhase::stopping&&!owner.reconnect(true));
  const auto stopped=std::chrono::steady_clock::now()+std::chrono::seconds(2);
  while(!owner.poll()&&std::chrono::steady_clock::now()<stopped)std::this_thread::sleep_for(std::chrono::milliseconds(1));
  assert(!owner.active()&&owner.phase()==SyncServicePhase::stopped&&owner.boundPort()==0);
@@ -66,4 +106,15 @@ int main(){
  assert(!inviteSecretMatches(invite.secret,std::string(64,'e'))&&inviteSecretMatches(invite.secret,invite.secret));
  assert(fleet.cancelPeer(r.peer)&&!fleet.cancelPeer({"unknown",std::string(64,'d')}));
  fleet.shutdown();assert(!fleet.active());
+ int failures=0;
+ assert(fleet.start(r,[](const auto&,const auto& c){
+  c->fault.store(SyncFault::profile);c->phase.store(SyncServicePhase::denied);
+  return SyncServiceResult{SyncServicePhase::denied};
+ }));
+ auto done=[&](const auto& request,auto phase,auto fault){
+  assert(request.peer==r.peer&&phase==SyncServicePhase::denied&&fault==SyncFault::profile);++failures;
+ };
+ const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+ while(!fleet.poll(done)&&std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
+ assert(fleet.poll(done)&&failures==1&&!fleet.reconnect(true));
 }

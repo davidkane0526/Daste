@@ -17,6 +17,7 @@ public:
  void close()noexcept override{channel_.close();}
 };
 class WindowsSyncConnection final:public SyncConnectionPort{
+ SyncFault listenerFault_=SyncFault::bindFailed;bool broken_=false;
  std::optional<TcpSocket> listener_;
  PCCERT_CONTEXT certificate_;
  std::string pin_;
@@ -29,16 +30,23 @@ class WindowsSyncConnection final:public SyncConnectionPort{
 public:
  WindowsSyncConnection(PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate)
  :certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
+ SyncFault listenerFault()const noexcept override{return listenerFault_;}
+ bool lostListener()const noexcept override{return broken_;}
+ void resetListener()noexcept override{listener_.reset();broken_=false;}
  std::optional<std::uint16_t> ensureListener(const RuntimeEndpoint& e)override{
   if(!gate_())return {};
-  if(!listener_)listener_=TcpSocket::listenNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,stop_);
+  if(!listener_){
+   int error=0;
+   listener_=TcpSocket::listenNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,stop_,&error);
+   listenerFault_=error==WSAEADDRINUSE?SyncFault::portBusy:error==WSAEADDRNOTAVAIL?SyncFault::addressMissing:SyncFault::bindFailed;
+  }
   if(!listener_)return {};
-  const auto bound=listener_->localPort();if(!bound)return {};
+  const auto bound=listener_->localPort();if(!bound){resetListener();return {};}
   return bound;
  }
  std::unique_ptr<AuthenticatedChannelPort> accept(Deadline end)override{
   if(!listener_||!gate_())return {};
-  return wrap(listener_->acceptOne(end),true);
+  return wrap(listener_->acceptOne(end,&broken_),true);
  }
  std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint& e,Deadline end)override{
   if(!gate_())return {};

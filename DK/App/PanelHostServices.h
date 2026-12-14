@@ -20,6 +20,7 @@ public:
  virtual bool setTrayIconVisible(bool)noexcept{return false;}
  virtual bool trayIconVisible()const noexcept{return true;}
  virtual void notifySyncClipReceived(std::int64_t)noexcept{}
+ virtual void notifySyncStatus(const wchar_t*,const wchar_t*)noexcept{}
  virtual void resolvePasteTarget(HWND&,HWND&,DWORD)noexcept=0;
  virtual void notifyHistoryDeleted(std::int64_t)noexcept=0;
  virtual bool darkSystem()noexcept=0;

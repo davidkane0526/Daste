@@ -71,6 +71,7 @@ inline bool inviteSecretMatches(std::string_view a,std::string_view b)noexcept{
 }
 enum class InvitePhase { idle, starting, listening, connecting, paired, expired, cancelled, failed, denied };
 struct InviteControl {
+ std::atomic<SyncFault> fault{SyncFault::none};
  std::atomic_bool stop{false};
  std::atomic<InvitePhase> phase{InvitePhase::idle};
  std::atomic<std::uint16_t> boundPort{0};

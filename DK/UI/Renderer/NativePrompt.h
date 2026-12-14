@@ -94,19 +94,20 @@ struct Modal {
  }
  void stopHdr(HWND hwnd,bool restore){
   if(hdrTransition)return;hdrTransition=true;hdrSurface.reset();
-  hdrMonitor=nullptr;
   if(restore){lastOutput=1;dialogChrome::refresh(hwnd,dark,false,materialMode);}
   hdrTransition=false;
  }
  bool startHdr(HWND hwnd){
-  if(!requestHdr||hdrTransition||!materialMode||!dialogChrome::materialAllowed(false))return false;
-  const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
-  const auto white=display::calibratedWhite(display::query(monitor).capability);
+  if(!requestHdr||hdrTransition)return false;
+  // Remember even an SDR or failed probe. The timer stops on SDR, so a
+  // same-DPI drag to another display must re-arm it without polling.
+  hdrMonitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+  if(!materialMode||!dialogChrome::materialAllowed(false))return false;
+  const auto white=display::calibratedWhite(display::query(hdrMonitor).capability);
   RECT r{};if(!white||!GetClientRect(hwnd,&r)||r.right<=0||r.bottom<=0)return false;
   hdrTransition=true;dialogChrome::clearKeyed(hwnd);
   bool ok=hdrSurface.start(hwnd,r.right,r.bottom,float(GetDpiForWindow(hwnd)),dark,8,true,false,white);
   ok=ok&&hdrSurface.hdrActive()&&paintHdr(hwnd);
-  if(ok)hdrMonitor=monitor;
   hdrTransition=false;
   if(!ok)stopHdr(hwnd,true);return ok;
  }
@@ -189,6 +190,13 @@ struct Modal {
   case WM_PAINT:if(s->hdrSurface.hdrActive()&&!s->hdrTransition){PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);if(!s->paintHdr(hwnd)){s->stopHdr(hwnd,true);KillTimer(hwnd,hdrTimer);}return TRUE;}break;
   case WM_SIZE:if(s->hdrSurface.hdrActive()&&!s->hdrTransition){s->stopHdr(hwnd,true);if(s->requestHdr)SetTimer(hwnd,hdrTimer,80,nullptr);}break;
   case WM_DESTROY:KillTimer(hwnd,hdrTimer);s->stopHdr(hwnd,false);break;
+  case WM_MOVE:
+   if(s->requestHdr&&!s->hdrTransition&&!s->hdrSurface.hdrActive()&&MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)!=s->hdrMonitor)
+    SetTimer(hwnd,hdrTimer,80,nullptr);
+   break;
+  case WM_POWERBROADCAST:
+   if(wp!=PBT_APMRESUMEAUTOMATIC||!s->requestHdr)return FALSE;
+   [[fallthrough]];
   case WM_DISPLAYCHANGE:case WM_DPICHANGED:case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:
    if(s->hdrTransition)return FALSE;
    s->stopHdr(hwnd,true);if(s->requestHdr)SetTimer(hwnd,hdrTimer,80,nullptr);return FALSE;

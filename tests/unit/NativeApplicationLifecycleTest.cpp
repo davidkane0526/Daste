@@ -1,3 +1,4 @@
+#include "../../DK/Services/NativeStartupCommand.h"
 #include "../../DK/Services/NativeApplicationLifecycle.h"
 #include "../../DK/Services/NativeStartupSelection.h"
 #include <cassert>
@@ -23,7 +24,31 @@ struct Settings:ISettingsStore{
  std::u16string text(std::u16string_view key,std::u16string_view fallback)override{auto it=saved.find(std::u16string(key));return it==saved.end()?std::u16string(fallback):it->second;}
  bool setText(std::u16string_view k,std::u16string_view v)override{if(!appSettingKey(k))return false;saved[std::u16string(k)]=v;return true;}
 };
+void startupProfileTest(){
+ const std::wstring exe=L"C:\\Program Files\\Daste\\Daste.exe";
+ const std::wstring profile=L"D:\\Test space\\\u4e34\u65f6";
+ const std::wstring original=L"\""+exe+L"\"";
+ assert(nativeStartupCommand(exe,L"",false)==original);
+ const auto expected=original+L" --profile-dir \""+profile+L"\"";
+ for(const auto& suffix:{L"",L"\\",L"\\\\",L"/"})assert(nativeStartupCommand(exe,profile+suffix,false)==expected);
+ for(const auto& invalid:{L"relative",L"Z:\\",L"Z:local",L"Z:\\a:b",L"X:\\a\"b",L"X:\\a\nb",L"X:\\a\rb"})
+  assert(nativeStartupCommand(exe,invalid,false).empty());
+ for(const auto& bad:{L"",L"x\"y",L"x\ry",L"x\ny",L"x\\"})assert(nativeStartupCommand(bad,profile,false).empty());
+ assert(nativeStartupCommand(exe,profile+L'\0'+L"b",false).empty());
+ assert(nativeStartupCommand(exe+L'\0'+L"b",profile,false).empty());
+ assert(nativeStartupCommand(exe,L"C:\\"+std::wstring(260,L'x'),false).empty());
+ assert(nativeStartupCommand(exe,profile,true).empty());
+ for(const auto& arg:{L"--isolated-peer",L"--no-consent-prompt",L"--self-test",L"--self-test-acrylic"})
+  assert(transientStartupArgument(arg));
+ assert(!transientStartupArgument(L"--profile-dir")&&!transientStartupArgument(L"--fresh"));
+ using S=StartupState;
+ assert(canChangeNativeStartup(true,true,S::disabled)&&canChangeNativeStartup(true,true,S::enabled));
+ assert(!canChangeNativeStartup(true,true,S::otherOrUnavailable));
+ assert(canChangeNativeStartup(false,true,S::otherOrUnavailable)); // normal UI still requires confirmation
+ for(auto s:{S::disabled,S::enabled,S::otherOrUnavailable})assert(!canChangeNativeStartup(false,false,s)&&!canChangeNativeStartup(true,false,s));
+}
 int main(){
+ startupProfileTest();
  for(int failure=1;failure<=3;++failure)for(bool raises:{false,true}){
   Parts p;p.fail=failure;p.raises=raises;NativeApplicationLifecycle life(p);
   assert(!life.start(true,true)&&life.state()==NativeApplicationState::failed);

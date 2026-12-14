@@ -2,6 +2,37 @@
 #include "ArchiveImageFixtures.h"
 #include "../../DK/Adapters/Win32ExtendedHdrPixels.h"
 #include <cassert>
+#include <iostream>
+#include "AvifHdrFixtures.h"
+namespace {
+// Independent native probe. The optional HEIF/AV1 extensions need not exist
+// in Windows CI; on a capable system, returning an empty thumbnail must fail.
+bool nativeAvifHalf(const std::uint8_t* bytes,UINT len){
+ using Microsoft::WRL::ComPtr;
+ ComPtr<IWICImagingFactory> factory;ComPtr<IWICStream> stream;
+ ComPtr<IWICBitmapDecoder> decoder;ComPtr<IWICBitmapFrameDecode> frame;
+ WICPixelFormatGUID format{};UINT contexts=0;WICRect first{0,0,64,1};BYTE row[64*8]{};
+ return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())))&&
+  SUCCEEDED(factory->CreateStream(stream.GetAddressOf()))&&SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes),len))&&
+  SUCCEEDED(factory->CreateDecoder(GUID_ContainerFormatHeif,nullptr,decoder.GetAddressOf()))&&
+  SUCCEEDED(decoder->Initialize(stream.Get(),WICDecodeMetadataCacheOnDemand))&&SUCCEEDED(decoder->GetFrame(0,frame.GetAddressOf()))&&
+  SUCCEEDED(frame->GetPixelFormat(&format))&&IsEqualGUID(format,GUID_WICPixelFormat64bppRGBAHalf)&&
+  frame->GetColorContexts(0,nullptr,&contexts)==S_OK&&contexts==0&&
+  SUCCEEDED(frame->CopyPixels(&first,sizeof(row),sizeof(row),row));
+}
+template<std::size_t N>void checkAvif(const std::uint8_t(&bytes)[N],bool red){
+ if(!nativeAvifHalf(bytes,static_cast<UINT>(N))){
+  std::cout<<"SKIP native AVIF half: no compatible WIC output for "<<(red?"PQ":"HLG")<<"\n";return;
+ }
+ const auto t=dk::extendedHdrThumbnail("image/avif",bytes,N,16);
+ assert(t.width==16&&t.height==16&&t.hdrWidth==16&&t.hdrHeight==16&&t.hdrPixels);
+ assert(t.hdrEncoding==dk::Thumbnail::HdrEncoding::scRgb&&t.hdrPixels->size()==16*16*4);
+ const auto& c=*t.hdrPixels;
+ assert(c[0]>0x3c00&&c[0]<0x7c00&&c[3]==0x3c00);
+ if(red)assert((c[2]>=0x8000||c[2]<0x3c00)&&t.bgra.at(2)>t.bgra.at(0));
+ else assert(c[0]==c[1]&&c[1]==c[2]);
+}
+}
 int main(){
  const auto& png=dk::test_image::png;
  auto t=dk::pngThumbnail(png,sizeof(png));
@@ -44,4 +75,15 @@ int main(){
  assert(dk::extendedHdrName("image/jxr")&&!dk::extendedHdrName("FileNameW"));
  assert(!dk::extendedHdrThumbnail("image/jxr",pq,sizeof(pq),160).width);
  assert(!dk::extendedHdrThumbnail("image/avif",pq,sizeof(pq),160).width);
+ assert(dk::hdrFloatProfileAllowed(true,S_OK,0));
+ assert(!dk::hdrFloatProfileAllowed(true,S_OK,1)&&!dk::hdrFloatProfileAllowed(true,S_FALSE,0));
+ assert(!dk::hdrFloatProfileAllowed(true,WINCODEC_ERR_UNSUPPORTEDOPERATION,0));
+ assert(dk::hdrFloatProfileAllowed(false,WINCODEC_ERR_UNSUPPORTEDOPERATION,0));
+ const auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);assert(SUCCEEDED(init));
+ checkAvif(dk::test_image::pqRedAvif,true);
+ checkAvif(dk::test_image::hlgGreyAvif,false);
+ const auto& sdr=dk::test_image::sdrGreyAvif;
+ assert(!dk::extendedHdrThumbnail("image/avif",sdr,sizeof(sdr),16).hdrPixels);
+ assert(!dk::extendedHdrThumbnail("FileNameW",dk::test_image::pqRedAvif,sizeof(dk::test_image::pqRedAvif),16).width);
+ CoUninitialize();
 }

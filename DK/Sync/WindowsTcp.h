@@ -32,7 +32,7 @@ class TcpSocket {
  bool cancelled()const noexcept{return stop_&&stop_->load();}
  using Clock=std::chrono::steady_clock;
  bool nonblocking(){u_long on=1;return ioctlsocket(s_,FIONBIO,&on)==0;}
- bool wait(bool writing,Clock::time_point deadline){
+ bool wait(bool writing,Clock::time_point deadline,bool* failed=nullptr){
   if(s_==INVALID_SOCKET||cancelled())return false;
   for(;;){
    if(cancelled())return false;
@@ -42,7 +42,7 @@ class TcpSocket {
    timeval tv{static_cast<long>(left/1000000),static_cast<long>(left%1000000)};
    fd_set ready,errors;FD_ZERO(&ready);FD_ZERO(&errors);FD_SET(s_,&ready);FD_SET(s_,&errors);
    int n=select(0,writing?nullptr:&ready,writing?&ready:nullptr,&errors,&tv);
-   if(n==SOCKET_ERROR||FD_ISSET(s_,&errors))return false;
+   if(n==SOCKET_ERROR||FD_ISSET(s_,&errors)){if(failed)*failed=true;return false;}
    if(n>0&&FD_ISSET(s_,&ready))return !cancelled();
   }
  }
@@ -72,14 +72,18 @@ public:
   return out;
  }
  // Explicit IPv4 interface only: never bind to all adapters. Port zero is for fixtures.
- static std::optional<TcpSocket> listenNumeric(const std::wstring& address,std::uint16_t port,std::shared_ptr<const std::atomic_bool> stop={}){
+ static std::optional<TcpSocket> listenNumeric(const std::wstring& address,std::uint16_t port,std::shared_ptr<const std::atomic_bool> stop={},int* bindError=nullptr){
+  if(bindError)*bindError=0;
   sockaddr_in a{};a.sin_family=AF_INET;a.sin_port=htons(port);
   if(InetPtonW(AF_INET,address.c_str(),&a.sin_addr)!=1||(stop&&stop->load()))return {};
   const auto host=ntohl(a.sin_addr.s_addr);
   if((host>>24)==0||(host>>24)>=224)return {}; // No wildcard, broadcast or multicast.
   TcpSocket out(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP),std::move(stop));if(out.s_==INVALID_SOCKET||!out.nonblocking())return {};
   BOOL exclusive=TRUE;if(setsockopt(out.s_,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<const char*>(&exclusive),sizeof(exclusive))!=0)return {};
-  if(bind(out.s_,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0||listen(out.s_,4)!=0)return {};
+  if(bind(out.s_,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0||listen(out.s_,4)!=0){
+   if(bindError)*bindError=WSAGetLastError();
+   return {};
+  }
   if(out.cancelled())return {};
   return out;
  }
@@ -87,11 +91,16 @@ public:
  std::uint16_t localPort()const{
   sockaddr_in a{};int n=sizeof(a);return getsockname(s_,reinterpret_cast<sockaddr*>(&a),&n)==0&&a.sin_family==AF_INET?ntohs(a.sin_port):0;
  }
- std::optional<TcpSocket> acceptOne(Deadline deadline){
-  while(wait(false,deadline)){
+ std::optional<TcpSocket> acceptOne(Deadline deadline,bool* broken=nullptr){
+  if(broken)*broken=false;
+  while(wait(false,deadline,broken)){
    TcpSocket out(accept(s_,nullptr,nullptr),stop_);
    if(out.s_!=INVALID_SOCKET){if(!out.nonblocking()||out.cancelled())return {};return out;}
-   if(WSAGetLastError()!=WSAEWOULDBLOCK)return {};
+   const auto error=WSAGetLastError();
+   if(error!=WSAEWOULDBLOCK){
+    if(broken&&error!=WSAECONNRESET&&error!=WSAECONNABORTED)*broken=true;
+    return {};
+   }
   }
   return {};
  }

@@ -23,7 +23,7 @@ public static class DasteAcceptanceProbe {
   var rows=new List<Dictionary<string,long>>();
   EnumWindows((h,l)=>{
    uint p;GetWindowThreadProcessId(h,out p);
-   if(Array.IndexOf(pids,p)<0||!IsWindowVisible(h))return true;
+   if(Array.IndexOf(pids,p)<0 || (!IsWindowVisible(h) && GetProp(h,"Daste.SyncWorkers")==IntPtr.Zero))return true;
    var row=new Dictionary<string,long>();
    foreach(string name in props){long n=GetProp(h,name).ToInt64();if(n!=0)row[name]=n;}
    if(row.Count>0){row["processId"]=p;rows.Add(row);}
@@ -34,8 +34,11 @@ public static class DasteAcceptanceProbe {
 }
 '@
 }
-$props=@('Daste.HdrPreference','Daste.HdrRequested','Daste.HdrOutput','Daste.HdrWhiteLevel',
- 'Daste.HdrImageOutput','Daste.MenuHdrOutput','Daste.DialogHdrOutput','Daste.RenderGeneration',
+# The three background-host Sync* values below encode count/state + 1.
+# No peer identity, endpoint or clipboard payload is sampled.
+$props=@('Daste.SyncWorkers','Daste.SyncOnline','Daste.SyncStatus',
+ 'Daste.HdrPreference','Daste.HdrRequested','Daste.HdrOutput','Daste.HdrWhiteLevel',
+ 'Daste.HdrDisplayState','Daste.HdrImageOutput','Daste.MenuHdrOutput','Daste.DialogHdrOutput','Daste.RenderGeneration',
  'Daste.FrameRecovery','Daste.SyncOnlineCount','Daste.SyncWorkerCount','Daste.SyncSentCount',
  'Daste.SyncReceivedCount','Daste.SyncPendingCount','Daste.SyncEnabledState','Daste.ReceiveClipboardState')
 $report=[ordered]@{schema=1;label=$Label;startedUtc=[DateTime]::UtcNow.ToString('o');samples=@()}

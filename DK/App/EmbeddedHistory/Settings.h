@@ -40,8 +40,9 @@ int startupState(){return static_cast<int>(dk::panel::backend().startup().state(
 void toggleStartup(HWND hwnd){
  wchar_t debug[4]{};if(GetEnvironmentVariableW(L"DASTE_DEBUG_SESSION",debug,4)==1&&debug[0]==L'1'){prompt(hwnd,tr(L"Startup changes are disabled in debug sessions."),L"Daste",MB_OK);return;}
  auto& startup=dk::panel::backend().startup();const auto state=startup.state();
+ if(!startup.canChange(state)){prompt(hwnd,language?L"临时会话或其他配置的启动项不能在此更改。":L"Startup changes are unavailable in this session or for another profile.",L"Daste",MB_OK|MB_ICONINFORMATION);return;}
  if(state==dk::StartupState::otherOrUnavailable&&prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
- if(startup.setEnabled(state==dk::StartupState::disabled)==dk::StartupChange::failed)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
+ if(startup.setEnabled(state==dk::StartupState::disabled)!=dk::StartupChange::changed)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
 void resizePanelWidth(HWND hwnd){
  if(transition.active())settleTransition(hwnd);

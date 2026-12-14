@@ -43,7 +43,8 @@ public static class BinaryReplayWindow {
  [DllImport("user32.dll")] private static extern bool EnumWindows(Callback cb,IntPtr l);
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,StringBuilder s,int n);
- [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h,string name);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
  public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
@@ -106,6 +107,49 @@ function Test-ExplorerRestart($p,[string]$kind){
  [ordered]@{old_explorer_pid=$oldPid;new_explorer_pid=$newPid;actual_restart=($newPid -ne 0 -and $newPid -ne $oldPid);tray_recovered=$recovered} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath "$kind-explorer.json") -Encoding utf8
  if(-not $recovered){throw "$kind actual Explorer tray recovery failed"}
 }
+function Test-DuplicateLaunch($incumbent,[string]$exe,[IntPtr]$panel){
+ # Run only against the freshly staged candidate, in this disposable
+ # session. Use a second physical EXE path and the normal global lease.
+ $peerDir=Join-Path $root 'duplicate'
+ Expand-Archive -LiteralPath $candidate -DestinationPath $peerDir
+ $peerExe=Join-Path $peerDir 'Daste.exe'
+ if($peerExe -eq $exe -or (Get-FileHash -LiteralPath $peerExe).Hash -ne (Get-FileHash -LiteralPath $exe).Hash){throw 'Invalid duplicate launch fixture'}
+ # RenderRows is published only for a successfully drawn, loaded frame.
+ # A panel already parked due to lost focus needs no close request.
+ $ready=[Diagnostics.Stopwatch]::StartNew()
+ while($true){
+  if($incumbent.HasExited -or [BinaryReplayWindow]::Pid($panel) -ne $incumbent.Id){throw 'Initial panel owner lost'}
+  if(-not [BinaryReplayWindow]::IsWindowVisible($panel)){break}
+  if([BinaryReplayWindow]::GetProp($panel,'Daste.RenderRows') -ne [IntPtr]::Zero){
+   if([BinaryReplayWindow]::Pid($panel) -ne $incumbent.Id -or -not [BinaryReplayWindow]::PostMessage($panel,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Panel close request failed'}
+   break
+  }
+  if($ready.ElapsedMilliseconds -ge 15000){throw 'Visible panel never reached a loaded frame'}
+  Start-Sleep -Milliseconds 100
+ }
+ $clock=[Diagnostics.Stopwatch]::StartNew()
+ $peer=Start-Process -FilePath $peerExe -ArgumentList '--fresh' -WorkingDirectory $peerDir -PassThru
+ try{
+  if(-not $peer.WaitForExit(10000)){throw 'Rejected duplicate remained alive'}
+  $exitMs=$clock.ElapsedMilliseconds
+  if($peer.ExitCode -ne 1){throw "Unexpected duplicate exit: $($peer.ExitCode)"}
+  $logs=Join-Path $env:LOCALAPPDATA 'Daste\Diagnostics'
+  $peerLog=@(Get-ChildItem -LiteralPath $logs -Filter "Daste-*-$($peer.Id).log" -File)
+  if($peerLog.Count -ne 1){throw 'Duplicate diagnostic missing'}
+  $events=Get-Content -LiteralPath $peerLog[0].FullName -Raw
+  if($events -notmatch ' launch_blocked_by_host ' -or $events -notmatch ' process_return ' -or $events -match ' (host_running|capture_worker_started|unhandled_exception|cpp_terminate) '){throw 'Duplicate did not reject cleanly'}
+  # Six 500 ms scans terminate a genuinely competing host. A rejected
+  # process must exit promptly; the incumbent must still own its tray.
+  if($exitMs -ge 2500){throw "Duplicate exceeded host dwell budget: $exitMs ms"}
+  Start-Sleep -Milliseconds 3500
+  $shell=[BinaryReplayWindow]::Find([uint32]$incumbent.Id,'Daste.NativeHost.Message.1',$false)
+  if($incumbent.HasExited -or $shell -eq [IntPtr]::Zero -or -not [BinaryReplayWindow]::HasTrayIcon($shell)){throw 'Incumbent stopped on duplicate launch'}
+  if([BinaryReplayWindow]::Find([uint32]$incumbent.Id,'DasteEmbeddedHistory',$true) -ne [IntPtr]::Zero){throw 'Closed panel did not stay hidden'}
+  [ordered]@{duplicate_exit_ms=$exitMs;duplicate_exit_code=$peer.ExitCode;incumbent_pid=$incumbent.Id;tray_alive=$true;panel_hidden=$true} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'candidate-duplicate.json') -Encoding utf8
+ }finally{
+  if(-not $peer.HasExited){$peer.Kill();$peer.WaitForExit()}
+ }
+}
 function Replay([string]$exe,[string]$kind){
  $env:DASTE_CI_OLD_PROFILE=if($kind -eq 'old'){'1'}else{'0'}
  $profile=Join-Path $env:LOCALAPPDATA $(if($kind -eq 'old'){'DasteNative'}else{'Daste'})
@@ -127,6 +171,7 @@ function Replay([string]$exe,[string]$kind){
    Start-Sleep -Milliseconds 150
   }
   if($panel -eq [IntPtr]::Zero){throw "$kind actual panel never appeared"}
+  if($kind -eq 'candidate'){Test-DuplicateLaunch $p $exe $panel}
   Invoke-Producer '--ci-copy-parity'
   Invoke-Producer '--ci-copy-burst'
   Invoke-Producer '--ci-copy-public'

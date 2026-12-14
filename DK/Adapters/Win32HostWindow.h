@@ -18,6 +18,9 @@ private:
   if(msg==WM_NCCREATE){auto* cs=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(cs->lpCreateParams));}
   auto* self=reinterpret_cast<HostWindow*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
   if(self&&(msg==WM_CLIPBOARDUPDATE||msg==WM_APP+51)){if(self->handler_)self->handler_(self->context_,msg);return 0;}
+  if(self&&self->shell_&&msg==WM_POWERBROADCAST&&(wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND)){
+   self->shell_(self->shellContext_,msg,wp,lp);return TRUE;
+  }
   if(self&&self->shell_&&(msg==WM_HOTKEY||msg==WM_APP+52||msg==WM_COMMAND||(self->taskbarCreated_&&msg==self->taskbarCreated_))){self->shell_(self->shellContext_,msg,wp,lp);return 0;}
   if(msg==WM_NCDESTROY){
    SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);

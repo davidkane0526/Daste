@@ -42,11 +42,22 @@ inline Snapshot query(HMONITOR monitor) noexcept {
    }
    if(matches==1&&target){
     result.capability.topologyKnown=true;
-    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO ac{};
-    ac.header.type=DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;ac.header.size=sizeof(ac);
-    ac.header.adapterId=target->adapterId;ac.header.id=target->id;
-    if(DisplayConfigGetDeviceInfo(&ac.header)==ERROR_SUCCESS){
-     result.capability.advancedKnown=true;result.capability.advancedSupported=ac.advancedColorSupported!=0;result.capability.advancedEnabled=ac.advancedColorEnabled!=0;
+    // Read-only WinGDI DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 (type 15).
+    // Keep the ABI local: older SDKs and Win10 targets omit this declaration.
+    struct ColorInfo2 { DISPLAYCONFIG_DEVICE_INFO_HEADER header;UINT32 flags,encoding,bits,mode; };
+    static_assert(sizeof(ColorInfo2)==36);
+    ColorInfo2 ac2{};
+    ac2.header.type=static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(15);ac2.header.size=sizeof(ac2);
+    ac2.header.adapterId=target->adapterId;ac2.header.id=target->id;
+    if(DisplayConfigGetDeviceInfo(&ac2.header)==ERROR_SUCCESS){
+     result.capability.advancedColor2(ac2.flags,ac2.mode);
+    }else{
+     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO ac{};
+     ac.header.type=DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;ac.header.size=sizeof(ac);
+     ac.header.adapterId=target->adapterId;ac.header.id=target->id;
+     if(DisplayConfigGetDeviceInfo(&ac.header)==ERROR_SUCCESS){
+      result.capability.advancedKnown=true;result.capability.advancedSupported=ac.advancedColorSupported!=0;result.capability.advancedEnabled=ac.advancedColorEnabled!=0;
+     }
     }
     DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
     white.header.type=DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;white.header.size=sizeof(white);
