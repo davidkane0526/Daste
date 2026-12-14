@@ -5,16 +5,23 @@
 #include <string_view>
 
 namespace dk::mcp {
+struct Envelope {
+ enum class Kind { malformed,invalid,request,notification,response };
+ Kind kind=Kind::malformed;
+ bool initialize=false;
+ std::string version,method,name;
+};
 class Protocol {
  using V=json::Value;
  enum class Legacy { fresh, announced, ready };
  Legacy legacy_=Legacy::fresh;
+ std::string_view negotiated_;
  static constexpr auto modern="2026-07-28";
  static constexpr auto preferred="2025-11-25";
  static constexpr auto prior="2025-06-18";
  static constexpr auto versions=R"(["2026-07-28","2025-11-25","2025-06-18"])";
  static constexpr auto identity=R"({"name":"daste-diagnostics","version":"1.0.0"})";
- static constexpr auto features=R"("capabilities":{"tools":{"listChanged":false}})";
+ static constexpr auto features=R"("capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}})";
  static constexpr auto cache=R"("ttlMs":0,"cacheScope":"private",)";
  static bool versionDate(std::string_view s) {
   if(s.size()!=10)return false;
@@ -36,7 +43,7 @@ class Protocol {
  static std::string response(const std::string& id,bool current,const std::string& fields) {
   std::string out=prefix(id)+R"("result":{)";
   if(current) {
-   out+=R"("resultType":"complete")";
+   out+=R"("resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":)";out+=identity;out+="}";
    if(!fields.empty())out+=",";
   }
   return out+fields+"}}";
@@ -51,10 +58,36 @@ class Protocol {
   return true;
  }
 public:
+ bool initialized()const noexcept{return legacy_!=Legacy::fresh;}
+ bool ready()const noexcept{return legacy_==Legacy::ready;}
+ std::string_view version()const noexcept{return negotiated_;}
+ static Envelope inspect(std::string_view line) {
+  using K=Envelope::Kind;
+  Envelope e;V root;
+  if(!json::Decoder(line).decode(root))return e;
+  e.kind=K::invalid;
+  if(!root.is(V::object)||!root["jsonrpc"].is("2.0"))return e;
+  const auto& id=root["id"];const auto& method=root["method"];
+  const bool request=id.is(V::integer)||id.is(V::string);
+  const bool error=!root["error"].is(V::missing),result=!root["result"].is(V::missing);
+  if(!method.is(V::string)){
+   if(method.is(V::missing)&&request&&(error!=result))e.kind=K::response;
+   return e;
+  }
+  if(result||error||(!request&&!id.is(V::missing))||id.text.size()>256)return e;
+  e.kind=request?K::request:K::notification;
+  e.method=method.text;e.initialize=request&&method.is("initialize");
+  const auto& p=root["params"];
+  const auto& v=p["_meta"]["io.modelcontextprotocol/protocolVersion"];
+  if(v.is(V::string))e.version=v.text;
+  const auto& name=p[method.is("resources/read")?"uri":"name"];
+  if(name.is(V::string))e.name=name.text;
+  return e;
+ }
  static std::string malformed() {return fail("null",-32700,"Parse error");}
  // All metadata is request-local. Only clients using the legacy handshake
- // have a lifecycle, scoped to one stdio process, not the desktop session.
- std::string message(std::string_view line,ReadSnapshot read) {
+ // have a lifecycle scoped to one STDIO process or HTTP session.
+ std::string message(std::string_view line,const ReadSnapshot& read,const ReadSelection& selected={},const ReadImage& image={}) {
   V root;
   if(!json::Decoder(line).decode(root))return malformed();
   const auto& method=root["method"];const auto& idValue=root["id"];
@@ -86,11 +119,10 @@ public:
    if(!capabilities.is(V::object)||(!client.is(V::missing)&&!clientInfo(client)))return bad();
   } else if(!capabilities.is(V::missing)||!client.is(V::missing))return bad();
   const auto ok=[&](const std::string& fields){return response(id,current,fields);};
-  if(method.is("ping"))return accepts(p,{})?ok(""):bad();
+  if(method.is("ping"))return current?unknown():accepts(p,{})?ok(""):bad();
   if(current&&method.is("server/discover")) {
    if(!accepts(p,{}))return bad();
-   return ok(std::string(cache)+R"("supportedVersions":)"+versions+","+features+
-             R"(,"_meta":{"io.modelcontextprotocol/serverInfo":)"+identity+"}");
+   return ok(std::string(cache)+R"("supportedVersions":)"+versions+","+features);
   }
   if(!current&&method.is("initialize")) {
    if(legacy_!=Legacy::fresh)return fail(id,-32600,"Already initialized");
@@ -98,7 +130,8 @@ public:
    if(!requested.is(V::string)||!versionDate(requested.text)||!p["capabilities"].is(V::object)||
       !clientInfo(p["clientInfo"]))return bad();
    legacy_=Legacy::announced;
-   return ok(R"("protocolVersion":)"+json::quote(requested.is(prior)?prior:preferred)+","+
+   negotiated_=requested.is(prior)?prior:preferred;
+   return ok(R"("protocolVersion":)"+json::quote(negotiated_)+","+
              features+R"(,"serverInfo":)"+identity);
   }
   if(!current&&legacy_!=Legacy::ready)return fail(id,-32600,"Initialize first");
@@ -107,6 +140,22 @@ public:
    if(!accepts(p,{}))return bad();
    return ok(std::string(current?cache:"")+R"("tools":)"+toolList());
   }
+  if(method.is("resources/list")||method.is("resources/templates/list")) {
+   if(!accepts(p,{}))return bad();
+   return ok(std::string(current?cache:"")+(method.is("resources/list")?
+      R"("resources":)"+resourceList():std::string{R"("resourceTemplates":[])" }));
+  }
+  if(method.is("resources/read")) {
+   if(!accepts(p,{"uri"})||!p["uri"].is(V::string))return bad();
+   const auto* tool=findResource(p["uri"].text);
+   if(!tool)return fail(id,-32002,"Resource not found");
+   auto value=evaluate(*tool,read,selected,image);
+   if(!value.success)return fail(id,-32002,"Resource unavailable");
+   if(!value.image.empty())return ok(std::string(current?cache:"")+R"("contents":[{"uri":)"+json::quote(tool->uri)+
+      R"(,"mimeType":"image/png","blob":")"+value.image+R"("}])");
+   return ok(std::string(current?cache:"")+R"("contents":[{"uri":)"+json::quote(tool->uri)+
+      R"(,"mimeType":"application/json","text":)"+json::quote(value.data)+"}]");
+  }
   if(method.is("tools/call")) {
    if(!accepts(p,{"name","arguments"})||!p["name"].is(V::string))return bad();
    const auto* tool=findTool(p["name"].text);
@@ -114,7 +163,7 @@ public:
    const auto& args=p["arguments"];
    if(!args.is(V::missing)&&!args.is(V::object))return bad();
    if(!args.fields.empty())return ok(toolError("This read-only tool accepts no arguments."));
-   return ok(call(*tool,read));
+   return ok(call(*tool,read,selected,image));
   }
   return unknown();
  }
@@ -127,13 +176,13 @@ class Framer {
  std::string line_;
  bool overflow_=false;
 public:
- template<class Send>bool feed(std::string_view bytes,ReadSnapshot read,Send&& send) {
+ template<class Send>bool feed(std::string_view bytes,const ReadSnapshot& read,Send&& send,const ReadSelection& selected={},const ReadImage& image={}) {
   for(char c:bytes) {
    if(c=='\n') {
     if(!line_.empty()&&line_.back()=='\r')line_.pop_back();
-    auto out=overflow_?Protocol::malformed():protocol_.message(line_,read);
+    auto out=overflow_?Protocol::malformed():protocol_.message(line_,read,selected,image);
     line_.clear();overflow_=false;
-    if(!out.empty()){out+='\n';if(!send(out))return false;}
+    if(!out.empty()){out+='\n';const bool sent=send(out);app::selected_text::erase(out.data(),out.size());if(!sent)return false;}
    } else if(!overflow_) {
     if(line_.size()==json::maxFrame)overflow_=true;
     else line_+=c;

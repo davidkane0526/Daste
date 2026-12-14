@@ -15,12 +15,23 @@ inline int runMcpStdio() noexcept {
   if(GetFileType(input)!=FILE_TYPE_PIPE || GetFileType(output)!=FILE_TYPE_PIPE || input==output)return 65;
   BrokerRole role;
   if(!role)return 66;
-  const auto send=[output](std::string_view bytes) {
+  diagnostic_pipe::BrokerProof proof;
+  const mcp::ReadSnapshot read=[&proof]{return readNativeDiagnosticSnapshot(&proof);};
+  bool awaitingReply=false;
+  const mcp::ReadSelection selected=[&proof,input,&awaitingReply](app::selected_text::Frame& frame){
+   awaitingReply=true;return proof.selected(frame,input);
+  };
+  const mcp::ReadImage image=[&proof,input,&awaitingReply](app::selected_image::Frame& frame){
+   awaitingReply=true;return proof.selectedImage(frame,input);
+  };
+  const auto send=[input,output,&proof,&awaitingReply](std::string_view bytes) {
+   if(std::exchange(awaitingReply,false)&&!diagnostic_pipe::inputOpen(input))return false;
    while(!bytes.empty()) {
     DWORD wrote=0;
     if(!WriteFile(output,bytes.data(),static_cast<DWORD>(bytes.size()),&wrote,nullptr)||!wrote)return false;
     bytes.remove_prefix(wrote);
    }
+   proof.replied();
    return true;
   };
   mcp::Framer framer;
@@ -31,7 +42,7 @@ inline int runMcpStdio() noexcept {
     const auto e=GetLastError();return e==ERROR_BROKEN_PIPE||e==ERROR_NO_DATA?0:67;
    }
    if(!got)return 0;
-   if(!framer.feed({bytes,got},readNativeDiagnosticSnapshot,send))return 68;
+   if(!framer.feed({bytes,got},read,send,selected,image))return 68;
   }
  } catch(...) {return 69;}
 }

@@ -169,6 +169,14 @@ void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
  if(!currentSearchForAction(hwnd))return;
  auto id=page.rows[layout.selected].id;auto multiple=selection.size()>1;HMENU menu=CreatePopupMenu();if(!menu)return;
+ auto* mcpOwner=currentMcp();
+ const auto mcpRevision=page.rows[layout.selected].crc;
+ const auto mcpTicket=mcpOwner?mcpOwner->selectionRequest():0;
+ const bool mcpImage=mcpTicket&&mcpOwner->selectionWantsImage(mcpTicket);
+ if(mcpTicket&&mcpEligibleCard(hwnd,id,mcpRevision,mcpImage)&&
+    AppendMenuW(menu,MF_STRING,26,mcpImage?(language?L"仅向 AI 分享图片预览…":L"Share this image preview with AI once..."):
+      (language?L"仅向 AI 分享这条文本…":L"Share this text with AI once...")))
+  SetPropW(hwnd,L"Daste.McpShareMenu",reinterpret_cast<HANDLE>(INT_PTR(mcpImage?2:1))); // visible command, never a ticket or card ID
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),1,tr(L"Paste"));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),2,tr(L"Paste as plain text"));
  HMENU transformMenu=nullptr;
@@ -229,6 +237,8 @@ void cardMenu(HWND hwnd,POINT pt){
      AppendMenuW(menu,MF_STRING,14,tr(L"Cancel picked card"));}
  }
  busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+ RemovePropW(hwnd,L"Daste.McpShareMenu");
+ if(selected==26){beginMcpProof(hwnd,mcpOwner,mcpTicket,id,mcpRevision,mcpImage);return;}
  if(selected==25){createNewClipDialog(hwnd);return;}
  if(layout.selected>=page.rows.size()||page.rows[layout.selected].id!=id)return;
  if(selected>=7401&&selected<=7408){pasteTransformedClip(hwnd,id,static_cast<int>(selected));return;}

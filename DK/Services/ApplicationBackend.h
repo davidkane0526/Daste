@@ -25,6 +25,10 @@ public:
  virtual ~IHistoryReadSession()=default;
  virtual std::pair<PanelPage,PanelPage> queryLayers(std::string_view text,std::int64_t before,std::size_t limit,int kind,std::int64_t board,bool favorites,const std::atomic_bool& cancel)=0;
  virtual ClipDetail detail(std::int64_t id,const std::atomic_bool& cancel)=0;
+ // A read-only check of ONE explicitly approved visible card. No fallback
+ // to preview, paste, clipboard or a different data provider.
+ virtual bool matchesLocalRaster(std::int64_t,std::int64_t){return false;}
+ virtual bool matchesLocalPlainText(std::int64_t,std::int64_t,std::u16string_view){return false;}
  virtual HistoryReadStats stats()const noexcept=0;
 };
 // One composition seam, not a monolithic service. Concrete providers own

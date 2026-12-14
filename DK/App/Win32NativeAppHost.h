@@ -13,6 +13,7 @@
 #include "../Adapters/Win32StandaloneProfile.h"
 #include "../Services/HistoryCommitted.h"
 #include "../Services/NativeMcpSession.h"
+#include "../Adapters/McpHttpServer.h"
 #include "../Services/AutoCaptureMailbox.h"
 namespace dk::app {
 class INativeApplicationUi {
@@ -173,6 +174,7 @@ public:
   };
   const auto mode=source_||review_||win32::isolatedHostScope()?McpLaunch::restricted:diagnosticsMode;
   NativeMcpSession sharing(bridge,sample,mode);
+  McpHttpServer http{sharing};sharing.bindHttp(&http);
   ui_.bindMcpSession(&sharing);
   if(mode==McpLaunch::commandLine&&sharing.state()!=McpSharing::live)diagnostics::line("mcp_bridge_unavailable");
   MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
@@ -202,7 +204,7 @@ public:
   }
   if(result<0)diagnostics::line("get_message_failed",GetLastError());
   else if(!lost)diagnostics::line("message_loop_quit",static_cast<DWORD>(msg.wParam));
-  KillTimer(nullptr,monitor);ui_.bindMcpSession(nullptr);sharing.disable();stop();diagnostics::line("host_stopped",result<0||lost?1:0);return result<0||lost?1:static_cast<int>(msg.wParam);
+  KillTimer(nullptr,monitor);ui_.bindMcpSession(nullptr);sharing.disable();sharing.bindHttp(nullptr);stop();diagnostics::line("host_stopped",result<0||lost?1:0);return result<0||lost?1:static_cast<int>(msg.wParam);
  }
  bool stop()noexcept{
   if(GetCurrentThreadId()!=owner_||!lifecycle_.stop())return false;

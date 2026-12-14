@@ -5,7 +5,7 @@ add_executable(Daste WIN32
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
   DASTE_STANDALONE_VERSION=193 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads
+target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads daste_mcp_http
   d2d1 dwrite user32 wtsapi32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
@@ -33,7 +33,11 @@ endif()
 install(TARGETS Daste RUNTIME DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/Daste.ui.json" DESTINATION ui COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/DasteUpdate.ps1" DESTINATION . COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt COMPONENT Native)
+# Carry the MIT notice in the existing file, preserving the update inventory.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" native_license)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llhttp/LICENSE" native_http_license)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" "${native_license}\n\nllhttp\n${native_http_license}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA193.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
 # Optional SDK bridge, built independently by the packaging script. When
 # absent, the native panel retains its Direct2D/Win32 material fallback.

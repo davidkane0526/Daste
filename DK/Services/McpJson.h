@@ -42,7 +42,7 @@ class Decoder {
  char peek() const { return p<in.size()?in[p]:'\0'; }
  char next() { check(p<in.size());return in[p++]; }
  bool eat(char c) { if(peek()!=c)return false;++p;return true; }
- void ws() { while(eat(' ')||eat('\t')||eat('\r')){} }
+ void ws() { while(eat(' ')||eat('\t')||eat('\r')||eat('\n')){} }
  bool digit() const { return peek()>='0'&&peek()<='9'; }
  void digits() { check(digit());do{++p;}while(digit()); }
  std::uint32_t hex4() {

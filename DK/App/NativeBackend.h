@@ -28,6 +28,12 @@ class NativeBackend final:public IApplicationBackend{
   ClipDetail detail(std::int64_t id,const std::atomic_bool& cancel)override{
    if(cancel.load())return {};NativeHistoryRepository repo(path_,true,&cancel);auto d=repo.detail(id);return cancel.load()?ClipDetail{}:std::move(d);
   }
+  bool matchesLocalRaster(std::int64_t id,std::int64_t revision)override{
+   NativeHistoryRepository repo(path_,true);return repo.matchesLocalRaster(id,revision);
+  }
+  bool matchesLocalPlainText(std::int64_t id,std::int64_t revision,std::u16string_view text)override{
+   NativeHistoryRepository repo(path_,true);return repo.matchesLocalPlainText(id,revision,text);
+  }
   HistoryReadStats stats()const noexcept override{return {};}
  };
  class Loader final:public IClipboardLoadPort{

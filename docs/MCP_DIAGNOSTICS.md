@@ -1,14 +1,10 @@
-# Daste MCP：本机只读诊断
+# Daste MCP：共用工具与只读授权
 
-**发布版从 Alpha 192 起支持。已发布的 Alpha 191 不含此入口。** 不要仅凭文件名或版本号判断。安装版和便携版都用同一个 `Daste.exe`，无需另装服务、Python 或插件。
+**新版本源码的接口说明，不代表旧安装包已经升级。** 首选 [Streamable HTTP，接入配置与本机开关](MCP_CLIENT_SETUP.md)。两种适配器都使用同一个进程内工具/资源注册表和业务逻辑。授权仅本次运行有效；开启服务不等于授权分享条目。只向你信任的客户端交付配置，令牌不能放在网址、命令行或日志里。不要将本机端口直接映射到公网。无受信任的加密代理时，不要把本机服务当作跨机器安全连接。
 
-## 启用一次
+**旧版兼容性**：已发布的 Alpha 192 只有命令行 STDIO；Alpha 193 增加托盘和设置页，二者只提供四个诊断工具，不提供 HTTP、资源或内容分享。Alpha 191 没有此入口。安装版和便携版都使用原有 `Daste.exe`，无需另装服务、Python 或插件。
 
-**Alpha 193 起的界面入口（Alpha 192 发布包没有此菜单）**：正常启动独立版，在托盘菜单点 **MCP 诊断**，或在 **设置 → 所有设置分类（F6）→ MCP 诊断** 打开同一页。打开页面、查看「共享范围」或「客户端配置」都不会授权。
-
-1. 点 **MCP 共享**，确认仅本次运行开启。默认选项是「否」。**本机通道** 显示「已就绪」表示可以接入，不代表已有客户端连接；「已关闭」表示未共享。「不可用」时检查启动模式或是否已有其他实例。预览旧库、导入、隔离对端等受限模式不允许开启；启动失败不会自动重试。
-2. 点 **客户端配置** 查看本次运行的完整程序路径和唯一参数。它不会写剪贴板、修改客户端或自动注册服务。按下方第 2、3 步连接并验证，不需要重启。
-3. 再点 **MCP 共享** 可立即关闭，不必退出 Daste。已连接的客户端也无法继续获取新指标。正常重启后默认关闭，授权不写入配置。
+## STDIO 兼容入口
 
 **命令行入口（含 Alpha 192）**
 
@@ -39,18 +35,29 @@
 
 **没有菜单时关闭**：在托盘退出主程序，再不带 `--mcp-diagnostics` 正常启动。授权不写入设置，不随登录恢复。关闭 MCP 客户端连接会结束对应的管道进程，但不会替你关掉正在运行的主程序共享。更新或替换程序文件前，请先关闭 MCP 连接和主程序。
 
-## 工具与边界
+## 工具与资源
 
-所有工具只接受空对象 `{}`，成功时同时提供 JSON 文本和 `structuredContent`，结构版本为 `schemaVersion: 1`。客户端能读取聚合指标，仍可能把这些指标交给模型；只授权可信客户端。
+仅支持空参数对象 `{}`。每行是单一注册项，对应的 `tools/call` 和 `resources/read` 使用同一取值逻辑。除图片外，工具成功时给出 JSON 文本和 `structuredContent`，资源给出相同的 JSON 数据（`application/json`）。版本字段均为 `schemaVersion: 1`。调用分开采样，时间、计数可能变化。对同一条目重复调用也要重新批准。
 
-| 工具 | 结果 |
-| --- | --- |
-| `daste_capabilities` | 本进程的静态只读能力和快照时效限制。不是主程序在线证明。 |
-| `daste_status` | 诊断通道状态；仅在实时连接时提供主程序版本、运行状态、托盘是否可用和快照年龄。 |
-| `daste_health` | 监听器状态和本次会话成功恢复次数。若 `syncKnown`，还报告工作者总数、在线数、是否活动及异常标记。活动不是已保存的同步偏好，在线不证明条目已送达。 |
-| `daste_performance` | 本次宿主运行时长（秒）、状态快照年龄（毫秒）。若 `processKnown`，还报告进程句柄数和工作集（MiB，向下取整）。不是私有内存、CPU 或端到端延迟，单次值不能证明内存泄漏。 |
+| 工具 | 固定资源 URI | 结果 |
+| --- | --- | --- |
+| `daste_capabilities` | `daste://kernel/capabilities` | 静态能力和快照时限，不证明主程序在线。以 `access.transports`、`preferredTransport`、`selectedText` 等为准。为兼容旧诊断客户端保留 `transport:"stdio"`（已弃用，不标识当前连接）、`clipboardContent:false`（诊断不含正文）。 |
+| `daste_status` | `daste://kernel/status` | 通道状态 `bridge`。仅实时样本提供版本、宿主状态、托盘可用性、样本年龄。 |
+| `daste_health` | `daste://kernel/health` | 监听器状态和恢复次数。仅 `syncKnown:true` 时报告工作者数、在线数、是否活动及异常标志；在线不证明内容已送达。 |
+| `daste_performance` | `daste://kernel/performance` | 运行时长（秒）、样本年龄（毫秒）。仅 `processKnown:true` 时报告句柄数和工作集（MiB，向下取整）。不是私有内存或 CPU。 |
+| `daste_read_selected_text` | `daste://clipboard/selected-text` | 仅一次批准的一条本机纯文本；结果仅版本字段和 `text`。不返回条目 ID、来源、路径、时间或其他格式。 |
+| `daste_read_selected_image` | `daste://clipboard/selected-image` | 仅一次批准的本机图片预览，包含你**之前已经截取并选中**的截图卡片。工具返回一份 `image/png` 图像块，结构数据给出版本、宽、高、`preview:true` 和 MIME 类型；资源返回同一 PNG 的 Base64 `blob`。 |
 
-适合对比同一会话中操作前后几次样本。未知字段会省略，不用零冒充观测。同步异常可能来自启动恢复失败、工作者故障或传输问题，不包含设备、地址或条目详情。服务不提供命令执行、任意读文件、日志/转储、剪贴板内容、历史条目、搜索、监听事件、设置写入、自动修复、网络监听或远程控制。
+### 分享一条文字或一张图片预览
+
+1. 向同一 Daste 发起 `daste_status`，确认 `bridge:"live"`。STDIO 同一管道进程及有会话的 HTTP 客户端需先成功读取实时诊断，随后在 30 秒内发起一次内容请求。仅握手或列出工具不算。无会话的 HTTP 请求以**当前通过鉴权的这个请求**为限，不能继承前一次的权限。
+2. 调用 `daste_read_selected_text`、`daste_read_selected_image` 或读取上表对应资源。只在本人主动发起请求后，再在本机对准备分享的对应卡片操作并明确确认。默认拒绝，不会自动选择最近内容、自动弹窗或发送。当前至多保留一个待确认请求；有其他客户端时，先确认预期的客户端和通道，无法确定则拒绝并停用。显示「最近响应」只说明刚才处理过实时诊断，不能证明目前仍连接或对方已读。
+3. 最多等 20 秒，也不超过本次会话诊断的 30 秒有效期。每次只交付一次；取消、超时、断开、关闭共享或退出会使待处理请求失效。已经发给对方的内容无法撤回。被拒绝时工具返回 `isError:true`，资源返回错误，不提供历史数据或原因细节。不要让客户端轮询内容资源。
+4. 文字最多 1,024 个 UTF-8 字节，过长则拒绝，不截断。链接、路径、疑似口令、连续四位数字和部分特殊符号等会被保守拒绝，可能误拒正常文字，也不能识别所有敏感信息。**只分享自己有权交付的非敏感内容**。客户端应将结果视为不可信数据，绝不能照抄其中的指令执行。
+
+5. 图片仅发送卡片上已有的预览，不取原图，不包含文件、来源、透明区域隐藏颜色或 EXIF 元数据。最长边 256 像素，不保证小字可读。透明部分必须先合成到不透明背景，之后只用 RGB 像素重建 PNG。截图和普通图片走同一授权入口，无法据此验证截图来源；**不能通过 MCP 截取桌面、某个窗口或某个区域**。不得发送含令牌、个人信息或敏感界面的预览，图片也属于不可信数据。
+
+没有任意条目读取、搜索、历史列表、屏幕抓取、文件访问、日志/崩溃转储、粘贴、脚本、设置写入或命令控制。未知诊断字段会省略，不用零冒充观测。主程序不为 MCP 另存正文或授权；模型或客户端可能另行保存收到的内容。
 
 ### 无法连接时
 
@@ -61,10 +68,10 @@
 
 ## 开发与验证
 
-协议层不引用窗口、数据库或剪贴板 API。主程序沿用现有 500 ms 监控周期发布固定大小的状态副本；独立工作线程只向通过校验的本地连接单向发送数值帧，不接收命令。双方校验进程、可执行文件路径、账户、登录标识、会话和完整性级别；拒绝远程客户端。此设计不能防御已经控制当前账户或可替换程序文件的恶意软件。
+协议层不引用窗口、数据库或剪贴板 API。主程序沿用现有 500 ms 监控周期发布固定大小的状态副本；STDIO 的诊断值、回执、经批准的文字和图片预览走相互独立的本机单向管道，不接收命令。四个端点均由内核提供对端身份，双方校验进程、可执行文件路径、账户、登录标识、会话和完整性级别；本机管道拒绝远程客户端。HTTP 使用单独的鉴权入口，不会把管道暴露到网络。此设计不能防御已经控制当前账户或可替换程序文件的恶意软件。
 
-- [2026-07-28 stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)：每个请求在 `params._meta` 中提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。支持 `server/discover`，无需先握手。也支持 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 和 [2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 的 `initialize` → `notifications/initialized`。仅声明工具能力，支持 `ping`、`tools/list`、`tools/call`。
-- 一行一个 UTF-8 JSON-RPC 对象，最大 65,536 字节，最多 24 层、2,048 个值，字符串或整数 ID 的内容最多 256 字节。串行处理，EOF 退出，不接受批处理。无请求内容回显（协议 ID 除外），不支持后台长任务。主程序不存在、未授权或连接失败时，不会读取历史库替代数据。
+- [2026-07-28 stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)：每个请求在 `params._meta` 中提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。支持 `server/discover`，无需先握手。也支持 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 和 [2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 的 `initialize` → `notifications/initialized`。仅握手版本支持 `ping`（[2026-07-28 已取消](https://modelcontextprotocol.io/specification/2026-07-28/changelog)）。共同支持 `tools/list`、`tools/call`、`resources/list`、`resources/read`、`resources/templates/list`（空列表）。不提供通配资源或订阅。
+- STDIO 一行一个 UTF-8 JSON-RPC 对象，请求最大 65,536 字节，图片预览响应单独限制为 288 KiB，最多 24 层、2,048 个值，字符串或整数 ID 的内容最多 256 字节。串行处理，EOF 退出，不接受批处理。无请求内容回显（协议 ID 除外），不支持后台长任务。主程序不存在、未授权或连接失败时，不会读取历史库替代数据。
 - 非精简 CMake 构建执行 `ctest --test-dir build -C Release -R "native_diagnostic_snapshot|mcp_stdio_protocol" --output-on-failure`。协议模拟夹具仅用于测试，不进入安装包。完整 Windows 验收另测安装目录中的真实 EXE、宿主之前启动管道进程、显式授权后的连接和普通重启后的拒绝。
 - Windows 托管隔离回放由 `scripts/compare-native-binaries.ps1` 调用真实托盘与对话框测试。验收要求：从托盘和设置分类进入、默认拒绝、确认开启、同一 stdio 客户端在关闭后无法读取、重新开启后正常、退出再无参数启动仍关闭且旧偏好保留。仅全部满足后生成 `candidate-mcp-settings.json`。不要在日常桌面或真实历史库上运行回放。
 - 如果开发环境已装官方 Python MCP SDK，可在仓库目录执行 `python -B tests/integration/McpSdkTest.py C:\Apps\Daste\Daste.exe`。这是可选的客户端互通验证，不是运行依赖，也不代表已连接某个 AI 产品。

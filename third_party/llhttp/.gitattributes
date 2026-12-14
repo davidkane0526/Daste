@@ -1,0 +1,4 @@
+# Preserve byte-identical upstream generated source on Windows checkouts.
+LICENSE -text
+include/*.h -text
+src/*.c -text

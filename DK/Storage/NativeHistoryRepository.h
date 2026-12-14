@@ -162,6 +162,47 @@ public:
   if(cancelled_)sqlite3_progress_handler(db(),1000,[](void* p)->int{return static_cast<const std::atomic_bool*>(p)->load(std::memory_order_relaxed)?1:0;},const_cast<std::atomic_bool*>(cancelled_));
  }
  ~NativeHistoryRepository()override{sqlite3_progress_handler(db(),0,nullptr,nullptr);}
+ // Check provenance and the displayed revision only. A thumbnail grant
+ // must never fetch or decode the original file, pixels, or metadata.
+ bool matchesLocalRaster(std::int64_t id,std::int64_t revision)noexcept{
+  using namespace sqlite_write;
+  if(id<=0||revision<=0)return false;
+  try{
+   auto q=prepare(db(),"SELECT 1 FROM clips WHERE id=?1 AND legacy_crc=?2 AND "
+    "origin=0 AND legacy_id IS NULL AND kind=2 AND is_group=0 AND payload IS NOT NULL "
+    "AND NOT EXISTS(SELECT 1 FROM native_partial_clips WHERE clip_id=?1) "
+    "AND EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=?1) "
+    "AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=?1 "
+    "AND format_name NOT IN('PNG','CF_DIB','CF_DIBV5'))");
+   integer(q.get(),1,id);integer(q.get(),2,revision);
+   return sqlite3_step(q.get())==SQLITE_ROW;
+  }catch(...){return false;}
+ }
+ // Called on a worker only after a one-request approval. Return a boolean,
+ // not the DB contents. A truncated/edited card must never authorize a
+ // different payload. Never use the lossy plain-paste projection here.
+ bool matchesLocalPlainText(std::int64_t id,std::int64_t revision,std::u16string_view shown)noexcept{
+  using namespace sqlite_write;
+  if(id<=0||revision<=0||shown.empty()||shown.size()>1024||shown.find(u'\0')!=shown.npos)return false;
+  try{
+   auto q=prepare(db(),"SELECT payload FROM clips WHERE id=?1 AND legacy_crc=?2 AND title=?3 "
+    "AND origin=0 AND legacy_id IS NULL AND kind=1 AND is_group=0 AND length(payload) BETWEEN 22 AND 8192 "
+    "AND NOT EXISTS(SELECT 1 FROM native_partial_clips WHERE clip_id=?1) "
+    "AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=?1 "
+    "AND format_name NOT IN('CF_UNICODETEXT','CF_TEXT','CF_OEMTEXT','CF_LOCALE'))");
+   integer(q.get(),1,id);integer(q.get(),2,revision);S::text16(q.get(),3,shown);
+   if(sqlite3_step(q.get())!=SQLITE_ROW||sqlite3_column_type(q.get(),0)!=SQLITE_BLOB)return false;
+   auto p=sync::decodeClip(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0)),sqlite3_column_bytes(q.get(),0));
+   if(!p)return false;
+   for(const auto& f:p->formats())if(f.format!=ClipboardFormatId::unicodeText&&f.format!=ClipboardFormatId::ansiText)return false;
+   const auto* u=p->find(ClipboardFormatId::unicodeText);
+   if(!u||u->bytes.size()%2||u->bytes.size()<2*(shown.size()+1))return false;
+   for(std::size_t i=0;i<shown.size();++i)if((u->bytes[2*i]+(unsigned(u->bytes[2*i+1])<<8))!=unsigned(shown[i]))return false;
+   // Zero-filled Win32 allocation padding is not extra text.
+   for(std::size_t i=2*shown.size();i<u->bytes.size();++i)if(u->bytes[i])return false;
+   return core::validText(std::span<const std::uint8_t>(u->bytes.data(),2*(shown.size()+1)));
+  }catch(...){return false;}
+ }
  RepositoryPage query(const HistoryQueryRequest& request)override{
   using namespace sqlite_write;if(!validHistoryQuery(request))throw std::invalid_argument("query");
   history_search::Query search(db(),request.text);

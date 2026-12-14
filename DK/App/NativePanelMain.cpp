@@ -465,7 +465,7 @@ public:
     AppendMenuW(popup,MF_STRING,16,chinese?L"清空未保护条目":L"Delete unprotected clips");
     AppendMenuW(popup,MF_STRING,12,chinese?L"导入旧版设置":L"Import legacy preferences");
     AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");
-    AppendMenuW(popup,MF_STRING,17,chinese?L"MCP 诊断":L"MCP diagnostics");
+    AppendMenuW(popup,MF_STRING,17,chinese?L"AI 连接 (MCP)":L"AI connection (MCP)");
    }
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
@@ -477,7 +477,7 @@ public:
  HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"MCP 诊断",L"MCP diagnostics"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;

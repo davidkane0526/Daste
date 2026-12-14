@@ -403,6 +403,21 @@ int main(int argc,char** argv) {
      }
      DestroyWindow(root);return match?0:100;
     }
+    // Hosted-only metadata check. Never request Unicode or a clipboard body.
+    if(argc==2&&std::strcmp(argv[1],"--ci-mcp-copy-veto")==0){
+     wchar_t ci[32]{};
+     if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,32)||wcscmp(ci,L"true")||
+        !GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",ci,32)||wcscmp(ci,L"github-hosted")||
+        !GetEnvironmentVariableW(L"DASTE_CI_BINARY_PARITY",ci,32)||wcscmp(ci,L"1"))return 90;
+     Win32ClipboardCapturePort port;NativeCaptureAdmission admission;
+     auto observed=port.observe();wchar_t cls[64]{};
+     const auto owner=GetClipboardOwner();
+     if(!observed.ready()||!observed.token.owner||!owner||!GetClassNameW(owner,cls,64)||
+        wcscmp(cls,L"DasteEmbeddedHistory"))return 108;
+     const auto s=admission.source(observed.token);
+     return s.privacyExcluded&&s.id.empty()&&!admission.syncAllowed(observed.token)&&
+            port.validate(observed.token)==ClipboardCaptureStatus::observed?0:109;
+    }
     // External source process, owned HWND and normal Win32 clipboard data.
     // Only the disposable CI parent invokes this mode.
     if(argc==2&&std::strncmp(argv[1],"--ci-copy-",10)==0){
@@ -419,6 +434,8 @@ int main(int argc,char** argv) {
      const bool alternateIcon=std::strcmp(argv[1],"--ci-copy-alternate-icon")==0;
      const bool fallbackIcon=std::strcmp(argv[1],"--ci-copy-fallback-icon")==0;
      const bool postExplorer=std::strcmp(argv[1],"--ci-copy-post-explorer")==0;
+     const bool mcpImage=std::strcmp(argv[1],"--ci-copy-mcp-image")==0;
+     const bool mcpText=std::strcmp(argv[1],"--ci-copy-mcp-text")==0;
      const bool traySave=std::strcmp(argv[1],"--ci-copy-tray-save")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
       if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
@@ -448,12 +465,16 @@ int main(int argc,char** argv) {
       }
       RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
      }
-     const wchar_t* value=traySave?L"CI tray manual save":postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
+     const wchar_t* value=mcpText?L"Daste MCP selected sample":traySave?L"CI tray manual save":postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
      bool ok=EmptyClipboard();
-     if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
+     if(mcpImage){
+      // Valid 2x1 PNG: red, then transparent RGB; private synthetic tEXt chunk.
+      const std::uint8_t image[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,20,116,69,88,116,67,111,109,109,101,110,116,0,68,79,45,78,79,84,45,83,72,65,82,69,83,33,253,123,0,0,0,17,73,68,65,84,120,156,99,248,207,192,240,159,65,240,63,3,0,15,45,3,15,9,231,16,170,0,0,0,0,73,69,78,68,174,66,96,130};
+      ok=ok&&write(RegisterClipboardFormatW(L"PNG"),image,sizeof(image));
+     }else if(delayedCopy){SetLastError(ERROR_SUCCESS);SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);}
      else ok=ok&&write(CF_UNICODETEXT,value,(wcslen(value)+1)*sizeof(wchar_t));
-     ok=ok&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
+     if(!mcpImage&&!mcpText)ok=ok&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
      if(privateCopy)ok=ok&&write(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"),raw,sizeof(raw));
      if(includeCopy||excludeCopy){DWORD flag=includeCopy?1:0;ok=ok&&write(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"),&flag,sizeof(flag));}
      if(cloudCopy){DWORD flag=0;ok=ok&&write(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"),&flag,sizeof(flag));}

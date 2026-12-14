@@ -1,5 +1,8 @@
 """Protocol-level and isolated Windows acceptance. No app/file-control tools."""
 import argparse
+import base64
+import struct
+import zlib
 import json
 import os
 from pathlib import Path
@@ -11,12 +14,17 @@ LEGACY = "2025-11-25"
 PRIOR = "2025-06-18"
 META = {"io.modelcontextprotocol/protocolVersion": MODERN,
         "io.modelcontextprotocol/clientCapabilities": {}}
-NAMES = ["daste_capabilities", "daste_status", "daste_health", "daste_performance"]
+NAMES = ["daste_capabilities", "daste_status", "daste_health", "daste_performance", "daste_read_selected_text",
+         "daste_read_selected_image"]
+URIS = [f"daste://kernel/{item}" for item in ("capabilities", "status", "health", "performance")]
+URIS.extend(["daste://clipboard/selected-text", "daste://clipboard/selected-image"])
 FIELDS = [
-    {"schemaVersion", "readOnly", "transport", "hostOptInRequired", "clipboardContent", "snapshotMaxAgeMs"},
+    {"schemaVersion", "readOnly", "transport", "hostOptInRequired", "clipboardContent", "snapshotMaxAgeMs", "access"},
     {"schemaVersion", "bridge", "host", "trayVisible", "hostVersion", "ageMs"},
     {"schemaVersion", "listener", "listenerRestarts", "syncKnown", "syncActive", "syncWorkers", "syncOnline", "syncFault", "ageMs"},
     {"schemaVersion", "uptimeSeconds", "ageMs", "processKnown", "handles", "workingSetMiB"},
+    {"schemaVersion", "text"},
+    {"schemaVersion", "width", "height", "preview", "mimeType"},
 ]
 
 
@@ -41,7 +49,7 @@ def call(index, **params):
     return rpc(index + 10, "tools/call", name=NAMES[index], arguments={}, **params)
 
 
-def exchange(command, frames, *, hosted=False):
+def exchange(command, frames, *, hosted=False, max_line=16384):
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as process:
         try:
@@ -57,7 +65,7 @@ def exchange(command, frames, *, hosted=False):
     assert not out or out.endswith(b"\n")
     assert b"DO_NOT_ECHO" not in out
     lines = out.split(b"\n")[:-1]
-    assert all(0 < len(line) <= 16384 and b"\r" not in line for line in lines)
+    assert all(0 < len(line) <= max_line and b"\r" not in line for line in lines)
     rows = [json.loads(line) for line in lines]
     for row in rows:
         assert row["jsonrpc"] == "2.0" and "id" in row and ("result" in row) != ("error" in row)
@@ -91,7 +99,7 @@ def protocol(command):
     assert [r["error"]["code"] for r in rows if "error" in r] == [
         -32600, -32600, -32601, -32602, -32602, -32602, -32600, -32602]
     assert rows[1]["result"]["protocolVersion"] == LEGACY
-    assert set(rows[1]["result"]["capabilities"]) == {"tools"}
+    assert set(rows[1]["result"]["capabilities"]) == {"tools", "resources"}
     assert rows[3]["result"] == rows[-1]["result"] == {}
     tools = rows[4]["result"]["tools"]
     assert [t["name"] for t in tools] == NAMES
@@ -100,7 +108,13 @@ def protocol(command):
         assert t["inputSchema"] == {"type": "object", "properties": {}, "additionalProperties": False}
         assert set(t["outputSchema"]["properties"]) == FIELDS[i]
         assert not t["outputSchema"]["additionalProperties"]
-    assert not tool_value(rows[5]["result"], 0)["clipboardContent"]
+    caps = tool_value(rows[5]["result"], 0)
+    assert not caps["clipboardContent"] and caps["access"] == tools[0]["outputSchema"]["properties"]["access"]["const"]
+    assert caps["access"] == {"transports": ["streamable-http", "stdio"], "preferredTransport": "streamable-http",
+                              "history": "none", "selectedText": "oneLocalConfirmation", "selectedTextMaxBytes": 1024,
+                              "selectionWaitMs": 20000, "image": "oneLocalPreview", "imagePreviewMaxSide": 256,
+                              "screenshot": "selectedPreviewOnly", "screenCapture": False}
+    assert not any(t["annotations"]["idempotentHint"] for t in tools[4:])
     assert rows[8]["result"]["isError"] and "structuredContent" not in rows[8]["result"]
     assert exchange(command, [initialize(PRIOR)])[0]["result"]["protocolVersion"] == PRIOR
     assert exchange(command, [initialize("2099-01-01")])[0]["result"]["protocolVersion"] == LEGACY
@@ -116,8 +130,10 @@ def protocol(command):
     ])
     assert len(rows) == 8 and rows[0]["result"]["tools"] == tools
     assert rows[1]["result"]["supportedVersions"] == [MODERN, LEGACY, PRIOR]
-    for row in rows[:4]:
+    for row in rows[:3]:
         assert row["result"]["resultType"] == "complete"
+        assert row["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "daste-diagnostics"
+    assert rows[3]["error"]["code"] == -32601  # 2026-07-28 removed ping (SEP-2575)
     for row in rows[:2]:
         assert row["result"]["cacheScope"] == "private" and row["result"]["ttlMs"] == 0
     assert [r["error"]["code"] for r in rows[4:]] == [-32600, -32022, -32602, -32602]
@@ -138,6 +154,95 @@ def protocol(command):
     assert all(r["error"]["code"] == -32600 for r in rows[len(bad_lines):-3])
     assert [r["id"] for r in rows[-3:]] == ["🙂", 2**53-1, -1]
     print("MCP dual protocol, privacy, framing, EOF and recovery PASS")
+
+
+def verify_image(encoded):
+    png = base64.b64decode(encoded, validate=True)
+    assert len(encoded) == 262596
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    pos = 8
+    chunks = []
+    while pos < len(png):
+        length, = struct.unpack_from(">I", png, pos)
+        kind = png[pos + 4:pos + 8]
+        body = png[pos + 8:pos + 8 + length]
+        crc, = struct.unpack_from(">I", png, pos + 8 + length)
+        assert crc == zlib.crc32(kind + body)
+        chunks.append((kind, body))
+        pos += length + 12
+    assert pos == len(png) and [k for k, _ in chunks] == [b"IHDR", b"IDAT", b"IEND"]
+    assert chunks[0][1] == struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)
+    assert chunks[2][1] == b""
+    decoder = zlib.decompressobj()
+    pixels = decoder.decompress(chunks[1][1], 256 * 769 + 1)
+    assert decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
+    expected = bytearray()
+    for y in range(256):
+        expected.append(0)
+        for x in range(256):
+            expected.extend((x ^ y, y, x))
+    assert pixels == expected
+
+
+def resources(exe):
+    ready = note("notifications/initialized")
+    for modern in [False, True]:
+        start, params = ([], {"_meta": META}) if modern else ([initialize(), ready], {})
+        trim = 0 if modern else 1
+        read = lambda i, **p: rpc(i + 30, "resources/read", uri=URIS[i], **p, **params)
+        frames = [rpc(1, "resources/list", **params), rpc(2, "resources/templates/list", **params)]
+        frames += [rpc(3, "resources/read", uri="file:///DO_NOT_ECHO", **params),
+                   rpc(4, "resources/read", uri=URIS[4] + "?q=DO_NOT_ECHO", **params),
+                   rpc(5, "resources/read", **params), read(4, id="DO_NOT_ECHO"),
+                   rpc(6, "resources/list", cursor="DO_NOT_ECHO", **params),
+                   rpc(7, "tools/call", name=NAMES[4], arguments={"id": "DO_NOT_ECHO"}, **params),
+                   wire({"jsonrpc": "2.0", "method": "resources/read", "params": {"uri": URIS[4], **params}}),
+                   wire({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": NAMES[4], **params}})]
+        rows = exchange([exe, "noreads"], start + frames)[trim:]
+        assert len(rows) == 8
+        resources = rows[0]["result"]["resources"]
+        assert [(r["name"], r["uri"], r["mimeType"]) for r in resources] == [
+            (name, uri, "image/png" if uri == URIS[5] else "application/json") for name, uri in zip(NAMES, URIS)]
+        assert rows[1]["result"]["resourceTemplates"] == []
+        assert [r["error"]["code"] for r in rows[2:7]] == [-32002, -32002, -32602, -32602, -32602]
+        assert rows[-1]["result"]["isError"]
+        pairs = [part for i in range(4) for part in (call(i, **params), read(i))]
+        rows = exchange([exe, "live"], start + pairs + [call(4, **params), read(4)])[trim:]
+        assert len(rows) == 10
+        for i in range(4):
+            value = tool_value(rows[2*i]["result"], i)
+            payload = rows[2*i+1]["result"]
+            if modern:
+                assert payload["cacheScope"] == "private" and payload["ttlMs"] == 0
+            item, = payload["contents"]
+            assert item["uri"] == URIS[i] and item["mimeType"] == "application/json"
+            assert json.loads(item["text"]) == value
+        assert rows[-2]["result"]["isError"] and rows[-1]["error"]["code"] == -32002
+        expected = {"schemaVersion": 1, "text": "Daste sample 测试\nGuest prose."}
+        rows = exchange([exe, "selection"], start + [call(4, **params), read(4)])[trim:]
+        assert tool_value(rows[0]["result"], 4) == expected
+        assert rows[1]["error"]["code"] == -32002
+        rows = exchange([exe, "selection"], start + [read(4), call(4, **params)])[trim:]
+        assert json.loads(rows[0]["result"]["contents"][0]["text"]) == expected
+        assert rows[1]["result"]["isError"] and "structuredContent" not in rows[1]["result"]
+        # Preview-only response ceiling. Do not raise the normal JSON request
+        # budget, diagnostic output cap or enable a second representation.
+        rows = exchange([exe, "image"], start + [call(5, **params), read(5)], max_line=288*1024)[trim:]
+        image, = rows[0]["result"]["content"]
+        assert set(image) == {"type", "mimeType", "data"} and image["type"] == "image" and image["mimeType"] == "image/png"
+        assert rows[0]["result"]["structuredContent"] == {
+            "schemaVersion": 1, "width": 256, "height": 256, "preview": True, "mimeType": "image/png"}
+        assert rows[1]["error"]["code"] == -32002
+        verify_image(image["data"])
+        rows = exchange([exe, "image"], start + [read(5), call(5, **params)], max_line=288*1024)[trim:]
+        assert rows[0]["result"]["contents"] == [{"uri": URIS[5], "mimeType": "image/png", "blob": image["data"]}]
+        assert rows[1]["result"]["isError"]
+        rows = exchange([exe, "noreads"], start + [
+            rpc(8, "tools/call", name=NAMES[5], arguments={"region": "DO_NOT_ECHO"}, **params),
+            read(5, screen="DO_NOT_ECHO"), read(5, path="DO_NOT_ECHO"),
+            rpc(9, "resources/read", uri="daste://screenshot/current", **params)])[trim:]
+        assert rows[0]["result"]["isError"] and [r["error"]["code"] for r in rows[1:]] == [-32602, -32602, -32002]
+    print("MCP shared tool/resource values, closed URIs and one-shot synthetic confirmation PASS")
 
 
 def snapshot(command, mode, hosted=False):
@@ -180,6 +285,7 @@ def main():
     exe = str(a.executable.resolve(strict=True))
     if a.mode == "fixture":
         protocol([exe, "noreads"])
+        resources(exe)
         # Mixed valid/malformed stream, single process, no host or extra replies.
         mixed = [part for i in range(1024) for part in
                  (b'{"partial":\n', rpc(i, "ping"), note("tools/call"))]

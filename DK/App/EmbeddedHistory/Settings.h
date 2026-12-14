@@ -25,8 +25,9 @@ const wchar_t* settingName(int i){
  {L"Manage sync devices",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Device transfer",L"Back to secure sync"},
  {L"Default sync port",L"New device sync formats",L"Notify on received clip",L"Append sender device name",L"Log sync errors",L"Automatic sync allowed apps",L"Automatic sync excluded apps",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"HDR mode and output",L"HDR surface details"},
- {L"MCP sharing",L"Client setup",L"Local bridge",L"Access level",L"Permission lasts",L"Shared data"}};
+ {L"MCP over HTTP",L"Client setup",L"Listen address",L"Local port",L"Access token",L"Connection status",L"Local STDIO",L"Share one item"}};
  static_assert(std::size(names)==std::size(settingsTabs));
+ if(settingsPage==mcpPage&&i==0&&mcpHttpActive())return L"HTTP + STDIO";
  if(settingsPage==enginePage&&i==2)return language?L"捕获期间持续监听剪贴板":L"Listen while capture is enabled";
  if(settingsPage==enginePage&&i==3)return language?L"覆盖编辑后更新条目描述":L"Update description on overwrite";
  if(settingsPage==enginePage&&i==5)return language?L"捕获与复制延迟（毫秒）":L"Capture & copy delays (ms)";

@@ -38,6 +38,47 @@ public static class DasteTrayFixture {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,uint msg,IntPtr w,string text);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,uint msg,IntPtr w,StringBuilder text);
  [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+ [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+ [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
+ [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint id);
+ public static bool HasText(){return IsClipboardFormatAvailable(13);}
+ [DllImport("user32.dll")] static extern bool CloseClipboard();
+ [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+ [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+ [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+ [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr h);
+ // Read only the synthetic copy made by this exact disposable Daste window.
+ // Never sample earlier clipboard content or emit the secret-bearing result.
+ public static string MarkedCopy(IntPtr panel,uint pid,uint previous) {
+  if(pid==0||Pid(panel)!=pid||GetClipboardSequenceNumber()==previous||GetClipboardOwner()!=panel||!OpenClipboard(IntPtr.Zero))return null;
+  try {
+   if(GetClipboardOwner()!=panel||GetClipboardSequenceNumber()==previous)return null;
+   var names=new[]{"Clipboard Viewer Ignore","ExcludeClipboardContentFromMonitorProcessing","CanIncludeInClipboardHistory","CanUploadToCloudClipboard"};
+   for(int i=0;i<names.Length;i++) {
+    uint format=RegisterClipboardFormat(names[i]);
+    IntPtr h=format==0?IntPtr.Zero:GetClipboardData(format);
+    if(h==IntPtr.Zero||GlobalSize(h).ToUInt64()<4)throw new InvalidOperationException("Missing privacy veto");
+    IntPtr p=GlobalLock(h);if(p==IntPtr.Zero)throw new InvalidOperationException("Unreadable privacy veto");
+    try {if(Marshal.ReadInt32(p)!=(i<2?1:0))throw new InvalidOperationException("Wrong privacy veto");}
+    finally {GlobalUnlock(h);}
+   }
+   IntPtr data=GetClipboardData(13);
+   if(data==IntPtr.Zero)return null;
+   ulong size=GlobalSize(data).ToUInt64();
+   if(size<4||size>262160||size%2!=0)throw new InvalidOperationException("Invalid setup payload size");
+   IntPtr src=GlobalLock(data);if(src==IntPtr.Zero)return null;
+   try {
+    string s=Marshal.PtrToStringUni(src,(int)(size/2));
+    int end=s.IndexOf('\0');
+    if(end<=0)throw new InvalidOperationException("Invalid setup text");
+    return s.Substring(0,end);
+   } finally {GlobalUnlock(data);}
+  } finally {CloseClipboard();}
+ }
+ public static bool Search(IntPtr edit,string term){
+  return edit!=IntPtr.Zero&&GetDlgCtrlID(edit)==100&&SendMessage(edit,0x000c,IntPtr.Zero,term)!=IntPtr.Zero;
+ }
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  public static uint Pid(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
  public static string Class(IntPtr h){var s=new StringBuilder(256);GetClassName(h,s,256);return s.ToString();}
@@ -166,7 +207,7 @@ public static class DasteTrayFixture {
   EnumWindows((h,l)=>{
    if(Pid(h)==pid){
     s.AppendLine("HWND="+h+" class="+Class(h)+" visible="+IsWindowVisible(h)+" title="+Caption(h));
-    if(IsWindowVisible(h)&&Class(h)=="#32770")s.AppendLine(DialogText(h)).AppendLine(Controls(h));
+    if(IsWindowVisible(h)&&Class(h)=="#32770"&&GetDlgItem(h,2847)==IntPtr.Zero)s.AppendLine(DialogText(h)).AppendLine(Controls(h));
    }
    return true;
   },IntPtr.Zero);
@@ -328,6 +369,272 @@ function Set-McpConsent([IntPtr]$window,[int]$answer){
   [DasteTrayFixture]::GetProp($window,'Daste.AccessToken') -ne $before
  } 'MCP page updated after consent')
 }
+function Send-McpKey([IntPtr]$window,[int]$key){
+ if([DasteTrayFixture]::Pid($window) -ne $pidUnderTest -or -not [DasteTrayFixture]::Key($window,$key)){throw 'MCP keyboard action failed'}
+}
+function Open-McpSetup([IntPtr]$panel){
+ Send-McpKey $panel 0x27 # Right from service to Client setup
+ Send-McpKey $panel 0x0d
+ Wait-For {
+  $dialog=Window '#32770' '' 2847
+  if($dialog -ne [IntPtr]::Zero -and [DasteTrayFixture]::Caption($dialog) -ceq 'Connect AI (MCP)'){$dialog}
+ } 'MCP client setup'
+}
+function Close-McpSetup([IntPtr]$panel,[IntPtr]$dialog){
+ Click-Dialog $dialog 2
+ [void](Wait-For {[DasteTrayFixture]::IsWindowEnabled($panel)} 'client setup closed')
+ Send-McpKey $panel 0x25 # Back to the first control
+}
+function Confirm-Mcp([string]$title,[string]$phrase,[int]$answer){
+ $dlg=Wait-For {
+  $h=[DasteTrayFixture]::FindDialog($pidUnderTest,$title,$answer,$phrase)
+  if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.PromptDefault').ToInt64() -eq 7){$h}
+ } 'matching MCP prompt, default No'
+ if([DasteTrayFixture]::GetProp($dlg,'Daste.PromptButtons').ToInt64() -ne 2){throw 'Unexpected MCP confirmation button count'}
+ Click-Dialog $dlg $answer
+}
+function Click-McpButton([IntPtr]$dialog,[int]$id){
+ if([DasteTrayFixture]::Pid($dialog) -ne $pidUnderTest -or -not [DasteTrayFixture]::Click($dialog,$id)){throw 'Missing MCP client control'}
+}
+function Get-McpField([IntPtr]$dialog,[int]$id){
+ [DasteTrayFixture]::Text([DasteTrayFixture]::GetDlgItem($dialog,$id))
+}
+function Copy-McpSetting([IntPtr]$panel,[IntPtr]$dialog,[int]$id,[int]$answer=0){
+ $sequence=[DasteTrayFixture]::GetClipboardSequenceNumber()
+ Click-McpButton $dialog $id
+ if($answer){
+  Confirm-Mcp 'Private MCP configuration' 'Copy the access token to the system clipboard?' $answer
+  [void](Wait-For {[DasteTrayFixture]::IsWindowEnabled($dialog)} 'MCP copy decision applied')
+  if($answer -eq 7){
+   [void](Wait-For {(Get-McpField $dialog 2852).Contains('Cancelled')} 'MCP copy declined')
+   if([DasteTrayFixture]::GetClipboardSequenceNumber() -ne $sequence){throw 'Declined copy changed the clipboard'}
+   return
+  }
+ }
+ Wait-For {[DasteTrayFixture]::MarkedCopy($panel,$pidUnderTest,$sequence)} 'clipboard privacy markers'
+}
+function Set-McpHttp([IntPtr]$panel,[int]$answer){
+ $serial=[DasteTrayFixture]::GetProp($panel,'Daste.AccessToken')
+ Send-McpKey $panel 0x0d
+ if($answer){Confirm-Mcp 'AI connection (MCP)' 'Start Streamable HTTP and local STDIO for this session?' $answer}
+ [void](Wait-For {
+   [DasteTrayFixture]::IsWindowEnabled($panel) -and [DasteTrayFixture]::GetProp($panel,'Daste.AccessToken') -ne $serial
+ } 'MCP HTTP toggle applied')
+}
+# Use only the private temporary configuration from the hosted fixture.
+# Do not put the token on a command line, in a log, artifact or environment.
+function Test-McpHttpConfig([IntPtr]$panel,[IntPtr]$dialog){
+ $stage='copy'
+ $handler=[Net.Http.HttpClientHandler]::new()
+ $handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
+ $client=[Net.Http.HttpClient]::new($handler)
+ $client.Timeout=[TimeSpan]::FromSeconds(8)
+ try{
+  $url=Copy-McpSetting $panel $dialog 2845
+  if($url -cne 'http://127.0.0.1:38473/mcp' -or (Get-McpField $dialog 2843) -cne $url){throw 'address'}
+  Copy-McpSetting $panel $dialog 2846 7
+  $stage='marked client configuration'
+  $raw=Copy-McpSetting $panel $dialog 2847 6
+  $config=($raw|ConvertFrom-Json).mcpServers.daste
+  if($config.type -cne 'http' -or $config.url -cne $url -or $config.headers.Authorization -cnotmatch '^Bearer [A-Za-z0-9._~-]{32,256}$'){throw 'structure'}
+  $token=$config.headers.Authorization.Substring(7)
+  if([DasteTrayFixture]::DialogText($dialog).Contains($token)){throw 'unmasked credential'}
+  $stage='TOML'
+  $toml=Copy-McpSetting $panel $dialog 2848 6
+  if(-not $toml.Contains('[mcp_servers.daste]') -or -not $toml.Contains($url) -or -not $toml.Contains($config.headers.Authorization)){throw 'TOML'}
+  $stage='external capture and sync admission'
+  & $Producer --ci-mcp-copy-veto
+  if($LASTEXITCODE){throw 'MCP copy reached the capture or sync boundary'}
+  $stage='initialize'
+  $client.DefaultRequestHeaders.ExpectContinue=$false
+  $client.DefaultRequestHeaders.Add('Authorization',[string]$config.headers.Authorization)
+  $client.DefaultRequestHeaders.Add('Accept','application/json, text/event-stream')
+  $client.DefaultRequestHeaders.Add('MCP-Protocol-Version','2025-11-25')
+  function Send-FixtureRpc([string]$json,[int]$expected){
+   $body=[Net.Http.StringContent]::new($json,[Text.Encoding]::UTF8,'application/json')
+   try{
+    $response=$client.PostAsync([string]$url,$body).GetAwaiter().GetResult()
+    if([int]$response.StatusCode -ne $expected){$response.Dispose();throw 'unexpected MCP HTTP status'}
+    return $response
+   }finally{$body.Dispose()}
+  }
+  $r=Send-FixtureRpc '{"jsonrpc":"2.0","id":81,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"daste-ui-fixture","version":"1"}}}' 200
+  try{
+   $sessionId=@($r.Headers.GetValues('Mcp-Session-Id'))
+   if($sessionId.Count -ne 1 -or -not $sessionId[0]){throw 'session'}
+   $hi=$r.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json
+   if($hi.id -ne 81 -or $hi.result.protocolVersion -cne '2025-11-25'){throw 'handshake'}
+   $client.DefaultRequestHeaders.Add('Mcp-Session-Id',[string]$sessionId[0])
+  }finally{$r.Dispose()}
+  $stage='initialized notification'
+  $r=Send-FixtureRpc '{"jsonrpc":"2.0","method":"notifications/initialized"}' 202
+  $r.Dispose()
+  $stage='daste_status'
+  $r=Send-FixtureRpc '{"jsonrpc":"2.0","id":82,"method":"tools/call","params":{"name":"daste_status","arguments":{}}}' 200
+  try{
+   $status=$r.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json
+   if($status.id -ne 82 -or $status.result.isError -or $status.result.structuredContent.bridge -cne 'live' -or $status.result.structuredContent.ageMs -gt 2500){throw 'no live response'}
+  }finally{$r.Dispose()}
+  $stage='verified reply indicator'
+  [void](Wait-For {
+    $label=Get-McpField $dialog 2850
+    $label.Contains('Tool reply in last 30s') -and $label.Contains('HTTP sessions/in flight: 1')
+  } 'fresh MCP activity, not merely ready')
+  $stage='parallel STDIO host'
+  Assert-McpBridge 84 'live'
+  $stage='end HTTP session'
+  $r=$client.DeleteAsync([string]$url).GetAwaiter().GetResult()
+  try{if([int]$r.StatusCode -ne 204){throw 'delete session'}}finally{$r.Dispose()}
+ }catch{throw "MCP private HTTP check failed at $stage (configuration withheld)"}
+ finally{
+  $client.Dispose()
+  $toml=$null;$raw=$null;$token=$null;$config=$null;$sessionId=$null
+ }
+}
+function Test-McpOnboarding([IntPtr]$panel){
+ $rows=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
+ $sequence=[DasteTrayFixture]::GetClipboardSequenceNumber()
+ $d=Open-McpSetup $panel
+ if([DasteTrayFixture]::IsWindowEnabled([DasteTrayFixture]::GetDlgItem($d,2847))){throw 'HTTP credentials enabled before consent'}
+ Click-McpButton $d 2841
+ [void](Wait-For {(Get-McpField $d 2844) -ceq '--mcp-stdio'} 'STDIO connection instructions')
+ if([DasteTrayFixture]::GetClipboardSequenceNumber() -ne $sequence){throw 'Setup copied without a click'}
+ try{
+  $stdio=((Copy-McpSetting $panel $d 2847)|ConvertFrom-Json).mcpServers.daste
+  if($stdio.type -cne 'stdio' -or $stdio.command -ine $App.Path -or $stdio.args.Count -ne 1 -or $stdio.args[0] -cne '--mcp-stdio'){throw 'STDIO shape'}
+  if((Copy-McpSetting $panel $d 2845) -ine $App.Path -or (Copy-McpSetting $panel $d 2846) -cne '--mcp-stdio'){throw 'STDIO fields'}
+  if(-not (Copy-McpSetting $panel $d 2851).Contains('daste_status')){throw 'test helper'}
+ }catch{throw 'MCP local config or privacy marker check failed (path withheld)'}
+ Close-McpSetup $panel $d
+ Assert-McpBridge 60 'unavailable'
+ Set-McpHttp $panel 7
+ Assert-McpBridge 70 'unavailable'
+ Set-McpHttp $panel 6
+ $d=Open-McpSetup $panel
+ if(-not (Get-McpField $d 2850).Contains('No tool reply')){throw 'MCP falsely indicated an active client'}
+ Test-McpHttpConfig $panel $d
+ Close-McpSetup $panel $d
+ Set-McpHttp $panel 0
+ [void](Wait-For {[DasteTrayFixture]::GetClipboardOwner() -ne $panel -or -not [DasteTrayFixture]::HasText()} 'secret clipboard cleared on stop')
+ Assert-McpBridge 90 'unavailable'
+ Start-Sleep -Milliseconds 800
+ if((Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne $rows){throw 'MCP setup copy was captured'}
+ [ordered]@{sha=$env:GITHUB_SHA;default_local=$true;http_default_no=$true;stdio_path=$true;stdio_arguments=$true;copy_requires_click=$true;secret_confirmed=$true;privacy_markers=4;history_unchanged=$true;sync_veto=$true;secret_cleared=$true;http_session=$true;http_live=$true;also_stdio_live=$true;activity_label=$true;stop_revoked=$true} |
+  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-onboarding.json') -Encoding utf8
+ Note 'MCP: protected config copy, real HTTP handshake and reply, concurrent STDIO, revoke, no added history'
+}
+function Test-McpCardDecisions([IntPtr]$panel,[bool]$image){
+ $tool=if($image){'daste_read_selected_image'}else{'daste_read_selected_text'}
+ $title=if($image){'Share image preview (MCP)'}else{'Share one text (MCP)'}
+ $kind=if($image){2}else{1}
+ $base=if($image){120}else{100}
+ foreach($decision in @(7,6)){
+  if($image -or $decision -eq 6){Start-Sleep -Milliseconds 1100} # transport request cooldown
+  $check=Mcp-Request ($base+$decision) 'tools/call' @{name='daste_status';arguments=@{}}
+  if($check.isError -or $check.structuredContent.bridge -ne 'live'){throw 'No fresh same-client diagnostic'}
+  $request=@{jsonrpc='2.0';id=$base+10+$decision;method='tools/call';params=@{name=$tool;arguments=@{}}}|ConvertTo-Json -Compress -Depth 8
+  $McpBroker.StandardInput.WriteLine($request)
+  $McpBroker.StandardInput.Flush()
+  $reply=$McpBroker.StandardOutput.ReadLineAsync()
+  $menu=[IntPtr]::Zero
+  $until=[DateTime]::UtcNow.AddSeconds(6)
+  do{
+   if($reply.IsCompleted){throw 'Selection returned without local consent'}
+   if(-not [DasteTrayFixture]::PostMessage($panel,0x007b,$panel,[IntPtr](-1))){throw 'Cannot open card menu'}
+   $m=Wait-For {$h=Window 'DasteModernMenu';if($h -ne [IntPtr]::Zero){$h}} 'actual selected card popup' 3
+   if([DasteTrayFixture]::GetProp($panel,'Daste.McpShareMenu').ToInt64() -eq $kind){$menu=$m;break}
+   # Never press Enter on an unrelated Paste command while IPC is starting.
+   Send-McpKey $m 0x1b
+   [void](Wait-For {-not [DasteTrayFixture]::IsWindow($m)} 'ordinary popup dismissed' 2)
+  }while([DateTime]::UtcNow -lt $until)
+  if($menu -eq [IntPtr]::Zero){throw 'No matching one-time request in popup'}
+  Send-McpKey $menu 0x24
+  Send-McpKey $menu 0x0d
+  Confirm-Mcp $title 'A local STDIO client' $decision
+  if(-not $reply.Wait(7000)){throw 'Selected card response did not complete'}
+  $message=$reply.Result|ConvertFrom-Json
+  if($message.id -ne ($base+10+$decision) -or $null -eq $message.result){throw 'Invalid selected card result'}
+  if($decision -eq 7){
+   if(-not $message.result.isError -or $null -ne $message.result.structuredContent -or $reply.Result.Contains('Daste MCP selected sample') -or $message.result.content[0].type -eq 'image'){throw 'Declined request disclosed data'}
+  }elseif($image){
+   $content=$message.result.content[0]
+   $fields=$message.result.structuredContent
+   if($message.result.isError -or $content.type -cne 'image' -or $content.mimeType -cne 'image/png' -or -not $fields.preview -or $fields.width -ne 2 -or $fields.height -ne 1){throw 'Invalid synthetic PNG preview result'}
+   # Independent PNG validation. The original fixture includes metadata and
+   # one fully transparent colored pixel; the preview must contain neither.
+   $content.data | & python -I -B -c @'
+import base64, struct, sys, zlib
+image=base64.b64decode(sys.stdin.read().strip(),validate=True)
+assert image[:8]==b'\x89PNG\r\n\x1a\n'
+pos=8
+for kind in (b'IHDR',b'IDAT',b'IEND'):
+    length=int.from_bytes(image[pos:pos+4],'big')
+    assert image[pos+4:pos+8]==kind
+    data=image[pos+8:pos+8+length]
+    assert zlib.crc32(kind+data)==int.from_bytes(image[pos+8+length:pos+12+length],'big')
+    if kind==b'IHDR': assert struct.unpack('>IIBBBBB',data)==(2,1,8,2,0,0,0)
+    if kind==b'IDAT': assert zlib.decompress(data)==bytes([0,255,0,0,255,255,255])
+    if kind==b'IEND': assert not data
+    pos+=12+length
+assert pos==len(image)
+'@
+   if($LASTEXITCODE){throw 'PNG preview retained hidden pixels or metadata'}
+  }elseif($message.result.isError -or $message.result.structuredContent.text -cne 'Daste MCP selected sample'){
+   throw 'Approved response was not the exact one selected card'
+  }
+ }
+}
+function Test-McpImageSelection([IntPtr]$panel){
+ $search=[DasteTrayFixture]::GetProp($panel,'Daste.SearchEdit')
+ if([DasteTrayFixture]::Pid($search) -ne $pidUnderTest -or -not [DasteTrayFixture]::Search($search,'McpNoMatchingFixtureCard')){throw 'No image fixture search'}
+ [void](Wait-For {[DasteTrayFixture]::GetProp($panel,'Daste.RenderRows').ToInt64() -eq 1} 'empty search before image fixture')
+ $copy=Start-Process -FilePath $Producer -ArgumentList '--ci-copy-mcp-image' -PassThru -NoNewWindow
+ try{
+  [void](Wait-For {
+   (Sql "print(c.execute('SELECT count(*) FROM clips AS c JOIN imported_formats AS f ON f.clip_id=c.id WHERE c.origin=0 AND c.kind=2 AND c.payload IS NOT NULL AND f.format_name=? AND instr(f.bytes,?)>0',('PNG',b'DO-NOT-SHARE')).fetchone()[0])") -eq '1'
+  } 'synthetic local PNG card')
+ }finally{
+  if(-not $copy.HasExited){Stop-Process -Id $copy.Id -Force;$copy.WaitForExit()}
+  $copy.Dispose()
+ }
+ if(-not [DasteTrayFixture]::Search($search,'')){throw 'Could not restore history'}
+ [void](Wait-For {[DasteTrayFixture]::GetProp($panel,'Daste.RenderRows').ToInt64() -gt 1} 'fresh history with synthetic PNG')
+ Send-McpKey $panel 0x24
+ [void](Wait-For {
+  [DasteTrayFixture]::GetProp($panel,'Daste.PinnedCount').ToInt64() -gt 0 -and
+  [DasteTrayFixture]::GetProp($panel,'Daste.SelectedCard') -eq [DasteTrayFixture]::GetProp($panel,'Daste.PinnedCount')
+ } 'newest unpinned synthetic card')
+ Test-McpCardDecisions $panel $true
+ [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;default_no=$true;decline_sanitized=$true;real_png_preview=$true;metadata_stripped=$true;transparent_rgb_discarded=$true} |
+  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-selected-image.json') -Encoding utf8
+ Note 'MCP image card: default No, no data on denial, approved preview stripped metadata and hidden color'
+}
+function Test-McpTextSelection([IntPtr]$panel){
+ # A real external producer and the normal search/menu path. No live user
+ # clipboard, database mutation, fabricated ticket or hidden grant messages.
+ $serial=[DasteTrayFixture]::GetProp($panel,'Daste.AccessToken')
+ Send-McpKey $panel 0x1b
+ [void](Wait-For {[DasteTrayFixture]::GetProp($panel,'Daste.AccessToken') -ne $serial} 'returned to history')
+ $copy=Start-Process -FilePath $Producer -ArgumentList '--ci-copy-mcp-text' -PassThru -NoNewWindow
+ try{
+  [void](Wait-For {
+   (Sql "print(c.execute('SELECT count(*) FROM clips WHERE title=? AND origin=0 AND kind=1 AND payload IS NOT NULL',('Daste MCP selected sample',)).fetchone()[0])") -eq '1'
+  } 'synthetic local plain-text card')
+ }finally{
+  if(-not $copy.HasExited){Stop-Process -Id $copy.Id -Force;$copy.WaitForExit()}
+  $copy.Dispose()
+ }
+ $search=[DasteTrayFixture]::GetProp($panel,'Daste.SearchEdit')
+ if([DasteTrayFixture]::Pid($search) -ne $pidUnderTest -or -not [DasteTrayFixture]::Search($search,'Daste MCP selected sample')){throw 'MCP fixture search unavailable'}
+ [void](Wait-For {
+  [DasteTrayFixture]::GetProp($panel,'Daste.RenderRows').ToInt64() -eq 2 -and
+  [DasteTrayFixture]::GetProp($panel,'Daste.SelectedCard').ToInt64() -eq 1
+ } 'one visible synthetic card')
+ Test-McpCardDecisions $panel $false
+ [ordered]@{sha=$env:GITHUB_SHA;native_card=$true;stdio_client=$true;default_no=$true;decline_sanitized=$true;one_text_exact=$true} |
+  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'candidate-mcp-selected-text.json') -Encoding utf8
+ Note 'MCP selected card: default No, no data on denial, then exactly one approved synthetic text'
+}
 function Test-McpSettings {
  $window=Panel
  if($McpBroker.HasExited -or $App.HasExited -or $App.Path -ne $McpBroker.Path){throw 'Different MCP client image'}
@@ -343,6 +650,9 @@ function Test-McpSettings {
   [DasteTrayFixture]::GetProp($window,'Daste.SettingsIndex') -eq [IntPtr]::Zero -and
   [DasteTrayFixture]::GetProp($window,'Daste.SettingsPage').ToInt64() -eq 18
  } 'MCP category opened by keyboard')
+ Test-McpOnboarding $window
+ # Local STDIO is tile 6. Keep the original same-process deny/live/revoke checks.
+ foreach($key in @(0x28,0x28,0x28)){Send-McpKey $window $key}
  Set-McpConsent $window 7
  Assert-McpBridge 20 'unavailable'
  Set-McpConsent $window 6
@@ -353,6 +663,8 @@ function Test-McpSettings {
  Assert-McpBridge 40 'unavailable'
  Set-McpConsent $window 6
  Assert-McpBridge 50 'live'
+ Test-McpTextSelection $window
+ Test-McpImageSelection $window
  Note 'MCP tray and category: off, declined, live, revoked, re-enabled on one stdio client'
 }
 function Acknowledge-Dialog([string]$contains){

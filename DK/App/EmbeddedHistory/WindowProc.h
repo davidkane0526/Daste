@@ -201,6 +201,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     return 0;
    }
 #endif
+   if(wp==dk::win32::McpSetupClipboard::expiryTimer){mcpClipboard.clear(hwnd);return 0;}
+   if(wp==mcpProofTimer){finishMcpProof(hwnd);return 0;}
    if(wp==aiResultTimer){completePreviewAi(hwnd);return 0;}
    if(wp==previewSaveTimer){completePreviewSave(hwnd);return 0;}
    if(wp==imagePasteTimer){completeImagePaste(hwnd);return 0;}
@@ -734,6 +736,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  }
  case WM_CLOSE: if(!busy&&!databaseTaskGate.occupied()) requestClose(hwnd); return 0;
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
+   finishMcpProof(hwnd,true);mcpClipboard.clear(hwnd);
    KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};

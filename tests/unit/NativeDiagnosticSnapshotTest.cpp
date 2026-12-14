@@ -1,6 +1,9 @@
 #define DASTE_DIAGNOSTIC_BRIDGE_TEST 1
 #include "../../DK/Adapters/Win32NativeDiagnosticBridge.h"
 #include "../../DK/Services/NativeMcpSession.h"
+#include "../../DK/Services/McpSelectionGrants.h"
+#include <atomic>
+#include <thread>
 #include <iostream>
 #include <string_view>
 
@@ -21,6 +24,20 @@ static int sessionPolicy(){
   bool start(bool consent,const NativeDiagnosticSnapshot&)noexcept{
    ++starts;ready=consent&&allow;return ready;
   }
+  bool recentClient()const noexcept{return false;}
+  std::uint64_t selectionRequest()const noexcept{return 0;}
+  bool selectionViaHttp(std::uint64_t)const noexcept{return false;}
+  bool selectionWantsImage(std::uint64_t)const noexcept{return false;}
+  bool shareSelectedImage(std::uint64_t,unsigned,unsigned,std::span<const std::uint8_t>,bool)noexcept{return false;}
+  bool requestImage(std::string_view,selected_image::Frame&)noexcept{return false;}
+  bool requestImageForCall(std::string_view,selected_image::Frame&)noexcept{return false;}
+  bool shareSelectedText(std::uint64_t,std::wstring_view,bool)noexcept{return false;}
+  void cancelSelection(std::uint64_t)noexcept{}
+  NativeDiagnosticResult diagnostic()noexcept{return {};}
+  bool requestText(std::string_view,selected_text::Frame&)noexcept{return false;}
+  bool requestTextForCall(std::string_view,selected_text::Frame&)noexcept{return false;}
+  void revokeClient(std::string_view)noexcept{}
+  void noteReply(std::string_view)noexcept{}
   bool running()const noexcept{return ready;}
   void publish(const NativeDiagnosticSnapshot&)noexcept{++updates;}
   void stop()noexcept{++stops;ready=false;}
@@ -67,7 +84,130 @@ static int sessionPolicy(){
  }
  CHECK(!bridge.ready);return 0;
 }
+static int selectionPolicy(){
+ using namespace selected_text;
+ using namespace std::chrono;
+ Consent state;
+ CHECK(!state.open(100,true)&&!state.recent(100));
+ state.replied(100);
+ CHECK(state.recent(100)&&!state.recent(99)&&!state.recent(30100));
+ CHECK(!state.open(110,false));
+ auto id=state.open(120,true);
+ CHECK(id&&state.pending(120)==id&&!state.open(121,true));
+ CHECK(!state.consume(id+1,122,true)&&state.pending(122)==id);
+ CHECK(state.consume(id,123,true)&&!state.consume(id,124,true)&&!state.open(125,true));
+ state.replied(150);CHECK(!state.open(151,true)); // cooldown
+ state.replied(200);
+ id=state.open(30000,true);CHECK(id&&state.pending(30199)==id&&!state.pending(30200));
+ CHECK(!state.consume(id,30200,true));
+ state.replied(30300);state.revoke();CHECK(!state.open(30350,true));
+ CHECK(!state.recent(30350));
+ id=state.currentCall(30900);CHECK(id&&!state.recent(30901)&&!state.consume(id,50900,true));
+ CHECK(!state.currentCall(51000));
+ constexpr std::string_view content="Daste sample \xe6\xb5\x8b\xe8\xaf\x95\nGuest prose.";
+ CHECK(allowed(content));
+ for(auto s:{"","   ","https://invalid","a@example.org","C:\\x","/a/b","test.txt","TOKEN test","paSsWoRd foo",
+             "verify 1234","ghp_example","\xc0\x80","\xed\xa0\x80","\xf4\x90\x80\x80","\xe2\x80\xae",
+             "\xf0\x80\x80\x80","\xe2\x80","\x7f"})CHECK(!allowed(s));
+ CHECK(!allowed({"a\0b",3}));
+ std::string maximum(maxBytes,' ');maximum.front()='x';
+ CHECK(allowed(maximum)&&!allowed(maximum+"x"));
+ Frame sample,out;
+ CHECK(!sample.finish(0)&&!sample.finish(maxBytes+1));
+ std::copy(content.begin(),content.end(),sample.bytes.begin()+6);
+ CHECK(sample.finish(content.size())&&sample.text()==content);
+ sample.bytes.back()='x';CHECK(sample.text().empty());
+ CHECK(sample.finish(content.size()));sample.bytes[3]=2;CHECK(sample.text().empty());
+ CHECK(sample.finish(content.size()));
+ auto id1=Client::http(std::string(64,'a')),id2=Client::http(std::string(64,'b'));
+ CHECK(id1&&id2&&id1.viaHttp()&&!(id1==id2)&&!Client::http("a")&&!Client::http(std::string(64,'g')));
+ Client broker{101,300,{}};
+ CHECK(broker&&!broker.viaHttp());
+ const auto alive=[](){return true;};
+ Grants grants;
+ CHECK(!grants.note(id1)&&!grants.recent()&&!grants.ticket()&&!grants.wait(id1,out,alive,true));
+ grants.enable();
+ CHECK(!grants.wait(broker,out,alive,true)&&!grants.wait(id1,out,alive)&&!grants.wait(id1,out,[]{return false;},true));
+ auto poll=[&]{
+  const auto limit=steady_clock::now()+seconds(2);
+  do{if(const auto t=grants.ticket())return t;std::this_thread::yield();}while(steady_clock::now()<limit);
+  return std::uint64_t{};
+ };
+ auto ask=[&](Client client,bool stateless,bool& accepted){
+  return std::thread([&,client,stateless]{accepted=grants.wait(client,out,alive,stateless);});
+ };
+ bool ok=false;
+ auto modern=ask(id1,true,ok);
+ auto ticket=poll();
+ const bool isolated=ticket&&grants.viaHttp(ticket)&&!grants.recent()&&!grants.approve(ticket+1,sample,true);
+ grants.revoke(id2);
+ Frame different;
+ const bool guarded=!grants.wait(id2,different,alive,true)&&grants.ticket()==ticket;
+ if(!grants.approve(ticket,sample,true))grants.disable();
+ modern.join();CHECK(isolated&&guarded&&ok&&out.text()==content&&!grants.recent());
+ CHECK(!grants.approve(ticket,sample,true)&&!grants.wait(id1,out,alive)&&out.text().empty());
+ CHECK(grants.note(id1)&&grants.recent()&&!grants.wait(id2,out,alive));
+ auto legacy=ask(id1,false,ok);auto next=poll();
+ grants.revoke(id1);legacy.join();
+ CHECK(next&&next!=ticket&&!ok&&out.text().empty()&&!grants.approve(next,sample,true));
+ CHECK(!grants.wait(id1,out,alive)&&grants.recent()); // past activity, not live authority
+ CHECK(grants.note(broker)&&!grants.wait(Client{101,301,{}},out,alive));
+ auto local=ask(broker,false,ok);ticket=poll();
+ const bool localOnly=ticket&&!grants.viaHttp(ticket);
+ grants.cancel(ticket);local.join();CHECK(localOnly&&!ok&&out.text().empty()&&!grants.ticket());
+ auto decline=ask(id1,true,ok);ticket=poll();
+ const bool declined=!grants.approve(ticket,sample,false);
+ decline.join();CHECK(ticket&&declined&&!ok&&out.text().empty());
+ auto stopped=ask(id1,true,ok);ticket=poll();const auto before=steady_clock::now();
+ grants.disable();stopped.join();
+ CHECK(ticket&&!ok&&out.text().empty()&&!grants.recent()&&!grants.ticket()&&steady_clock::now()-before<seconds(2));
+ grants.enable();CHECK(!grants.wait(id1,out,alive)&&!grants.approve(ticket,sample,true));
+ selected_image::Frame image,copy;
+ std::array<std::uint8_t,8> pixels={3,2,1,255,6,5,4,255};
+ CHECK(image.data()&&copy.data()&&!image.valid());
+ CHECK(!image.set(0,1,pixels)&&!image.set(1,0,pixels)&&!image.set(2,2,pixels));
+ CHECK(!image.set(257,1,pixels)&&!image.set(1,257,pixels)&&!image.set(~0u,~0u,pixels));
+ pixels[7]=254;CHECK(!image.set(2,1,pixels)&&image.rgb().empty());pixels[7]=255;
+ CHECK(image.set(2,1,pixels)&&image.valid()&&image.width()==2&&image.height()==1);
+ for(unsigned j=0;j<6;++j)CHECK(image.rgb()[j]==j+1);
+ image.data()[image.wireBytes()-1]=42;CHECK(!image.valid()&&selected_image::pngBase64(image).empty());
+ CHECK(image.set(2,1,pixels));image.data()[3]=0;CHECK(!image.valid());CHECK(image.set(2,1,pixels));
+ auto picture=[&]{ok=grants.wait(id1,copy,alive,true);};
+ std::thread wrong(picture);ticket=poll();
+ const bool safe=ticket&&grants.wantsImage(ticket)&&!grants.approve(ticket,sample,true);
+ wrong.join();CHECK(safe&&!ok&&!copy.valid());
+ auto mismatch=ask(id1,true,ok);ticket=poll();
+ const bool rejected=ticket&&!grants.wantsImage(ticket)&&!grants.approve(ticket,image,true);
+ mismatch.join();CHECK(rejected&&!ok&&out.text().empty());
+ std::thread approve(picture);ticket=poll();
+ const bool expected=ticket&&grants.wantsImage(ticket)&&grants.viaHttp(ticket);
+ if(!grants.approve(ticket,image,true))grants.disable();
+ approve.join();CHECK(expected&&ok&&copy.valid()&&copy.width()==2&&copy.height()==1);
+ CHECK(!grants.approve(ticket,image,true)&&!grants.wantsImage(ticket));
+ // The check immediately after approval observes a disconnect. A
+ // hypothetical replacement reader must not inherit that approved data.
+ unsigned probes=0;std::atomic_bool decided=false;
+ std::thread reconnected([&]{
+  ok=grants.wait(id1,copy,[&]{
+   if(++probes!=2)return true;
+   while(!decided)std::this_thread::yield();
+   return false;
+  },true);
+ });
+ ticket=poll();
+ const bool approved=grants.approve(ticket,image,true);
+ if(!approved)grants.cancel(ticket);
+ decided=true;reconnected.join();
+ CHECK(ticket&&approved&&probes==2&&!ok&&!copy.valid());
+ std::thread disconnected(picture);ticket=poll();grants.revoke(id1);disconnected.join();
+ CHECK(ticket&&!ok&&!copy.valid());
+ for(unsigned n=1;n<=16;n++)CHECK(grants.note(Client{n,1,{}}));
+ CHECK(!grants.note(Client{17,1,{}}));grants.revoke(Client{1,1,{}});CHECK(grants.note(Client{17,1,{}}));
+ grants.disable();
+ return 0;
+}
 static int portable(){
+ CHECK(!selectionPolicy());
  CHECK(!sessionPolicy());
  using namespace diagnostic_wire;
  CHECK(diagnosticListener(false,false,false)==ListenerState::stopped);
@@ -122,7 +262,25 @@ static int client(std::string_view mode){
   CHECK(!op.finish(pipe.value,done,nullptr,300));
   return 0;
  }
- const auto result=readNativeDiagnosticSnapshot();
+ BrokerProof proof;
+ const auto result=readNativeDiagnosticSnapshot(&proof);
+ if(mode=="--image"){
+  CHECK(result.status==DiagnosticStatus::live);
+  selected_image::Frame image;
+  CHECK(!proof.selectedImage(image)&&!image.valid());
+  proof.replied();CHECK(proof.selectedImage(image)&&image.valid()&&image.width()==2&&image.height()==1);
+  for(unsigned j=0;j<6;++j)CHECK(image.rgb()[j]==j+1);
+  CHECK(!proof.selectedImage(image)&&!image.valid());return 0;
+ }
+ if(mode=="--selection"){
+  CHECK(result.status==DiagnosticStatus::live);
+  selected_text::Frame text;
+  CHECK(!proof.selected(text)&&text.text().empty());
+  proof.replied();
+  CHECK(proof.selected(text)&&text.text()=="Daste sample");
+  CHECK(!proof.selected(text)&&text.text().empty());
+  return 0;
+ }
  if(mode=="--stale"){CHECK(result.status==DiagnosticStatus::stale&&!result.snapshot.version);return 0;}
  if(mode=="--timeout"){CHECK(result.status==DiagnosticStatus::unavailable&&!result.snapshot.version);return 0;}
  const auto& s=result.snapshot;
@@ -145,11 +303,29 @@ static int child(const wchar_t* option,NativeDiagnosticBridge* owner=nullptr,con
  while(WaitForSingleObject(process.value,80)==WAIT_TIMEOUT){
   CHECK(GetTickCount64()-start<6500);
   if(owner&&sample)owner->publish(*sample);
+  if(owner)if(const auto ticket=owner->selectionRequest()){
+   CHECK(owner->recentClient()&&!owner->selectionViaHttp(ticket));
+   if(owner->selectionWantsImage(ticket)){
+    CHECK(std::wstring_view(option)==L"--image");
+    constexpr std::array<std::uint8_t,8> bgra={3,2,1,255,6,5,4,255};
+    CHECK(owner->shareSelectedImage(ticket,2,1,bgra,true));
+   }else{
+    CHECK(std::wstring_view(option)==L"--selection");
+    CHECK(owner->shareSelectedText(ticket,L"Daste sample",true));
+   }
+   CHECK(!owner->shareSelectedText(ticket,L"Repeated",true));
+  }
  }
  DWORD code=0;CHECK(GetExitCodeProcess(process.value,&code)&&code==0);
  return 0;
 }
 static int windows(){
+ {
+  HANDLE in=nullptr,out=nullptr;CHECK(CreatePipe(&in,&out,nullptr,0));
+  Handle reader(in),writer(out);
+  CHECK(inputOpen(reader.value));writer.reset();CHECK(!inputOpen(reader.value));
+ }
+
  Identity self;CHECK(self.load(GetCurrentProcess()));
  auto other=self;CHECK(self.matches(other));
  other.session^=1;CHECK(!self.matches(other));
@@ -186,7 +362,17 @@ static int windows(){
   CHECK(op.finish(silent.value,connected,nullptr,300,true));
   CHECK(!rc);
  }
+ for(auto endpoint:{Endpoint::receipt,Endpoint::selected,Endpoint::image}){
+  Handle existing(self.createServer(endpoint));CHECK(existing);
+  CHECK(!host.start(true,sample)&&!host.running());
+  Handle writer(CreateFileW(self.name(endpoint).c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,0,nullptr));
+  CHECK(!writer);
+ }
  CHECK(host.start(true,sample)&&host.running());
+ CHECK(!host.recentClient()&&!host.selectionRequest());
+ CHECK(!child(L"--selection",&host,&sample));
+ CHECK(!child(L"--image",&host,&sample));
+ CHECK(host.recentClient()&&!host.selectionRequest());
  CHECK(!child(L"--live",&host,&sample));
  CHECK(!child(L"--ignore",&host,&sample));
  sample.listener=ListenerState::paused;host.publish(sample);

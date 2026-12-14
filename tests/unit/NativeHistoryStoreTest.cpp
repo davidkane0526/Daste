@@ -118,8 +118,57 @@ void archiveImagePreview(const std::string& path){
  std::filesystem::remove(path);
 }
 }
+static void approvedTextOnly(const std::string& file){
+  std::filesystem::remove(file);
+  {
+   NativeHistoryStore store(file);
+   ClipboardPayload plain;assert(plain.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
+   auto id=store.saveLocal({plain,"win32:test.exe",1000}).id;assert(id>0);
+   NativeHistoryRepository verify(file,true);
+   assert(verify.matchesLocalPlainText(id,1,u"A"));
+   assert(!verify.matchesLocalPlainText(id,2,u"A")&&!verify.matchesLocalPlainText(id,1,u"B"));
+   assert(!verify.matchesLocalPlainText(id,1,{})&&!verify.matchesLocalPlainText(id+1,1,u"A"));
+   auto rich=plain;assert(rich.add(ClipboardFormatId::richText,{'r',0})==ClipboardPayloadStatus::ok);
+   auto mixed=store.saveLocal({rich,"win32:test.exe",2000}).id;
+   assert(mixed>0&&!verify.matchesLocalPlainText(mixed,1,u"A"));
+   auto unknown=store.saveLocal({plain,"win32:test.exe",3000,{{"Extra",{42}}},true,false}).id;
+   assert(unknown>0&&!verify.matchesLocalPlainText(unknown,1,u"A"));
+   auto localOnly=store.saveLocal({plain,"win32:test.exe",4000,{{"CF_UNICODETEXT",{65,0,0,0}}},false,true}).id;
+   assert(localOnly>0&&!verify.matchesLocalPlainText(localOnly,1,u"A"));
+   sqlite3* raw=nullptr;assert(sqlite3_open(file.c_str(),&raw)==SQLITE_OK);
+   auto change=[&](const char* sql){assert(sqlite3_exec(raw,sql,nullptr,nullptr,nullptr)==SQLITE_OK);};
+   change("UPDATE clips SET origin=1 WHERE id=1");assert(!verify.matchesLocalPlainText(id,1,u"A"));
+   change("UPDATE clips SET origin=0,title='B' WHERE id=1");assert(!verify.matchesLocalPlainText(id,1,u"B"));
+   change("UPDATE clips SET title='A',legacy_id=500 WHERE id=1");assert(!verify.matchesLocalPlainText(id,1,u"A"));
+   change("UPDATE clips SET legacy_id=NULL WHERE id=1;INSERT INTO native_partial_clips(clip_id) VALUES(1)");
+   assert(!verify.matchesLocalPlainText(id,1,u"A"));
+   std::vector<std::uint8_t> dib(44);
+   dib[0]=40;dib[4]=dib[8]=dib[12]=1;dib[14]=32;dib[40]=72;
+   ClipboardPayload raster;
+   assert(raster.addCopy(ClipboardFormatId::dib,dib.data(),dib.size())==ClipboardPayloadStatus::ok);
+   auto image=store.saveLocal({raster,"win32:test.exe",5000,{{"CF_DIB",dib}},true,false}).id;
+   assert(image>0&&verify.matchesLocalRaster(image,1)&&!verify.matchesLocalRaster(image,2));
+   assert(!verify.matchesLocalRaster(id,1)&&!verify.matchesLocalPlainText(image,1,u"A"));
+   auto extra=store.saveLocal({raster,"win32:test.exe",6000,{{"CF_DIB",dib},{"Extra",{99}}},true,false}).id;
+   assert(extra>0&&!verify.matchesLocalRaster(extra,1));
+   auto veto=store.saveLocal({raster,"win32:test.exe",7000,{{"CF_DIB",dib}},false,true}).id;
+   assert(veto>0&&!verify.matchesLocalRaster(veto,1));
+   auto reset=[&](const char* change){
+    const auto sql="UPDATE clips SET "+std::string(change)+" WHERE id="+std::to_string(image);
+    return sqlite3_exec(raw,sql.c_str(),nullptr,nullptr,nullptr)==SQLITE_OK;
+   };
+   assert(reset("origin=1")&&!verify.matchesLocalRaster(image,1));
+   assert(reset("origin=0,legacy_id=508")&&!verify.matchesLocalRaster(image,1));
+   assert(reset("legacy_id=NULL")&&verify.matchesLocalRaster(image,1));
+   change("INSERT INTO native_partial_clips(clip_id) SELECT id FROM clips WHERE kind=2");
+   assert(!verify.matchesLocalRaster(image,1));
+   sqlite3_close(raw);
+  }
+  std::filesystem::remove(file);
+}
 int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
+ approvedTextOnly(base+"-one-card.db");
  archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
  ClipboardPayload text;assert(text.add(ClipboardFormatId::unicodeText,{65,0,0,0})==ClipboardPayloadStatus::ok);
