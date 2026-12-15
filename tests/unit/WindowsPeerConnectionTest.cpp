@@ -51,31 +51,42 @@ void approve(const std::wstring& history,const std::wstring& path,
 }
 // Starts the user's relay server (server/relay/daste_relay.py) on loopback.
 struct RelayFixture{
- PROCESS_INFORMATION process{};std::wstring keyFile,portFile;std::string key;std::uint16_t port=0;
+ PROCESS_INFORMATION process{};std::wstring keyFile,portFile,stopFile;std::string key;std::uint16_t port=0;
  bool start(std::uint16_t fixedPort=0,std::string fixedKey={}){
   wchar_t python[1024]{},script[1024]{};
   if(!GetEnvironmentVariableW(L"DASTE_RELAY_PYTHON",python,1024)||!GetEnvironmentVariableW(L"DASTE_RELAY_SCRIPT",script,1024))return false;
   if(fixedKey.empty()){auto secret=createInviteSecret();assert(secret);key=*secret;}else key=std::move(fixedKey);
-  keyFile=tempPath();portFile=tempPath();
+  keyFile=tempPath();portFile=tempPath();stopFile=tempPath();
   {HANDLE f=CreateFileW(keyFile.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);assert(f!=INVALID_HANDLE_VALUE);
    DWORD written=0;assert(WriteFile(f,key.data(),static_cast<DWORD>(key.size()),&written,nullptr)&&written==key.size());CloseHandle(f);}
-  std::wstring command=L"\""+std::wstring(python)+L"\" -I -B \""+script+L"\" --host 127.0.0.1 --port "+std::to_wstring(fixedPort)+L" --key-file \""+keyFile+L"\" --port-file \""+portFile+L"\"";
+  std::wstring command=L"\""+std::wstring(python)+L"\" -I -B \""+script+L"\" --host 127.0.0.1 --port "+std::to_wstring(fixedPort)+L" --key-file \""+keyFile+L"\" --port-file \""+portFile+L"\" --test-stop-file \""+stopFile+L"\"";
   STARTUPINFOW startup{};startup.cb=sizeof(startup);
   assert(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process));
-  const auto end=std::chrono::steady_clock::now()+20s;
+  const auto end=std::chrono::steady_clock::now()+30s;
   while(std::chrono::steady_clock::now()<end){
    HANDLE f=CreateFileW(portFile.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
    if(f!=INVALID_HANDLE_VALUE){char text[16]{};DWORD n=0;ReadFile(f,text,15,&n,nullptr);CloseHandle(f);const auto value=std::atoi(text);if(value>0&&value<65536){port=static_cast<std::uint16_t>(value);return true;}}
-   assert(WaitForSingleObject(process.hProcess,0)==WAIT_TIMEOUT);
+   if(WaitForSingleObject(process.hProcess,0)!=WAIT_TIMEOUT){DWORD code=0;GetExitCodeProcess(process.hProcess,&code);std::fprintf(stderr,"Relay fixture exited before ready (exit=%lu, fixed port=%u)\n",static_cast<unsigned long>(code),static_cast<unsigned>(fixedPort));assert(!"relay fixture exited before ready");}
    std::this_thread::sleep_for(50ms);
   }
   assert(!"relay server did not start");return false;
  }
  void stop(){
-  if(process.hProcess){TerminateProcess(process.hProcess,0);WaitForSingleObject(process.hProcess,5000);CloseHandle(process.hProcess);CloseHandle(process.hThread);process={};}
+  if(process.hProcess){
+   // Stop the real relay gracefully so the Windows listening socket is
+   // released before rebinding the identical endpoint in outage tests.
+   HANDLE f=CreateFileW(stopFile.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+   assert(f!=INVALID_HANDLE_VALUE);CloseHandle(f);
+   if(WaitForSingleObject(process.hProcess,10000)!=WAIT_OBJECT_0){
+    TerminateProcess(process.hProcess,1);WaitForSingleObject(process.hProcess,5000);
+    assert(!"relay fixture did not stop gracefully");
+   }
+   CloseHandle(process.hProcess);CloseHandle(process.hThread);process={};
+  }
   if(!keyFile.empty())DeleteFileW(keyFile.c_str());
   if(!portFile.empty())DeleteFileW(portFile.c_str());
-  keyFile.clear();portFile.clear();port=0;
+  if(!stopFile.empty())DeleteFileW(stopFile.c_str());
+  keyFile.clear();portFile.clear();stopFile.clear();port=0;
  }
  ~RelayFixture(){stop();}
 };

@@ -37,6 +37,7 @@ on:
       - 'scripts/refresh_release_index.py'
       - 'docs/RELEASE_ALPHA*.md'
       - 'tests/unit/**'
+      - 'server/relay/**'
       - 'ui/**'
 
 permissions:

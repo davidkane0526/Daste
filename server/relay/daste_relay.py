@@ -230,9 +230,11 @@ async def pipe(reader, writer):
             pass
 
 
-async def serve(host, port, key, ready=None):
+async def serve(host, port, key, ready=None, test_stop_file=None):
     relay = Relay(key)
-    server = await asyncio.start_server(relay.handle, host, port, limit=LINE_LIMIT * 2)
+    # Reuse only for isolated loopback restart fixtures, never public listeners.
+    server = await asyncio.start_server(relay.handle, host, port, limit=LINE_LIMIT * 2,
+                                        reuse_address=True if test_stop_file else None)
     bound = server.sockets[0].getsockname()[1]
     log.info("Daste relay listening on %s:%d", host, bound)
     if ready is not None:
@@ -246,7 +248,11 @@ async def serve(host, port, key, ready=None):
             except (NotImplementedError, RuntimeError):
                 pass
     async with server:
-        await stop.wait()
+        if test_stop_file:
+            while not stop.is_set() and not os.path.exists(test_stop_file):
+                await asyncio.sleep(0.05)
+        else:
+            await stop.wait()
 
 
 def main(argv=None):
@@ -256,7 +262,10 @@ def main(argv=None):
     parser.add_argument("--key-file", default="/etc/daste-relay/key", help="file holding the 64-hex access key")
     parser.add_argument("--new-key", action="store_true", help="print a new random access key and exit")
     parser.add_argument("--port-file", help="write the bound port here once listening (tests)")
+    parser.add_argument("--test-stop-file", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.test_stop_file and (args.host != "127.0.0.1" or not args.port_file):
+        parser.error("test shutdown is restricted to loopback with a readiness file")
     if args.new_key:
         print(secrets.token_hex(32))
         return 0
@@ -275,7 +284,7 @@ def main(argv=None):
             os.replace(tmp, args.port_file)
 
     try:
-        asyncio.run(serve(args.host, args.port, key, ready))
+        asyncio.run(serve(args.host, args.port, key, ready, args.test_stop_file))
     except KeyboardInterrupt:
         pass
     return 0
