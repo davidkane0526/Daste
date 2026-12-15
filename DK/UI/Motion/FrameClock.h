@@ -21,14 +21,21 @@
 #include <vector>
 #include "MotionCurves.h"
 namespace dk::motion {
-// Millisecond clock from the performance counter. GetTickCount64 advances
-// in about 15.6 ms steps, which made every animation step unevenly.
-inline std::uint64_t nowMs() noexcept{
+// Millisecond wall clock from the performance counter. GetTickCount64
+// advances in about 15.6 ms steps, which made every animation step unevenly.
+inline std::uint64_t rawMs() noexcept{
  static const std::int64_t frequency=[]{LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart>0?f.QuadPart:1;}();
  LARGE_INTEGER c{};QueryPerformanceCounter(&c);
  const std::int64_t whole=c.QuadPart/frequency,part=c.QuadPart%frequency;
  return static_cast<std::uint64_t>(whole*1000+part*1000/frequency);
 }
+// The clock every animation reads. It follows the user's animation speed
+// setting (Appearance > Animations); 100 percent is wall time. Only the UI
+// thread reads or changes it; the frame pump never does.
+inline ScaledClock& animationClock() noexcept{static ScaledClock clock;return clock;}
+inline std::uint64_t nowMs() noexcept{return animationClock().at(rawMs());}
+inline void setAnimationSpeed(int percent) noexcept{animationClock().setPercent(rawMs(),percent);}
+inline int animationSpeed() noexcept{return animationClock().percent();}
 // Windows "Show animations in Windows" (client-area animation) switch.
 inline bool systemAnimationsEnabled() noexcept{
  BOOL enabled=TRUE;return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled;

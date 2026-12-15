@@ -155,11 +155,10 @@ void drawSettings(float w,float h){
    const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
-   bool toggle=(settingsPage==appearancePage&&i==2)||(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
+   bool toggle=(settingsPage==historyPage&&(i==0||i==2))||(settingsPage==systemPage&&(i==0||i==2));
    bool on=false;
    if(toggle&&nativeSettingSupported(i)){
-    if(settingsPage==appearancePage)on=animationPreference;
-    else if(settingsPage==historyPage)on=dk::panel::PanelProfile::GetProfileLong(i==0?L"DasteNativeLimitEnabled":L"DasteNativeExpireEnabled",0)!=0;
+    if(settingsPage==historyPage)on=dk::panel::PanelProfile::GetProfileLong(i==0?L"DasteNativeLimitEnabled":L"DasteNativeExpireEnabled",0)!=0;
     else on=i==0?startupState()==1:dk::panel::backend().captureControl().requested();
    }
    if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}

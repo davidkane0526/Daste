@@ -36,6 +36,14 @@ int main(){
  // Entrance: opacity rises from zero with a short settle.
  m.enter(9,5000);assert(m.opacity(9)==0.f&&m.offsetY(9)>0.f);m.advance(5120);assert(m.opacity(9)>.5f&&m.opacity(9)<1.f);
  for(std::uint64_t now=5120;now<=5800;now+=7)m.advance(now);assert(m.opacity(9)==1.f&&m.offsetY(9)==0.f);
+ // Speed-scaled clock: continuous across speed changes and clamped.
+ ScaledClock k;assert(k.percent()==100&&k.at(5000)==5000);
+ k.setPercent(1000,200);assert(k.at(1000)==1000&&k.at(1100)==1200);
+ k.setPercent(1100,50);assert(k.at(1100)==1200&&k.at(1300)==1300);
+ std::uint64_t lastTime=0;for(std::uint64_t raw=1300;raw<2000;raw+=3){const auto v=k.at(raw);assert(v>=lastTime);lastTime=v;}
+ k.setPercent(2000,1);assert(k.percent()==ScaledClock::minPercent);k.setPercent(2000,10000);assert(k.percent()==ScaledClock::maxPercent);
+ // A 300 ms tween on a half-speed clock takes 600 ms of wall time.
+ ScaledClock slow;slow.setPercent(0,50);Tween h;h.begin(slow.at(0),true,300);assert(h.value(slow.at(590))<1.f);assert(h.value(slow.at(600))==1.f);
  // Disabled motion snaps: no frame is ever requested.
  CardMotion off;off.enable(false);off.hover(3,0);assert(off.hoverWeight(3)==1.f&&!off.active());off.displace(3,100.f,0.f,0);assert(off.offsetX(3)==0.f);off.enter(4,0);assert(off.opacity(4)==1.f&&!off.active());
  off.hover(4,0);assert(off.hoverWeight(3)==0.f&&off.hoverWeight(4)==1.f);

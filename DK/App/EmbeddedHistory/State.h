@@ -76,6 +76,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
 dk::PanelTransition transition;
 RECT restingRect{};
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
+// Animation speed in percent of the designed durations (Appearance > Animations).
+int animationSpeedPercent=100;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.

@@ -56,4 +56,22 @@ struct Spring {
  void settleIf(float epsilon) noexcept{if(settled(epsilon))snap(target);}
 };
 inline constexpr float omegaForMs(float settleMs) noexcept{return settleMs>0.f?6.64f/settleMs:1.f;}
+// Animation time that may run faster or slower than wall time, so one
+// user speed setting scales every duration, spring and frame step at once.
+// Changing the speed rebases the clock: it never jumps or runs backwards,
+// and animations already running simply continue at the new pace.
+class ScaledClock {
+ std::uint64_t rawBase_=0,scaledBase_=0;int percent_=100;
+public:
+ static constexpr int minPercent=25,maxPercent=400;
+ static constexpr int clampPercent(int percent) noexcept{return percent<minPercent?minPercent:percent>maxPercent?maxPercent:percent;}
+ std::uint64_t at(std::uint64_t raw) const noexcept{
+  const std::uint64_t elapsed=raw>rawBase_?raw-rawBase_:0;
+  return scaledBase_+elapsed*static_cast<std::uint64_t>(percent_)/100u;
+ }
+ void setPercent(std::uint64_t raw,int percent) noexcept{
+  scaledBase_=at(raw);if(raw>rawBase_)rawBase_=raw;percent_=clampPercent(percent);
+ }
+ int percent() const noexcept{return percent_;}
+};
 }

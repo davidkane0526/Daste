@@ -2,6 +2,24 @@
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
 namespace dk_native {
+// Animation speeds offered in Appearance > Animations, slowest first.
+constexpr int animationSpeeds[]={50,75,100,150,200};
+std::wstring animationSpeedName(int percent,bool menu){
+ const wchar_t* zh=nullptr;const wchar_t* en=nullptr;
+ switch(percent){
+  case 50:zh=L"很慢";en=L"Very slow";break;
+  case 75:zh=L"较慢";en=L"Slow";break;
+  case 100:zh=L"标准";en=L"Normal";break;
+  case 150:zh=L"较快";en=L"Fast";break;
+  case 200:zh=L"很快";en=L"Very fast";break;
+ }
+ std::wstring factor=std::to_wstring(percent/100);
+ if(percent%100){factor+=L".";factor+=std::to_wstring(percent%100/10);if(percent%10)factor+=std::to_wstring(percent%10);}
+ factor+=L"\u00d7";
+ if(!zh)return factor;
+ std::wstring name=language?zh:en;
+ return menu?name+L"  "+factor:name;
+}
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==mcpPage)mcpSetting(hwnd,choice);
@@ -30,7 +48,20 @@ void changeSetting(HWND hwnd,int choice){
    switch(choice){
    case 0:themeMode=(themeMode+1)%3;dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",themeMode);applyTheme(hwnd);break;
    case 1:language=1-language;dk::panel::PanelProfile::SetProfileLong(L"DasteLanguage",language);updateLanguage(hwnd);break;
-   case 2:animationPreference=!animationPreference;dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",animationPreference?1:0);if(!animationPreference){resetNavigation(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.active())settleTransition(hwnd);}break;
+   case 2:{
+    // Off plus five speeds; every animation reads the same scaled clock.
+    HMENU menu=CreatePopupMenu();if(!menu)break;
+    AppendMenuW(menu,MF_STRING|(!animationPreference?MF_CHECKED:0),7260,language?L"关闭动画":L"Animations off");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    for(int i=0;i<static_cast<int>(std::size(animationSpeeds));++i)AppendMenuW(menu,MF_STRING|(animationPreference&&animationSpeedPercent==animationSpeeds[i]?MF_CHECKED:0),7261+i,animationSpeedName(animationSpeeds[i],true).c_str());
+    RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+    if(selected<7260||selected>=7261+static_cast<UINT>(std::size(animationSpeeds)))break;
+    const bool enable=selected!=7260;
+    if(enable){animationSpeedPercent=animationSpeeds[selected-7261];dk::motion::setAnimationSpeed(animationSpeedPercent);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimationSpeed",animationSpeedPercent);}
+    if(enable!=animationPreference){animationPreference=enable;dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",animationPreference?1:0);}
+    if(!animationPreference){resetNavigation(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);if(transition.active())settleTransition(hwnd);}
+    break;
+   }
    case 3:chooseMaterial(hwnd);break;
    case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",value);break;}
    case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",cacheMiB);renderer.cacheBudget(cacheMiB);break;}
@@ -55,7 +86,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==5)updateCenter(hwnd);
    else if(choice==6)dk::panel::services().openLocalImport(hwnd);
    else if(choice==7)goSettingsPage(hwnd,shortcutsPage);
-   else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);hoverAccentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",0);glowPercent=100;dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",100);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
+   else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);hoverAccentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",0);glowPercent=100;dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",100);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveAcrylicParameters();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);animationSpeedPercent=100;dk::motion::setAnimationSpeed(100);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimationSpeed",100);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
    if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",value);}
@@ -95,7 +126,7 @@ std::wstring settingValue(int i){
    switch(i){
     case 0:return tr(themeMode==0?L"Follow system":themeMode==1?L"Light":L"Dark");
     case 1:return language?L"\u7b80\u4f53\u4e2d\u6587":L"English";
-    case 2:return on(animationPreference);
+    case 2:return animationPreference?std::wstring(tr(L"On"))+L" \u00b7 "+animationSpeedName(animationSpeedPercent,false):std::wstring(tr(L"Off"));
     case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
