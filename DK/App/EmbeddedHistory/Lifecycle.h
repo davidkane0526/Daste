@@ -31,7 +31,7 @@ bool show(HWND owner,bool toggle=true) {
      startActivationSample(true);
      bool clean=historyReady&&!loading&&!historyDirty&&!previewing&&!detailLoading&&!filter&&!board&&!favorites&&query.empty()&&cursors.size()==1;
      closePreview(panel);boardsOpen=settingsOpen=updateView=settingsIndexOpen=false;RemovePropW(panel,L"Daste.SettingsIndex");boardSelection=0;pickedOrder={};filter=0;board=0;favorites=false;hovered=static_cast<std::size_t>(-1);toolbarHover=-1;
-     stopTransition(panel);searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();
+     stopTransition(panel);searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();searchGrow.reset();
      // The parked editor's pending search timer was cancelled. Clear its
      // text and explicitly submit the default page when prior data is dirty.
      cancelIdleCache(panel);KillTimer(panel,searchCommitTimer);KillTimer(panel,searchWatchTimer);
@@ -43,9 +43,9 @@ bool show(HWND owner,bool toggle=true) {
        auto area=mi.rcWork;auto dpi=GetDpiForWindow(panel);int width=(std::min)(int(area.right-area.left),(std::max)(int((area.right-area.left)*panelWidthPercent/100),MulDiv(320,dpi,96)));
        int height=panelPixels(area,mi.rcMonitor,dpi),x=area.left+(area.right-area.left-width)/2;
        restingRect={x,area.bottom-height,x+width,area.bottom};
-       transition.begin(MulDiv(uiStyle.travel,dpi,96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-       SetWindowPos(panel,HWND_TOPMOST,x,restingRect.top+transition.offset(GetTickCount64()),width,height,SWP_NOACTIVATE);
-       if(transition.active()&&!SetTimer(panel,transitionTimer,16,nullptr))settleTransition(panel);
+       transition.begin(MulDiv(uiStyle.travel,dpi,96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
+       SetWindowPos(panel,HWND_TOPMOST,x,restingRect.top+transition.offset(dk::motion::nowMs()),width,height,SWP_NOACTIVATE);
+       if(transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
      }
      SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
      setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
@@ -70,17 +70,17 @@ bool show(HWND owner,bool toggle=true) {
    int w=(std::min)(static_cast<int>(rc.right-rc.left),(std::max)(static_cast<int>((rc.right-rc.left)*panelWidthPercent/100),MulDiv(320,GetDpiForWindow(panel),96))), h=panelPixels(rc,mi.rcMonitor,GetDpiForWindow(panel));
    DWORD corner=2;DwmSetWindowAttribute(panel,33,&corner,sizeof(corner)); // Windows 11 round-corner hint; best effort.
    restingRect={rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,rc.left+(rc.right-rc.left-w)/2+w,rc.bottom};
-   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-   if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),w,h,SWP_NOACTIVATE)){
+   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
+   if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),w,h,SWP_NOACTIVATE)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
    // Prepare the live companion at its real dimensions while still hidden.
    // Start the slide clock after GPU setup so cold creation cannot consume it.
    if(materialPreference&&(materialMode==6||materialMode==8))renderer.ensure(panel);
-   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),GetTickCount64(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-   SetWindowPos(panel,nullptr,restingRect.left,restingRect.top+transition.offset(GetTickCount64()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
+   SetWindowPos(panel,nullptr,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
    ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0)));UpdateWindow(panel);
-   if(transition.active()&&!SetTimer(panel,transitionTimer,16,nullptr))settleTransition(panel);
+   if(transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
  } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }

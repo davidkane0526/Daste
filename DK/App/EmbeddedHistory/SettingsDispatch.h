@@ -69,7 +69,7 @@ void changeSetting(HWND hwnd,int choice){
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
-void animateSettings(HWND hwnd){refreshDisplayInfo(hwnd,true);settingsReveal.begin(GetTickCount64(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+void animateSettings(HWND hwnd){refreshDisplayInfo(hwnd,true);settingsReveal.begin(dk::motion::nowMs(),animationsAllowed(),140);if(settingsReveal.active())startVisualTimer(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void selectSettings(HWND hwnd){
  if(transition.closing()||busy)return;
  auto savedName=dk::panel::PanelProfile::GetProfileString(L"DasteSyncDisplayName",L"");syncLocalName=savedName.c_str();

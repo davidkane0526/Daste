@@ -19,8 +19,10 @@ void drawToolbarText(const dk::PanelRect& r,int icon,std::wstring_view text,std:
 }
 void drawSearch(const dk::PanelRect& full){
  const bool focused=GetFocus()==searchBox;
- if(focused){searchExpanded=true;searchFraction=1.f;}
- else{auto progress=searchReveal.value(GetTickCount64());searchFraction=searchFrom*(1.f-progress);}
+ // Focus is immediate (typing and IME go straight to the editor, which is
+ // already at its final bounds); only the drawn capsule grows into place.
+ if(focused){searchExpanded=true;searchFraction=searchFrom+(1.f-searchFrom)*searchGrow.value(dk::motion::nowMs());}
+ else{auto progress=searchReveal.value(dk::motion::nowMs());searchFraction=searchFrom*(1.f-progress);}
  auto r=visibleSearch(full);if(panel)SetPropW(panel,L"Daste.SearchWidth",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(r.right-r.left)));
  if(!searchBox)return;
  auto shell=D2D1::RectF(r.left,r.top,r.right,r.bottom);
@@ -135,7 +137,7 @@ void drawSettings(float w,float h){
  if(panel){RemovePropW(panel,L"Daste.SettingsIndex");RemovePropW(panel,L"Daste.SettingsIndexPainted");}
  auto sg=settingsGeometry(w);
  const int icons[]={4,1,0,4};
- auto reveal=settingsReveal.value(GetTickCount64());auto muted=highContrast?palette.foreground:palette.muted;
+ auto reveal=settingsReveal.value(dk::motion::nowMs());auto muted=highContrast?palette.foreground:palette.muted;
  for(int i=0;i<settingTabCount();++i){auto r=settingTab(w,i);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    bool active=i==activeSettingTab(),hot=i==settingTabHover;
    if(active||hot){renderer.rounded(rect,8,active?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,8,palette.line,.75f);}

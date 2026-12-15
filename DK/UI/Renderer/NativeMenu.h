@@ -13,6 +13,7 @@
 #include "../Localization.h"
 #include "AcrylicLayer.h"
 #include "WindowsDisplayCapability.h"
+#include "../Motion/FrameClock.h"
 namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
@@ -24,6 +25,11 @@ class NativeMenu {
  int childIndex_=-1,pendingRow_=-1;
  POINT lastPointer_{};bool pointerSeen_=false; // root only: last pointer position over the menu
  static constexpr UINT_PTR hoverTimer_=0xDA5E;
+ // Short entrance fade of the menu contents over the material. Off unless
+ // the owner opts in (panel animations on), never on the GDI fallback.
+ static constexpr UINT revealMessage_=WM_APP+176;static constexpr UINT_PTR revealTimer_=0xDA5F;
+ bool entrance_=false;dk::motion::Tween reveal_;dk::motion::FrameClock revealClock_;
+ void revealFrame(HWND hwnd){revealClock_.acknowledge();reveal_.value(dk::motion::nowMs());if(!reveal_.active())revealClock_.disarm();InvalidateRect(hwnd,nullptr,FALSE);}
  HMENU original_=nullptr;bool nested_=false,hdrRequested_=false,scrollable_=false;int first_=0;
  // Last actual paint in this process (UI thread only); 0 not yet painted,
  // 1 SDR, 2 FP16. Root and descendant reports are independent.
@@ -90,7 +96,7 @@ class NativeMenu {
    RECT anchor=rows_[i];POINT pt{anchor.right,anchor.top};ClientToScreen(popup_,&pt);
    auto next=std::make_unique<NativeMenu>();next->parent_=this;next->entries_=entries_[i].children;
    next->dpi_=dpi_;next->maxWidth_=maxWidth_;next->theme_=theme_;next->rowHeight_=rowHeight_;next->fontSize_=fontSize_;next->radius_=radius_;next->highlightRadius_=highlightRadius_;
-   next->wantsMaterial_=wantsMaterial_;next->dark_=dark_;next->materialMode_=materialMode_;next->overlayAlpha_=overlayAlpha_;next->hdrRequested_=hdrRequested_;
+   next->wantsMaterial_=wantsMaterial_;next->dark_=dark_;next->materialMode_=materialMode_;next->overlayAlpha_=overlayAlpha_;next->hdrRequested_=hdrRequested_;next->entrance_=entrance_;
    next->font_=CreateFontW(-px(fontSize_),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei");
    if(!next->font_||!next->openPopup(owner_,pt.x,pt.y))return;
    childIndex_=i;child_=std::move(next);SetPropW(popup_,L"Daste.MenuChild",reinterpret_cast<HANDLE>(child_->popup_));
@@ -220,7 +226,7 @@ class NativeMenu {
    SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
    if(FAILED(hr))return false;
    target->BeginDraw();target->Clear(D2D1::ColorF(0,0.f));
-   auto size=target->GetSize();static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+   auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
    if(FAILED(target->EndDraw())||FAILED(acrylic_.present()))return false;
    return true;
  }
@@ -244,7 +250,9 @@ class NativeMenu {
    case WM_MOUSEWHEEL:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(auto* pane=self->root().hitPane(pt))pane->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;}
    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerDown(pt);return 0;}
    case WM_LBUTTONUP:case WM_RBUTTONUP:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerUp(pt);return 0;}
-   case WM_TIMER:if(!self->parent_&&wp==hoverTimer_){self->hoverElapsed();return 0;}break;
+   case revealMessage_:self->revealFrame(hwnd);return 0;
+   case WM_DESTROY:self->revealClock_.release();break;
+   case WM_TIMER:if(self->revealClock_.isFallback(wp)){self->revealFrame(hwnd);return 0;}if(!self->parent_&&wp==hoverTimer_){self->hoverElapsed();return 0;}break;
    case WM_KEYDOWN:self->root().key(wp);return 0;
    case WM_MOUSEACTIVATE:if(self->parent_)return MA_NOACTIVATE;break;
    case WM_ACTIVATE:if(!self->parent_&&LOWORD(wp)==WA_INACTIVE){self->finish();return 0;}break;
@@ -289,6 +297,8 @@ class NativeMenu {
    HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
    DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
    startMaterial();
+   reveal_.reset();
+   if(entrance_&&wantsMaterial_&&dk::motion::systemAnimationsEnabled()){reveal_.begin(dk::motion::nowMs(),true,parent_?90:120,dk::motion::decelerate);revealClock_.bind(popup_,revealMessage_,revealTimer_);if(!revealClock_.arm())reveal_.reset();}
    finished_=false;chosen_=0;pressed_=hover_=-1;
    if(parent_){ShowWindow(popup_,SW_SHOWNOACTIVATE);UpdateWindow(popup_);return true;}
    ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
@@ -300,6 +310,8 @@ public:
  static int lastChildOutput()noexcept{return lastChildOutput_;}
  static void recordSystemFallback()noexcept{lastRootOutput_=1;lastChildOutput_=0;}
  void cancel(){if(popup_)finish();}
+ // Opt in to the short content fade when the owner allows animations.
+ void entranceMotion(bool on)noexcept{entrance_=on;}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
  bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){

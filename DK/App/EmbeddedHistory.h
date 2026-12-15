@@ -38,6 +38,8 @@
 #include "../UI/Layout/UiRemoteUpdate.h"
 #include "../UI/Layout/NativeUpdater.h"
 #include "../UI/Layout/PanelTransition.h"
+#include "../UI/Motion/FrameClock.h"
+#include "../UI/Motion/CardMotion.h"
 #include "../UI/Layout/PageSelection.h"
 #include "../UI/Layout/CardDrag.h"
 #include "../Services/NativeTrialArchiveContract.h"

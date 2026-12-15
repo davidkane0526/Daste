@@ -59,11 +59,11 @@ LRESULT CALLBACK editKeys(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
    if(!searchRich&&msg==WM_KEYDOWN&&wp==VK_BACK&&!searchImeActive&&!composing(hwnd)&&
       !(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&
       !(GetKeyState(VK_SHIFT)&0x8000))return 0;
-   if(msg==WM_SETFOCUS){searchExpanded=true;searchFraction=searchFrom=1.f;searchReveal.reset();placeSearch(parent,true);SetTimer(parent,searchWatchTimer,100,nullptr);}
+   if(msg==WM_SETFOCUS){searchExpanded=true;searchFrom=searchFraction;searchReveal.reset();searchGrow.begin(dk::motion::nowMs(),animationsAllowed()&&!highContrast&&searchFrom<.99f,130,dk::motion::decelerate);if(searchGrow.active())startVisualTimer(parent);else searchFraction=searchFrom=1.f;placeSearch(parent,true);SetTimer(parent,searchWatchTimer,100,nullptr);}
    if(msg==WM_IME_STARTCOMPOSITION){searchImeActive=true;positionSearchIme(hwnd);}
    if(msg==WM_IME_COMPOSITION)positionSearchIme(hwnd);
    auto result=DefSubclassProc(hwnd,msg,wp,lp);
-   if(msg==WM_KILLFOCUS){KillTimer(parent,searchWatchTimer);searchImeActive=false;searchDragging=false;searchOffset=0.f;searchExpanded=false;searchFrom=searchFraction;searchReveal.begin(GetTickCount64(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);ShowWindow(hwnd,SW_HIDE);if(searchHost)ShowWindow(searchHost,SW_HIDE);queueSearchCommit(parent);}
+   if(msg==WM_KILLFOCUS){KillTimer(parent,searchWatchTimer);searchImeActive=false;searchDragging=false;searchOffset=0.f;searchExpanded=false;searchGrow.reset();searchFrom=searchFraction;searchReveal.begin(dk::motion::nowMs(),animationsAllowed(),120);if(searchReveal.active())startVisualTimer(parent);suppressSearchSurface(hwnd);ShowWindow(hwnd,SW_HIDE);if(searchHost)ShowWindow(searchHost,SW_HIDE);queueSearchCommit(parent);}
    if(msg==WM_IME_ENDCOMPOSITION){searchImeActive=false;queueSearchCommit(parent);}
    if(msg==WM_SETTEXT||msg==WM_CHAR||msg==WM_CUT||msg==WM_PASTE||msg==WM_CLEAR||msg==WM_UNDO||msg==WM_IME_COMPOSITION||msg==EM_REPLACESEL||(msg==WM_KEYUP&&(wp==VK_RETURN||wp==VK_BACK||wp==VK_DELETE)))queueSearchCommit(parent);
    if(msg==WM_SETFOCUS||msg==WM_IME_STARTCOMPOSITION||msg==WM_IME_COMPOSITION||msg==WM_INPUTLANGCHANGE||

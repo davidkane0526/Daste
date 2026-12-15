@@ -113,7 +113,12 @@ void quickCardToggle(HWND hwnd,std::size_t index,int button){
  bool started=false;
  if(button==1)started=startClipMutation(hwnd,dk::ClipMutationKind::favorite,{id},!page.rows[index].favorite,0,true);
  else if(button==2)started=startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},index>=page.pinned,board,true);
- if(!started){status=tr(button==2?L"Pin change failed":L"Favorites update failed");InvalidateRect(hwnd,nullptr,FALSE);}
+ if(!started){status=tr(button==2?L"Pin change failed":L"Favorites update failed");InvalidateRect(hwnd,nullptr,FALSE);return;}
+ // Feedback belongs to the click, not to the database round trip: the star
+ // fills (reverted if the write fails) and the button pulses immediately.
+ if(button==1&&!favorites)page.rows[index].favorite=!page.rows[index].favorite;
+ actionPulse.begin(dk::motion::nowMs(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);
+ InvalidateRect(hwnd,nullptr,FALSE);
 }
 bool pickCard(HWND hwnd,float x,float y,bool context=false){
  auto i=cardAt(hwnd,x,y);if(i>=page.rows.size())return false;

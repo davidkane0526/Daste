@@ -270,6 +270,15 @@ public:
       target_->SetTransform(projection*D2D1::Matrix3x2F(old._11,old._12,old._21,old._22,old._31,old._32));
       draw();
     }
+    // Scoped group opacity for a whole card. Opaque content takes no layer,
+    // so the resting frame is drawn exactly as before.
+    template<class Draw> void withOpacity(float opacity,Draw&& draw){
+      if(opacity>=.999f){draw();return;}
+      if(opacity<=.004f)return;
+      target_->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,D2D1::IdentityMatrix(),opacity),nullptr);
+      struct Pop{ID2D1RenderTarget* target;~Pop(){target->PopLayer();}} pop{target_.Get()};
+      draw();
+    }
     void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
     void popClip(){target_->PopAxisAlignedClip();}
     bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0,int channel=0) {

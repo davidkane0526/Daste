@@ -330,6 +330,7 @@ void completeClipMutation(HWND hwnd){
   if(request.kind==K::insertOrder||request.kind==K::swapOrder||request.kind==K::insertPinnedOrder){
    pickedOrder={};operationNotice=tr(L"Order changed, tied or too dense; no change");cursors.assign(1,0);requestPage(hwnd);return;
   }
+  if(quick&&request.kind==K::favorite)for(auto& row:page.rows)if(!request.ids.empty()&&row.id==request.ids.front())row.favorite=!request.enabled;
   status=tr(request.kind==K::pin?L"Pin change failed":request.kind==K::remove?L"Delete failed":request.kind==K::removeBoard?L"Delete pinboard failed":request.kind==K::renameBoard?L"Rename failed":request.kind==K::createBoard?L"Create pinboard failed":request.kind==K::moveBoard?L"Move failed":L"Favorites update failed");
   if(request.kind==K::renameBoard){operationNotice=status;cursors.assign(1,0);requestPage(hwnd);}
   else InvalidateRect(hwnd,nullptr,FALSE);
@@ -341,20 +342,20 @@ void completeClipMutation(HWND hwnd){
  if(request.kind==K::createBoard){board=result.createdId;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::removeBoard){if(board==id){board=0;favorites=false;filter=0;}operationNotice=tr(L"Empty pinboard removed");cursors.assign(1,0);requestPage(hwnd);return;}
  if(request.kind==K::renameBoard){operationNotice=tr(L"Pinboard renamed");cursors.assign(1,0);requestPage(hwnd);return;}
- if(request.kind==K::moveBoard){operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size())+tr(L" clips");requestPage(hwnd);return;}
- if(request.kind==K::insertOrder||request.kind==K::swapOrder||request.kind==K::insertPinnedOrder){pickedOrder={};operationNotice=tr(request.kind==K::insertPinnedOrder?L"Pinned order updated":L"Card inserted");cursors.assign(1,0);requestPage(hwnd);return;}
+ if(request.kind==K::moveBoard){operationNotice=std::wstring(tr(L"Moved "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size())+tr(L" clips");reflowPage(hwnd);return;}
+ if(request.kind==K::insertOrder||request.kind==K::swapOrder||request.kind==K::insertPinnedOrder){pickedOrder={};operationNotice=tr(request.kind==K::insertPinnedOrder?L"Pinned order updated":L"Card inserted");if(cursors.size()==1)reflowPage(hwnd);else{cursors.assign(1,0);requestPage(hwnd);}return;}
  if(request.kind==dk::ClipMutationKind::favorite&&quick&&!favorites&&!loading){
+  // The star already changed and pulsed at the click (quickCardToggle).
   for(auto& row:page.rows)if(row.id==id)row.favorite=request.enabled;
-  actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);
   SetPropW(hwnd,L"Daste.QuickFavoriteId",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(id)));
-  beginHover(hwnd);
+  InvalidateRect(hwnd,nullptr,FALSE);
   return;
  }
  if(request.kind==dk::ClipMutationKind::favorite&&!quick)
   operationNotice=std::wstring(tr(L"Favorites updated: "))+std::to_wstring(result.count)+L"/"+std::to_wstring(request.ids.size());
- if(request.kind==dk::ClipMutationKind::pin)cursors.assign(1,0);
- requestPage(hwnd);
- if(quick&&(request.kind==dk::ClipMutationKind::pin||request.kind==dk::ClipMutationKind::favorite))refreshSelection=id;
+ const auto keep=quick&&(request.kind==dk::ClipMutationKind::pin||request.kind==dk::ClipMutationKind::favorite)?id:0;
+ if(request.kind==dk::ClipMutationKind::pin&&cursors.size()!=1){cursors.assign(1,0);requestPage(hwnd);refreshSelection=keep;return;}
+ reflowPage(hwnd,keep);
 }
 
 void requestPreview(HWND hwnd);
@@ -486,12 +487,30 @@ bool handleHistoryKey(HWND hwnd,WPARAM key,LPARAM flags,bool fromSearch=false){
  if(fromSearch&&!(mods&(HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_EXT))&&(key<VK_F1||key>VK_F24))return false;
  try{auto v=dk::panel::backend().shortcuts().panelHistoryCommand(MAKEWORD(key,mods));return v&&executeHistoryShortcut(hwnd,*v);}catch(...){return false;}
 }
+// Image area of a card, shared by card paint and the preview zoom origin.
+dk::PanelRect cardImageFit(const ViewRow& row,float x,float right,float cardTop,float cardBottom){
+ const dk::PanelRect area{x+6,cardTop+59,right-6,cardBottom-31};
+ auto fit=dk::aspectFit({area.left+2,area.top+2,area.right-2,area.bottom-2},row.preview.width,row.preview.height);
+ if(row.preview.width&&row.preview.height){float maxW=row.preview.originalWidth*1.5f,maxH=row.preview.originalHeight*1.5f;float fw=fit.right-fit.left,fh=fit.bottom-fit.top;if(maxW>0&&maxH>0&&(fw>maxW||fh>maxH)){float ratio=(std::min)(maxW/fw,maxH/fh);float cx=(fit.left+fit.right)/2,cy=(fit.top+fit.bottom)/2;fit={cx-fw*ratio/2,cy-fh*ratio/2,cx+fw*ratio/2,cy+fh*ratio/2};}}
+ return fit;
+}
+// Where the selected image card shows its picture now, so the preview can
+// grow out of it. Not available for the transformed pinned depth stack.
+bool previewSource(HWND hwnd,std::size_t i,dk::PanelRect& out){
+ if(i>=page.rows.size()||page.rows[i].kind!=2||!page.rows[i].preview.width||!page.rows[i].preview.height)return false;
+ const float w=clientWidth(hwnd);const dk::PanelGeometry g(w,clientHeight(hwnd));
+ float x=0.f;
+ if(i<page.pinned){if(layout.depthStack()||i>=layout.fixedVisible(w))return false;x=layout.fixedX(i);}
+ else x=motion.x(i,layout.ordinaryLeft(w),layout.stride());
+ out=cardImageFit(page.rows[i],x,x+layout.cardWidth,g.cardTop,g.cardBottom);
+ return out.right>out.left&&out.bottom>out.top&&out.right>0&&out.left<w;
+}
 void requestPreview(HWND hwnd){
  if(previewing){if(!previewEditing)closePreview(hwnd);return;}
  if(busy||loading||settingsOpen||transition.closing()||!worker||layout.selected>=page.rows.size())return;
  if(!currentSearchForAction(hwnd))return;
  if(selection.size()!=1||!selection.contains(layout.selected)){status=tr(L"Select one card to preview");InvalidateRect(hwnd,nullptr,FALSE);return;}
- try{resetMotion(hwnd);previewKind=page.rows[layout.selected].kind;previewing=detailLoading=true;detail={};refreshAccess(hwnd);setSearchVisible(hwnd,false);
+ try{previewZoom.reset();previewOriginValid=previewSource(hwnd,layout.selected,previewOrigin);resetMotion(hwnd);previewKind=page.rows[layout.selected].kind;previewing=detailLoading=true;detail={};refreshAccess(hwnd);setSearchVisible(hwnd,false);
      activeGeneration=worker->submit(Request{{},0,0,0,page.rows[layout.selected].id,false});
  }catch(...){closePreview(hwnd);return;}
  InvalidateRect(hwnd,nullptr,FALSE);

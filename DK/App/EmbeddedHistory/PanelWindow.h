@@ -10,7 +10,7 @@ int previewHover=-1;
 dk::WheelSteps previewWheel;
 dk::Thumbnail brandIcon;
 float searchOffset=0.f;DWORD searchAnchor=0;bool searchDragging=false;
-dk::VisualProgress searchReveal;bool searchExpanded=false;float searchFrom=0.f,searchFraction=0.f;
+dk::VisualProgress searchReveal;dk::motion::Tween searchGrow,previewZoom;dk::PanelRect previewOrigin{};bool previewOriginValid=false;bool searchExpanded=false;float searchFrom=0.f,searchFraction=0.f;
 
 const wchar_t* const kinds[]={L"All",L"Text",L"Image",L"Link",L"File",L"Rich text",L"Code"};
 constexpr UINT32 accents[]={0x64748b,0x3867c8,0x9059c4,0x158d85,0xb97633,0x536d9e,0x526978};
@@ -36,7 +36,7 @@ constexpr UINT searchImeStart=0x0713,searchImeEnd=0x0714;
 HWND panel=nullptr;
 dk::win32::PasteTarget pasteTarget;
 dk::IPasteTargetPort& pasteTargetPort=pasteTarget;
-bool historyDirty=false,liveRefresh=false,pastePending=false;
+bool historyDirty=false,liveRefresh=false,reflowRefresh=false,pastePending=false;
 dk::FocusPastePolicy focusPastePolicy;
 std::int64_t refreshSelection=0;unsigned commitEvents=0;DWORD pasteSequence=0;std::vector<std::int64_t> nativePasteIds;
 bool busy=false, legacy=false;
@@ -46,10 +46,11 @@ constexpr UINT queryDone=WM_APP+1,accessibleAction=WM_APP+42,uiReload=WM_APP+43;
 ULONG_PTR accessSerial=0;
 constexpr int searchId=100;
 dk::NativeMenu* activeMenu=nullptr;
+bool cardMotionAllowed();
 UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
  if(activeMenu||highContrast){dk::NativeMenu::recordSystemFallback();return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);}
  RemovePropW(hwnd,L"Daste.MenuPainted");
- try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance,materialMode,acrylicTint,renderer.hdrRequested())){activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
+ try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance,materialMode,acrylicTint,renderer.hdrRequested())){style.entranceMotion(cardMotionAllowed());activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
  dk::NativeMenu::recordSystemFallback();return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
@@ -73,23 +74,48 @@ std::wstring wide(std::string_view s) {
  return out;
 }
 bool animationsAllowed(){return animationPreference;}
+// Every panel animation runs on one display-paced frame clock (see
+// UI/Motion/FrameClock.h). Each animation is a channel; the clock is armed
+// only while at least one channel is moving and is released when the panel
+// is parked, so an idle or hidden panel requests no frames at all.
+dk::motion::FrameClock frameClock;HWND frameHost=nullptr;
+constexpr UINT frameMessage=WM_APP+175;
+constexpr UINT_PTR frameFallbackTimer=531,cardMotionTimer=532;
+constexpr UINT_PTR motionChannels[]={transitionTimer,animationTimer,pinStackTimer,cardMotionTimer,visualTimer,navigationTimer,hoverTimer};
+unsigned activeChannels=0;
+unsigned channelBit(UINT_PTR id){for(unsigned i=0;i<std::size(motionChannels);++i)if(motionChannels[i]==id)return 1u<<i;return 0;}
+bool armFrame(HWND hwnd,UINT_PTR channel){
+ const auto bit=channelBit(channel);if(!bit||!hwnd)return false;
+ if(frameHost!=hwnd){frameClock.bind(hwnd,frameMessage,frameFallbackTimer);frameHost=hwnd;activeChannels=0;}
+ activeChannels|=bit;
+ if(frameClock.arm())return true;
+ activeChannels&=~bit;return false;
+}
+void disarmFrame(UINT_PTR channel){activeChannels&=~channelBit(channel);if(!activeChannels)frameClock.disarm();}
+void releaseFrames(){activeChannels=0;frameClock.release();frameHost=nullptr;}
+// Respect both Daste's animation switch and Windows "Show animations".
+bool cardMotionAllowed(){return animationsAllowed()&&!highContrast&&dk::motion::systemAnimationsEnabled();}
+// Per-card hover, reflow and entrance motion, keyed by clip id.
+dk::motion::CardMotion cardMotion;
+void scheduleCardMotion(HWND hwnd){if(cardMotion.active()&&!armFrame(hwnd,cardMotionTimer))cardMotion.settle();}
+void resetCardMotion(){disarmFrame(cardMotionTimer);cardMotion.reset();}
 float glassLightX=.45f;
 dk::VisualProgress navigationTravel;
 int navigationTarget=-1;
 float navigationStart=0.f;
 void resetNavigation(HWND hwnd){
- KillTimer(hwnd,navigationTimer);
+ disarmFrame(navigationTimer);
  navigationTravel.reset();
  navigationTarget=-1;
 }
 float navigationPosition(HWND hwnd,int target){
- const auto now=GetTickCount64();
+ const auto now=dk::motion::nowMs();
  float position=navigationStart+(navigationTarget-navigationStart)*navigationTravel.value(now);
  if(navigationTarget!=target){
    navigationStart=navigationTarget<0?static_cast<float>(target):position;
    navigationTarget=target;
    navigationTravel.begin(now,animationsAllowed()&&!highContrast&&navigationStart!=target,180);
-   if(navigationTravel.active()&&!SetTimer(hwnd,navigationTimer,16,nullptr))navigationTravel.reset();
+   if(navigationTravel.active()&&!armFrame(hwnd,navigationTimer))navigationTravel.reset();
    position=navigationStart+(target-navigationStart)*navigationTravel.value(now);
  }
  return position;
@@ -100,39 +126,39 @@ bool pinMotionAllowed(){
  BOOL enabled=TRUE;
  return animationsAllowed()&&!highContrast&&(!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled);
 }
-void resetPinStack(HWND hwnd){KillTimer(hwnd,pinStackTimer);pinStack.reset();pinnedPressId=0;}
+void resetPinStack(HWND hwnd){disarmFrame(pinStackTimer);pinStack.reset();pinnedPressId=0;}
 void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.depthStack(),layout.cardGap);}
 void updatePinFront(HWND hwnd){
  syncPinStack(hwnd);
  const auto fixed=layout.fixedVisible(clientWidth(hwnd));
  const auto target=hovered<fixed?hovered:layout.selected<fixed?layout.selected:0;
- pinStack.retarget(target,GetTickCount64(),pinMotionAllowed());
- if(pinStack.active()&&!SetTimer(hwnd,pinStackTimer,16,nullptr))pinStack.advance(GetTickCount64(),false);
- if(!pinStack.active())KillTimer(hwnd,pinStackTimer);
+ pinStack.retarget(target,dk::motion::nowMs(),pinMotionAllowed());
+ if(pinStack.active()&&!armFrame(hwnd,pinStackTimer))pinStack.advance(dk::motion::nowMs(),false);
+ if(!pinStack.active())disarmFrame(pinStackTimer);
  InvalidateRect(hwnd,nullptr,FALSE);
 }
-void resetHover(HWND hwnd){KillTimer(hwnd,hoverTimer);hoverStrength=1.f;settingHover=settingTabHover=-1;}
-void beginHover(HWND hwnd){KillTimer(hwnd,hoverTimer);hoverStarted=GetTickCount64();hoverStrength=animationsAllowed()?0.f:1.f;if(hoverStrength==0&&!SetTimer(hwnd,hoverTimer,16,nullptr))hoverStrength=1.f;InvalidateRect(hwnd,nullptr,FALSE);}
-void resetMotion(HWND hwnd){KillTimer(hwnd,animationTimer);motion.reset(layout.first);}
-void resetVisual(HWND hwnd){resetPinStack(hwnd);KillTimer(hwnd,visualTimer);pageReveal.reset();selectionReveal.reset();actionPulse.reset();settingsReveal.reset();searchReveal.reset();searchFraction=searchExpanded?1.f:0.f;visualSelection=static_cast<std::size_t>(-1);}
-void startVisualTimer(HWND hwnd){if(!IsWindowVisible(hwnd)||IsIconic(hwnd)||transition.closing()){resetVisual(hwnd);return;}if(!SetTimer(hwnd,visualTimer,16,nullptr))resetVisual(hwnd);}
+void resetHover(HWND hwnd){disarmFrame(hoverTimer);hoverStrength=1.f;settingHover=settingTabHover=-1;}
+void beginHover(HWND hwnd){disarmFrame(hoverTimer);hoverStarted=dk::motion::nowMs();hoverStrength=animationsAllowed()?0.f:1.f;if(hoverStrength==0&&!armFrame(hwnd,hoverTimer))hoverStrength=1.f;InvalidateRect(hwnd,nullptr,FALSE);}
+void resetMotion(HWND hwnd){disarmFrame(animationTimer);motion.reset(layout.first);}
+void resetVisual(HWND hwnd){resetPinStack(hwnd);disarmFrame(visualTimer);pageReveal.reset();selectionReveal.reset();actionPulse.reset();settingsReveal.reset();searchReveal.reset();searchGrow.reset();previewZoom.reset();searchFraction=searchExpanded?1.f:0.f;visualSelection=static_cast<std::size_t>(-1);}
+void startVisualTimer(HWND hwnd){if(!IsWindowVisible(hwnd)||IsIconic(hwnd)||transition.closing()){resetVisual(hwnd);return;}if(!armFrame(hwnd,visualTimer))resetVisual(hwnd);}
 void animateMotion(HWND hwnd){
  updatePinFront(hwnd);
  if(layout.selected!=visualSelection){
-   visualSelection=layout.selected;selectionReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);
+   visualSelection=layout.selected;selectionReveal.begin(dk::motion::nowMs(),animationsAllowed(),uiStyle.revealMs);
    if(selectionReveal.active())startVisualTimer(hwnd);
  }
- motion.retarget(layout.first,GetTickCount64(),animationsAllowed(),uiStyle.scrollMs);
- if(motion.active()){if(!SetTimer(hwnd,animationTimer,16,nullptr))resetMotion(hwnd);}
- else KillTimer(hwnd,animationTimer);
+ motion.retarget(layout.first,dk::motion::nowMs(),animationsAllowed(),uiStyle.scrollMs);
+ if(motion.active()){if(!armFrame(hwnd,animationTimer))resetMotion(hwnd);}
+ else disarmFrame(animationTimer);
  InvalidateRect(hwnd,nullptr,FALSE);
 }
-void stopTransition(HWND hwnd){KillTimer(hwnd,transitionTimer);transition.cancel();}
+void stopTransition(HWND hwnd){disarmFrame(transitionTimer);transition.cancel();}
 void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);}
 void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
- searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);
+ searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);
 }
 void requestClose(HWND hwnd){
  if(busy||databaseTaskGate.occupied()||transition.closing())return;
@@ -143,9 +169,9 @@ void requestClose(HWND hwnd){
  if(!animationsAllowed()){parkPanel(hwnd);return;}
  if(transition.active())settleTransition(hwnd);
  resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);GetWindowRect(hwnd,&restingRect);
- transition.begin(MulDiv((std::min)(uiStyle.travel,22),GetDpiForWindow(hwnd),96),GetTickCount64(),true,true,uiStyle.openMs,(std::min)(uiStyle.closeMs,90));
+ transition.begin(MulDiv((std::min)(uiStyle.travel,22),GetDpiForWindow(hwnd),96),dk::motion::nowMs(),true,true,uiStyle.openMs,(std::min)(uiStyle.closeMs,90));
  if(!transition.active()){parkPanel(hwnd);return;}
- if(!SetTimer(hwnd,transitionTimer,16,nullptr))parkPanel(hwnd);
+ if(!armFrame(hwnd,transitionTimer))parkPanel(hwnd);
 }
 // Only top-level activation matters. Child focus, owned menus/dialogs and
 // an in-flight paste must never be mistaken for leaving Daste.
@@ -211,7 +237,7 @@ void destroyPreviewSurface(HWND hwnd){
 void closePreview(HWND hwnd){
  if(!previewing)return;
  aiSource=0; // Never deliver an earlier preview's AI result to another clip.
- previewing=detailLoading=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;previewHover=-1;previewWheel.reset();RemovePropW(hwnd,L"Daste.PreviewSaveFailed");RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
+ previewing=detailLoading=false;previewZoom.reset();previewOriginValid=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;previewHover=-1;previewWheel.reset();RemovePropW(hwnd,L"Daste.PreviewSaveFailed");RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
  destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}
  setSearchVisible(hwnd,true);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
@@ -234,7 +260,7 @@ std::unique_ptr<Worker> makePanelWorker(HWND hwnd,std::shared_ptr<dk::IHistoryRe
 void requestPage(HWND hwnd) {
  if(previewEditing){historyDirty=true;return;} // Never discard a draft during a background refresh.
  previousPageCursors.clear();
- liveRefresh=false;refreshSelection=0;historyDirty=false;KillTimer(hwnd,historyRefreshTimer);
+ liveRefresh=reflowRefresh=false;refreshSelection=0;historyDirty=false;KillTimer(hwnd,historyRefreshTimer);
  closeBoards(hwnd);
  if(pickedOrder.id&&(pickedOrder.scope!=board||favorites||filter||!query.empty()))pickedOrder={};
  cancelDrag(hwnd);
@@ -242,7 +268,7 @@ void requestPage(HWND hwnd) {
  if(!worker) return;
  loading=true;historyReady=false;refreshAccess(hwnd);RemovePropW(hwnd,L"Daste.RenderRows");
  layout.favoritesView=favorites;resetPinStack(hwnd);
- page={};layout.count=0;
+ page={};layout.count=0;resetCardMotion();
  layout.pinned=page.pinned;layout.first=layout.pinned;layout.selected=0;selection.reset(page.rows.size());resetMotion(hwnd);resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();renderer.clearBitmaps();hovered=static_cast<std::size_t>(-1);status=tr(L"Searching...");
  try { activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites}); }
  catch(...) { activeGeneration=0; loading=false; status=tr(L"Cannot submit query"); }
@@ -269,6 +295,20 @@ void refreshCommittedHistory(HWND hwnd){
  historyDirty=false;liveRefresh=true;loading=true;
  try{activeGeneration=worker->submit(Request{query,0,filter,board,0,favorites});}
  catch(...){liveRefresh=false;loading=false;historyDirty=true;scheduleHistoryRefresh(hwnd,300);}
+}
+// Refresh after a pin, delete, order or favorite change on this page.
+// The current cards stay on screen until the replacement arrives; then
+// surviving cards travel to their new slots (queryDone) instead of the page
+// blanking and fading in again. Anything else uses a normal page request.
+void reflowPage(HWND hwnd,std::int64_t keep=0){
+ if(previewEditing||previewing||boardsOpen||settingsOpen||!worker||!IsWindowVisible(hwnd)||IsIconic(hwnd)||transition.closing()||page.rows.empty()||!previousPageCursors.empty()){
+   requestPage(hwnd);refreshSelection=keep;return;
+ }
+ historyDirty=false;KillTimer(hwnd,historyRefreshTimer);cancelDrag(hwnd);
+ refreshSelection=keep;liveRefresh=reflowRefresh=true;loading=true;
+ try{activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites});}
+ catch(...){liveRefresh=reflowRefresh=false;loading=false;requestPage(hwnd);refreshSelection=keep;return;}
+ InvalidateRect(hwnd,nullptr,FALSE);
 }
 void submit(HWND hwnd) {
  if(!worker || !searchBox) return;

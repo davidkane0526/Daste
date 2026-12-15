@@ -2,6 +2,72 @@
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
 namespace dk_native {
+// Layout slot of every card on the current page, keyed by clip id, for
+// FLIP reflow. Region 0 is the scrolling history, 1 the flat pinned row,
+// 2 the pinned depth stack (which animates itself); hidden pins are omitted.
+struct CardSlot {float x=0.f;int region=0;};
+std::unordered_map<std::int64_t,CardSlot> flipBefore;std::size_t flipScroll=0;
+std::unordered_map<std::int64_t,CardSlot> cardSlots(HWND hwnd){
+ std::unordered_map<std::int64_t,CardSlot> out;
+ const float w=clientWidth(hwnd);const auto fixed=layout.fixedVisible(w);const float left=layout.ordinaryLeft(w);
+ out.reserve(page.rows.size());
+ for(std::size_t i=0;i<page.rows.size();++i){
+   if(i<page.pinned){if(i<fixed)out[page.rows[i].id]=CardSlot{layout.depthStack()?0.f:layout.fixedX(i),layout.depthStack()?2:1};}
+   else out[page.rows[i].id]=CardSlot{motion.x(i,left,layout.stride()),0};
+ }
+ return out;
+}
+// Cards that survive a refresh keep their on-screen position and travel to
+// their new slot; cards that newly appear fade in. Returns true if applied.
+bool reflowCards(HWND hwnd,const std::unordered_map<std::int64_t,CardSlot>& before){
+ if(before.empty())return false;
+ const auto now=dk::motion::nowMs();const float w=clientWidth(hwnd),margin=layout.stride()*2.f;
+ bool any=false;
+ for(const auto& [id,slot]:cardSlots(hwnd)){
+   if(slot.region==0&&(slot.x>w+margin||slot.x+layout.cardWidth<-margin))continue;
+   const auto old=before.find(id);
+   if(old!=before.end()&&old->second.region==slot.region){if(slot.region!=2)cardMotion.displace(id,old->second.x-slot.x,0.f,now);}
+   else cardMotion.enter(id,now);
+   any=true;
+ }
+ scheduleCardMotion(hwnd);
+ return any;
+}
+// After the page changes under a still pointer, hover follows the card that
+// is now under it rather than the stale index.
+void rehover(HWND hwnd){
+ POINT pt{};RECT bounds{};
+ if(!GetCursorPos(&pt)||!ScreenToClient(hwnd,&pt)||!GetClientRect(hwnd,&bounds)||!PtInRect(&bounds,pt)){hovered=static_cast<std::size_t>(-1);cardActionHover=0;return;}
+ const float scale=96.f/uiDpi(hwnd),x=pt.x*scale,y=pt.y*scale;
+ hovered=cardAt(hwnd,x,y);cardActionHover=quickCardAction(hwnd,hovered,x,y);
+}
+// One display frame: advance every armed animation channel, then paint once.
+void motionFrame(HWND hwnd){
+ frameClock.acknowledge();
+ if(!activeChannels)return;
+ if(!IsWindowVisible(hwnd)||IsIconic(hwnd)){
+   // A parked panel never animates in the background.
+   if(transition.closing()){parkPanel(hwnd);return;}
+   if(transition.active())settleTransition(hwnd);
+   resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();resetNavigation(hwnd);
+   return;
+ }
+ const auto now=dk::motion::nowMs();const auto channels=activeChannels;
+ auto has=[&](UINT_PTR id){return (channels&channelBit(id))!=0;};
+ if(has(transitionTimer)){
+   auto offset=transition.offset(now);
+   if(!transition.active()){if(transition.closing()){parkPanel(hwnd);return;}settleTransition(hwnd);}
+   else if(!SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+offset,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)){if(transition.closing()){parkPanel(hwnd);return;}settleTransition(hwnd);}
+ }
+ bool paint=false;
+ if(has(animationTimer)){motion.update(now);if(!motion.active())disarmFrame(animationTimer);paint=true;}
+ if(has(pinStackTimer)){pinStack.advance(now,pinMotionAllowed());if(!pinStack.active())disarmFrame(pinStackTimer);paint=true;}
+ if(has(cardMotionTimer)){if(!cardMotion.advance(now))disarmFrame(cardMotionTimer);paint=true;}
+ if(has(visualTimer)){pageReveal.value(now);selectionReveal.value(now);actionPulse.value(now);settingsReveal.value(now);searchReveal.value(now);searchGrow.value(now);previewZoom.value(now);if(!pageReveal.active()&&!selectionReveal.active()&&!settingsReveal.active()&&!actionPulse.active()&&!searchReveal.active()&&!searchGrow.active()&&!previewZoom.active())disarmFrame(visualTimer);paint=true;}
+ if(has(navigationTimer)){navigationTravel.value(now);if(!navigationTravel.active())disarmFrame(navigationTimer);paint=true;}
+ if(has(hoverTimer)){hoverStrength=animationsAllowed()?dk::hoverEase(now-hoverStarted,uiStyle.hoverMs):1.f;if(hoverStrength>=1.f)disarmFrame(hoverTimer);paint=true;}
+ if(paint){InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);}
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  dk::diagnostics::noteMessage(msg);
  switch(msg) {
@@ -108,8 +174,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          SetPropW(hwnd,L"Daste.CpuThumbnailMisses",reinterpret_cast<HANDLE>(UINT_PTR(done->value->thumbnailMisses+1)));
          SetPropW(hwnd,L"Daste.CpuThumbnailCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(done->value->thumbnailCacheBytes+1)));
        }
-       if(previewing){detailLoading=false;if(done->value){detail=std::move(done->value->detail);showPreviewText(hwnd);}else detail={};refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-       const bool wasLive=liveRefresh;const auto keep=refreshSelection;liveRefresh=false;refreshSelection=0;
+       if(previewing){detailLoading=false;if(done->value){detail=std::move(done->value->detail);showPreviewText(hwnd);}else detail={};
+         // An image preview grows out of the card it was opened from.
+         if(detail.image.width&&previewOriginValid){previewZoom.begin(dk::motion::nowMs(),cardMotionAllowed(),220,dk::motion::decelerate);if(previewZoom.active())startVisualTimer(hwnd);}
+         previewOriginValid=false;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+       const bool wasLive=liveRefresh,wasReflow=reflowRefresh;const auto keep=refreshSelection;liveRefresh=reflowRefresh=false;refreshSelection=0;
        loading=false;if(wasLive&&!done->value){historyDirty=true;scheduleHistoryRefresh(hwnd,500);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
        const bool paginating=!previousPageCursors.empty();
        if(paginating&&!done->value){
@@ -124,6 +193,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          const float viewport=clientWidth(hwnd);
          const auto previousSlot=paginating&&layout.selected>=layout.pinned
              ?layout.slotOf(layout.selected,viewport):std::size_t(-1);
+         // Same view refreshed in place (new capture, pin, delete, order):
+         // remember where every card is so survivors can travel, not jump.
+         const bool flip=wasLive&&!paginating&&!page.rows.empty()&&cardMotionAllowed()&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&(wasReflow||(layout.first==layout.pinned&&!motion.active()));
+         if(flip){flipBefore=cardSlots(hwnd);flipScroll=layout.first>=layout.pinned?layout.first-layout.pinned:0;}
          renderer.clearBitmaps();page=std::move(*done->value);
          SetPropW(hwnd,L"Daste.PageGeneration",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(done->generation)));
          layout.count=page.rows.size();layout.pinned=page.pinned;layout.first=layout.pinned;
@@ -132,6 +205,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            const auto tailSize=(std::min)(visible,layout.count-layout.pinned);
            layout.first=layout.count-tailSize;
          }
+         // A reflow keeps the scroll position; a new capture shows the newest card.
+         if(!flipBefore.empty()&&wasReflow&&layout.count>layout.pinned)layout.first=(std::min)(layout.count-1,layout.pinned+flipScroll);
          layout.selected=layout.count>layout.pinned?layout.first:0;
          if(previousSlot!=std::size_t(-1)&&layout.count>layout.pinned){
            // Keep the outline in the same visible column on the incoming page.
@@ -148,9 +223,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          if(page.more && cursors.size()>=10000) status+=tr(L" | Page limit; refine search");
          if(!operationNotice.empty()){status=operationNotice;operationNotice.clear();}
        } else { page={}; selection.reset(0);layout.count=layout.pinned=0; status=dk::panel::backend().capabilities().searchModes&&(query.starts_with(":")||query.starts_with("? "))?tr(L"Invalid search"):tr(L"Cannot read database");operationNotice.clear(); }
+       // A quick favorite/pin pulse started at the click keeps running across
+       // the refresh; resetVisual must not cut it off mid-way.
+       const auto pulse=actionPulse;
        layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);visualSelection=layout.selected;
-       if(IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&keep&&keep==lastQuickId&&GetTickCount64()-lastQuickTick<650){actionPulse.begin(GetTickCount64(),animationsAllowed(),260);if(actionPulse.active())startVisualTimer(hwnd);}
-       if(IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&!paginating&&historyReady&&!page.rows.empty()){pageReveal.begin(GetTickCount64(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}
+       if(pulse.active()&&IsWindowVisible(hwnd)&&!transition.closing()){actionPulse=pulse;startVisualTimer(hwnd);}
+       const bool reflowed=!flipBefore.empty()&&historyReady&&reflowCards(hwnd,flipBefore);flipBefore.clear();
+       if(wasLive){rehover(hwnd);updatePinFront(hwnd);}
+       if(!reflowed&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&!paginating&&historyReady&&!page.rows.empty()){pageReveal.begin(dk::motion::nowMs(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}
        InvalidateRect(hwnd,nullptr,FALSE);
      }
    }
@@ -179,6 +259,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_SIZE:
    placeSearch(hwnd); placePreview(hwnd); renderer.resize(LOWORD(lp),HIWORD(lp)); layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd); InvalidateRect(hwnd,nullptr,FALSE); return 0;
  case uiReload: uiWatch.acknowledge();SetTimer(hwnd,uiReloadTimer,180,nullptr);return 0;
+ case frameMessage: motionFrame(hwnd);return 0;
  case WM_TIMER:
 #ifdef DASTE_NATIVE_BACKEND_ONLY
    if(wp==dragFileTimer){
@@ -223,7 +304,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      submitChangedSearch(hwnd);
      return 0;
    }
-   if(wp==navigationTimer){navigationTravel.value(GetTickCount64());if(!navigationTravel.active())KillTimer(hwnd,navigationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+   if(frameClock.isFallback(wp)){motionFrame(hwnd);return 0;}
    if(wp==nativeUpdateTimer){nativeUpdate.poll();float goal=nativeUpdate.phase()>=3&&nativeUpdate.phase()!=5?1.f:nativeUpdate.percent()/100.f;updateDisplay=animationsAllowed()?updateDisplay+(goal-updateDisplay)*.3f:goal;if(!nativeUpdate.running()){KillTimer(hwnd,nativeUpdateTimer);refreshAccess(hwnd);if(nativeUpdate.phase()==5&&IsWindowVisible(hwnd)&&updateView&&!nativeUpdate.error().empty()){busy=true;prompt(hwnd,nativeUpdate.error().c_str(),L"Daste",MB_OK|MB_ICONWARNING);busy=false;}}if(IsWindowVisible(hwnd)&&updateView)InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==focusDismissTimer){checkFocusDismiss(hwnd);return 0;}
    if(wp==historyRefreshTimer){KillTimer(hwnd,historyRefreshTimer);refreshCommittedHistory(hwnd);return 0;}
@@ -231,13 +312,6 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==remoteCheckTimer){requestRemoteUi(hwnd);return 0;}
    if(wp==remoteResultTimer){completeRemoteUi(hwnd);return 0;}
    if(wp==uiReloadTimer){KillTimer(hwnd,uiReloadTimer);if(transition.closing())return 0;if(busy||resizingHeight||drag.armed()||transition.active()||(searchBox&&(searchImeActive||composing(searchBox)))){SetTimer(hwnd,uiReloadTimer,250,nullptr);return 0;}reloadUiStyle(hwnd);return 0;}
-   if(wp==visualTimer){auto now=GetTickCount64();pageReveal.value(now);selectionReveal.value(now);actionPulse.value(now);settingsReveal.value(now);searchReveal.value(now);if(!pageReveal.active()&&!selectionReveal.active()&&!settingsReveal.active()&&!actionPulse.active()&&!searchReveal.active())KillTimer(hwnd,visualTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-   if(wp==pinStackTimer){
-     pinStack.advance(GetTickCount64(),pinMotionAllowed());if(!pinStack.active())KillTimer(hwnd,pinStackTimer);
-     InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);return 0;
-   }
-   if(wp==hoverTimer){hoverStrength=animationsAllowed()?dk::hoverEase(GetTickCount64()-hoverStarted,uiStyle.hoverMs):1.f;if(hoverStrength>=1.f)KillTimer(hwnd,hoverTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-   if(wp==animationTimer){motion.update(GetTickCount64());if(!motion.active())KillTimer(hwnd,animationTimer);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
    if(wp==frameRecoveryTimer){
        KillTimer(hwnd,frameRecoveryTimer);
        if(frameRecovery.consume()&&IsWindowVisible(hwnd)&&!IsIconic(hwnd))InvalidateRect(hwnd,nullptr,FALSE);
@@ -249,7 +323,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
       ++materialRetryAttempts;renderer.retryMaterialIfNeeded();renderer.ensure(hwnd);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
       scheduleMaterialRetry(hwnd);return 0;
     }
-    if(wp==transitionTimer){auto offset=transition.offset(GetTickCount64());if(!transition.active()){if(transition.closing()){parkPanel(hwnd);return 0;}settleTransition(hwnd);return 0;}if(!SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+offset,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)){if(transition.closing())parkPanel(hwnd);else settleTransition(hwnd);}return 0;}break;
+    break;
  case WM_DPICHANGED: {
    if(transition.closing()){parkPanel(hwnd);return 0;}stopTransition(hwnd);cancelDrag(hwnd);
    UINT dpi=HIWORD(wp);if(!dpi)dpi=96;
@@ -545,7 +619,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(detailLoading)renderer.text(tr(L"Loading preview..."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(!detail.id)renderer.text(tr(L"Clip unavailable or preview could not be read."),D2D1::RectF(24,90,w-24,160),palette.muted);
        else if(detail.image.width){
-        const bool nativeHdr=renderer.hdrPreview(detail.image,D2D1::RectF(30,72,w-30,h-99),-detail.id);
+        const auto box=D2D1::RectF(30,72,w-30,h-99);bool nativeHdr=false;
+        if(previewZoom.active()){
+          // Native HDR output is enabled only once the image has settled.
+          const float p=previewZoom.value(dk::motion::nowMs());const auto to=dk::aspectFit({box.left,box.top,box.right,box.bottom},detail.image.width,detail.image.height);
+          auto mix=[p](float a,float b){return a+(b-a)*p;};
+          renderer.hdrPreview(detail.image,D2D1::RectF(mix(previewOrigin.left,to.left),mix(previewOrigin.top,to.top),mix(previewOrigin.right,to.right),mix(previewOrigin.bottom,to.bottom)),-detail.id,false);
+        }else nativeHdr=renderer.hdrPreview(detail.image,box,-detail.id);
         auto info=std::to_wstring(detail.image.originalWidth)+L" \u00d7 "+std::to_wstring(detail.image.originalHeight)+L" px";
         if(detail.image.hdrEncoding!=dk::Thumbnail::HdrEncoding::none){const wchar_t* encoding=detail.image.hdrEncoding==dk::Thumbnail::HdrEncoding::hlg?L"HLG":detail.image.hdrEncoding==dk::Thumbnail::HdrEncoding::scRgb?L"scRGB":L"PQ";info+=std::wstring(L" · ")+encoding+(nativeHdr?L" HDR":L" → SDR");}
         renderer.label(info,D2D1::RectF(32,h-96,w-32,h-71),palette.cardMuted);
@@ -567,19 +647,23 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        EndPaint(hwnd,&ps);return 0;
      }
      drawNavigation(w,h);
-     const auto visualNow=GetTickCount64();const float reveal=pageReveal.value(visualNow),focusReveal=selectionReveal.value(visualNow);
+     const auto visualNow=dk::motion::nowMs();const float reveal=pageReveal.value(visualNow),focusReveal=selectionReveal.value(visualNow);
+     // Hover follows the card by id: the previous card fades out while the
+     // next fades in (CardMotion), instead of the glow switching instantly.
+     cardMotion.enable(cardMotionAllowed());cardMotion.hover(hovered<page.rows.size()?page.rows[hovered].id:0,visualNow);scheduleCardMotion(hwnd);
      const auto fixed=layout.fixedVisible(w);pinStack.sync(fixed,layout.depthStack(),layout.cardGap);const float normalLeft=layout.ordinaryLeft(w);
      const bool hoverMotion=animationsAllowed();
      auto drawCard=[&](std::size_t i,float x,bool recessed=false){
        const auto& row=page.rows[i];const bool pinned=i<page.pinned;float right=x+layout.cardWidth;
-       const float lift=(!pinned&&i==hovered?hoverStrength*2.f:0.f)*(hoverMotion?1.f:0.f);
-       const float offset=pinned?0.f:(1.f-reveal)*5.f-lift;
+       const float hoverWeight=cardMotion.hoverWeight(row.id);
+       const float lift=(!pinned?hoverWeight*2.f:0.f)*(hoverMotion?1.f:0.f);
+       const float offset=(pinned?0.f:(1.f-reveal)*5.f-lift)+cardMotion.offsetY(row.id);
        const float cardTop=g.cardTop+offset,cardBottom=g.cardBottom+offset;
        int k=row.kind>=1&&row.kind<=6?row.kind:1;
        auto rect=D2D1::RectF(x,cardTop,right,cardBottom);
        if(!highContrast&&uiStyle.cardShadow)renderer.shadow(rect,static_cast<float>(uiStyle.cardRadius),darkAppearance);
         // Selected cards glow in the selection color, hovered cards in the hover color.
-        if(!highContrast&&glowPercent>0){if(selection.contains(i))renderer.hoverGlow(rect,float(uiStyle.cardRadius),palette.selection,glowScale(),darkAppearance);else if(i==hovered)renderer.hoverGlow(rect,float(uiStyle.cardRadius),hoverHighlight(),hoverStrength*glowScale(),darkAppearance);}
+        if(!highContrast&&glowPercent>0){if(selection.contains(i))renderer.hoverGlow(rect,float(uiStyle.cardRadius),palette.selection,glowScale(),darkAppearance);else if(hoverWeight>.004f)renderer.hoverGlow(rect,float(uiStyle.cardRadius),hoverHighlight(),hoverWeight*glowScale(),darkAppearance);}
        const auto cardBg=highContrast?palette.card:dk::blendRgb(palette.toolbar,palette.card,pinned?1.f:.84f+.16f*reveal);
        auto accent=highContrast?palette.ink:accents[k];
        if(highContrast)renderer.rounded(rect,static_cast<float>(uiStyle.cardRadius),cardBg);
@@ -619,8 +703,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(recessed&&!highContrast){/* Rear cards keep header and number, without distracting clipped body text. */}
        else if(k==2){
          auto area=D2D1::RectF(x+6,cardTop+59,right-6,cardBottom-31);
-         auto fit=dk::aspectFit({area.left+2,area.top+2,area.right-2,area.bottom-2},row.preview.width,row.preview.height);
-         if(row.preview.width&&row.preview.height){float maxW=row.preview.originalWidth*1.5f,maxH=row.preview.originalHeight*1.5f;float fw=fit.right-fit.left,fh=fit.bottom-fit.top;if(maxW>0&&maxH>0&&(fw>maxW||fh>maxH)){float ratio=(std::min)(maxW/fw,maxH/fh);float cx=(fit.left+fit.right)/2,cy=(fit.top+fit.bottom)/2;fit={cx-fw*ratio/2,cy-fh*ratio/2,cx+fw*ratio/2,cy+fh*ratio/2};}}
+         auto fit=cardImageFit(row,x,right,cardTop,cardBottom);
          if(row.preview.width&&fit.right>fit.left){
            auto frame=D2D1::RectF(fit.left-2,fit.top-2,fit.right+2,fit.bottom+2);
            renderer.rounded(frame,3,palette.card);
@@ -628,7 +711,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            // clip, a transformed pin stack, or a moving/overlapping card.
            const float left=pinned?layout.outerInset-8:normalLeft-(fixed?0.f:8.f);
            const float edge=pinned?(std::min)(normalLeft-2,w-layout.outerInset+8):w-layout.outerInset+8;
-           const bool nativeSafe=!motion.active()&&!drag.active()&&!(pinned&&layout.depthStack())&&fit.left>=left&&fit.right<=edge&&fit.top>=g.cardTop-8&&fit.bottom<=g.cardBottom+8;
+           const bool nativeSafe=!motion.active()&&!cardMotion.moving(row.id)&&!drag.active()&&!(pinned&&layout.depthStack())&&fit.left>=left&&fit.right<=edge&&fit.top>=g.cardTop-8&&fit.bottom<=g.cardBottom+8;
            renderer.hdrPreview(row.preview,D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),row.id,nativeSafe);
          }else{
            renderer.rounded(area,9,palette.toolbar);
@@ -652,7 +735,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
          renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),i==layout.selected?dk::blendRgb(palette.line,palette.selection,.72f+.28f*progress):palette.selection,i==layout.selected?uiStyle.selectionStroke/10.f*(.72f+.28f*progress):uiStyle.selectionStroke/10.f*.72f);
        }
        else if(i==reorderTarget){float edge=reorderBefore?x-5:right+3;renderer.rounded(D2D1::RectF(edge,cardTop,edge+4,cardBottom),2,palette.selection);}
-       else if(i==hovered)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),dk::blendRgb(palette.line,hoverHighlight(),highContrast?1.f:hoverStrength*.65f),1.f);
+       else if(hoverWeight>.004f)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),dk::blendRgb(palette.line,hoverHighlight(),highContrast?1.f:hoverWeight*.65f),1.f);
        const auto slot=layout.slotOf(i,w);
        if((pinned||!motion.active())&&slot<9){
          renderer.rounded(D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),6,palette.toolbar);
@@ -662,11 +745,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      // Draw ordinary history only inside its own scrolling viewport. Fixed cards
      // are drawn separately and never receive the scroll offset.
      renderer.pushClip(D2D1::RectF(normalLeft-(fixed?0.f:8.f),cardTop-8,w-layout.outerInset+8,cardBottom+8));
-     for(auto i=(std::max)(page.pinned,motion.firstDraw());i<page.rows.size()&&motion.x(i,normalLeft,layout.stride())<w;i++)drawCard(i,motion.x(i,normalLeft,layout.stride()));
+     // While cards reflow, a card whose slot is just outside the viewport can
+     // still be travelling through it, so two extra slots are considered.
+     const std::size_t reflowSlack=cardMotion.active()?2:0;
+     auto drawTravelling=[&](std::size_t i,float x){const auto id=page.rows[i].id;renderer.withOpacity(cardMotion.opacity(id),[&]{drawCard(i,x+cardMotion.offsetX(id));});};
+     for(auto i=(std::max)(page.pinned,motion.firstDraw()>reflowSlack?motion.firstDraw()-reflowSlack:0);i<page.rows.size()&&motion.x(i,normalLeft,layout.stride())<w+layout.stride()*reflowSlack;i++)drawTravelling(i,motion.x(i,normalLeft,layout.stride()));
      renderer.popClip();
      if(fixed){
        renderer.pushClip(D2D1::RectF(layout.outerInset-8,cardTop-8,(std::min)(normalLeft-2,w-layout.outerInset+8),cardBottom+8));
-       if(!layout.depthStack()){for(std::size_t i=0;i<fixed&&i<page.rows.size();++i)drawCard(i,layout.fixedX(i));}
+       if(!layout.depthStack()){for(std::size_t i=0;i<fixed&&i<page.rows.size();++i)drawTravelling(i,layout.fixedX(i));}
        else {
        const auto order=pinStack.order();
        for(std::size_t layer=0;layer<fixed;++layer){
@@ -682,7 +769,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                renderer.rounded(D2D1::RectF(r.left-spread,r.top+spread*.18f,r.right+spread,r.bottom+spread),float(uiStyle.cardRadius)+spread,0x000000,(darkAppearance?.022f:.013f)*(.65f+.55f*depth));
              }
            }
-           drawCard(i,0.f,depth<.45f);
+           renderer.withOpacity(cardMotion.opacity(page.rows[i].id),[&]{drawCard(i,0.f,depth<.45f);});
            if(depth<.999f&&!highContrast)renderer.rounded(D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom),float(uiStyle.cardRadius),palette.bg,(1.f-depth)*.10f);
            if(fixed>1&&!highContrast&&!selection.contains(i)&&i!=hovered){
              const auto r=D2D1::RectF(0,cardTop,layout.cardWidth,cardBottom);
@@ -739,6 +826,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_CLOSE: if(!busy&&!databaseTaskGate.occupied()) requestClose(hwnd); return 0;
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
    finishMcpProof(hwnd,true);clearMcpSetupClipboard(hwnd);
+   releaseFrames();cardMotion.reset();
    KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};
