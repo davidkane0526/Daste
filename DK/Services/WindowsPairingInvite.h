@@ -153,7 +153,7 @@ inline InviteResult runWindowsPairingInvite(const InviteRequest& r,const std::sh
     }
     const auto state=relayAwait(*waiting,(std::min)(deadline,Clock::now()+std::chrono::milliseconds(250)));
     if(state==RelayWait::pending)continue;
-    if(state==RelayWait::failed){waiting.reset();continue;}
+    if(state!=RelayWait::paired){waiting.reset();continue;}
     socket=std::move(waiting);waiting.reset();
    }else{
     bool broken=false;

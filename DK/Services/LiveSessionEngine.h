@@ -3,6 +3,7 @@
 #include "ReconnectBackoff.h"
 #include <chrono>
 #include <limits>
+#include <functional>
 
 namespace dk::sync {
 inline std::string liveContext(LiveProtocol protocol,bool server,const core::DeviceIdentity& local,const core::DeviceIdentity& peer){
@@ -29,7 +30,7 @@ template<class Channel> bool liveHeartbeat(Channel& channel,bool server,const st
 // heartbeat AND successful turns, so repeated storage failures cannot spin.
 template<class Channel,class Turns,class Pump,class Wait>
 void runLiveSession(Channel& channel,Turns& turns,SyncAuthorityPort& authority,SyncServiceControl& control,ReconnectBackoff& retry,
-                    LiveProtocol protocol,bool server,Pump pump,Wait wait){
+                    LiveProtocol protocol,bool server,Pump pump,Wait wait,std::function<bool()> preferredReady={}){
  using Clock=std::chrono::steady_clock;using namespace std::chrono_literals;
  auto allowed=[&]{return !control.stop.load()&&authority.authorized();};
  const auto context=liveContext(protocol,server,authority.local(),authority.peer());
@@ -55,6 +56,9 @@ void runLiveSession(Channel& channel,Turns& turns,SyncAuthorityPort& authority,S
    if(!(server?(receive()&&send()):(send()&&receive())))break;
   }
   retry.verified();
+  // Finish both application turns (including final ACKs) before replacing
+  // the session. A settings update is also observed only at a turn boundary.
+  if(control.reconnect.load()||(preferredReady&&preferredReady()))break;
   if(!server&&!wait(2s))break;
  }
 }

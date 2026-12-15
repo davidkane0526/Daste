@@ -19,7 +19,7 @@ namespace dk::sync::win {
 // clipboard plaintext and cannot stand in for either device. The access key
 // only decides who may use the relay; it is proven by HMAC, never sent.
 enum class RelayRole { listen, connect };
-enum class RelayWait { paired, pending, failed };
+enum class RelayWait { paired, pending, failed, denied, noPeer };
 struct RelayTarget { std::wstring host; std::uint16_t port=0; std::string key; };
 
 inline std::optional<std::string> relayDigest(std::string_view key,std::string_view data){
@@ -87,7 +87,10 @@ inline RelayWait relayAwait(TcpSocket& s,TcpSocket::Deadline end){
   if(b=='.'&&line.empty())continue;
   if(b=='\n'){
    if(line=="PAIRED")return RelayWait::paired;
-   s.close();return RelayWait::failed;
+   s.close();
+   if(line=="DENIED")return RelayWait::denied;
+   if(line=="NO_PEER")return RelayWait::noPeer;
+   return RelayWait::failed;
   }
   if(line.size()>=16){s.close();return RelayWait::failed;}
   line.push_back(static_cast<char>(b));

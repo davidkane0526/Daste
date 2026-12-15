@@ -46,12 +46,11 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   const bool relay=relayEndpoint(request.address);
   const bool backup=!request.backupAddress.empty();
   const bool backupRelay=backup&&relayEndpoint(request.backupAddress);
-  auto relayReady=[&]{return relayHostValid(request.relayHost)&&core::validPin(request.relayKey);};
-  if(relay?!relayReady()||!request.port:!privateSyncAddress(request.address))return finish(Phase::denied);
-  // A backup path is the other kind (direct beside relay, relay beside direct)
-  // and is held to the same rules as a main path of that kind.
-  if(backup&&(!backupFits(request,request.backupAddress)||!request.backupPort||
-     (backupRelay?!relayReady():!privateSyncAddress(request.backupAddress))))return finish(Phase::denied);
+  // Relay configuration is mutable even when initially absent. Validate the
+  // fixed direct endpoint independently; invalid relay settings cannot deny
+  // an otherwise trusted direct worker.
+  if(!relay&&(!privateSyncAddress(request.address)||!request.port))return finish(Phase::denied);
+  if(backup&&(!backupFits(request,request.backupAddress)||(!backupRelay&&(!request.backupPort||!privateSyncAddress(request.backupAddress)))))return finish(Phase::denied);
   auto path=request.sidecarDatabasePath;
   if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);
   if(path.empty()){auto p=PayloadStore::defaultPath();if(!p)return finish(Phase::failed);path=*p;}
@@ -79,25 +78,20 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   WindowsAutomaticPorts ports(store.database(),history?history->get():nullptr,protector,request.peer,*control);
   CaptureQueuePump pump(autoCaptureMailbox.core(),capture.epoch,ports,ports,authority,*control,request.queueNewNotepadText||request.automaticTextTransfer);
   RuntimeSyncPlan plan{{std::string(request.address.begin(),request.address.end()),request.port,request.role},liveProtocol(request)};
-  std::optional<WindowsRelaySyncConnection> relayNetwork;
-  if(relay||backupRelay){
-   const bool listening=request.role==PeerConnectionRole::listen;
-   auto room=listening?relaySyncRoom(request.local.pin,request.peer.pin):relaySyncRoom(request.peer.pin,request.local.pin);
-   if(!room)return finish(Phase::failed,SyncFault::transport);
-   relayNetwork.emplace(RelayTarget{request.relayHost,relay?request.port:request.backupPort,request.relayKey},*room,cert.get(),request.peer.pin,stop,gate);
+  const bool listening=request.role==PeerConnectionRole::listen;
+  auto room=listening?relaySyncRoom(request.local.pin,request.peer.pin):relaySyncRoom(request.peer.pin,request.local.pin);
+  if(!room)return finish(Phase::failed,SyncFault::transport);
+  const std::uint16_t relayPort=relay?request.port:backupRelay?request.backupPort:0;
+  WindowsRelaySyncConnection relayNetwork(RelayTarget{request.relayHost,relayPort,request.relayKey},*room,cert.get(),request.peer.pin,stop,gate,control.get());
+  WindowsSyncConnection direct(cert.get(),request.peer.pin,stop,gate,&control->directState);
+  FailoverSyncConnection::Path primary{&relayNetwork,{"relay",relayPort,request.role},SyncChannelKind::relay};
+  FailoverSyncConnection::Path secondary{};
+  if(!relay||(backup&&!backupRelay)){
+   const auto& address=relay?request.backupAddress:request.address;
+   secondary={&direct,{std::string(address.begin(),address.end()),relay?request.backupPort:request.port,request.role},SyncChannelKind::direct};
   }
-  WindowsSyncConnection direct(cert.get(),request.peer.pin,stop,gate);
-  if(backup){
-   // Both paths carry the same pinned TLS session; only the route differs.
-   RuntimeEndpoint other{std::string(request.backupAddress.begin(),request.backupAddress.end()),request.backupPort,request.role};
-   FailoverSyncConnection::Path main{relay?static_cast<SyncConnectionPort*>(&*relayNetwork):&direct,plan.endpoint,relay?SyncChannelKind::relay:SyncChannelKind::direct};
-   FailoverSyncConnection::Path second{relay?static_cast<SyncConnectionPort*>(&direct):&*relayNetwork,other,relay?SyncChannelKind::direct:SyncChannelKind::relay};
-   FailoverSyncConnection network(main,second,&control->channel);
-   return runPersistentSync(plan,network,authority,ports,ports,*control,[&]{pump();});
-  }
-  control->channel.store(relay?SyncChannelKind::relay:SyncChannelKind::direct);
-  if(relay)return runPersistentSync(plan,*relayNetwork,authority,ports,ports,*control,[&]{pump();});
-  return runPersistentSync(plan,direct,authority,ports,ports,*control,[&]{pump();});
+  FailoverSyncConnection network(primary,secondary,&control->channel);
+  return runPersistentSync(plan,network,authority,ports,ports,*control,[&]{pump();});
  }catch(...){return finish(Phase::failed,SyncFault::storage);}
 }
 }

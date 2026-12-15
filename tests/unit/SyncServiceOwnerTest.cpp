@@ -59,6 +59,11 @@ int main(){
  while(owner.phase()!=SyncServicePhase::online&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(std::chrono::milliseconds(1));
  assert(owner.phase()==SyncServicePhase::online&&owner.boundPort()==42620&&owner.heartbeats()==1);
  assert(!owner.reconnect()&&owner.reconnect(true));
+ // Settings are published to the SAME running worker, not a new task.
+ assert(owner.reloadRelay({L"relay.example.com",7443,std::string(64,'a')}));
+ assert(owner.reloadRelay({L"relay.example.com",7443,std::string(64,'b')}));
+ assert(!owner.reloadRelay({L"relay.example.com",7443,std::string(64,'b')}));
+ assert(owner.active()&&owner.heartbeats()==1&&owner.request().relayKey==std::string(64,'b'));
  owner.cancel();assert(owner.phase()==SyncServicePhase::stopping&&!owner.reconnect(true));
  const auto stopped=std::chrono::steady_clock::now()+std::chrono::seconds(2);
  while(!owner.poll()&&std::chrono::steady_clock::now()<stopped)std::this_thread::sleep_for(std::chrono::milliseconds(1));

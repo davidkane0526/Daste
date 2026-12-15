@@ -12,6 +12,7 @@ class SyncServiceOwner {
  std::shared_ptr<SyncServiceControl> control_;
  SyncServiceRequest request_;
  SyncServicePhase last_=SyncServicePhase::idle;
+ bool relayEndpointForRequest()const noexcept{return request_.address==L"relay";}
 public:
  SyncServiceOwner()=default;
  SyncServiceOwner(const SyncServiceOwner&)=delete;
@@ -31,6 +32,19 @@ public:
  SyncIssue issue()const noexcept{return control_?control_->issue.load():SyncIssue::none;}
  SyncFault fault()const noexcept{return control_?control_->fault.load():SyncFault::none;}
  SyncChannelKind channel()const noexcept{return control_?control_->channel.load():SyncChannelKind::none;}
+ SyncRouteState relayState()const noexcept{return control_?control_->relayState.load():SyncRouteState::unconfigured;}
+ SyncRouteState directState()const noexcept{return control_?control_->directState.load():SyncRouteState::unconfigured;}
+ bool reloadRelay(const RelayRuntimeSettings& settings){
+  if(!control_||control_->stop.load())return false;
+  const auto currentPort=relayEndpointForRequest()?request_.port:request_.backupAddress==L"relay"?request_.backupPort:0;
+  if(request_.relayHost==settings.host&&request_.relayKey==settings.key&&currentPort==settings.port)return false;
+  if(!control_->publishRelay(settings))return false;
+  request_.relayHost=settings.host;request_.relayKey=settings.key;
+  if(relayEndpointForRequest()){if(settings.port)request_.port=settings.port;}
+  else if(settings.port){request_.backupAddress=L"relay";request_.backupPort=settings.port;}
+  else if(request_.backupAddress==L"relay"){request_.backupAddress.clear();request_.backupPort=0;}
+  return true;
+ }
  bool reconnect(bool includeOnline=false)noexcept{
   if(!control_||control_->stop.load()||!request_.explicitlyConfirmed)return false;
   const auto p=phase();

@@ -23,6 +23,9 @@ public:
  // is not a broken socket and must not cause a rebind.
  virtual SyncFault listenerFault()const noexcept{return SyncFault::bindFailed;}
  virtual bool lostListener()const noexcept{return false;}
+ // May prepare a preferred path at a completed bidirectional turn. A true
+ // result means the next session can use a reserved replacement channel.
+ virtual bool preparePreferred(Deadline){return false;}
  virtual void resetListener()noexcept{}
  virtual std::optional<std::uint16_t> ensureListener(const RuntimeEndpoint&)=0;
  virtual std::unique_ptr<AuthenticatedChannelPort> accept(Deadline)=0;

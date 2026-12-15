@@ -125,7 +125,7 @@ std::wstring syncAdvice(SyncState code){
  const auto copy=dk::sync::syncCopy(code,language!=0);
  return std::wstring(copy.title)+L"\n"+copy.help;
 }
-std::wstring routeText(const dk::sync::SyncServiceRequest&,dk::sync::SyncChannelKind,bool);
+std::wstring routeText(const dk::sync::SyncServiceRequest&,dk::sync::SyncChannelKind,bool,dk::sync::SyncRouteState=dk::sync::SyncRouteState::unconfigured,dk::sync::SyncRouteState=dk::sync::SyncRouteState::unconfigured);
 std::wstring liveSyncDetails(){
  std::wstring result;
  if(!liveSync.active()&&lastSyncFailure==SyncState::off)
@@ -133,7 +133,7 @@ std::wstring liveSyncDetails(){
  if(lastSyncFailure!=SyncState::off)result+=syncAdvice(lastSyncFailure)+L"\n\n";
  for(const auto& w:liveSync.workers()){
   const auto& r=w->request();
-  result+=wide(r.peer.id)+L"\n"+routeText(r,w->channel(),w->phase()==dk::sync::SyncServicePhase::online)+L"\n"+livePhaseText(w->phase())+
+  result+=wide(r.peer.id)+L"\n"+routeText(r,w->channel(),w->phase()==dk::sync::SyncServicePhase::online,w->relayState(),w->directState())+L"\n"+livePhaseText(w->phase())+
    L" · "+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+tr(L"Sent")+L" "+std::to_wstring(w->sent())+
    L" · "+tr(L"Received")+L" "+std::to_wstring(w->received())+L"\n"+tr(L"Skipped")+L" "+std::to_wstring(w->skipped())+
    L" · "+liveIssueText(w->issue())+L"\n"+syncAdvice(dk::sync::syncState(liveSample(*w)))+L"\n\n";
@@ -195,8 +195,11 @@ std::optional<RelaySettings> savedRelay(){
 bool saveRelay(const RelaySettings& r){
  if(!dk::sync::relayHostValid(r.host)||!r.port||!dk::core::validPin(r.key))return false;
  dk::panel::PanelProfile::SetProfileLong(L"DasteSyncRelayPort",r.port);
- return dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayHost",r.host)&&
-        dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayKey",std::wstring(r.key.begin(),r.key.end()));
+ if(!dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayHost",r.host)||
+    !dk::panel::PanelProfile::SetProfileString(L"DasteSyncRelayKey",std::wstring(r.key.begin(),r.key.end())))return false;
+ const auto saved=savedRelay();if(!saved||saved->host!=r.host||saved->port!=r.port||saved->key!=r.key)return false;
+ for(const auto& w:liveSync.workers())w->reloadRelay({r.host,r.port,r.key});
+ return true;
 }
 // Second path per device (Tailscale beside relay, or relay beside Tailscale).
 std::vector<dk::sync::BackupChannel> savedBackups(){
@@ -216,20 +219,21 @@ bool saveBackup(const dk::core::DeviceIdentity& peer,const std::optional<dk::syn
  if(dk::panel::PanelProfile::SetProfileString(dk::sync::backupChannelsKey,value))return true;
  announceSync(SyncState::saveFailed);return false;
 }
-// Fill both paths of a request from the current settings. A backup through
-// the relay is dropped (main path only) while no relay server is set up.
+// Retain the legacy direct address (main or B1 record). A configured relay
+// applies automatically to every existing paired worker, without rewriting
+// its remembered/startup identity or the original direct endpoint.
 bool withChannels(dk::sync::SyncServiceRequest& request){
  const auto backups=savedBackups();
  dk::sync::applyBackup(request,dk::sync::backupFor(backups,request.peer));
- if(!dk::sync::relayEndpoint(request.address)&&!dk::sync::relayEndpoint(request.backupAddress))return true;
  const auto relay=savedRelay();
+ request.relayHost.clear();request.relayKey.clear();
  if(!relay){
-  if(dk::sync::relayEndpoint(request.address))return false;
-  request.backupAddress.clear();request.backupPort=0;return true;
+  if(dk::sync::relayEndpoint(request.backupAddress)){request.backupAddress.clear();request.backupPort=0;}
+  return true;
  }
  request.relayHost=relay->host;request.relayKey=relay->key;
  if(dk::sync::relayEndpoint(request.address))request.port=relay->port;
- else request.backupPort=relay->port;
+ else {request.backupAddress=dk::sync::relayEndpointName;request.backupPort=relay->port;}
  return true;
 }
 // Every listener this computer keeps (paused devices and backup paths
@@ -248,20 +252,35 @@ std::wstring pathName(const std::wstring& address,std::uint16_t port){
  }
  return std::wstring(language?L"Tailscale 直连 ":L"Tailscale direct ")+address+L":"+std::to_wstring(port);
 }
-// Both saved paths of a device, marking the one the live session uses.
-std::wstring routeText(const dk::sync::SyncServiceRequest& r,dk::sync::SyncChannelKind active,bool online){
- using K=dk::sync::SyncChannelKind;
- auto line=[&](const std::wstring& address,std::uint16_t port,bool main){
-  const auto kind=dk::sync::relayEndpoint(address)?K::relay:K::direct;
-  std::wstring text=main?(language?L"主通道：":L"Main path: "):(language?L"备用通道：":L"Backup path: ");
-  text+=pathName(address,port);
-  if(online&&active==kind)text+=language?L"（正在使用）":L" (in use)";
-  return text;
+std::wstring channelText(dk::sync::SyncChannelKind active,bool online,dk::sync::SyncRouteState relay=dk::sync::SyncRouteState::unconfigured){
+ using K=dk::sync::SyncChannelKind;using S=dk::sync::SyncRouteState;
+ if(online&&active==K::relay)return language?L"经中转连接":L"Connected via relay";
+ if(online&&active==K::direct)return language?L"直连":L"Direct";
+ if(relay==S::waiting)return language?L"等待对端（中转）":L"Waiting for peer (relay)";
+ return language?L"未连接":L"Not connected";
+}
+std::wstring routeText(const dk::sync::SyncServiceRequest& r,dk::sync::SyncChannelKind active,bool online,dk::sync::SyncRouteState relay,dk::sync::SyncRouteState direct){
+ using K=dk::sync::SyncChannelKind;using S=dk::sync::SyncRouteState;
+ auto describe=[&](S state,bool isRelay)->std::wstring{
+  if(online&&active==(isRelay?K::relay:K::direct))return language?L"已连接（正在使用）":L"Connected (in use)";
+  switch(state){
+  case S::unconfigured:return language?L"未配置":L"Not configured";
+  case S::connecting:return language?L"正在连接 / 验证对端":L"Connecting / verifying peer";
+  case S::waiting:return isRelay?(language?L"中转正在等待对端":L"Relay waiting for peer"):(language?L"正在等待直连对端":L"Waiting for direct peer");
+  case S::authenticationFailed:return language?L"中转认证失败":L"Relay authentication failed";
+  case S::addressMissing:return language?L"直连监听地址不可用":L"Direct listener address unavailable";
+  case S::portBusy:return language?L"直连监听端口被占用":L"Direct listener port in use";
+  default:return language?L"不可用 / 未建立连接":L"Unavailable / not connected";
+  }
  };
- auto text=line(r.address,r.port,true)+L"\n";
- if(!r.backupAddress.empty())text+=line(r.backupAddress,r.backupPort,false);
- else text+=language?L"备用通道：未设置":L"Backup path: not set";
- return text;
+ const bool mainRelay=dk::sync::relayEndpoint(r.address);
+ const auto directAddress=mainRelay?r.backupAddress:r.address;
+ const auto directPort=mainRelay?r.backupPort:r.port;
+ auto text=channelText(active,online,relay)+L"\n"+(language?L"中转：":L"Relay: ");
+ if(auto settings=savedRelay())text+=settings->host+L":"+std::to_wstring(settings->port)+L" · ";
+ text+=describe(relay,true)+L"\n"+(language?L"直连：":L"Direct: ");
+ if(!directAddress.empty()&&!dk::sync::relayEndpoint(directAddress))text+=directAddress+L":"+std::to_wstring(directPort)+L" · ";
+ return text+describe(direct,false);
 }
 bool savePeerStartup(const dk::sync::SyncServiceRequest& request,bool enabled){
  auto entries=loadStartupSync();entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& r){return r.peer==request.peer;}),entries.end());
@@ -795,61 +814,6 @@ void toggleRememberedSync(HWND hwnd){
  if(!started)prompt(hwnd,language?L"无法恢复同步，请检查设备和网络。":L"Could not resume sync; check devices and network.",L"Daste",MB_OK);
 }
 bool editRelaySettings(HWND hwnd);
-// Add, change or remove a device's second path. Both computers keep the
-// same role on both paths; only the route differs.
-bool editBackupChannel(HWND hwnd,const dk::sync::SyncServiceRequest& main){
- using namespace dk::sync;
- if(!persistSyncProfile()){prompt(hwnd,language?L"需要开启“保存同步设置”才能保存备用通道。":L"Turn on saving sync settings to keep a backup path.",L"Daste",MB_OK);return false;}
- const auto backups=savedBackups();
- const auto* current=backupFor(backups,main.peer);
- const bool viaRelay=!relayEndpoint(main.address);
- const bool listening=main.role==PeerConnectionRole::listen;
- HMENU menu=CreatePopupMenu();if(!menu)return false;
- std::wstring state=current?pathName(current->address,current->port):std::wstring(language?L"未设置":L"Not set");
- AppendMenuW(menu,MF_STRING|MF_GRAYED,0,((language?L"备用通道：":L"Backup path: ")+state).c_str());
- AppendMenuW(menu,MF_STRING|(viaRelay&&current?MF_GRAYED:0),7120,viaRelay?(language?L"经中转服务器作为备用":L"Use the relay server as backup"):
-  (current?(language?L"修改 Tailscale 直连地址":L"Change Tailscale direct address"):(language?L"添加 Tailscale 直连作为备用":L"Add Tailscale direct as backup")));
- AppendMenuW(menu,MF_STRING|(current?0:MF_GRAYED),7121,language?L"关闭备用通道":L"Remove backup path");
- RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
- const auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+120,0,hwnd,nullptr);
- busy=false;DestroyMenu(menu);
- if(choice==7121&&current){
-  if(!confirmOption(hwnd,language?L"关闭这台设备的备用通道？之后只走主通道。":L"Remove this device's backup path? Only the main path is used afterwards."))return false;
-  return saveBackup(main.peer,std::nullopt);
- }
- if(choice!=7120)return false;
- BackupChannel next{main.peer,{},0};
- std::wstring done;
- if(viaRelay){
-  if(current)return false;
-  if(!savedRelay()&&(!editRelaySettings(hwnd)||!savedRelay()))return false;
-  if(!confirmOption(hwnd,language?L"为这台设备加上经中转服务器的备用通道？Tailscale 连不上时会自动改走服务器。":L"Add the relay server as this device's backup path? When Tailscale cannot connect, sync switches to the server automatically."))return false;
-  next.address=relayEndpointName;
-  done=language?L"已加上经中转服务器的备用通道。\n另一台电脑也要为本机加上同样的备用通道，并填同一个中转服务器。":L"Relay backup path added.\nOn the other computer, add the same backup path for this device, with the same relay server.";
- }else if(listening){
-  std::wstring address=current?current->address:suggestedSyncAddress();
-  if(!syncInput(hwnd,language?L"本机的 Tailscale 地址":L"This computer's Tailscale address",language?L"填本机的 Tailscale 或局域网 IPv4，例如 100.64.1.2。不要填 0.0.0.0。":L"This computer's Tailscale or LAN IPv4, e.g. 100.64.1.2. Do not use 0.0.0.0.",address,address,15))return false;
-  if(!privateIpv4(address)){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return false;}
-  const unsigned port=current?current->port:nextInvitationPort(defaultSyncPort(),reservedListeners());
-  if(!port||port>65534){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return false;}
-  next.address=address;next.port=static_cast<std::uint16_t>(port);
-  done=(language?L"已保存 Tailscale 直连备用通道。\n在另一台电脑上，为本机添加 Tailscale 直连备用通道时填写：\n":L"Tailscale direct backup path saved.\nOn the other computer, add a Tailscale direct backup path for this device and enter:\n")+address+L":"+std::to_wstring(port);
- }else{
-  std::wstring text=current?current->address+L":"+std::to_wstring(current->port):L"";
-  if(!syncInput(hwnd,language?L"另一台电脑的 Tailscale 地址":L"Other computer's Tailscale address",language?L"填另一台电脑上显示的地址和端口，例如 100.64.1.2:52000":L"Enter the address and port shown on the other computer, e.g. 100.64.1.2:52000",text,text,21))return false;
-  const auto parsed=parseDirectEndpoint(text);
-  if(!parsed){prompt(hwnd,tr(L"Invalid connection endpoint."),L"Daste",MB_OK);return false;}
-  next.address=parsed->first;next.port=parsed->second;
-  done=language?L"已保存 Tailscale 直连备用通道。":L"Tailscale direct backup path saved.";
- }
- auto check=main;check.backupAddress=next.address;check.backupPort=next.port;
- for(const auto& other:reservedListeners())if(other.peer!=main.peer&&sharesDirectListener(other,check)){
-  prompt(hwnd,language?L"这个地址和端口已被另一台设备使用。":L"This address and port are already used by another device.",L"Daste",MB_OK);return false;
- }
- if(!saveBackup(main.peer,next))return false;
- prompt(hwnd,done.c_str(),L"Daste",MB_OK);
- return true;
-}
 void manageSyncDevices(HWND hwnd){
  using namespace dk::sync;
  const auto peers=syncTrustedPeers;
@@ -858,7 +822,7 @@ void manageSyncDevices(HWND hwnd){
  for(std::size_t i=0;i<peers.size();++i){
   auto label=wide(peers[i].name);for(auto& c:label)if(c==L'&')c=L'+';
   auto w=std::find_if(liveSync.workers().begin(),liveSync.workers().end(),[&](const auto& w){return w->request().peer==peers[i].device;});
-  label+=L" · "+(w==liveSync.workers().end()?std::wstring(tr(L"Off")):livePhaseText((*w)->phase()));
+  label+=L" · "+(w==liveSync.workers().end()?channelText(SyncChannelKind::none,false):channelText((*w)->channel(),(*w)->phase()==SyncServicePhase::online,(*w)->relayState()));
   AppendMenuW(menu,MF_STRING,7100+i,label.c_str());
  }
  RECT r{};GetWindowRect(hwnd,&r);busy=true;
@@ -873,19 +837,18 @@ void manageSyncDevices(HWND hwnd){
  auto saved=rememberedSync();auto at=std::find_if(saved.begin(),saved.end(),[&](const auto& r){return r.peer==peer;});
  const bool configured=at!=saved.end();
  auto startup=loadStartupSync();const bool autoStart=std::any_of(startup.begin(),startup.end(),[&](const auto& r){return r.peer==peer;});
- if(active){const auto& w=*live;info+=livePhaseText(w->phase())+L"\n"+routeText(w->request(),w->channel(),w->phase()==SyncServicePhase::online)+L"\n"+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+liveIssueText(w->issue())+L"\n";}
+ if(active){const auto& w=*live;info+=livePhaseText(w->phase())+L"\n"+routeText(w->request(),w->channel(),w->phase()==SyncServicePhase::online,w->relayState(),w->directState())+L"\n"+tr(L"Pending")+L" "+std::to_wstring(w->pending())+L" · "+liveIssueText(w->issue())+L"\n";}
  else if(configured){auto shown=*at;withChannels(shown);info+=routeText(shown,SyncChannelKind::none,false)+L"\n";}
  if(active)info+=syncAdvice(syncState(liveSample(**live)))+L"\n";
  else if(auto failure=syncFailures.find(peer.id);failure!=syncFailures.end())info+=syncAdvice(failure->second)+L"\n";
  info+=captureDetails();
  HMENU actions=CreatePopupMenu();if(!actions)return;
- AppendMenuW(actions,MF_STRING|MF_GRAYED,0,(wide(peers[selected-7100].name)+L" · "+(active?livePhaseText((*live)->phase()):std::wstring(tr(L"Off")))).c_str());
+ AppendMenuW(actions,MF_STRING|MF_GRAYED,0,(wide(peers[selected-7100].name)+L" · "+(active?channelText((*live)->channel(),(*live)->phase()==SyncServicePhase::online,(*live)->relayState()):channelText(SyncChannelKind::none,false))).c_str());
  AppendMenuW(actions,MF_STRING|(!active&&!configured?MF_GRAYED:0),7110,active?(language?L"暂停同步":L"Pause sync"):(language?L"恢复同步":L"Resume sync"));
  AppendMenuW(actions,MF_STRING|(configured?0:MF_GRAYED)|(autoStart?MF_CHECKED:0),7112,language?L"启动时自动连接":L"Reconnect on startup");
  AppendMenuW(actions,MF_STRING|(configured?0:MF_GRAYED),7113,language?L"应用当前同步应用范围":L"Apply current app scope");
  AppendMenuW(actions,MF_STRING|(active?0:MF_GRAYED),7111,tr(L"Clear this device automatic queue"));
  AppendMenuW(actions,MF_STRING,7114,language?L"连接详情":L"Connection details");
- AppendMenuW(actions,MF_STRING|(configured?0:MF_GRAYED),7117,language?L"备用通道…":L"Backup path…");
  if(active&&(*live)->phase()!=SyncServicePhase::online)
   AppendMenuW(actions,MF_STRING,7116,language?L"立即重试连接":L"Retry connection now");
  AppendMenuW(actions,MF_SEPARATOR,0,nullptr);
@@ -906,13 +869,6 @@ void manageSyncDevices(HWND hwnd){
   *at=updated;if(!saveRememberedSync(saved)||(autoStart&&!savePeerStartup(updated,true)))return;
   if(active){pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());pendingSyncRestarts.push_back(updated);liveSync.cancelPeer(peer);autoCaptureMailbox.invalidatePending();}
  }else if(action==7114)prompt(hwnd,info.c_str(),tr(L"Manage sync devices"),MB_OK);
- else if(action==7117&&configured){
-  // Restart a running device so it picks up the new paths at once.
-  if(editBackupChannel(hwnd,*at)&&active){
-   pendingSyncRestarts.erase(std::remove_if(pendingSyncRestarts.begin(),pendingSyncRestarts.end(),[&](const auto& r){return r.peer==peer;}),pendingSyncRestarts.end());
-   pendingSyncRestarts.push_back(*at);liveSync.cancelPeer(peer);
-  }
- }
  else if(action==7116){
   for(const auto& w:liveSync.workers())if(w->request().peer==peer)w->reconnect();
  }
@@ -984,7 +940,7 @@ bool editRelaySettings(HWND hwnd){
  if(digits&&port&&port<=65535)r.port=static_cast<std::uint16_t>(port);
  for(wchar_t c:keyText){if(c>0x7f){r.key.clear();break;}r.key.push_back(static_cast<char>(c>=L'A'&&c<=L'F'?c-L'A'+L'a':c));}
  if(!saveRelay(r)){prompt(hwnd,language?L"中转服务器设置无效：请检查地址、端口和 64 位密钥。":L"Invalid relay settings. Check the address, port and 64-character key.",L"Daste",MB_OK);return false;}
- prompt(hwnd,language?L"中转服务器已保存。已配对的“经服务器”设备下次连接时使用新设置。":L"Relay server saved. Devices paired through the server use it on their next connection.",L"Daste",MB_OK);
+ prompt(hwnd,language?L"中转服务器已保存。正在运行的同步任务将自动重连，无需重启 Daste。":L"Relay server saved. Active sync tasks reconnect automatically; no Daste restart is needed.",L"Daste",MB_OK);
  return true;
 }
 void startInvitation(HWND hwnd,bool listen,bool viaRelay=false){

@@ -15,7 +15,7 @@ SyncServiceResult runPersistentSync(const RuntimeSyncPlan& plan,SyncConnectionPo
  auto allowed=[&]{return !control.stop.load()&&authority.authorized();};
  auto finish=[&](Phase p){
   if(p==Phase::denied)control.fault.store(SyncFault::trust);
-  control.boundPort.store(0);control.phase.store(p);return SyncServiceResult{p};
+  control.boundPort.store(0);control.channel.store(SyncChannelKind::none);control.phase.store(p);return SyncServiceResult{p};
  };
  ReconnectBackoff retry;
  auto pause=[&](std::chrono::milliseconds duration){
@@ -60,15 +60,20 @@ SyncServiceResult runPersistentSync(const RuntimeSyncPlan& plan,SyncConnectionPo
    }
    if(!allowed())break;
    if(control.reconnect.load()){if(channel)channel->close();continue;}
+   bool switchReady=false;
    if(channel){
     control.phase.store(Phase::authenticating);
     AutomaticSyncEngine<AuthenticatedChannelPort> turns(*channel,authority,queue,history,control,plan.protocol==LiveProtocol::textAndImage||plan.protocol==LiveProtocol::textImageRich,plan.protocol==LiveProtocol::textImageRich);
-    try{runLiveSession(*channel,turns,authority,control,retry,plan.protocol,server,pump,pause);}
+    try{runLiveSession(*channel,turns,authority,control,retry,plan.protocol,server,pump,pause,[&]{
+     return switchReady=network.preparePreferred(Clock::now()+std::chrono::seconds(4));
+    });}
     catch(...){control.issue.store(SyncIssue::storageError);}
     channel->close();
+    control.channel.store(SyncChannelKind::none);
+    control.phase.store(server?Phase::listening:Phase::connecting);
    }
    if(!allowed())break;
-   if(control.reconnect.load())continue;
+   if(control.reconnect.load()||switchReady)continue;
    if(control.issue.load()!=SyncIssue::storageError&&control.fault.load()==SyncFault::none)
     control.fault.store(SyncFault::transport);
    control.phase.store(Phase::backoff);

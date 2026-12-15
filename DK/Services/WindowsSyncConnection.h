@@ -19,6 +19,8 @@ public:
 };
 class WindowsSyncConnection final:public SyncConnectionPort{
  SyncFault listenerFault_=SyncFault::bindFailed;bool broken_=false;
+ std::atomic<SyncRouteState>* state_=nullptr;
+ void state(SyncRouteState value)noexcept{if(state_)state_->store(value);}
  std::optional<TcpSocket> listener_;
  PCCERT_CONTEXT certificate_;
  std::string pin_;
@@ -29,8 +31,8 @@ class WindowsSyncConnection final:public SyncConnectionPort{
   return std::make_unique<WindowsAuthenticatedChannel>(std::move(*socket),certificate_,pin_,server,gate_);
  }
 public:
- WindowsSyncConnection(PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate)
- :certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
+ WindowsSyncConnection(PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate,std::atomic<SyncRouteState>* status=nullptr)
+ :state_(status),certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
  SyncFault listenerFault()const noexcept override{return listenerFault_;}
  bool lostListener()const noexcept override{return broken_;}
  void resetListener()noexcept override{listener_.reset();broken_=false;}
@@ -41,17 +43,20 @@ public:
    listener_=TcpSocket::listenNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,stop_,&error);
    listenerFault_=error==WSAEADDRINUSE?SyncFault::portBusy:error==WSAEADDRNOTAVAIL?SyncFault::addressMissing:SyncFault::bindFailed;
   }
-  if(!listener_)return {};
-  const auto bound=listener_->localPort();if(!bound){resetListener();return {};}
-  return bound;
+  if(!listener_){state(listenerFault_==SyncFault::addressMissing?SyncRouteState::addressMissing:listenerFault_==SyncFault::portBusy?SyncRouteState::portBusy:SyncRouteState::unavailable);return {};}
+  const auto bound=listener_->localPort();if(!bound){resetListener();state(SyncRouteState::unavailable);return {};}
+  state(SyncRouteState::waiting);return bound;
  }
  std::unique_ptr<AuthenticatedChannelPort> accept(Deadline end)override{
   if(!listener_||!gate_())return {};
-  return wrap(listener_->acceptOne(end,&broken_),true);
+  auto result=wrap(listener_->acceptOne(end,&broken_),true);
+  state(result?SyncRouteState::connecting:broken_?SyncRouteState::unavailable:SyncRouteState::waiting);return result;
  }
  std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint& e,Deadline end)override{
   if(!gate_())return {};
-  return wrap(TcpSocket::connectNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,end,stop_),false);
+  state(SyncRouteState::connecting);
+  auto result=wrap(TcpSocket::connectNumeric(std::wstring(e.address.begin(),e.address.end()),e.port,end,stop_),false);
+  if(!result)state(SyncRouteState::unavailable);return result;
  }
 };
 // Both devices dial out to the user's relay. The listening role keeps one
@@ -59,6 +64,18 @@ public:
 // becomes the TLS server side of the usual pinned session.
 class WindowsRelaySyncConnection final:public SyncConnectionPort{
  RelayTarget target_;std::string room_;
+ SyncServiceControl* control_=nullptr;
+ void state(SyncRouteState value)noexcept{if(control_)control_->relayState.store(value);}
+ bool refresh(){
+  if(control_){auto r=control_->relaySettings({target_.host,target_.port,target_.key});target_={std::move(r.host),r.port,std::move(r.key)};}
+  if(!target_.port||!core::validPin(target_.key)||target_.host.empty()){state(SyncRouteState::unconfigured);return false;}
+  return true;
+ }
+ void waitState(RelayWait result){
+  state(result==RelayWait::denied?SyncRouteState::authenticationFailed:
+        result==RelayWait::pending||result==RelayWait::noPeer?SyncRouteState::waiting:
+        result==RelayWait::paired?SyncRouteState::connecting:SyncRouteState::unavailable);
+ }
  std::optional<TcpSocket> waiting_;bool broken_=false;
  PCCERT_CONTEXT certificate_;std::string pin_;
  std::shared_ptr<const std::atomic_bool> stop_;
@@ -68,12 +85,15 @@ class WindowsRelaySyncConnection final:public SyncConnectionPort{
   return std::make_unique<WindowsAuthenticatedChannel>(std::move(*socket),certificate_,pin_,server,gate_);
  }
  bool dialWaiting(){
-  waiting_=relayDial(target_,RelayRole::listen,room_,std::chrono::steady_clock::now()+std::chrono::seconds(10),stop_);
+  if(!refresh())return false;
+  state(SyncRouteState::connecting);
+  waiting_=relayDial(target_,RelayRole::listen,room_,std::chrono::steady_clock::now()+std::chrono::seconds(2),stop_);
+  if(!waiting_)state(SyncRouteState::unavailable);
   return waiting_.has_value();
  }
 public:
- WindowsRelaySyncConnection(RelayTarget target,std::string room,PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate)
- :target_(std::move(target)),room_(std::move(room)),certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
+ WindowsRelaySyncConnection(RelayTarget target,std::string room,PCCERT_CONTEXT cert,std::string pin,std::shared_ptr<const std::atomic_bool> stop,std::function<bool()> gate,SyncServiceControl* control=nullptr)
+ :target_(std::move(target)),room_(std::move(room)),control_(control),certificate_(cert),pin_(std::move(pin)),stop_(std::move(stop)),gate_(std::move(gate)){}
  SyncFault listenerFault()const noexcept override{return SyncFault::transport;}
  bool lostListener()const noexcept override{return broken_;}
  void resetListener()noexcept override{waiting_.reset();broken_=false;}
@@ -85,18 +105,20 @@ public:
  std::unique_ptr<AuthenticatedChannelPort> accept(Deadline end)override{
   if(!gate_())return {};
   if(!waiting_&&!dialWaiting()){broken_=true;return {};}
-  switch(relayAwait(*waiting_,end)){
-  case RelayWait::pending:return {};
-  case RelayWait::failed:waiting_.reset();broken_=true;return {};
-  case RelayWait::paired:break;
-  }
+  const auto result=relayAwait(*waiting_,end);waitState(result);
+  if(result==RelayWait::pending)return {};
+  if(result!=RelayWait::paired){waiting_.reset();broken_=true;return {};}
   auto joined=std::move(waiting_);waiting_.reset();
   return wrap(std::move(joined),true);
  }
  std::unique_ptr<AuthenticatedChannelPort> connect(const RuntimeEndpoint&,Deadline end)override{
   if(!gate_())return {};
+  if(!refresh())return {};
+  state(SyncRouteState::connecting);
   auto socket=relayDial(target_,RelayRole::connect,room_,end,stop_);
-  if(!socket||relayAwait(*socket,end)!=RelayWait::paired)return {};
+  if(!socket){state(SyncRouteState::unavailable);return {};}
+  const auto result=relayAwait(*socket,end);waitState(result);
+  if(result!=RelayWait::paired)return {};
   return wrap(std::move(socket),false);
  }
 };

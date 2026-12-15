@@ -48,20 +48,24 @@ void connectRole(){
  FakePort direct(52000),relay(7443);std::atomic<SyncChannelKind> active{SyncChannelKind::none};
  FailoverSyncConnection net(path(direct,"100.64.1.2",SyncChannelKind::direct,C),path(relay,"relay",SyncChannelKind::relay,C),&active);
  assert(net.valid());
- // Tailscale is down: the relay path carries the session.
- relay.connectOk=true;
+ // Relay wins even when direct is available.
+ relay.connectOk=direct.connectOk=true;
  auto c=net.connect({"ignored",1,C},Clock::now()+std::chrono::milliseconds(50));
- assert(c&&from(c)==7443&&direct.connects==1&&relay.connects==1&&direct.endpoint=="100.64.1.2"&&relay.endpoint=="relay");
+ assert(c&&from(c)==7443&&direct.connects==0&&relay.connects==1&&relay.endpoint=="relay");
  assert(active.load()==SyncChannelKind::relay&&net.preferred()==SyncChannelKind::relay);
- // The path that worked last is tried first next time.
+ // Relay retains priority.
  c=net.connect({},Clock::now()+std::chrono::milliseconds(50));
- assert(c&&relay.connects==2&&direct.connects==1);
+ assert(c&&relay.connects==2&&direct.connects==0);
  // Relay goes down and Tailscale is back: switch without any user action.
  relay.connectOk=false;direct.connectOk=true;
  c=net.connect({},Clock::now()+std::chrono::milliseconds(50));
- assert(c&&from(c)==52000&&relay.connects==3&&direct.connects==2&&active.load()==SyncChannelKind::direct);
+ assert(c&&from(c)==52000&&relay.connects==3&&direct.connects==1&&active.load()==SyncChannelKind::direct);
+ // The relay returns: the next session prefers relay even after direct worked.
+ relay.connectOk=true;
+ c=net.connect({},Clock::now()+std::chrono::milliseconds(50));
+ assert(c&&from(c)==7443&&active.load()==SyncChannelKind::relay);
  // Neither path answers.
- direct.connectOk=false;
+ relay.connectOk=direct.connectOk=false;
  assert(!net.connect({},Clock::now()+std::chrono::milliseconds(50))&&active.load()==SyncChannelKind::none);
  // A missing or repeated port is refused, not half-used.
  FailoverSyncConnection same(path(direct,"100.64.1.2",SyncChannelKind::direct,C),path(direct,"100.64.1.2",SyncChannelKind::direct,C));
@@ -84,7 +88,7 @@ void listenRole(){
  std::this_thread::sleep_for(std::chrono::milliseconds(5));
  assert(!net.accept(Clock::now()+std::chrono::milliseconds(5)));
  assert(net.listening(SyncChannelKind::direct)&&net.listening(SyncChannelKind::relay));
- // Whichever path the peer reaches is accepted, in turn.
+ // Relay is checked first; a direct peer can still be accepted.
  direct.ready=1;
  for(int i=0;i<4&&!c;++i)c=net.accept(Clock::now()+std::chrono::milliseconds(5));
  c.reset();
@@ -104,6 +108,19 @@ void listenRole(){
  // Nothing can listen at all: no port, and the main path's fault is reported.
  direct.listenOk=false;
  assert(!net.ensureListener({})&&net.listenerFault()==SyncFault::addressMissing);
+}
+void preferredRecovery(){
+ const auto C=PeerConnectionRole::connect;
+ FakePort direct(52000),relay(7443);direct.connectOk=true;
+ std::atomic<SyncChannelKind> active{SyncChannelKind::none};
+ FailoverSyncConnection net(path(relay,"relay",SyncChannelKind::relay,C),path(direct,"100.64.1.2",SyncChannelKind::direct,C),&active,std::chrono::milliseconds(1));
+ auto c=net.connect({},Clock::now()+std::chrono::milliseconds(50));assert(c&&from(c)==52000);
+ std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ assert(!net.preparePreferred(Clock::now()+std::chrono::milliseconds(50))&&active.load()==SyncChannelKind::direct);
+ relay.connectOk=true;std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ assert(net.preparePreferred(Clock::now()+std::chrono::milliseconds(50))&&active.load()==SyncChannelKind::direct);
+ const auto attempts=relay.connects;c->close();c=net.connect({},Clock::now()+std::chrono::milliseconds(50));
+ assert(c&&from(c)==7443&&relay.connects==attempts&&active.load()==SyncChannelKind::relay);
 }
 void backupRecord(){
  const dk::core::DeviceIdentity a{"peerA",std::string(64,'a')},b{"peerB",std::string(64,'b')};
@@ -162,6 +179,7 @@ void fleetPorts(){
 int main(){
  connectRole();
  listenRole();
+ preferredRecovery();
  backupRecord();
  fleetPorts();
 }

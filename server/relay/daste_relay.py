@@ -120,7 +120,12 @@ class Relay:
         role, room, mac = (p.decode("ascii") for p in parts)
         if not hmac.compare_digest(mac_for(self.key, nonce, role, room), mac):
             log.warning("rejected bad access key from %s", address)
+            writer.write(b"DENIED\n")
+            await asyncio.wait_for(writer.drain(), left())
             return False
+        # Dot is the existing keepalive token; old clients already skip it.
+        writer.write(b".")
+        await asyncio.wait_for(writer.drain(), left())
         if role == "L":
             return await self.listen(reader, writer, room, address)
         return await self.connect(reader, writer, room, address)
@@ -168,6 +173,8 @@ class Relay:
                 break
             remaining = end - time.monotonic()
             if remaining <= 0:
+                writer.write(b"NO_PEER\n")
+                await writer.drain()
                 return False
             arrived = self.arrivals.get(room)
             if arrived is None or arrived.done():
@@ -176,6 +183,8 @@ class Relay:
             try:
                 await asyncio.wait_for(asyncio.shield(arrived), remaining)
             except asyncio.TimeoutError:
+                writer.write(b"NO_PEER\n")
+                await writer.drain()
                 return False
             finally:
                 if self.arrivals.get(room) is arrived and arrived.done():
