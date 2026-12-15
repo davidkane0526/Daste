@@ -42,6 +42,12 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash android/ci/screens.sh
+      - name: Print screenshots to the log (for review without artifact access)
+        if: always()
+        run: |
+          for f in $(find shots -name '*.png' | sort); do
+            echo "SHOT-BEGIN $(basename "$f")"; base64 -w 4000 "$f"; echo "SHOT-END"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
