@@ -1,0 +1,53 @@
+name: Build performance experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark-native-build.ps1'
+      - '.github/workflows/build-performance.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[benchmark-build]')
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Prepare x64 MSVC and SQLite, then measure
+        shell: pwsh
+        run: |
+          $vswhere=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if(!$vs){throw 'Visual Studio C++ toolchain unavailable'}
+          $cmd=Join-Path $env:RUNNER_TEMP 'daste-vcenv.cmd'
+          @('@echo off',('call "'+(Join-Path $vs 'Common7/Tools/VsDevCmd.bat')+'" -arch=x64 -host_arch=x64'),'if errorlevel 1 exit /b 1','set') | Set-Content -LiteralPath $cmd -Encoding ascii
+          $variables=& cmd.exe /d /c $cmd
+          if($LASTEXITCODE){throw 'Developer environment failed'}
+          foreach($line in $variables){
+            if($line -match '^([^=]+)=(.*)$'){
+              [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process')
+            }
+          }
+          if(!$env:VCPKG_INSTALLATION_ROOT){throw 'vcpkg installation root unavailable'}
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
+          if($LASTEXITCODE){throw 'SQLite dependency installation failed'}
+          $argsBench=@{Repeats=1;Jobs=4;Output=(Join-Path $env:RUNNER_TEMP 'daste-build-benchmark');IncludeTestMatrix=$true}
+          if(Get-Command sccache -ErrorAction SilentlyContinue){$argsBench.IncludeSccache=$true}
+          else{Write-Host 'sccache unavailable; running uncached generator/PCH comparison'}
+          & ./scripts/benchmark-native-build.ps1 @argsBench
+      - name: Preserve measured durations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-performance-results
+          path: |
+            ${{ runner.temp }}/daste-build-benchmark/timings.csv
+            ${{ runner.temp }}/daste-build-benchmark/*-before-*.txt
+            ${{ runner.temp }}/daste-build-benchmark/*-after-*.txt
+          if-no-files-found: warn
+          retention-days: 30

@@ -42,3 +42,7 @@ The full Windows matrix now configures with DASTE_TEST_MATRIX_ONLY=ON, which kee
 ## Bounded source parallelism and shared test PCH
 
 Visual Studio builds use /MP2 for independent Daste source files (not Ninja or PCH/profile mode); -Jobs 1 limits it to one. The test PCH experiment uses STL only and groups single-source test executables by the final compilation environment. It retains independent test processes. Enable with -Pch on a selected test target, or -DDASTE_ENABLE_TEST_PCH=ON on the full matrix. A selected target may build its group's PCH host as a dependency. It remains opt-in pending complete Windows verification.
+
+## Reproducible benchmark
+
+In x64 Developer PowerShell after installing SQLite, run ./scripts/benchmark-native-build.ps1 -Repeats 3 -Jobs 4 -IncludeTestMatrix (add -IncludeSccache if installed). It creates fresh directories and writes a CSV after each stage. It compares VS, Ninja, Ninja+PCH, and optionally Ninja+sccache, recording fresh-tree build, no-op build, and real warm-cache rebuild separately. Cache statistics are cumulative; use the before/after delta. The existing cache is not cleared. The isolated GitHub performance workflow runs one trial including both full Ninja regression matrices, without publishing or modifying the update channel.
