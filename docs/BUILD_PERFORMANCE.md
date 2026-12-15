@@ -38,3 +38,7 @@ MSVC /Z7 retains object debug information for sccache; the linker continues to e
 ## CI duplicate work removal
 
 The full Windows matrix now configures with DASTE_TEST_MATRIX_ONLY=ON, which keeps the complete regression targets and both compatibility probes but omits the standalone Daste target and its duplicate package smoke. The independent standalone build still compiles Daste and runs the actual package/desktop smoke, binary replay, installer, Office/browser, symbol and release gates. Shared icon generation remains available to the OLE test. The two CTest invocations together retain the former test coverage, without building Daste twice. Per-stage build seconds are uploaded with native-test-logs.
+
+## Bounded source parallelism and shared test PCH
+
+Visual Studio builds use /MP2 for independent Daste source files (not Ninja or PCH/profile mode); -Jobs 1 limits it to one. The test PCH experiment uses STL only and groups single-source test executables by the final compilation environment. It retains independent test processes. Enable with -Pch on a selected test target, or -DDASTE_ENABLE_TEST_PCH=ON on the full matrix. A selected target may build its group's PCH host as a dependency. It remains opt-in pending complete Windows verification.

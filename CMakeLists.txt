@@ -690,3 +690,8 @@ if(WIN32)
   target_compile_definitions(DasteUiProbe PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
   target_link_libraries(DasteUiProbe PRIVATE d2d1 dwrite user32 gdi32)
 endif()
+
+if(BUILD_TESTING)
+  include(cmake/TestPrecompiledHeaders.cmake)
+  daste_enable_test_pch()
+endif()

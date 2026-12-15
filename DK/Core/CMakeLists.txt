@@ -101,3 +101,6 @@ core_test(live_frame_port LiveFramePortTest)
 core_test(automatic_sync_engine AutomaticSyncEngineTest)
 
 core_test(core_platform_boundary CorePlatformBoundaryTest)
+
+include("${ROOT}/cmake/TestPrecompiledHeaders.cmake")
+daste_enable_test_pch()

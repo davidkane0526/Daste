@@ -5,7 +5,8 @@ add_custom_command(OUTPUT "${native_icon}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" --standalone "${native_icon}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" VERBATIM)
 add_custom_target(native_icon_resource DEPENDS "${native_icon}")
- file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" CONTENT "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" CONTENT "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" PROPERTIES OBJECT_DEPENDS "${native_icon}")
 if(TARGET Daste)
   add_dependencies(Daste native_icon_resource)
   target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
