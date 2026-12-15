@@ -127,7 +127,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      SendMessageW(searchBox,EM_SETLIMITTEXT,1024,0);
      SendMessageW(searchBox,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L""));
      rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
-     backgroundColor=dk::panel::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1);loadPersistentGlassParameters();
+     materialThemeDark=-1; // applyTheme below loads the light or dark material values.
      systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicTint",12))));
      systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicLuminosity",65))));
      layout.stackPins=dk::panel::PanelProfile::GetProfileLong(L"DastePinnedStack",1)!=0;

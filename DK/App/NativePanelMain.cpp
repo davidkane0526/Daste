@@ -566,11 +566,11 @@ public:
    const auto appearance=backend_->settings().integer(u"DasteAppearance",0);
    const bool dark=appearance==2||(appearance==0&&darkSystem());
    const bool material=backend_->settings().integer(u"DasteAcrylic",1)!=0;
-   const int mode=backend_->settings().integer(u"DasteMaterialMode",3),opacity=backend_->settings().integer(u"DasteAcrylicTint",12);
+   const int mode=backend_->settings().integer(u"DasteMaterialMode",3),opacity=static_cast<int>(dk::panel::PanelProfile::GetThemedLong(L"DasteAcrylicTint",dark,12));
    HIGHCONTRASTW hc{sizeof(hc)};BOOL screenReader=FALSE;
    const bool accessible=(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))||(SystemParametersInfoW(SPI_GETSCREENREADER,0,&screenReader,0)&&screenReader);
    if(!accessible&&!dk_native::activeMenu){
-    try{dk_native::loadPersistentGlassParameters();const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
+    try{dk_native::loadPersistentGlassParameters(dark);const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
      if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity,dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1)!=0)){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
     }catch(...){dk_native::activeMenu=nullptr;}
    }

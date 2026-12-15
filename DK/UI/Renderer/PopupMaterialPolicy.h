@@ -11,7 +11,10 @@ inline constexpr unsigned popupSystemBackdrop(int mode)noexcept{
  return mode==1?2u:mode==2?4u:mode==3?3u:1u;
 }
 // Menus need a minimum surface tint for text contrast against busy desktops.
-inline constexpr unsigned popupOverlayAlpha(int opacity)noexcept{
- return static_cast<unsigned>((opacity<30?30:opacity>85?85:opacity)*255+50)/100;
+// A light menu needs far more: a thin white veil over a dark or busy desktop
+// reads as muddy grey and leaves dark text without contrast.
+inline constexpr unsigned popupOverlayAlpha(int opacity,bool dark=true)noexcept{
+ const int floor=dark?30:76,clamped=opacity<floor?floor:opacity>85?85:opacity;
+ return static_cast<unsigned>(clamped*255+50)/100;
 }
 }

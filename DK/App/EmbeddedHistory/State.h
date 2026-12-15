@@ -104,7 +104,7 @@ dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
 bool highContrast=false,darkAppearance=false,historyReady=false;
-int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12;
+int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12,materialThemeDark=-1;
  int systemAcrylicTint=12,systemAcrylicLuminosity=65;
 std::uint64_t hoverStarted=0;
 float hoverStrength=1.f;

@@ -97,7 +97,7 @@ bool showGlobalHotkeys(HWND owner){
  const int accent=(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5);
  d.theme.selection=accentColors[accent];
  d.materialMode=dk::popupMaterialMode(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial)));
- if(!panel)loadPersistentGlassParameters();
+ if(!panel)loadPersistentGlassParameters(d.dark);
  // Always show Daste's primary activation, even when disabled or
  // when the legacy hotkey list has not yet populated its primary object.
  const wchar_t* disabled=d.chinese?L"\u5df2\u7981\u7528":L"Disabled";

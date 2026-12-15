@@ -209,3 +209,8 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 - 窗口唤出/隐藏仍是窗口级 SetWindowPos 位移（保持 Acrylic 同步），曲线和时长不变，只改为按帧时钟推进。
 - 动画速度：设置 › 外观 › 动画 打开菜单，可选“关闭动画”或 很慢 0.5× / 较慢 0.75× / 标准 1× / 较快 1.5× / 很快 2×（保存在 `DasteAnimationSpeed`，百分比，读取时限制在 25–400，默认 100；“恢复默认外观”回到 100）。所有动画读取同一个按速度缩放的时钟 `dk::motion::nowMs()`（`ScaledClock`），因此时长、弹簧和逐帧步进一起变快或变慢；改速度时时钟重新对齐，不跳变、不倒退，正在播放的动画按新速度继续。粘贴、焦点恢复和剪贴板路径不等待动画，不受速度影响。
 - 关闭面板动画、系统“显示动画”关闭或高对比度时全部即时到位。`motion_test` 覆盖曲线、弹簧无超调、打断连续性和长时间卡顿后的收敛。真机 144 Hz、HDR、Acrylic 同步和快速连续操作的视觉验收尚未执行。
+
+### 右键菜单文字与浅色/深色材质
+- 右键菜单走 Acrylic/常驻毛玻璃路径时，菜单文字、子菜单箭头、滚动箭头和悬停底板改用 Direct2D/DirectWrite 绘制在玻璃之上（微软雅黑 Semibold，按菜单字号，灰度抗锯齿），不再把 GDI ClearType 文字烘进半透明位图，因此没有彩色毛边和卡片色光晕，中文字形也不会被 GDI 字形微调压扁。DirectWrite 不可用时退回原来的 GDI 文字。悬停底板：深色用主题 active 色，浅色用正文色 7.5% 叠加。
+- 浅色菜单的卡片层不透明度至少 76%（深色仍至少 30%），避免浅色玻璃发灰发脏、文字看不清；见 `popupOverlayAlpha(opacity,dark)`。
+- 材质参数按浅色和深色分别保存：背景不透明度 `DasteAcrylicTint`、背景色 `DasteBackgroundColor`、系统 Acrylic 色调/亮度 `DasteSystemAcrylicTint` / `DasteSystemAcrylicLuminosity`、常驻毛玻璃 `DasteLiveBlur` / `DasteLiveTint` / `DasteLiveSaturation` / `DasteLiveBrightness`。浅色写原键名，深色写同名加 `Dark` 后缀；深色键不存在时沿用原键，第一次只改浅色时会先把原值复制到深色键，所以两边互不影响。材质类型和开关仍是全局一个。切换外观（含跟随系统）时重新读取对应的一组。设置里的参数入口和背景色、不透明度标题会标出当前是“浅色模式”还是“深色模式”。“恢复默认外观”把两组都恢复默认。

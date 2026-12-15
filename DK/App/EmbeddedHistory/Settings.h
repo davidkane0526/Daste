@@ -113,9 +113,9 @@ const wchar_t* materialName(int mode){
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
 void saveAcrylicParameters(){
- dk::panel::PanelProfile::SetProfileLong(L"DasteSystemAcrylicTint",systemAcrylicTint);
- dk::panel::PanelProfile::SetProfileLong(L"DasteSystemAcrylicLuminosity",systemAcrylicLuminosity);
- dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",acrylicTint);
+ dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicTint",darkAppearance,systemAcrylicTint,12);
+ dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicLuminosity",darkAppearance,systemAcrylicLuminosity,65);
+ dk::panel::PanelProfile::SetThemedLong(L"DasteAcrylicTint",darkAppearance,acrylicTint,12);
 }
 void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
  systemAcrylicTint=tint;systemAcrylicLuminosity=luminosity;acrylicTint=overlay;
@@ -155,8 +155,10 @@ void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=8;++i){auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";if(i==5)label+=L" ("+std::wstring(tr(L"Unavailable"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0)|(i==5?MF_GRAYED:0),4200+i,label.c_str());}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
- AppendMenuW(menu,MF_STRING|(materialPreference&&(materialMode==3||materialMode==8)?0:MF_GRAYED),4212,materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570...":L"Persistent glass parameters..."):tr(L"Acrylic parameters..."));
- AppendMenuW(menu,MF_STRING,4210,tr(L"Background color..."));
+ const auto tuning=themedMaterialLabel(materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570...":L"Persistent glass parameters..."):tr(L"Acrylic parameters..."));
+ const auto colorLabel=themedMaterialLabel(tr(L"Background color..."));
+ AppendMenuW(menu,MF_STRING|(materialPreference&&(materialMode==3||materialMode==8)?0:MF_GRAYED),4212,tuning.c_str());
+ AppendMenuW(menu,MF_STRING,4210,colorLabel.c_str());
  AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id==4212){chooseAcrylicParameters(hwnd);return;}
@@ -170,7 +172,7 @@ void chooseMaterial(HWND hwnd){
      if(!ok)return;
      const auto c=picker.rgbResult;backgroundColor=(GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
    }else backgroundColor=-1;
-   dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",backgroundColor);applyTheme(hwnd);return;
+   dk::panel::PanelProfile::SetThemedLong(L"DasteBackgroundColor",darkAppearance,backgroundColor,-1);applyTheme(hwnd);return;
  }
  if(id<4200||id>4208||id==4205)return;
  materialPreference=id!=4200;materialMode=id==4200?3:static_cast<int>(id-4200);
@@ -208,9 +210,9 @@ void previewOpacity(HWND hwnd,int value){
 }
 void chooseOpacity(HWND hwnd){
  const int old=acrylicTint;
- const int value=chooseRange(hwnd,tr(L"Background opacity"),old,0,100,L"%",previewOpacity);
+ const auto title=themedMaterialLabel(tr(L"Background opacity"));const int value=chooseRange(hwnd,title.c_str(),old,0,100,L"%",previewOpacity);
  if(value<0){previewOpacity(hwnd,old);return;}
- previewOpacity(hwnd,value);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",value);
+ previewOpacity(hwnd,value);dk::panel::PanelProfile::SetThemedLong(L"DasteAcrylicTint",darkAppearance,value,12);
 }
 void previewGlow(HWND hwnd,int value){
  if(glowPercent==value)return;

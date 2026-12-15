@@ -51,6 +51,26 @@ struct PanelProfile{
  static std::u16string key(const wchar_t* value){return {value,value+wcslen(value)};}
  static long GetProfileLong(const wchar_t* name,long fallback){return backend().settings().integer(key(name),static_cast<std::int32_t>(fallback));}
  static void SetProfileLong(const wchar_t* name,long value){backend().settings().setInteger(key(name),static_cast<std::int32_t>(value));}
+ // Material settings keep one value per appearance. Light uses the original
+ // key, so older profiles and fixtures keep working; dark uses name+"Dark"
+ // and falls back to the original key until it has its own value.
+ static std::u16string darkKey(const wchar_t* name){return key(name)+u"Dark";}
+ static long GetThemedLong(const wchar_t* name,bool dark,long fallback){
+  const long base=GetProfileLong(name,fallback);
+  return dark?backend().settings().integer(darkKey(name),static_cast<std::int32_t>(base)):base;
+ }
+ static void SetThemedLong(const wchar_t* name,bool dark,long value,long fallback){
+  auto& settings=backend().settings();
+  if(dark){settings.setInteger(darkKey(name),static_cast<std::int32_t>(value));return;}
+  // Changing light must not move dark while dark still inherits the old key.
+  constexpr std::int32_t missing=INT32_MIN;
+  if(settings.integer(darkKey(name),missing)==missing)settings.setInteger(darkKey(name),settings.integer(key(name),static_cast<std::int32_t>(fallback)));
+  settings.setInteger(key(name),static_cast<std::int32_t>(value));
+ }
+ static void SetBothThemesLong(const wchar_t* name,long value){
+  backend().settings().setInteger(key(name),static_cast<std::int32_t>(value));
+  backend().settings().setInteger(darkKey(name),static_cast<std::int32_t>(value));
+ }
  static std::wstring GetProfileString(const wchar_t* name,const wchar_t* fallback){return nativeText(backend().settings().text(key(name),key(fallback)));}
  static bool SetProfileString(const wchar_t* name,const std::wstring& value){return backend().settings().setText(key(name),std::u16string(value.begin(),value.end()));}
  static std::wstring GetDBPath(){return nativeText(backend().historyLocation().activeLocation());}

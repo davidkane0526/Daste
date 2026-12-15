@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <dwrite.h>
 #pragma comment(lib,"dwmapi.lib")
+#pragma comment(lib,"dwrite.lib")
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -39,6 +41,67 @@ class NativeMenu {
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
  std::vector<RECT> rows_;
  AcrylicLayer acrylic_;bool wantsMaterial_=false,dark_=false;int materialMode_=3;unsigned overlayAlpha_=196;
+ // On the material path labels and the hover plate are drawn with
+ // Direct2D/DirectWrite over the glass: grayscale antialiasing with real
+ // per-pixel alpha. GDI ClearType text there left colour fringes and an
+ // opaque halo of the surface colour around every glyph, and GDI hinting
+ // flattened the CJK glyphs. The GDI path keeps drawing everything itself.
+ bool gdiLabels_=true;
+ Microsoft::WRL::ComPtr<IDWriteFactory> write_;Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat_;
+ bool labelFormat(){
+   if(labelFormat_)return true;
+   if(!write_&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(write_.GetAddressOf()))))return false;
+   const wchar_t* family=L"Microsoft YaHei";
+   Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+   if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";}
+   if(FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(fontSize_),L"zh-CN",labelFormat_.GetAddressOf())))return false;
+   labelFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+   labelFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+   DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
+   if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(labelFormat_.Get(),sign.GetAddressOf())))labelFormat_->SetTrimming(&trim,sign.Get());
+   return true;
+ }
+ // Menu strings carry Win32 mnemonics: "&&" is a literal ampersand and a
+ // single "&" only marks the access key, which DrawText hides.
+ static std::wstring visibleLabel(const std::wstring& label){
+   std::wstring out;out.reserve(label.size());
+   for(size_t i=0;i<label.size();++i){if(label[i]==L'&'){if(i+1<label.size()&&label[i+1]==L'&'){out+=L'&';++i;}continue;}out+=label[i];}
+   return out;
+ }
+ UINT32 labelColor(const Entry& item,bool disabled)const{
+   return disabled?theme_.cardMuted:item.id==5?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
+ }
+ RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
+ void drawOverlay(ID2D1DeviceContext* target,float opacity){
+   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+   if(FAILED(target->CreateSolidColorBrush(D2D1::ColorF(0,0.f),brush.GetAddressOf())))return;
+   const float scale=96.f/static_cast<float>(dpi_);
+   auto dip=[&](const RECT& r){return D2D1::RectF(r.left*scale,r.top*scale,r.right*scale,r.bottom*scale);};
+   auto color=[&](UINT32 rgb,float alpha){brush->SetColor(D2D1::ColorF(rgb,alpha*opacity));};
+   target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+   for(int i=0;i<static_cast<int>(entries_.size())&&i<static_cast<int>(rows_.size());++i){
+     const auto& r=rows_[i];const auto& e=entries_[i];if(r.bottom<=r.top||e.separator)continue;
+     const bool disabled=(e.state&(MFS_DISABLED|MFS_GRAYED))!=0;
+     if(i==hover_&&!disabled){
+       // Light surfaces are white, so the plate is a soft shade of the ink.
+       if(dark_)color(theme_.active,.9f);else color(theme_.ink,.075f);
+       const float radius=static_cast<float>(highlightRadius_);
+       target->FillRoundedRectangle(D2D1::RoundedRect(dip(RECT{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)}),radius,radius),brush.Get());
+     }
+     color(labelColor(e,disabled),1.f);
+     const auto text=visibleLabel(e.label);
+     target->DrawText(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),dip(labelRect(e,r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+     if(!e.children.empty()){color(theme_.ink,1.f);RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};target->DrawText(L"\u203a",1,labelFormat_.Get(),dip(arrow),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+   }
+   if(scrollable_){
+     color(theme_.cardMuted,1.f);
+     RECT up{0,0,popupWidth_,px(20)},down{0,popupHeight_-px(20),popupWidth_,popupHeight_};
+     labelFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+     if(first_>0)target->DrawText(L"\u25b2",1,labelFormat_.Get(),dip(up),brush.Get());
+     if(!rows_.empty()&&rows_.back().bottom<=rows_.back().top)target->DrawText(L"\u25bc",1,labelFormat_.Get(),dip(down),brush.Get());
+     labelFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+   }
+ }
  static COLORREF rgb(UINT32 v){return RGB((v>>16)&255,(v>>8)&255,v&255);}
  int px(int v)const{return MulDiv(v,dpi_,96);}
  Entry* entry(ULONG_PTR value){
@@ -200,7 +263,7 @@ class NativeMenu {
      if(i==hover_)d.itemState|=ODS_SELECTED;if(e.state&(MFS_DISABLED|MFS_GRAYED))d.itemState|=ODS_DISABLED;if(e.state&MFS_CHECKED)d.itemState|=ODS_CHECKED;
      draw(&d);
    }
-   if(scrollable_){int saved=SaveDC(dc);SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(theme_.cardMuted));
+   if(scrollable_&&gdiLabels_){int saved=SaveDC(dc);SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(theme_.cardMuted));
     RECT up{0,0,popupWidth_,px(20)},down{0,popupHeight_-px(20),popupWidth_,popupHeight_};
     if(first_>0)DrawTextW(dc,L"▲",1,&up,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     if(!rows_.empty()&&rows_.back().bottom<=rows_.back().top)DrawTextW(dc,L"▼",1,&down,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -216,7 +279,7 @@ class NativeMenu {
    void* raw=nullptr;HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&raw,nullptr,0);
    if(!bitmap||!raw){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return false;}
    auto previous=SelectObject(dc,bitmap);if(!previous||previous==HGDI_ERROR){DeleteObject(bitmap);DeleteDC(dc);return false;}
-   paintPopup(hwnd,dc);GdiFlush();
+   gdiLabels_=!labelFormat();paintPopup(hwnd,dc);GdiFlush();
    auto* pixels=static_cast<unsigned char*>(raw);const auto count=static_cast<size_t>(popupWidth_)*popupHeight_;
    // Only the menu surface tint is translucent; text and glyphs remain opaque.
    for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?overlayAlpha_:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
@@ -226,7 +289,9 @@ class NativeMenu {
    SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
    if(FAILED(hr))return false;
    target->BeginDraw();target->Clear(D2D1::ColorF(0,0.f));
-   auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+   auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+   if(!gdiLabels_)drawOverlay(target,opacity);
+   gdiLabels_=true;
    if(FAILED(target->EndDraw())||FAILED(acrylic_.present()))return false;
    return true;
  }
@@ -316,7 +381,7 @@ public:
  ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
  bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
    original_=original;hdrRequested_=hdrRequested;
-   materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity);
+   materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity,dark);
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
    theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))
@@ -417,12 +482,13 @@ public:
    else{
      bool disabled=(d->itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
      bool selected=(d->itemState&ODS_SELECTED)!=0&&!disabled;
-     if(selected){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
-     SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(disabled?theme_.cardMuted:item->id==5?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink));
-     RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};
-     if(!item->children.empty())label.right-=px(16);
-     DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-     if(!item->children.empty()){RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
+     if(selected&&gdiLabels_){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
+     if(gdiLabels_){
+      SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(labelColor(*item,disabled)));
+      RECT label=labelRect(*item,r);
+      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+      if(!item->children.empty()){RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
+     }
      if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));
      }else if(item->id<1000||item->id>=1007){

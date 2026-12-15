@@ -70,22 +70,49 @@ HRESULT presentPanel(HWND hwnd){
  scheduleMaterialRetry(hwnd);
  return hr;
 }
-void loadPersistentGlassParameters(){
+void loadPersistentGlassParameters(bool dark){
+ using P=dk::panel::PanelProfile;
  dk::PersistentGlassParameters p;
- p.blur=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveBlur",26));
- p.tint=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveTint",12));
- p.saturation=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveSaturation",100));
- p.brightness=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteLiveBrightness",100));
- p.overlay=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12));
- p.color=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteBackgroundColor",-1));
+ p.blur=static_cast<int>(P::GetThemedLong(L"DasteLiveBlur",dark,26));
+ p.tint=static_cast<int>(P::GetThemedLong(L"DasteLiveTint",dark,12));
+ p.saturation=static_cast<int>(P::GetThemedLong(L"DasteLiveSaturation",dark,100));
+ p.brightness=static_cast<int>(P::GetThemedLong(L"DasteLiveBrightness",dark,100));
+ p.overlay=static_cast<int>(P::GetThemedLong(L"DasteAcrylicTint",dark,12));
+ p.color=static_cast<int>(P::GetThemedLong(L"DasteBackgroundColor",dark,-1));
  dk::LiquidGlass::setPersistentParameters(p);
 }
 void savePersistentGlassParameters(dk::PersistentGlassParameters p){
- dk::panel::PanelProfile::SetProfileLong(L"DasteLiveBlur",p.blur);
- dk::panel::PanelProfile::SetProfileLong(L"DasteLiveTint",p.tint);
- dk::panel::PanelProfile::SetProfileLong(L"DasteLiveSaturation",p.saturation);
- dk::panel::PanelProfile::SetProfileLong(L"DasteLiveBrightness",p.brightness);
- dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylicTint",p.overlay);
+ using P=dk::panel::PanelProfile;
+ P::SetThemedLong(L"DasteLiveBlur",darkAppearance,p.blur,26);
+ P::SetThemedLong(L"DasteLiveTint",darkAppearance,p.tint,12);
+ P::SetThemedLong(L"DasteLiveSaturation",darkAppearance,p.saturation,100);
+ P::SetThemedLong(L"DasteLiveBrightness",darkAppearance,p.brightness,100);
+ P::SetThemedLong(L"DasteAcrylicTint",darkAppearance,p.overlay,12);
+}
+// Load the material values saved for one appearance (light or dark).
+void loadThemeMaterial(bool dark){
+ using P=dk::panel::PanelProfile;
+ materialThemeDark=dark?1:0;
+ backgroundColor=P::GetThemedLong(L"DasteBackgroundColor",dark,-1);
+ acrylicTint=dk::tintPercent(static_cast<int>(P::GetThemedLong(L"DasteAcrylicTint",dark,12)));
+ systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(P::GetThemedLong(L"DasteSystemAcrylicTint",dark,12))));
+ systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(P::GetThemedLong(L"DasteSystemAcrylicLuminosity",dark,65))));
+ loadPersistentGlassParameters(dark);
+}
+void resetThemeMaterial(){
+ using P=dk::panel::PanelProfile;
+ P::SetBothThemesLong(L"DasteLiveBlur",26);P::SetBothThemesLong(L"DasteLiveTint",12);
+ P::SetBothThemesLong(L"DasteLiveSaturation",100);P::SetBothThemesLong(L"DasteLiveBrightness",100);
+ P::SetBothThemesLong(L"DasteAcrylicTint",12);P::SetBothThemesLong(L"DasteBackgroundColor",-1);
+ P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetBothThemesLong(L"DasteSystemAcrylicLuminosity",65);
+ materialThemeDark=-1;
+}
+std::wstring themedMaterialLabel(std::wstring label){
+ const bool dots=label.size()>=3&&label.compare(label.size()-3,3,L"...")==0;
+ if(dots)label.resize(label.size()-3);
+ label+=language==1?(darkAppearance?L"\uff08\u6df1\u8272\u6a21\u5f0f\uff09":L"\uff08\u6d45\u8272\u6a21\u5f0f\uff09"):(darkAppearance?L" (dark mode)":L" (light mode)");
+ if(dots)label+=L"...";
+ return label;
 }
 UINT32 hoverHighlight(){
  if(highContrast)return palette.muted;
@@ -97,6 +124,7 @@ void applyTheme(HWND hwnd){
  HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
  bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);highContrast=high;
  darkAppearance=themeMode==2||(themeMode==0&&dk::panel::services().darkSystem());palette=darkAppearance?uiStyle.dark:uiStyle.light;
+ if(materialThemeDark!=(darkAppearance?1:0))loadThemeMaterial(darkAppearance);
  if(high){
    auto rgb=[](int i){auto c=GetSysColor(i);return std::uint32_t(GetRValue(c))*65536u+std::uint32_t(GetGValue(c))*256u+GetBValue(c);};
    palette={rgb(COLOR_WINDOW),rgb(COLOR_BTNFACE),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOW),rgb(COLOR_WINDOWTEXT),rgb(COLOR_WINDOWTEXT),rgb(COLOR_HIGHLIGHT),rgb(COLOR_WINDOW)};

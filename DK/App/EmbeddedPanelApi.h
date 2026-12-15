@@ -48,7 +48,7 @@ bool createNewClipDialog(HWND hwnd);
 bool importClipFileDialog(HWND hwnd);
 void goSettingsPage(HWND hwnd,int pageIndex);
 void requestRemoteUi(HWND hwnd,bool manual);
-void loadPersistentGlassParameters();
+void loadPersistentGlassParameters(bool dark);
 int settingCount();
 const wchar_t* settingName(int i);
 std::wstring settingValue(int i);
