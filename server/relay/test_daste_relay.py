@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import os
 import socket
+import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -203,6 +205,63 @@ class RelayTest(unittest.TestCase):
         await_status(b, b"NO_PEER")
         self.assertEqual(b.recv(10), b"")
         b.close()
+
+    def test_process_stop_with_live_pair_and_rebind(self):
+        # Match the Windows C++ fixture: actual process shutdown while a
+        # paired session and an unpaired client are still connected.
+        with tempfile.TemporaryDirectory() as root:
+            key_path = os.path.join(root, "key")
+            with open(key_path, "wb") as key_file:
+                key_file.write(KEY)
+            port_path = os.path.join(root, "port")
+            stop_path = os.path.join(root, "stop")
+            port = 0
+            for attempt in range(3):
+                for path in (port_path, stop_path):
+                    if os.path.exists(path):
+                        os.unlink(path)
+                cmd = [sys.executable, "-I", "-B", relay.__file__,
+                       "--host", "127.0.0.1", "--port", str(port),
+                       "--key-file", key_path, "--port-file", port_path,
+                       "--test-stop-file", stop_path]
+                child = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
+                sockets = []
+                try:
+                    end = time.monotonic() + 10
+                    while not os.path.exists(port_path):
+                        self.assertIsNone(child.poll(), "relay exited before readiness")
+                        self.assertLess(time.monotonic(), end, "relay readiness timeout")
+                        time.sleep(0.05)
+                    with open(port_path) as ready_file:
+                        bound = int(ready_file.read())
+                    if port:
+                        self.assertEqual(bound, port)
+                    port = bound
+                    a = dial(port, "L")
+                    sockets.append(a)
+                    b = dial(port, "C")
+                    sockets.append(b)
+                    await_paired(a)
+                    await_paired(b)
+                    b.sendall(b"alive")
+                    self.assertEqual(a.recv(5), b"alive")
+                    idle = socket.create_connection(("127.0.0.1", port), timeout=5)
+                    sockets.append(idle)
+                    with open(stop_path, "wb"):
+                        pass
+                    self.assertEqual(child.wait(timeout=8), 0)
+                    for conn in sockets:
+                        try:
+                            self.assertEqual(conn.recv(1), b"")
+                        except ConnectionResetError:
+                            pass  # abort is intentional during outage
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                    for conn in sockets:
+                        conn.close()
 
     def test_garbage_preamble_is_closed(self):
         s = socket.create_connection(("127.0.0.1", self.server.port), timeout=5)

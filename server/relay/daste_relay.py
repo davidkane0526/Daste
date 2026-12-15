@@ -232,8 +232,34 @@ async def pipe(reader, writer):
 
 async def serve(host, port, key, ready=None, test_stop_file=None):
     relay = Relay(key)
+    # Keep both sockets tracked even after a listener hands ownership to
+    # its connector. Newer asyncio versions wait for accepted transports
+    # in Server.wait_closed(), not just the listening socket.
+    clients = set()
+    tasks = set()
+    stopping = False
+
+    async def run_client(reader, writer):
+        try:
+            await relay.handle(reader, writer)
+            await writer.wait_closed()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            clients.discard(writer)
+            writer.close()
+
+    def accepted(reader, writer):
+        if stopping:
+            writer.transport.abort()
+            return
+        clients.add(writer)
+        task = asyncio.create_task(run_client(reader, writer))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
     # Reuse only for isolated loopback restart fixtures, never public listeners.
-    server = await asyncio.start_server(relay.handle, host, port, limit=LINE_LIMIT * 2,
+    server = await asyncio.start_server(accepted, host, port, limit=LINE_LIMIT * 2,
                                         reuse_address=True if test_stop_file else None)
     bound = server.sockets[0].getsockname()[1]
     log.info("Daste relay listening on %s:%d", host, bound)
@@ -247,12 +273,26 @@ async def serve(host, port, key, ready=None, test_stop_file=None):
                 loop.add_signal_handler(sig, stop.set)
             except (NotImplementedError, RuntimeError):
                 pass
-    async with server:
+    try:
         if test_stop_file:
             while not stop.is_set() and not os.path.exists(test_stop_file):
                 await asyncio.sleep(0.05)
         else:
             await stop.wait()
+    finally:
+        # Stop accepting first, then abort every active transport (including
+        # idle paired streams), then cancel handlers. Waiting for server
+        # closure before closing clients deadlocks on Python 3.13+.
+        stopping = True
+        server.close()
+        for writer in tuple(clients):
+            writer.transport.abort()
+        pending = tuple(tasks)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        await server.wait_closed()
 
 
 def main(argv=None):
