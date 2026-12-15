@@ -14,7 +14,7 @@ enum class SyncIssue { none, sourceChanged, queueRejected, unsupportedFormat, qu
 // Which network path carries the current session (status only).
 enum class SyncChannelKind : std::uint8_t { none, direct, relay };
 // Path diagnostics are separate from the authenticated peer session.
-enum class SyncRouteState { unconfigured, connecting, waiting, unavailable, authenticationFailed, addressMissing, portBusy };
+enum class SyncRouteState { unconfigured, connecting, waiting, unavailable, authenticationFailed, addressMissing, portBusy, standby, peerAuthenticationFailed };
 struct RelayRuntimeSettings {
  std::wstring host;std::uint16_t port=0;std::string key;
  bool operator==(const RelayRuntimeSettings&)const=default;

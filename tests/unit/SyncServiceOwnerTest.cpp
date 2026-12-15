@@ -47,9 +47,16 @@ void checkProgress(){
 int main(){
  checkProgress();
  SyncServiceOwner owner;SyncServiceRequest r;
- auto run=[](const SyncServiceRequest&,const std::shared_ptr<SyncServiceControl>& c){
+ std::atomic_bool sawNewKey=false;
+ auto run=[&](const SyncServiceRequest&,const std::shared_ptr<SyncServiceControl>& c){
   c->boundPort.store(42620);c->heartbeats.store(1);c->phase.store(SyncServicePhase::online);
-  while(!c->stop.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  while(!c->stop.load()){
+   if(c->reconnect.exchange(false)){
+    const auto live=c->relaySettings({});
+    if(live.host==L"relay.example.com"&&live.port==7443&&live.key==std::string(64,'b'))sawNewKey.store(true);
+   }
+   std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
   return SyncServiceResult{SyncServicePhase::stopped};
  };
  assert(!owner.start(r,run));
@@ -63,7 +70,9 @@ int main(){
  assert(owner.reloadRelay({L"relay.example.com",7443,std::string(64,'a')}));
  assert(owner.reloadRelay({L"relay.example.com",7443,std::string(64,'b')}));
  assert(!owner.reloadRelay({L"relay.example.com",7443,std::string(64,'b')}));
- assert(owner.active()&&owner.heartbeats()==1&&owner.request().relayKey==std::string(64,'b'));
+ const auto reloadEnd=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+ while(!sawNewKey.load()&&std::chrono::steady_clock::now()<reloadEnd)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ assert(sawNewKey.load()&&owner.active()&&owner.heartbeats()==1&&owner.request().relayKey==std::string(64,'b'));
  owner.cancel();assert(owner.phase()==SyncServicePhase::stopping&&!owner.reconnect(true));
  const auto stopped=std::chrono::steady_clock::now()+std::chrono::seconds(2);
  while(!owner.poll()&&std::chrono::steady_clock::now()<stopped)std::this_thread::sleep_for(std::chrono::milliseconds(1));

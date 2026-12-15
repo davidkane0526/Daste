@@ -37,6 +37,9 @@ private:
   s.bound=*bound;s.failures=0;return true;
  }
  std::optional<std::uint16_t> anyBound()const{
+  // Preserve the actual bound direct port for callers using an ephemeral
+  // listener. This is independent of live route selection priority.
+  for(const auto& s:paths_)if(s.up&&s.path.kind==SyncChannelKind::direct)return s.bound;
   for(const auto& s:paths_)if(s.up)return s.bound;
   return std::nullopt;
  }

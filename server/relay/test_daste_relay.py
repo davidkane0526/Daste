@@ -67,6 +67,18 @@ def dial(port, role, room=ROOM, key=KEY):
     return s
 
 
+def await_status(sock, expected, timeout=5):
+    sock.settimeout(timeout)
+    while True:
+        b = sock.recv(1)
+        if not b:
+            raise ConnectionError("closed before status")
+        if b == b".":
+            continue
+        assert b + read_line(sock) == expected
+        return
+
+
 def await_paired(sock, timeout=5):
     sock.settimeout(timeout)
     dots = 0
@@ -125,14 +137,27 @@ class RelayTest(unittest.TestCase):
 
     def test_wrong_key_is_rejected(self):
         a = dial(self.server.port, "L", key=b"f" * 64)
-        a.settimeout(3)
+        await_status(a, b"DENIED")
         self.assertEqual(a.recv(10), b"")
         a.close()
+
+    def test_old_key_then_correct_key_without_server_restart(self):
+        listener = dial(self.server.port, "L")
+        bad = dial(self.server.port, "C", key=b"f" * 64)
+        await_status(bad, b"DENIED")
+        bad.close()
+        good = dial(self.server.port, "C")
+        await_paired(good)
+        await_paired(listener)
+        good.sendall(b"queued-fixture")
+        self.assertEqual(listener.recv(64), b"queued-fixture")
+        listener.close()
+        good.close()
 
     def test_connector_without_listener_gives_up(self):
         start = time.monotonic()
         b = dial(self.server.port, "C")
-        b.settimeout(5)
+        await_status(b, b"NO_PEER")
         self.assertEqual(b.recv(10), b"")
         self.assertLess(time.monotonic() - start, 3)
         b.close()
@@ -152,7 +177,7 @@ class RelayTest(unittest.TestCase):
         new = dial(self.server.port, "L")
         old.settimeout(3)
         data = old.recv(100)
-        while data == b".":
+        while data and not data.strip(b"."):
             data = old.recv(100)
         self.assertEqual(data.strip(b"."), b"")
         c = dial(self.server.port, "C")
@@ -164,7 +189,7 @@ class RelayTest(unittest.TestCase):
     def test_rooms_are_separate(self):
         a = dial(self.server.port, "L", room=hashlib.sha256(b"other").hexdigest())
         b = dial(self.server.port, "C")
-        b.settimeout(5)
+        await_status(b, b"NO_PEER")
         self.assertEqual(b.recv(10), b"")
         a.close()
         b.close()
@@ -175,7 +200,7 @@ class RelayTest(unittest.TestCase):
         a.close()
         time.sleep(0.3)
         b = dial(self.server.port, "C")
-        b.settimeout(5)
+        await_status(b, b"NO_PEER")
         self.assertEqual(b.recv(10), b"")
         b.close()
 

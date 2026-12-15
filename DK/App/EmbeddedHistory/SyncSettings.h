@@ -264,7 +264,9 @@ std::wstring routeText(const dk::sync::SyncServiceRequest& r,dk::sync::SyncChann
  auto describe=[&](S state,bool isRelay)->std::wstring{
   if(online&&active==(isRelay?K::relay:K::direct))return language?L"已连接（正在使用）":L"Connected (in use)";
   switch(state){
-  case S::unconfigured:return language?L"未配置":L"Not configured";
+  case S::unconfigured:return language?L"未配置 / 未启动":L"Not configured / not started";
+  case S::standby:return language?L"已配置，待使用":L"Configured, on standby";
+  case S::peerAuthenticationFailed:return language?L"对端身份验证失败":L"Peer authentication failed";
   case S::connecting:return language?L"正在连接 / 验证对端":L"Connecting / verifying peer";
   case S::waiting:return isRelay?(language?L"中转正在等待对端":L"Relay waiting for peer"):(language?L"正在等待直连对端":L"Waiting for direct peer");
   case S::authenticationFailed:return language?L"中转认证失败":L"Relay authentication failed";
@@ -940,7 +942,7 @@ bool editRelaySettings(HWND hwnd){
  if(digits&&port&&port<=65535)r.port=static_cast<std::uint16_t>(port);
  for(wchar_t c:keyText){if(c>0x7f){r.key.clear();break;}r.key.push_back(static_cast<char>(c>=L'A'&&c<=L'F'?c-L'A'+L'a':c));}
  if(!saveRelay(r)){prompt(hwnd,language?L"中转服务器设置无效：请检查地址、端口和 64 位密钥。":L"Invalid relay settings. Check the address, port and 64-character key.",L"Daste",MB_OK);return false;}
- prompt(hwnd,language?L"中转服务器已保存。正在运行的同步任务将自动重连，无需重启 Daste。":L"Relay server saved. Active sync tasks reconnect automatically; no Daste restart is needed.",L"Daste",MB_OK);
+ prompt(hwnd,language?L"中转服务器已保存。同步任务将在当前传输结束后自动重连，无需重启 Daste。":L"Relay server saved. Active sync tasks reconnect after the current transfer; no Daste restart is needed.",L"Daste",MB_OK);
  return true;
 }
 void startInvitation(HWND hwnd,bool listen,bool viaRelay=false){

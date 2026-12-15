@@ -49,7 +49,7 @@ inline SyncServiceResult runWindowsSyncService(const SyncServiceRequest& request
   // Relay configuration is mutable even when initially absent. Validate the
   // fixed direct endpoint independently; invalid relay settings cannot deny
   // an otherwise trusted direct worker.
-  if(!relay&&(!privateSyncAddress(request.address)||!request.port))return finish(Phase::denied);
+  if(!relay&&(!privateSyncAddress(request.address)||(request.role==PeerConnectionRole::connect&&!request.port)))return finish(Phase::denied);
   if(backup&&(!backupFits(request,request.backupAddress)||(!backupRelay&&(!request.backupPort||!privateSyncAddress(request.backupAddress)))))return finish(Phase::denied);
   auto path=request.sidecarDatabasePath;
   if(request.historyBackend==HistoryBackendKind::native&&path.empty())return finish(Phase::denied);

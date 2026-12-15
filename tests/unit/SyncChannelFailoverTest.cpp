@@ -67,7 +67,7 @@ void connectRole(){
  // Neither path answers.
  relay.connectOk=direct.connectOk=false;
  assert(!net.connect({},Clock::now()+std::chrono::milliseconds(50))&&active.load()==SyncChannelKind::none);
- // A missing or repeated port is refused, not half-used.
+ // A repeated transport object is refused.
  FailoverSyncConnection same(path(direct,"100.64.1.2",SyncChannelKind::direct,C),path(direct,"100.64.1.2",SyncChannelKind::direct,C));
  assert(!same.valid()&&!same.connect({},Clock::now()));
 }
@@ -121,6 +121,14 @@ void preferredRecovery(){
  assert(net.preparePreferred(Clock::now()+std::chrono::milliseconds(50))&&active.load()==SyncChannelKind::direct);
  const auto attempts=relay.connects;c->close();c=net.connect({},Clock::now()+std::chrono::milliseconds(50));
  assert(c&&from(c)==7443&&relay.connects==attempts&&active.load()==SyncChannelKind::relay);
+}
+void listenerPriority(){
+ const auto L=PeerConnectionRole::listen;
+ FakePort direct(52000),relay(7443);direct.ready=relay.ready=1;
+ std::atomic<SyncChannelKind> active{SyncChannelKind::none};
+ FailoverSyncConnection net(path(direct,"100.64.1.2",SyncChannelKind::direct,L),path(relay,"relay",SyncChannelKind::relay,L),&active);
+ assert(net.ensureListener({}));auto c=net.accept(Clock::now()+std::chrono::milliseconds(50));
+ assert(c&&from(c)==7443&&direct.accepts==0);
 }
 void backupRecord(){
  const dk::core::DeviceIdentity a{"peerA",std::string(64,'a')},b{"peerB",std::string(64,'b')};
@@ -180,6 +188,7 @@ int main(){
  connectRole();
  listenRole();
  preferredRecovery();
+ listenerPriority();
  backupRecord();
  fleetPorts();
 }

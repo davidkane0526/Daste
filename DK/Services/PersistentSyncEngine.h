@@ -65,11 +65,16 @@ SyncServiceResult runPersistentSync(const RuntimeSyncPlan& plan,SyncConnectionPo
     control.phase.store(Phase::authenticating);
     AutomaticSyncEngine<AuthenticatedChannelPort> turns(*channel,authority,queue,history,control,plan.protocol==LiveProtocol::textAndImage||plan.protocol==LiveProtocol::textImageRich,plan.protocol==LiveProtocol::textImageRich);
     try{runLiveSession(*channel,turns,authority,control,retry,plan.protocol,server,pump,pause,[&]{
-     return switchReady=network.preparePreferred(Clock::now()+std::chrono::seconds(4));
+     return switchReady=network.preparePreferred(Clock::now()+std::chrono::seconds(3));
     });}
     catch(...){control.issue.store(SyncIssue::storageError);}
     channel->close();
-    control.channel.store(SyncChannelKind::none);
+    const auto previous=control.channel.exchange(SyncChannelKind::none);
+    if(previous!=SyncChannelKind::none){
+     auto& state=previous==SyncChannelKind::relay?control.relayState:control.directState;
+     state.store(switchReady||control.reconnect.load()?SyncRouteState::standby:
+       control.fault.load()==SyncFault::handshake?SyncRouteState::peerAuthenticationFailed:SyncRouteState::unavailable);
+    }
     control.phase.store(server?Phase::listening:Phase::connecting);
    }
    if(!allowed())break;
