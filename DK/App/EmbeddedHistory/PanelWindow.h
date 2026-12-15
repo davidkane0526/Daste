@@ -101,7 +101,7 @@ bool pinMotionAllowed(){
  return animationsAllowed()&&!highContrast&&(!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled);
 }
 void resetPinStack(HWND hwnd){KillTimer(hwnd,pinStackTimer);pinStack.reset();pinnedPressId=0;}
-void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.stackPins,layout.cardGap);}
+void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.depthStack(),layout.cardGap);}
 void updatePinFront(HWND hwnd){
  syncPinStack(hwnd);
  const auto fixed=layout.fixedVisible(clientWidth(hwnd));
@@ -241,6 +241,7 @@ void requestPage(HWND hwnd) {
  closePreview(hwnd);
  if(!worker) return;
  loading=true;historyReady=false;refreshAccess(hwnd);RemovePropW(hwnd,L"Daste.RenderRows");
+ layout.favoritesView=favorites;resetPinStack(hwnd);
  page={};layout.count=0;
  layout.pinned=page.pinned;layout.first=layout.pinned;layout.selected=0;selection.reset(page.rows.size());resetMotion(hwnd);resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();renderer.clearBitmaps();hovered=static_cast<std::size_t>(-1);status=tr(L"Searching...");
  try { activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites}); }

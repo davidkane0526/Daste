@@ -96,7 +96,7 @@ int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
  if(index<page.pinned){
    const auto pose=pinStack.pose(index,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop);
    // No action may fire on an obscured or still-moving back card.
-   if(layout.stackPins&&(index!=pinStack.front()||pose.scale<.999f||pinStack.active()))return 0;
+   if(layout.depthStack()&&(index!=pinStack.front()||pose.scale<.999f||pinStack.active()))return 0;
    if(pinStack.hit(x,y,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop,float(uiStyle.cardRadius))!=index)return 0;
    x=pose.localX(x);y=pose.localY(pose.x+x*pose.scale,y)+g.cardTop;right=layout.cardWidth;
  }else right=motion.x(index,layout.ordinaryLeft(w),layout.stride())+layout.cardWidth;
@@ -130,7 +130,7 @@ bool orderScope(){
 bool canReorder(std::size_t i){
  if(!orderScope()||i>=page.rows.size()||i==layout.selected)return false;
  const auto& src=page.rows[layout.selected];const auto& dest=page.rows[i];
- return (src.stickyOrder!=-2147483647.)==(dest.stickyOrder!=-2147483647.)&&(!layout.stackPins||src.stickyOrder==-2147483647.);
+ return (src.stickyOrder!=-2147483647.)==(dest.stickyOrder!=-2147483647.)&&(!layout.depthStack()||src.stickyOrder==-2147483647.);
 }
 void insertCard(HWND hwnd,const PendingOrder& source,std::size_t i,bool before){
  if(!orderScope()||!source.id||source.scope!=board||i>=page.rows.size()||!sameDatabase())return;

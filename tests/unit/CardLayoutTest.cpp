@@ -16,5 +16,19 @@ int main(){
     b.moveOrdinary(1,1200);assert(b.selected==18&&b.first==18);
     b.stackPins=false;assert(b.ordinaryLeft(1200)==480&&b.fixedX(1)==248&&b.fixedSpan(1200)==452);
     b.stackPins=true;
+    // Favorites with the depth preference enabled still expose independent,
+    // full-size cards in the same geometry used for drawing and hit tests.
+    b.favoritesView=true;
+    assert(b.stackPins&&!b.depthStack());
+    assert(b.fixedX(1)==248&&b.fixedSpan(1200)==452&&b.ordinaryLeft(1200)==480);
+    dk::PinnedStack pins; pins.sync(b.fixedVisible(1200),b.depthStack(),b.cardGap);
+    assert(!pins.stacked()&&pins.pose(1,b.outerInset,60,b.cardWidth,200).scale==1.f);
+    assert(pins.hit(260,100,b.outerInset,60,b.cardWidth,200,12)==1);
+    pins.retarget(1,100,true);assert(!pins.active());
+    b.favoritesView=false;
+    assert(b.depthStack()&&b.fixedX(1)==86);
+    b.stackPins=false;b.favoritesView=true;assert(!b.depthStack());
+    b.favoritesView=false;assert(!b.depthStack());
+    b.stackPins=true;
     assert(b.fixedVisible(400)==0&&b.home(400)==2);b.count=2;b.normalize(400);assert(b.fixedVisible(400)==1);
 }
