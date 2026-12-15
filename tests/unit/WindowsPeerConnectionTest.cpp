@@ -52,14 +52,14 @@ void approve(const std::wstring& history,const std::wstring& path,
 // Starts the user's relay server (server/relay/daste_relay.py) on loopback.
 struct RelayFixture{
  PROCESS_INFORMATION process{};std::wstring keyFile,portFile;std::string key;std::uint16_t port=0;
- bool start(){
+ bool start(std::uint16_t fixedPort=0,std::string fixedKey={}){
   wchar_t python[1024]{},script[1024]{};
   if(!GetEnvironmentVariableW(L"DASTE_RELAY_PYTHON",python,1024)||!GetEnvironmentVariableW(L"DASTE_RELAY_SCRIPT",script,1024))return false;
-  auto secret=createInviteSecret();assert(secret);key=*secret;
+  if(fixedKey.empty()){auto secret=createInviteSecret();assert(secret);key=*secret;}else key=std::move(fixedKey);
   keyFile=tempPath();portFile=tempPath();
   {HANDLE f=CreateFileW(keyFile.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);assert(f!=INVALID_HANDLE_VALUE);
    DWORD written=0;assert(WriteFile(f,key.data(),static_cast<DWORD>(key.size()),&written,nullptr)&&written==key.size());CloseHandle(f);}
-  std::wstring command=L"\""+std::wstring(python)+L"\" -I -B \""+script+L"\" --host 127.0.0.1 --port 0 --key-file \""+keyFile+L"\" --port-file \""+portFile+L"\"";
+  std::wstring command=L"\""+std::wstring(python)+L"\" -I -B \""+script+L"\" --host 127.0.0.1 --port "+std::to_wstring(fixedPort)+L" --key-file \""+keyFile+L"\" --port-file \""+portFile+L"\"";
   STARTUPINFOW startup{};startup.cb=sizeof(startup);
   assert(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process));
   const auto end=std::chrono::steady_clock::now()+20s;
@@ -71,11 +71,13 @@ struct RelayFixture{
   }
   assert(!"relay server did not start");return false;
  }
- ~RelayFixture(){
-  if(process.hProcess){TerminateProcess(process.hProcess,0);WaitForSingleObject(process.hProcess,5000);CloseHandle(process.hProcess);CloseHandle(process.hThread);}
+ void stop(){
+  if(process.hProcess){TerminateProcess(process.hProcess,0);WaitForSingleObject(process.hProcess,5000);CloseHandle(process.hProcess);CloseHandle(process.hThread);process={};}
   if(!keyFile.empty())DeleteFileW(keyFile.c_str());
   if(!portFile.empty())DeleteFileW(portFile.c_str());
+  keyFile.clear();portFile.clear();port=0;
  }
+ ~RelayFixture(){stop();}
 };
 }
 int main(){
@@ -233,28 +235,28 @@ int main(){
     SyncServiceRequest listen{history,bPath,L"relay",relay.port,PeerConnectionRole::listen,B,A,true};
     SyncServiceRequest connect{history,aPath,L"relay",relay.port,PeerConnectionRole::connect,A,B,true};
     listen.relayHost=connect.relayHost=L"127.0.0.1";listen.relayKey=connect.relayKey=relay.key;
-    auto noKey=connect;noKey.relayKey.clear();
-    assert(runSyncService(noKey,std::make_shared<SyncServiceControl>()).phase==S::denied);
     auto waitFor=[&](auto condition,std::chrono::seconds limit=20s){auto end=std::chrono::steady_clock::now()+limit;while(!condition()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(20ms);assert(condition());};
-    // A wrong access key is refused by the server and never authenticates.
+    // Old key at startup, no direct route: save the correct key while both
+    // workers stay running. Waiting for a peer is not an online connection.
     auto wrongKey=connect;wrongKey.relayKey=std::string(64,'7');
-    auto wk=std::make_shared<SyncServiceControl>();
-    auto wrongRun=std::async(std::launch::async,[&]{return runSyncService(wrongKey,wk);});
-    std::this_thread::sleep_for(3s);assert(!wk->authenticatedSessions.load()&&!wk->heartbeats.load());
-    wk->cancel();assert(wrongRun.wait_for(15s)==std::future_status::ready);
     auto lc=std::make_shared<SyncServiceControl>(),cc=std::make_shared<SyncServiceControl>();
     auto receiver=std::async(std::launch::async,[&]{return runSyncService(listen,lc);});
-    auto sender=std::async(std::launch::async,[&]{return runSyncService(connect,cc);});
+    auto sender=std::async(std::launch::async,[&]{return runSyncService(wrongKey,cc);});
+    waitFor([&]{return cc->relayState.load()==SyncRouteState::authenticationFailed&&lc->relayState.load()==SyncRouteState::waiting;});
+    assert(!cc->authenticatedSessions.load()&&!lc->authenticatedSessions.load());
+    assert(cc->channel.load()==SyncChannelKind::none&&lc->channel.load()==SyncChannelKind::none);
+    assert(cc->publishRelay({connect.relayHost,relay.port,relay.key}));
     waitFor([&]{return lc->heartbeats.load()>=2&&cc->heartbeats.load()>=2;},40s);
+    assert(cc->channel.load()==SyncChannelKind::relay&&lc->channel.load()==SyncChannelKind::relay);
+    assert(!cc->stop.load()&&!lc->stop.load());
     assert(lc->authenticatedSessions.load()>=1&&cc->authenticatedSessions.load()>=1);
     cc->reconnect.store(true);
     waitFor([&]{return lc->authenticatedSessions.load()>=2&&cc->authenticatedSessions.load()>=2;},40s);
     cc->cancel();lc->cancel();
     assert(sender.wait_for(15s)==std::future_status::ready&&sender.get().phase==S::stopped);
     assert(receiver.wait_for(15s)==std::future_status::ready&&receiver.get().phase==S::stopped);
-    // Two saved paths (direct beside relay): when the direct path is dead the
-    // same pinned session runs through the relay; once the direct path works
-    // a new connection uses it. Both sides keep their roles on both paths.
+    // Same workers and endpoint throughout: prefer relay, fall back on an
+    // actual server outage, then recover automatically when it restarts.
     {
      auto both=listen;both.address=L"127.0.0.1";both.port=0;both.backupAddress=L"relay";both.backupPort=relay.port;
      auto dialer=connect;dialer.address=L"127.0.0.1";dialer.port=1;dialer.backupAddress=L"relay";dialer.backupPort=relay.port;
@@ -265,21 +267,27 @@ int main(){
      auto fl=std::make_shared<SyncServiceControl>(),fc=std::make_shared<SyncServiceControl>();
      auto server=std::async(std::launch::async,[&]{return runSyncService(both,fl);});
      waitFor([&]{return fl->phase.load()==S::listening&&fl->boundPort.load()!=0;});
-     const auto directPort=fl->boundPort.load();assert(directPort!=relay.port);
+     dialer.port=fl->boundPort.load();assert(dialer.port!=relay.port);
      auto client=std::async(std::launch::async,[&]{return runSyncService(dialer,fc);});
-     waitFor([&]{return fl->heartbeats.load()>=2&&fc->heartbeats.load()>=2;},40s);
-     assert(fc->channel.load()==SyncChannelKind::relay&&fl->channel.load()==SyncChannelKind::relay);
-     fc->cancel();assert(client.wait_for(15s)==std::future_status::ready&&client.get().phase==S::stopped);
-     waitFor([&]{return fl->phase.load()==S::listening;});
-     dialer.port=directPort;
-     auto fd=std::make_shared<SyncServiceControl>();
-     const auto before=fl->authenticatedSessions.load();
-     auto direct=std::async(std::launch::async,[&]{return runSyncService(dialer,fd);});
-     waitFor([&]{return fl->authenticatedSessions.load()>before&&fd->heartbeats.load()>=2;},40s);
-     assert(fd->channel.load()==SyncChannelKind::direct&&fl->channel.load()==SyncChannelKind::direct);
-     fd->cancel();fl->cancel();
-     assert(direct.wait_for(15s)==std::future_status::ready&&direct.get().phase==S::stopped);
+     auto online=[&](SyncChannelKind k){return fl->phase.load()==S::online&&fc->phase.load()==S::online&&fl->channel.load()==k&&fc->channel.load()==k;};
+     waitFor([&]{return online(SyncChannelKind::relay)&&fc->heartbeats.load()>=2;},40s);
+     const auto relayPort=relay.port;const auto fixtureKey=relay.key;
+     relay.stop();
+     waitFor([&]{return online(SyncChannelKind::direct);},40s);
+     const auto beats=fc->heartbeats.load();
+     assert(relay.start(relayPort,fixtureKey));
+     waitFor([&]{return online(SyncChannelKind::relay)&&fc->heartbeats.load()>beats;},70s);
+     assert(!fc->stop.load()&&!fl->stop.load());
+     fc->cancel();fl->cancel();
+     assert(client.wait_for(15s)==std::future_status::ready&&client.get().phase==S::stopped);
      assert(server.wait_for(15s)==std::future_status::ready&&server.get().phase==S::stopped);
+     // Neither route is usable: no authenticated session and no false online.
+     auto dead=dialer;dead.port=1;dead.relayKey=std::string(64,'7');
+     auto dc=std::make_shared<SyncServiceControl>();
+     auto disconnected=std::async(std::launch::async,[&]{return runSyncService(dead,dc);});
+     waitFor([&]{return dc->phase.load()==S::backoff;},20s);
+     assert(dc->channel.load()==SyncChannelKind::none&&!dc->authenticatedSessions.load());
+     dc->cancel();assert(disconnected.wait_for(15s)==std::future_status::ready&&disconnected.get().phase==S::stopped);
     }
     // A fresh pair of devices enrolls through the relay with a DASTE3 code.
     const auto cPath=tempPath(),dPath=tempPath();
@@ -713,6 +721,35 @@ int main(){
   x->cancel();y->cancel();assert(f1.wait_for(5s)==std::future_status::ready&&f1.get().phase==S::stopped);assert(f2.wait_for(5s)==std::future_status::ready&&f2.get().phase==S::stopped);
   assert(remote.count()==3&&remote.readPayload(2).payload==fresh&&!receiveStore.select(2,1,HistorySelection::text));
   assert(remote.readPayload(3).payload==rich&&!receiveStore.select(3,1,HistorySelection::automaticRich,true));
+  {
+   RelayFixture relay;
+   if(relay.start()){
+    auto rl=listen,rc=connect;
+    rl.address=rc.address=L"relay";rl.port=rc.port=relay.port;
+    rl.relayHost=rc.relayHost=L"127.0.0.1";rl.relayKey=relay.key;rc.relayKey=std::string(64,'7');
+    rl.startupRestore=rc.startupRestore=true;
+    auto a=std::make_shared<SyncServiceControl>(),b=std::make_shared<SyncServiceControl>();
+    auto sf=std::async(std::launch::async,[&]{return runSyncService(rl,a);});
+    auto cf=std::async(std::launch::async,[&]{return runSyncService(rc,b);});
+    waitFor([&]{return b->relayState.load()==SyncRouteState::authenticationFailed&&autoCaptureMailbox.epoch()!=0;});
+    const auto captureEpoch=autoCaptureMailbox.epoch();
+    dk::ClipboardPayload item;assert(item.add(dk::ClipboardFormatId::unicodeText,{81,0,0,0})==dk::ClipboardPayloadStatus::ok);
+    auto saved=local.saveLocal({item,"win32:notepad.exe",4000});assert(saved.status==dk::LocalSaveStatus::inserted);
+    assert(autoCaptureMailbox.submit(captureEpoch,source,saved.id,saved.revision,L"notepad.exe",item));
+    waitFor([&]{return b->pendingClips.load()==1;});
+    assert(remote.count()==3);
+    assert(b->publishRelay({rc.relayHost,relay.port,relay.key}));
+    waitFor([&]{return b->sentClips.load()==1&&a->receivedClips.load()==1&&b->channel.load()==SyncChannelKind::relay;});
+    assert(autoCaptureMailbox.epoch()==captureEpoch);
+    // Reconnect on the same workers: no second history insertion.
+    b->reconnect.store(true);
+    waitFor([&]{return b->authenticatedSessions.load()>=2&&a->authenticatedSessions.load()>=2;});
+    assert(remote.count()==4&&remote.readPayload(4).payload==item&&b->sentClips.load()==1&&a->receivedClips.load()==1);
+    a->cancel();b->cancel();
+    assert(sf.wait_for(5s)==std::future_status::ready&&sf.get().phase==S::stopped);
+    assert(cf.wait_for(5s)==std::future_status::ready&&cf.get().phase==S::stopped);
+   }
+  }
   cleanup(as,na);cleanup(bs,nb);
   // RemoveFixtures deletes after the file handles and stores are destroyed.
  }
