@@ -2,8 +2,8 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha198:
-        description: 'Publish verified Alpha 198 and exercise the previous in-app updater'
+      publish_alpha199:
+        description: 'Publish verified Alpha 199 prerelease (keep live update channel unchanged)'
         type: boolean
         default: false
   push:
@@ -183,7 +183,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha198-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha199-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -219,21 +219,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 198 package
+      - name: Preserve verified standalone Alpha 199 package
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-alpha198-win-x64
+          name: Daste-alpha199-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/Daste-alpha198-win-x64.zip
-            build/standalone-only/Testing/Temporary/Daste-alpha198-win-x64.zip.sha256
-            build/native-installer/Daste-alpha198-setup-x64.exe
-            build/native-installer/Daste-alpha198-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha199-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha199-win-x64.zip.sha256
+            build/native-installer/Daste-alpha199-setup-x64.exe
+            build/native-installer/Daste-alpha199-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha198-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha199-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -288,15 +288,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha198:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha198]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha198))
+  publish-alpha199:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha199]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha199))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha198-publication
+      group: daste-alpha199-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -305,47 +305,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha198-win-x64
+          name: Daste-alpha199-win-x64
           path: build/verified
       - uses: actions/download-artifact@v4
         with:
           name: native-binary-parity
           path: build/replay
-      - name: Publish tested Alpha 198 assets before advancing the update channel
+      - name: Publish tested Alpha 199 assets (manual test prerelease)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: .\scripts\publish-daste.ps1 -VerifiedDirectory build/verified
-
-  verify-published-updater198:
-    name: Verify published 197 updater against official 198 assets
-    needs: [publish-alpha198]
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 18
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: Daste-alpha198-win-x64
-          path: build/verified
-      - name: Upgrade from the immutable 197 installer before promotion
-        shell: powershell
-        env:
-          DASTE_E2E_PUBLISHED_UPGRADE: '197-198'
-        run: .\scripts\test-alpha198-in-app-update.ps1 -PreChannel
-      - name: Preserve pre-promotion upgrade evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: published-upgrade197-198-prechannel
-          path: ${{ runner.temp }}/daste-197-198.json
-          if-no-files-found: error
-          retention-days: 14
 
   # A single follow-up from the exact release source may exercise the
   # existing immutable binaries. Fail closed for any production source diff.
