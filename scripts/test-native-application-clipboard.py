@@ -269,9 +269,18 @@ def browser_test(edge, work, evidence, automatic=False):
     setInterval(async()=>{try{
       const cmd=await (await fetch('/command',{cache:'no-store'})).text();
       if(cmd===last||!document.hasFocus())return;
-      if(cmd==='select'||cmd==='excluded'){const r=document.createRange();r.selectNodeContents(document.getElementById(cmd==='select'?'source':'excluded'));const s=getSelection();s.removeAllRanges();s.addRange(r);last=cmd;report('selected',s.toString());}
-      if(cmd==='target'){getSelection().removeAllRanges();document.getElementById('target').focus();last=cmd;report('target',document.activeElement.id);}
+      const action=cmd.split(':')[0];
+      if(action==='select'||action==='excluded'){
+        document.body.tabIndex=-1;document.body.focus({preventScroll:true});
+        const r=document.createRange();r.selectNodeContents(document.getElementById(action==='select'?'source':'excluded'));
+        const s=getSelection();s.removeAllRanges();s.addRange(r);last=cmd;
+        report('selected',{command:cmd,text:s.toString(),focused:document.hasFocus()});
+      }
+      if(action==='target'){getSelection().removeAllRanges();document.getElementById('target').focus();last=cmd;report('target',document.activeElement.id);}
     }catch(e){}},100);
+    document.addEventListener('copy',e=>{
+      if(e.isTrusted)report('copied',{command:last,text:getSelection().toString(),focused:document.hasFocus()});
+    });
     document.getElementById('target').addEventListener('keydown',e=>{
       if(e.isTrusted&&e.key==='Insert'&&e.shiftKey&&!e.ctrlKey&&!e.altKey)report('shiftInsert',true);
     });
@@ -309,16 +318,45 @@ def browser_test(edge, work, evidence, automatic=False):
                 state["cmd"] = "target"
                 wait(lambda: state["events"].get("target")=="target", "browser contenteditable target")
                 focus(hwnd, {source})
+            def copy_selection(action, expected):
+                # A selection acknowledgement can be stale after browser
+                # startup or focus changes. Re-arm it with a unique command,
+                # and verify focus and the selection before real keyboard input.
+                # Retry only if Windows never observed a new clipboard generation.
+                for attempt in range(3):
+                    focus(hwnd, {source})
+                    command = action + ":" + uuid.uuid4().hex
+                    state["cmd"] = command
+                    def selected():
+                        reply = state["events"].get("selected", {})
+                        return (reply.get("command") == command and reply.get("focused")
+                                and expected in reply.get("text", "") and foreground() == hwnd)
+                    wait(selected, "focused browser selection")
+                    before = seq()
+                    chord(hwnd, 0x11, 0x43)
+                    end = time.monotonic() + 3
+                    while time.monotonic() < end:
+                        if seq() != before:
+                            evidence.setdefault("copy_attempts", []).append({"action": action, "attempt": attempt + 1, "changed": True})
+                            return before
+                        time.sleep(.05)
+                    event = state["events"].get("copied", {})
+                    evidence.setdefault("copy_attempts", []).append({"action": action, "attempt": attempt + 1,
+                        "changed": False, "trusted_copy": event.get("command") == command,
+                        "foreground": foreground() == hwnd})
+                    if event.get("command") == command:
+                        # The browser received the actual copy command.
+                        # Do not retry or mask a clipboard production failure.
+                        wait(lambda: seq() != before, "trusted browser copy clipboard generation")
+                        return before
+                    if seq() != before:
+                        return before
+                raise RuntimeError("Browser keyboard copy did not reach focused page")
             if automatic:
-                wait(lambda: "DasteExclude246810" in state["events"].get("selected",""), "excluded selection")
-                before = seq()
-                chord(hwnd, 0x11, 0x43)
+                before = copy_selection("excluded", "DasteExclude246810")
                 wait(lambda: seq()!=before and "DasteExclude246810" in semantic("CF_UNICODETEXT",read_clip()[0].get("CF_UNICODETEXT",b"")), "excluded browser copy")
                 time.sleep(1)
-                state["cmd"] = "select"
-            wait(lambda: marker in state["events"].get("selected",""), "browser rich selection")
-            before = seq()
-            chord(hwnd, 0x11, 0x43)
+            before = copy_selection("select", marker)
             def await_paste():
                 return wait(lambda: state["events"].get("paste"), "real browser paste event")
             original = capture_and_reload(hwnd, source, marker, before, evidence,
