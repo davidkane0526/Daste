@@ -99,7 +99,7 @@ class Store(private val context: Context, private val onReceived: (ClipRow) -> U
         val c = db.rawQuery("SELECT value FROM meta WHERE key='seq'", null)
         val current = c.use { if (it.moveToFirst()) it.getLong(0) else 0L }
         val next = current + 1
-        db.execSQL("INSERT OR REPLACE INTO meta(key, value) VALUES('seq', ?)", arrayOf(next))
+        db.execSQL("INSERT OR REPLACE INTO meta(key, value) VALUES('seq', ?)", arrayOf<Any>(next))
         return next
     }
 
@@ -125,7 +125,7 @@ class Store(private val context: Context, private val onReceived: (ClipRow) -> U
                 val text = if (it.isNull(5)) null else it.getBlob(5)
                 // Retry later if this attempt does not end in an Applied ACK; newer items are not blocked.
                 val delay = minOf(60_000L, 2_000L shl minOf(attempts, 5))
-                db.execSQL("UPDATE outbox SET next_attempt=?, attempts=? WHERE id=?", arrayOf(nowMillis + delay, attempts + 1, id))
+                db.execSQL("UPDATE outbox SET next_attempt=?, attempts=? WHERE id=?", arrayOf<Any>(nowMillis + delay, attempts + 1, id))
                 Outgoing(it.getString(1), it.getString(2), it.getString(3), it.getLong(4), text, payload ?: if (text == null) ByteArray(0) else null)
             }
             db.setTransactionSuccessful()
@@ -141,7 +141,7 @@ class Store(private val context: Context, private val onReceived: (ClipRow) -> U
         db.beginTransaction()
         try {
             db.delete("outbox", "event=?", arrayOf(item.event))
-            db.execSQL("UPDATE clips SET state=? WHERE event=? AND incoming=0", arrayOf(state, item.event))
+            db.execSQL("UPDATE clips SET state=? WHERE event=? AND incoming=0", arrayOf<Any>(state, item.event))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         changed()
@@ -247,7 +247,7 @@ class Store(private val context: Context, private val onReceived: (ClipRow) -> U
     fun dropOutbox() {
         db.beginTransaction()
         try {
-            db.execSQL("UPDATE clips SET state=? WHERE incoming=0 AND state=?", arrayOf(STATE_SKIPPED, STATE_PENDING))
+            db.execSQL("UPDATE clips SET state=? WHERE incoming=0 AND state=?", arrayOf<Any>(STATE_SKIPPED, STATE_PENDING))
             db.delete("outbox", null, null)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

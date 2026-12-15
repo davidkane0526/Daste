@@ -68,7 +68,6 @@ private sealed interface PairState {
     data class Failed(val reason: String) : PairState
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PairScreen(onDone: () -> Unit) {
     val context = LocalContext.current
@@ -125,11 +124,48 @@ fun PairScreen(onDone: () -> Unit) {
         }
     }
 
+    PairContent(
+        code = code,
+        onCodeChange = { code = it.take(600); if (state is PairState.Failed) state = PairState.Idle },
+        working = state is PairState.Working,
+        failure = (state as? PairState.Failed)?.reason,
+        onPaste = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { code = it.trim().take(600) }
+        },
+        onSubmit = { if (current != null) confirmReplace = true else invite?.let(::pair) },
+        onBack = onDone,
+    )
+
+    if (confirmReplace) {
+        AlertDialog(
+            onDismissRequest = { confirmReplace = false },
+            title = { Text("换一台电脑？") },
+            text = { Text("手机一次只配对一台电脑。继续会替换现在这台，还没发出去的内容不会再发。") },
+            confirmButton = { TextButton(onClick = { confirmReplace = false; invite?.let(::pair) }) { Text("继续配对") } },
+            dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("取消") } },
+        )
+    }
+}
+
+/** Stateless pairing form. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PairContent(
+    code: String,
+    onCodeChange: (String) -> Unit,
+    working: Boolean,
+    failure: String?,
+    onPaste: () -> Unit,
+    onSubmit: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val invite = remember(code) { Invite.decode(code) }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("配对电脑") },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") } },
             )
         },
     ) { padding ->
@@ -144,7 +180,7 @@ fun PairScreen(onDone: () -> Unit) {
             )
             OutlinedTextField(
                 value = code,
-                onValueChange = { code = it.take(600); if (state is PairState.Failed) state = PairState.Idle },
+                onValueChange = onCodeChange,
                 label = { Text("邀请码") },
                 placeholder = { Text("DASTE2|… 或 DASTE3|…") },
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -156,10 +192,7 @@ fun PairScreen(onDone: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedButton(onClick = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { code = it.trim().take(600) }
-            }) {
+            OutlinedButton(onClick = onPaste) {
                 Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("从剪贴板粘贴")
@@ -167,19 +200,18 @@ fun PairScreen(onDone: () -> Unit) {
 
             if (invite != null) InvitePreview(invite)
 
-            val s = state
-            if (s is PairState.Failed) {
+            if (failure != null) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(s.reason, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                    Text(failure, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
             Button(
-                onClick = { if (current != null) confirmReplace = true else invite?.let(::pair) },
-                enabled = invite != null && state !is PairState.Working,
+                onClick = onSubmit,
+                enabled = invite != null && !working,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
-                if (state is PairState.Working) {
+                if (working) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(Modifier.width(10.dp))
                     Text("正在配对…")
@@ -194,15 +226,6 @@ fun PairScreen(onDone: () -> Unit) {
         }
     }
 
-    if (confirmReplace) {
-        AlertDialog(
-            onDismissRequest = { confirmReplace = false },
-            title = { Text("换一台电脑？") },
-            text = { Text("手机一次只配对一台电脑。继续会替换现在这台，还没发出去的内容不会再发。") },
-            confirmButton = { TextButton(onClick = { confirmReplace = false; invite?.let(::pair) }) { Text("继续配对") } },
-            dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("取消") } },
-        )
-    }
 }
 
 @Composable

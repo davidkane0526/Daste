@@ -74,11 +74,11 @@ import daste.android.Phase
 import daste.android.Sender
 import daste.android.SyncService
 import daste.android.SyncStatus
+import daste.sync.LiveMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(onPair: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
@@ -90,7 +90,43 @@ fun HomeScreen(onPair: () -> Unit, onSettings: () -> Unit) {
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) Sender.sendImage(context, uri)
     }
+    HomeContent(
+        status = status,
+        mode = peer?.mode,
+        history = history,
+        onPair = onPair,
+        onSettings = onSettings,
+        onSendClipboard = { Sender.sendClipboard(context) },
+        onPickImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onCopy = { row ->
+            // Android 13+ shows its own "copied" notice.
+            if (app.copyToClipboard(row) && android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+        },
+        onShare = { row ->
+            val send = Intent(Intent.ACTION_SEND)
+            if (row.text != null) send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, row.text.replace("\r\n", "\n"))
+            else if (row.image != null) send.setType("image/png").putExtra(Intent.EXTRA_STREAM, app.imageUri(row.image)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send, null))
+        },
+        onDelete = { row -> app.store.delete(row.id) },
+    )
+}
 
+/** Stateless home screen; [mode] is null while no PC is paired. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeContent(
+    status: SyncStatus,
+    mode: LiveMode?,
+    history: List<ClipRow>,
+    onPair: () -> Unit,
+    onSettings: () -> Unit,
+    onSendClipboard: () -> Unit,
+    onPickImage: () -> Unit,
+    onCopy: (ClipRow) -> Unit,
+    onShare: (ClipRow) -> Unit,
+    onDelete: (ClipRow) -> Unit,
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -104,39 +140,38 @@ fun HomeScreen(onPair: () -> Unit, onSettings: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (peer == null) {
+            if (mode == null) {
                 item { PairPrompt(onPair) }
             } else {
                 item { StatusCard(status) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { Sender.sendClipboard(context) }, modifier = Modifier.weight(1f).height(52.dp)) {
+                        Button(onClick = onSendClipboard, modifier = Modifier.weight(1f).height(52.dp)) {
                             Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("发送剪贴板")
+                            Text("发送剪贴板", maxLines = 1)
                         }
-                        if (peer.mode.images) {
-                            FilledTonalButton(
-                                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                modifier = Modifier.height(52.dp),
-                            ) {
+                        if (mode.images) {
+                            FilledTonalButton(onClick = onPickImage, modifier = Modifier.height(52.dp)) {
                                 Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("发图片")
+                                Text("发图片", maxLines = 1)
                             }
                         }
                     }
                 }
             }
-            item {
-                Text(
-                    if (history.isEmpty()) "还没有记录" else "最近 ${history.size} 条",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
-                )
+            if (mode != null || history.isNotEmpty()) {
+                item {
+                    Text(
+                        if (history.isEmpty()) "还没有记录" else "最近 ${history.size} 条",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                    )
+                }
             }
-            if (history.isEmpty() && peer != null) {
+            if (history.isEmpty() && mode != null) {
                 item {
                     Text(
                         "在电脑上复制文字或图片，会自动出现在这里，点一下就能复制到手机。",
@@ -146,7 +181,7 @@ fun HomeScreen(onPair: () -> Unit, onSettings: () -> Unit) {
                     )
                 }
             }
-            items(history, key = { it.id }) { row -> ClipCard(row) }
+            items(history, key = { it.id }) { row -> ClipCard(row, onCopy, onShare, onDelete) }
         }
     }
 }
@@ -193,18 +228,12 @@ fun StatusCard(status: SyncStatus) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClipCard(row: ClipRow) {
-    val context = LocalContext.current
-    val app = context.applicationContext as DasteApp
+private fun ClipCard(row: ClipRow, onCopy: (ClipRow) -> Unit, onShare: (ClipRow) -> Unit, onDelete: (ClipRow) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Card(
             modifier = Modifier.fillMaxWidth().combinedClickable(
-                onClick = {
-                    val ok = app.copyToClipboard(row)
-                    // Android 13+ shows its own "copied" notice.
-                    if (ok && android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-                },
+                onClick = { onCopy(row) },
                 onLongClick = { menu = true },
             ),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -247,17 +276,13 @@ private fun ClipCard(row: ClipRow) {
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("复制") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
-                menu = false; app.copyToClipboard(row)
+                menu = false; onCopy(row)
             })
             DropdownMenuItem(text = { Text("分享") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
-                menu = false
-                val send = Intent(Intent.ACTION_SEND)
-                if (row.text != null) send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, row.text.replace("\r\n", "\n"))
-                else if (row.image != null) send.setType("image/png").putExtra(Intent.EXTRA_STREAM, app.imageUri(row.image)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                context.startActivity(Intent.createChooser(send, null))
+                menu = false; onShare(row)
             })
             DropdownMenuItem(text = { Text(if (row.pending) "删除（不再发送）" else "删除") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
-                menu = false; app.store.delete(row.id)
+                menu = false; onDelete(row)
             })
         }
     }

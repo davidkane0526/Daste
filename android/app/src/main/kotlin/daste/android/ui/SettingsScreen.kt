@@ -48,7 +48,6 @@ import daste.android.DasteApp
 import daste.android.Settings
 import daste.android.SyncService
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     val context = LocalContext.current
@@ -62,66 +61,23 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     var editRoutes by remember { mutableStateOf(false) }
     val localId = remember { context.getSharedPreferences("identity", 0).getString("id", null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") } },
-            )
+    SettingsContent(
+        peer = peer,
+        sync = sync,
+        toClipboard = toClipboard,
+        localId = localId,
+        version = versionName(context),
+        onBack = onBack,
+        onPair = onPair,
+        onSyncChange = {
+            sync = it; app.settings.syncEnabled = it
+            if (it) SyncService.start(context) else { SyncService.stop(context); app.setStatus(app.status.value.copy(phase = daste.android.Phase.OFF, problem = null)) }
         },
-    ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Section("同步") {
-                SwitchRow("同步", "关掉后断开电脑，不收也不发", sync, enabled = peer != null) {
-                    sync = it; app.settings.syncEnabled = it
-                    if (it) SyncService.start(context) else { SyncService.stop(context); app.setStatus(app.status.value.copy(phase = daste.android.Phase.OFF, problem = null)) }
-                }
-                HorizontalDivider()
-                SwitchRow("收到时直接放进手机剪贴板", "默认关闭。打开后电脑复制的内容会覆盖手机剪贴板", toClipboard) {
-                    toClipboard = it; app.settings.receiveToClipboard = it
-                }
-            }
-
-            Section("配对的电脑") {
-                if (peer == null) {
-                    Text("还没有配对", style = MaterialTheme.typography.bodyMedium)
-                    Button(onClick = onPair) { Text("输入邀请码") }
-                } else {
-                    InfoRow("电脑编号", peer.identity.id.take(8))
-                    InfoRow("同步内容", modeLabel(peer.mode))
-                    InfoRow("中转服务器", peer.relayHost?.let { "$it:${peer.relayPort}" } ?: "未设置")
-                    InfoRow("直连地址", peer.directHost?.let { "$it:${peer.directPort}" } ?: "未设置")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { editRoutes = true }) { Text("修改连接方式") }
-                        TextButton(onClick = { confirmUnpair = true }) { Text("解除配对", color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-            }
-
-            Section("这台手机") {
-                InfoRow("设备编号", localId?.take(8) ?: "首次配对时生成")
-                Text(
-                    "密钥保存在手机的安全芯片（Android Keystore）里，不会离开手机。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Section("历史") {
-                Text("手机上最多保留最近 200 条。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { confirmClear = true }) { Text("清空历史") }
-            }
-            Text(
-                "Daste 安卓版 ${versionName(context)} · GPLv3",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, bottom = 24.dp),
-            )
-        }
-    }
+        onClipboardChange = { toClipboard = it; app.settings.receiveToClipboard = it },
+        onEditRoutes = { editRoutes = true },
+        onUnpair = { confirmUnpair = true },
+        onClear = { confirmClear = true },
+    )
 
     if (confirmUnpair) {
         AlertDialog(
@@ -160,8 +116,83 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     }
 }
 
+/** Stateless settings page. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RoutesDialog(peer: daste.android.Peer, onDismiss: () -> Unit, onSave: (daste.android.Peer) -> Unit) {
+fun SettingsContent(
+    peer: daste.android.Peer?,
+    sync: Boolean,
+    toClipboard: Boolean,
+    localId: String?,
+    version: String,
+    onBack: () -> Unit,
+    onPair: () -> Unit,
+    onSyncChange: (Boolean) -> Unit,
+    onClipboardChange: (Boolean) -> Unit,
+    onEditRoutes: () -> Unit,
+    onUnpair: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Section("同步") {
+                SwitchRow("同步", "关掉后断开电脑，不收也不发", sync, enabled = peer != null, onChange = onSyncChange)
+                HorizontalDivider()
+                SwitchRow("收到时直接放进手机剪贴板", "默认关闭。打开后电脑复制的内容会覆盖手机剪贴板", toClipboard, onChange = onClipboardChange)
+            }
+
+            Section("配对的电脑") {
+                if (peer == null) {
+                    Text("还没有配对", style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = onPair) { Text("输入邀请码") }
+                } else {
+                    InfoRow("电脑编号", peer.identity.id.take(8))
+                    InfoRow("同步内容", modeLabel(peer.mode))
+                    InfoRow("中转服务器", peer.relayHost?.let { "$it:${peer.relayPort}" } ?: "未设置")
+                    InfoRow("直连地址", peer.directHost?.let { "$it:${peer.directPort}" } ?: "未设置")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onEditRoutes) { Text("修改连接方式") }
+                        TextButton(onClick = onUnpair) { Text("解除配对", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+
+            Section("这台手机") {
+                InfoRow("设备编号", localId?.take(8) ?: "首次配对时生成")
+                Text(
+                    "密钥保存在手机的安全芯片（Android Keystore）里，不会离开手机。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Section("历史") {
+                Text("手机上最多保留最近 200 条。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onClear) { Text("清空历史") }
+            }
+            Text(
+                "Daste 安卓版 $version · GPLv3",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 24.dp),
+            )
+        }
+    }
+
+}
+
+@Composable
+fun RoutesDialog(peer: daste.android.Peer, onDismiss: () -> Unit, onSave: (daste.android.Peer) -> Unit) {
     var relayHost by remember { mutableStateOf(peer.relayHost.orEmpty()) }
     var relayPort by remember { mutableStateOf(peer.relayPort.takeIf { it > 0 }?.toString().orEmpty()) }
     var relayKey by remember { mutableStateOf(peer.relayKey.orEmpty()) }
