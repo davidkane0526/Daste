@@ -192,7 +192,7 @@ private fun PairPrompt(onPair: () -> Unit) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("先配对你的电脑", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Text(
-                "1. 在电脑上打开 Daste 的设备同步，生成邀请码\n2. 把邀请码发到手机（微信、邮件都行）并复制\n3. 回到这里点下面的按钮",
+                "1. 在电脑的 Daste 里生成邀请码\n2. 把邀请码发到手机，复制下来\n3. 回到这里，点下面的按钮",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
@@ -325,5 +325,8 @@ private fun Thumbnail(file: File) {
     }
 }
 
-fun relativeTime(millis: Long): String =
-    DateUtils.getRelativeTimeSpanString(millis, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+fun relativeTime(millis: Long): String {
+    val now = System.currentTimeMillis()
+    if (now - millis in 0 until DateUtils.MINUTE_IN_MILLIS) return "刚刚"
+    return DateUtils.getRelativeTimeSpanString(millis, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+}

@@ -106,18 +106,24 @@ class ScreenshotTest {
         shot("04_home_retrying_text_only")
     }
 
+    private val invite = Invite(DeviceIdentity(newWireId(), newSecretHex()), "relay.example.net", 7843, now / 1000 + 3600,
+        newSecretHex(), LiveMode.TEXT_AND_IMAGES, true, newSecretHex())
+
     @Test fun pairPreview() {
-        val invite = Invite(DeviceIdentity(newWireId(), newSecretHex()), "relay.example.net", 7843, now / 1000 + 3600,
-            newSecretHex(), LiveMode.TEXT_AND_IMAGES, true, newSecretHex())
         rule.setContent { DasteTheme { PairContent(invite.encode(), {}, false, null, {}, {}, {}) } }
         shot("05_pair_preview")
     }
 
     @Test fun pairFailed() {
         rule.setContent {
-            DasteTheme { PairContent("DASTE3|bad", {}, false, "电脑现在没在等配对。请让电脑上的邀请窗口保持打开再试。", {}, {}, {}) }
+            DasteTheme { PairContent(invite.encode(), {}, false, "电脑现在没在等配对。请让电脑上的邀请窗口保持打开再试。", {}, {}, {}) }
         }
         shot("06_pair_failed")
+    }
+
+    @Test fun pairBadCode() {
+        rule.setContent { DasteTheme { PairContent("DASTE3|bad", {}, false, null, {}, {}, {}) } }
+        shot("09_pair_bad_code")
     }
 
     @Test fun settings() {

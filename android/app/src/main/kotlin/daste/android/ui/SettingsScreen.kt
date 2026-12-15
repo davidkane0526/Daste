@@ -170,7 +170,7 @@ fun SettingsContent(
             Section("这台手机") {
                 InfoRow("设备编号", localId?.take(8) ?: "首次配对时生成")
                 Text(
-                    "密钥保存在手机的安全芯片（Android Keystore）里，不会离开手机。",
+                    "密钥保存在 Android Keystore 里，无法导出，不会离开手机。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -268,8 +268,8 @@ private fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: 
 @Composable
 private fun InfoRow(label: String, value: String) {
     Row {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(92.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(92.dp).alignByBaseline())
+        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).alignByBaseline())
     }
 }
 

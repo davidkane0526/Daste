@@ -187,9 +187,9 @@ fun PairContent(
                 minLines = 3,
                 maxLines = 6,
                 isError = code.isNotBlank() && invite == null,
-                supportingText = {
-                    if (code.isNotBlank() && invite == null) Text("看不懂这个邀请码，或者它已经过期了")
-                },
+                supportingText = if (code.isNotBlank() && invite == null) {
+                    { Text("看不懂这个邀请码，或者它已经过期了") }
+                } else null,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedButton(onClick = onPaste) {
@@ -243,9 +243,9 @@ private fun InvitePreview(invite: Invite) {
 
 @Composable
 private fun PreviewRow(label: String, value: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(76.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    Row {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(76.dp).alignByBaseline())
+        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).alignByBaseline())
     }
 }
 
