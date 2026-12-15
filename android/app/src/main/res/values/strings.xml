@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Daste</string>
+    <string name="share_label">发送到电脑</string>
+    <string name="tile_label">发送剪贴板</string>
+    <string name="channel_sync">同步连接</string>
+    <string name="notification_hint">点“发送剪贴板”把手机上复制的内容发到电脑</string>
+    <string name="action_send_clipboard">发送剪贴板</string>
+
+    <string name="status_not_paired">还没有配对电脑</string>
+    <string name="status_off">同步已关闭</string>
+    <string name="status_connecting">正在连接电脑…</string>
+    <string name="status_online_relay">已连接电脑（经中转）</string>
+    <string name="status_online_direct">已连接电脑（直连）</string>
+    <string name="status_retrying">暂时连不上电脑，稍后自动重试</string>
+
+    <string name="problem_keystore">手机密钥库不可用，无法建立加密连接</string>
+    <string name="problem_dropped">连接中断了</string>
+    <string name="problem_relay_denied">中转服务器拒绝了访问密钥，请在设置里核对</string>
+    <string name="problem_pc_offline">电脑现在不在线，或者 Daste 没在运行</string>
+    <string name="problem_relay_down">连不上中转服务器</string>
+    <string name="problem_no_route">没有可用的连接方式，请在设置里填中转或直连地址</string>
+    <string name="problem_tls">电脑的证书和配对时不一致，可能需要重新配对</string>
+    <string name="problem_dns">找不到中转服务器的地址</string>
+    <string name="problem_pc_unreachable">连不上电脑的地址</string>
+    <string name="problem_unknown">连接出错了</string>
+
+    <string name="sent_now">已发送到电脑</string>
+    <string name="sent_queued">已排队，连上电脑后自动发送</string>
+    <string name="send_empty">剪贴板是空的</string>
+    <string name="send_too_large">内容太大，电脑端不接收（文字上限约 3 万字，图片上限 8 MB）</string>
+    <string name="send_invitation">内容里有邀请码，为了安全不自动发送</string>
+    <string name="send_not_paired">请先在 Daste 里配对电脑</string>
+    <string name="send_images_off">这次配对只同步文字，电脑端没开图片同步</string>
+    <string name="send_same">这条就是电脑刚发来的，不用再发回去</string>
+</resources>
