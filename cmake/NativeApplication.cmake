@@ -1,7 +1,7 @@
 # Standalone target and install tree. No vendor checkout, MFC, staging or
 # legacy build script. The existing Windows CI also compiles this target.
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
+  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
   DASTE_STANDALONE_VERSION=198 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)

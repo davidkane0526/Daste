@@ -12,7 +12,7 @@ jobs:
   benchmark:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[benchmark-build]')
     runs-on: windows-2025-vs2026
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,9 +36,19 @@ jobs:
           if(!$env:VCPKG_INSTALLATION_ROOT){throw 'vcpkg installation root unavailable'}
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
           if($LASTEXITCODE){throw 'SQLite dependency installation failed'}
-          $argsBench=@{Repeats=1;Jobs=4;Output=(Join-Path $env:RUNNER_TEMP 'daste-build-benchmark');IncludeTestMatrix=$true}
-          if(Get-Command sccache -ErrorAction SilentlyContinue){$argsBench.IncludeSccache=$true}
-          else{Write-Host 'sccache unavailable; running uncached generator/PCH comparison'}
+          # Pinned official binary, checked against the published package digest.
+          $archive=Join-Path $env:RUNNER_TEMP 'sccache-v0.12.0.zip'
+          Invoke-WebRequest -Uri 'https://github.com/mozilla/sccache/releases/download/v0.12.0/sccache-v0.12.0-x86_64-pc-windows-msvc.zip' -OutFile $archive
+          if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne '98CA71BA3D2ECB357122011BF1591AED9EDFA88A71FF716D0BC9AB63E83B012F'){throw 'sccache package checksum mismatch'}
+          $toolDir=Join-Path $env:RUNNER_TEMP 'daste-sccache-tool'
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolDir
+          $tool=@(Get-ChildItem -LiteralPath $toolDir -Recurse -File -Filter 'sccache.exe')
+          if($tool.Count -ne 1){throw 'Missing or ambiguous sccache executable'}
+          $env:PATH=$tool[0].DirectoryName+';'+$env:PATH
+          $env:SCCACHE_DIR=Join-Path $env:RUNNER_TEMP 'daste-benchmark-cache'
+          sccache --version
+          if($LASTEXITCODE){throw 'sccache executable unavailable'}
+          $argsBench=@{Repeats=1;Jobs=4;Output=(Join-Path $env:RUNNER_TEMP 'daste-build-benchmark');IncludeTestMatrix=$true;IncludeSccache=$true;MeasureIncremental=$true}
           & ./scripts/benchmark-native-build.ps1 @argsBench
       - name: Preserve measured durations
         if: always()

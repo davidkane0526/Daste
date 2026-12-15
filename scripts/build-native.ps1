@@ -3,7 +3,7 @@ param(
   [switch]$WithoutAcrylic,[switch]$WithAcrylic,
   [switch]$BuildOnly,[switch]$SkipTests,
   [ValidateSet('Debug','RelWithDebInfo','Release')][string]$Config,
-  [ValidateSet('VisualStudio','Ninja')][string]$Generator='VisualStudio',
+  [ValidateSet('VisualStudio','Ninja')][string]$Generator,
   [ValidateRange(0,256)][int]$Jobs=0,
   [ValidatePattern('^[A-Za-z0-9_]+$')][string]$Target='Daste',
   [string]$TestRegex,
@@ -20,9 +20,14 @@ function Invoke-Checked([string]$Exe,[string[]]$Arguments) {
   if($code -ne 0){throw "$Exe failed: $code"}
 }
 if($WithoutAcrylic -and $WithAcrylic){throw 'Choose one acrylic option'}
+$dev=$BuildOnly -or $SkipTests -or $Target -ne 'Daste' -or [bool]$TestRegex -or ($Config -and $Config -ne 'Release')
+$ninjaReady=($env:VSCMD_ARG_TGT_ARCH -eq 'x64' -and (Get-Command ninja -ErrorAction SilentlyContinue) -and (Get-Command cl -ErrorAction SilentlyContinue))
+if(!$Generator){
+  $Generator=if($Sccache -or ($dev -and $ninjaReady)){'Ninja'}else{'VisualStudio'}
+}
+if($dev -and $Target -eq 'Daste' -and $Generator -eq 'Ninja' -and !$Sccache -and !$ProfileCompile -and !$PSBoundParameters.ContainsKey('Pch')){$Pch=$true}
 if($Sccache -and $Generator -ne 'Ninja'){throw 'sccache requires Ninja in this script'}
 if($Sccache -and $Pch){throw 'Benchmark PCH and sccache separately'}
-$dev=$BuildOnly -or $SkipTests -or $Target -ne 'Daste' -or [bool]$TestRegex -or ($Config -and $Config -ne 'Release')
 if(!$Config){$Config=if($dev){'Debug'}else{'Release'}}
 if($SkipTests -and ($Target -ne 'Daste' -or $TestRegex)){throw 'SkipTests is for the application build only'}
 if($TestRegex -and $Target -eq 'Daste'){throw 'Specify the test executable with -Target when using -TestRegex'}

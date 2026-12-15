@@ -5,7 +5,8 @@ param(
  [ValidateSet('Debug','RelWithDebInfo','Release')][string]$Config='Release',
  [string]$Output,
  [switch]$IncludeSccache,
- [switch]$IncludeTestMatrix
+ [switch]$IncludeTestMatrix,
+ [switch]$MeasureIncremental
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -50,6 +51,18 @@ for($trial=1;$trial -le $Repeats;$trial++){
   $build=@('--build',$dir,'--config',$Config,'--target','Daste','--parallel',"$Jobs")
   Measure-Stage $name $trial 'fresh-tree-build' cmake $build
   Measure-Stage $name $trial 'warm-noop' cmake $build
+  if($MeasureIncremental){
+   # Invalidate one dependency at a time without changing source bytes.
+   # Restore the timestamps even if compilation fails.
+   foreach($file in @('DK/UI/Localization.cpp','DK/App/NativePanelMain.cpp','DK/App/EmbeddedHistory/McpSettings.cpp','DK/App/EmbeddedHistory/WindowProc.h','DK/App/EmbeddedPanelApi.h')){
+    $item=Get-Item -LiteralPath (Join-Path $root $file)
+    $stamp=$item.LastWriteTimeUtc
+    try{
+     $item.LastWriteTimeUtc=[DateTime]::UtcNow
+     Measure-Stage $name $trial ('touch:'+ $file) cmake $build
+    }finally{$item.LastWriteTimeUtc=$stamp}
+   }
+  }
   if($variant.cache){
    # This is a genuine compiler invocation, not an up-to-date no-op.
    Measure-Stage $name $trial 'warm-cache-recompile' cmake ($build+@('--clean-first'))
