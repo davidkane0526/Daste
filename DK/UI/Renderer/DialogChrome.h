@@ -5,6 +5,7 @@
 #include <memory>
 #include <algorithm>
 #include <cmath>
+#include <objidl.h> // COM interfaces required by GDI+ with WIN32_LEAN_AND_MEAN.
 #include <gdiplus.h>
 #pragma comment(lib,"gdiplus.lib")
 #include "LiquidGlass.h"

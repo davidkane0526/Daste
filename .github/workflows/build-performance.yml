@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - 'DK/App/EmbeddedHistory/McpSettings.cpp'
+      - 'DK/UI/Renderer/DialogChrome.h'
       - 'scripts/benchmark-native-build.ps1'
       - '.github/workflows/build-performance.yml'
 permissions:

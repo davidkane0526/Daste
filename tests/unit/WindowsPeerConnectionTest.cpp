@@ -769,7 +769,7 @@ int main(){
     };
     awaitRoute([&]{return online(SyncChannelKind::relay)&&autoCaptureMailbox.epoch()!=0;},40s);
     const auto routeEpoch=autoCaptureMailbox.epoch();
-    auto enqueue=[&](std::uint8_t value,int stamp){
+    auto enqueue=[&](std::uint8_t value,std::uint64_t stamp){
      dk::ClipboardPayload payload;assert(payload.add(dk::ClipboardFormatId::unicodeText,{value,0,0,0})==dk::ClipboardPayloadStatus::ok);
      auto clip=local.saveLocal({payload,"win32:notepad.exe",stamp});assert(clip.status==dk::LocalSaveStatus::inserted);
      assert(autoCaptureMailbox.submit(routeEpoch,source,clip.id,clip.revision,L"notepad.exe",payload));
