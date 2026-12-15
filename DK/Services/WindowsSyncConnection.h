@@ -1,5 +1,6 @@
 #pragma once
 #include "SyncTransportPort.h"
+#include "SyncDeviceConfig.h"
 #include "../Sync/WindowsTcp.h"
 #include "../Sync/SchannelHandshake.h"
 #include "../Sync/SecureChannel.h"
@@ -68,7 +69,7 @@ class WindowsRelaySyncConnection final:public SyncConnectionPort{
  void state(SyncRouteState value)noexcept{if(control_)control_->relayState.store(value);}
  bool refresh(){
   if(control_){auto r=control_->relaySettings({target_.host,target_.port,target_.key});target_={std::move(r.host),r.port,std::move(r.key)};}
-  if(!target_.port||!core::validPin(target_.key)||target_.host.empty()){state(SyncRouteState::unconfigured);return false;}
+  if(!target_.port||!core::validPin(target_.key)||!relayHostValid(target_.host)){state(SyncRouteState::unconfigured);return false;}
   return true;
  }
  void waitState(RelayWait result){

@@ -748,6 +748,47 @@ int main(){
     a->cancel();b->cancel();
     assert(sf.wait_for(5s)==std::future_status::ready&&sf.get().phase==S::stopped);
     assert(cf.wait_for(5s)==std::future_status::ready&&cf.get().phase==S::stopped);
+
+    // Reuse both known routes and keep the actual clipboard-capture lease
+    // throughout relay -> direct -> relay transitions. Queue before fallback,
+    // during direct operation, and during relay recovery.
+    rl.address=rc.address=L"127.0.0.1";rl.port=0;rc.port=1;
+    rl.backupAddress=rc.backupAddress=L"relay";
+    rl.backupPort=rc.backupPort=relay.port;
+    rl.relayKey=rc.relayKey=relay.key;
+    a=std::make_shared<SyncServiceControl>();b=std::make_shared<SyncServiceControl>();
+    sf=std::async(std::launch::async,[&]{return runSyncService(rl,a);});
+    waitFor([&]{return a->phase.load()==S::listening&&a->boundPort.load();});
+    rc.port=a->boundPort.load();assert(rc.port!=relay.port);
+    cf=std::async(std::launch::async,[&]{return runSyncService(rc,b);});
+    auto online=[&](SyncChannelKind k){return a->phase.load()==S::online&&b->phase.load()==S::online&&a->channel.load()==k&&b->channel.load()==k;};
+    auto awaitRoute=[&](auto predicate,std::chrono::seconds limit){
+     const auto end=std::chrono::steady_clock::now()+limit;
+     while(!predicate()&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(20ms);
+     assert(predicate());
+    };
+    awaitRoute([&]{return online(SyncChannelKind::relay)&&autoCaptureMailbox.epoch()!=0;},40s);
+    const auto routeEpoch=autoCaptureMailbox.epoch();
+    auto enqueue=[&](std::uint8_t value,int stamp){
+     dk::ClipboardPayload payload;assert(payload.add(dk::ClipboardFormatId::unicodeText,{value,0,0,0})==dk::ClipboardPayloadStatus::ok);
+     auto clip=local.saveLocal({payload,"win32:notepad.exe",stamp});assert(clip.status==dk::LocalSaveStatus::inserted);
+     assert(autoCaptureMailbox.submit(routeEpoch,source,clip.id,clip.revision,L"notepad.exe",payload));
+     return payload;
+    };
+    const auto serverPort=relay.port;const auto serverKey=relay.key;
+    relay.stop();
+    auto duringDrop=enqueue(85,5000);
+    awaitRoute([&]{return online(SyncChannelKind::direct)&&b->sentClips.load()==1&&a->receivedClips.load()==1;},40s);
+    auto duringDirect=enqueue(86,6000);
+    awaitRoute([&]{return b->sentClips.load()==2&&a->receivedClips.load()==2;},20s);
+    assert(relay.start(serverPort,serverKey));
+    auto duringRecovery=enqueue(87,7000);
+    awaitRoute([&]{return online(SyncChannelKind::relay)&&b->sentClips.load()==3&&a->receivedClips.load()==3;},70s);
+    assert(autoCaptureMailbox.epoch()==routeEpoch&&remote.count()==7);
+    assert(remote.readPayload(5).payload==duringDrop&&remote.readPayload(6).payload==duringDirect&&remote.readPayload(7).payload==duringRecovery);
+    a->cancel();b->cancel();
+    assert(sf.wait_for(5s)==std::future_status::ready&&sf.get().phase==S::stopped);
+    assert(cf.wait_for(5s)==std::future_status::ready&&cf.get().phase==S::stopped);
    }
   }
   cleanup(as,na);cleanup(bs,nb);
