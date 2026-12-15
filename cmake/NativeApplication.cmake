@@ -1,7 +1,7 @@
 # Standalone target and install tree. No vendor checkout, MFC, staging or
 # legacy build script. The existing Windows CI also compiles this target.
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
+  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
   DASTE_STANDALONE_VERSION=198 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
@@ -30,20 +30,7 @@ if(MSVC)
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:Daste>" "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols/Daste.pdb" VERBATIM)
 endif()
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-enable_language(RC)
-set(native_icon "${CMAKE_CURRENT_BINARY_DIR}/Daste.ico")
-add_custom_command(OUTPUT "${native_icon}"
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" --standalone "${native_icon}"
-  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" VERBATIM)
-add_custom_target(native_icon_resource DEPENDS "${native_icon}")
-add_dependencies(Daste native_icon_resource)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
-target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
-if(TARGET windows_clipboard_data_object_test)
-  add_dependencies(windows_clipboard_data_object_test native_icon_resource)
-  target_sources(windows_clipboard_data_object_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
-endif()
+include(cmake/NativeIconResource.cmake)
 install(TARGETS Daste RUNTIME DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/Daste.ui.json" DESTINATION ui COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/DasteUpdate.ps1" DESTINATION . COMPONENT Native)

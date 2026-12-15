@@ -90,6 +90,7 @@
 #include <unordered_map>
 #include <commctrl.h>
 // The dk_native panel implementation is split by area; keep this order.
+#include "EmbeddedPanelApi.h"
 #include "EmbeddedHistory/State.h"
 #include "EmbeddedHistory/PanelWindow.h"
 #include "EmbeddedHistory/Search.h"

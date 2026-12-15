@@ -71,7 +71,7 @@ try{
   $nativeOnly=if($testMatrix){'OFF'}else{'ON'}
   $testing=if($testMatrix -or !$dev){'ON'}else{'OFF'}
   $argsCmake+=@("-DCMAKE_TOOLCHAIN_FILE=$toolchain",'-DVCPKG_TARGET_TRIPLET=x64-windows-static',
-    '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',"-DDASTE_NATIVE_ONLY=$nativeOnly","-DBUILD_TESTING=$testing",
+    '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',"-DDASTE_NATIVE_ONLY=$nativeOnly","-DBUILD_TESTING=$testing","-DDASTE_TEST_MATRIX_ONLY=$([int][bool]$testMatrix)",
     "-DDASTE_NATIVE_ACRYLIC_RUNTIME=$runtime","-DDASTE_ENABLE_PCH=$([int][bool]$Pch)",
     "-DDASTE_PROFILE_COMPILE=$([int][bool]$ProfileCompile)")
   if($Sccache){

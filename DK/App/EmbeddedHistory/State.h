@@ -79,7 +79,7 @@ bool animationPreference=true,materialPreference=true,settingsOpen=false;
 constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage, mcpPage };
+// SettingsPage is declared in EmbeddedPanelApi.h.
 const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)"};
 constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage};
 constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));

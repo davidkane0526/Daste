@@ -19,7 +19,23 @@
 #include "../Adapters/Win32ClipboardSnapshot.h"
 #include "../Adapters/Win32LegacyPreferences.h"
 #include "PanelHostServices.h"
-#include "EmbeddedHistory.h"
+#include "EmbeddedPanelApi.h"
+#include "../UI/Renderer/NativeMenu.h"
+#include "../UI/Renderer/NativePrompt.h"
+#include "../UI/Layout/UiStyle.h"
+#include "../UI/Layout/UiRemoteContract.h"
+#include "../Adapters/Win32PasteTarget.h"
+#include "../Services/BackgroundTask.h"
+#include "../Services/SyncProgress.h"
+#include "../Services/SyncServiceFleet.h"
+#include "../Storage/HistoryViewRepository.h"
+#include <algorithm>
+#include <future>
+#include <iterator>
+#include <memory>
+#include <string_view>
+#include <thread>
+#include <vector>
 namespace {
 class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::panel::IPanelHostServices{
  dk::IApplicationBackend* backend_=nullptr;
@@ -543,7 +559,7 @@ public:
  void activate(bool menu)noexcept override{
   if(!owner_||!backend_)return;
   try{
-   if(!menu){dk_native::show(owner_);return;}
+   if(!menu){dk_native::show(owner_,true);return;}
    HMENU popup=buildTrayMenu();if(!popup)return;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    POINT pt{};GetCursorPos(&pt);SetForegroundWindow(owner_);UINT cmd=0;bool shown=false;
@@ -750,7 +766,7 @@ int selfTest(bool acrylic=false){
   const auto deadline=GetTickCount64()+15000;bool shown=false;
   while(GetTickCount64()<deadline){
    MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)return 21;TranslateMessage(&msg);DispatchMessageW(&msg);}
-   if(dk_native::panel&&IsWindow(dk_native::panel)&&dk_native::historyReady&&dk_native::page.rows.size()==2&&dk_native::page.pinned==1){
+   if(dk_native::panel&&IsWindow(dk_native::panel)&&dk_native::historyReady&&dk_native::panelRowCount()==2&&dk_native::panelPinnedCount()==1){
     if(!acrylic||(reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicBackend"))==1&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicRuntimePath"))==2&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicTintApplied"))==13&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicLuminosityApplied"))==66)){shown=true;break;}
    }
    MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
@@ -804,7 +820,7 @@ int selfTest(bool acrylic=false){
    try{
     for(int lang:{0,1}){
      dk_native::language=lang;
-     for(int page=0;page<static_cast<int>(std::size(dk_native::settingsTabs));++page){
+     for(int page=0;page<dk_native::settingsPageCount();++page){
       dk_native::settingsPage=page;
       for(int i=0;i<dk_native::settingCount();++i){
        const auto* name=dk_native::settingName(i);

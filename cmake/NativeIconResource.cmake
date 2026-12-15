@@ -1,0 +1,16 @@
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+enable_language(RC)
+set(native_icon "${CMAKE_CURRENT_BINARY_DIR}/Daste.ico")
+add_custom_command(OUTPUT "${native_icon}"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" --standalone "${native_icon}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/make-daste-icons.py" VERBATIM)
+add_custom_target(native_icon_resource DEPENDS "${native_icon}")
+ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" CONTENT "#pragma code_page(65001)\n101 ICON \"${native_icon}\"\n")
+if(TARGET Daste)
+  add_dependencies(Daste native_icon_resource)
+  target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
+endif()
+if(TARGET windows_clipboard_data_object_test)
+  add_dependencies(windows_clipboard_data_object_test native_icon_resource)
+  target_sources(windows_clipboard_data_object_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
+endif()

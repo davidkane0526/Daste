@@ -134,10 +134,13 @@ jobs:
           if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'vcpkg installation root unavailable' }
           & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
           if ($LASTEXITCODE) { throw 'SQLite dependency installation failed' }
-          cmake -S . -B build/native-tests -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=OFF -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake -S . -B build/native-tests -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=OFF -DDASTE_TEST_MATRIX_ONLY=ON -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'CMake configuration failed' }
+          $timer=[Diagnostics.Stopwatch]::StartNew()
           cmake --build build/native-tests --config Release --parallel 4
           if ($LASTEXITCODE) { throw 'Native targets failed to compile' }
+          $timer.Stop()
+          "Full regression targets build: $([Math]::Round($timer.Elapsed.TotalSeconds,2)) s" | Tee-Object -FilePath build/build-timings.txt
       - name: Verify actual Windows OLE clipboard round trip on disposable CI desktop
         shell: pwsh
         run: |
@@ -169,8 +172,11 @@ jobs:
           $acrylic = (Resolve-Path 'build/standalone-acrylic').Path
           cmake -S . -B build/standalone-only -A x64 "-DDASTE_NATIVE_ACRYLIC_RUNTIME=$acrylic" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'Standalone-only configure failed' }
+          $timer=[Diagnostics.Stopwatch]::StartNew()
           cmake --build build/standalone-only --config Release --target Daste --parallel 4
           if ($LASTEXITCODE) { throw 'Standalone-only build failed' }
+          $timer.Stop()
+          "Standalone Release build: $([Math]::Round($timer.Elapsed.TotalSeconds,2)) s" | Tee-Object -FilePath build/build-timings.txt -Append
           ctest --test-dir build/standalone-only -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { throw 'Standalone-only install test failed' }
       - name: Replay immutable release and candidate binaries against identical input
@@ -202,8 +208,11 @@ jobs:
             $previousBuild = Join-Path $env:RUNNER_TEMP 'daste-alpha180-build'
             cmake -S $previousRoot -B $previousBuild -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DDASTE_NATIVE_ONLY=ON -DBUILD_TESTING=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
             if ($LASTEXITCODE) { throw 'Alpha 180 configure failed' }
+            $timer=[Diagnostics.Stopwatch]::StartNew()
             cmake --build $previousBuild --config Release --parallel 4
             if ($LASTEXITCODE) { throw 'Alpha 180 build failed' }
+            $timer.Stop()
+            "Pinned Alpha 180 installer fixture build: $([Math]::Round($timer.Elapsed.TotalSeconds,2)) s" | Tee-Object -FilePath build/build-timings.txt -Append
             $previousPayload = Join-Path $previousBuild 'package'
             cmake --install $previousBuild --config Release --prefix $previousPayload --component Native
             if ($LASTEXITCODE) { throw 'Alpha 180 install tree failed' }
@@ -247,7 +256,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: native-test-logs
-          path: build/native-tests/Testing/Temporary/
+          path: |
+            build/native-tests/Testing/Temporary/
+            build/build-timings.txt
           if-no-files-found: warn
           retention-days: 1
 
