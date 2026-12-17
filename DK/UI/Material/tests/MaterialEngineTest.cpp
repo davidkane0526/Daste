@@ -4,8 +4,11 @@
 #include "MaterialParameters.h"
 
 #include <windows.h>
+#include <psapi.h>
 #include <cassert>
+#include <cstring>
 #include <iostream>
+#include <vector>
 
 using namespace dk::material;
 
@@ -161,7 +164,12 @@ void testAbiValidationAndLifecycle() {
             assert(res.actual == Backend::CompositionGlass);
             assert(dkm_set_visible(hwndVal, 1) == 0);
             assert(dkm_set_opacity(hwndVal, 0.9f) == 0);
+            assert(dkm_set_bubble_beak(hwndVal, 8.f, -1) == 0);
+            assert(dkm_resize(hwndVal, 360, 240, 96.f) == 0);
             assert(dkm_sync(hwndVal) == 0);
+            valid.blur = 20.f;
+            assert(dkm_update_v1(hwndVal, &valid) == 0);
+            (void)dkm_last_error();
         }
         dkm_detach(hwndVal);
         dkm_detach(hwndVal);
@@ -184,11 +192,155 @@ void testAbiValidationAndLifecycle() {
     DestroyWindow(hwnd);
 }
 
+void pumpMessages() noexcept {
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+void runStressSoakTest() {
+    HWND hwnd = createTestWindow();
+    assert(hwnd != nullptr);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    pumpMessages();
+    const auto hwndVal = reinterpret_cast<std::uintptr_t>(hwnd);
+    const bool allowed = isMaterialAllowed();
+
+    GlassParamsV1 gp{};
+    gp.rgb = 0x20242Cu;
+    gp.flags = kGlassFlagDark | kGlassFlagPersistent;
+    gp.cornerRadiusDip = 8.f;
+    EngineOptions opts{};
+    opts.acrylicStrategy = DesktopAcrylicStrategy::CalibratedComposition;
+
+    // Warm-up once so OS DX/DComp singletons initialize before baseline handles/working-set are sampled
+    {
+        MaterialSession warm;
+        warm.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::DesktopAcrylic, gp, opts);
+        warm.setVisible(true);
+        warm.sync();
+        pumpMessages();
+        warm.detach();
+        pumpMessages();
+    }
+
+    const HANDLE self = GetCurrentProcess();
+    const DWORD gdiBefore = GetGuiResources(self, GR_GDIOBJECTS);
+    const DWORD userBefore = GetGuiResources(self, GR_USEROBJECTS);
+    PROCESS_MEMORY_COUNTERS pmcBefore{};
+    pmcBefore.cb = sizeof(pmcBefore);
+    GetProcessMemoryInfo(self, &pmcBefore, sizeof(pmcBefore));
+
+    // 1. 1000 show/hide cycles on persistent CompositionGlass + DesktopAcrylic
+    {
+        MaterialSession s;
+        const bool ok = s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::DesktopAcrylic, gp, opts);
+        if (allowed) assert(ok);
+        for (int i = 0; i < 1000; ++i) {
+            s.setVisible((i & 1) == 0);
+            s.sync();
+            if ((i & 31) == 0) pumpMessages();
+        }
+        s.detach();
+        pumpMessages();
+    }
+
+    // 2. 100 material switches across all supported modes (including disabled ID 5)
+    {
+        const MaterialKind cycle[] = {
+            MaterialKind::Solid,
+            MaterialKind::Mica,
+            MaterialKind::MicaAlt,
+            MaterialKind::DesktopAcrylic,
+            MaterialKind::Aero,
+            MaterialKind::GaussianBlur,
+            MaterialKind::LiquidGlass,
+            MaterialKind::AlphaTransparency,
+            MaterialKind::PersistentAcrylic
+        };
+        MaterialSession s;
+        for (int i = 0; i < 100; ++i) {
+            const MaterialKind kind = cycle[i % (sizeof(cycle) / sizeof(cycle[0]))];
+            const EngineOptions cycleOpts = (kind == MaterialKind::DesktopAcrylic && (i % 2 == 1))
+                ? EngineOptions{DesktopAcrylicStrategy::DwmTransient, true}
+                : opts;
+            const bool ok = s.attach(hwndVal, SurfaceRole::MainPanel, kind, gp, cycleOpts);
+            if (kind == MaterialKind::GaussianBlur) {
+                assert(!ok);
+            } else if (allowed && kind != MaterialKind::Solid && kind != MaterialKind::AlphaTransparency) {
+                assert(ok);
+                s.setVisible(true);
+                s.sync();
+            }
+            if ((i & 7) == 0) pumpMessages();
+        }
+        s.detach();
+        pumpMessages();
+    }
+
+    // 3. 50 dark/light theme switches in place
+    {
+        MaterialSession s;
+        const bool ok = s.attach(hwndVal, SurfaceRole::MainPanel, MaterialKind::DesktopAcrylic, gp, opts);
+        if (allowed) assert(ok);
+        s.setVisible(true);
+        for (int i = 0; i < 50; ++i) {
+            if ((i & 1) == 0) {
+                gp.flags |= kGlassFlagDark;
+                gp.rgb = 0x20242Cu;
+            } else {
+                gp.flags &= ~kGlassFlagDark;
+                gp.rgb = 0xF4F7FAu;
+            }
+            if (allowed) assert(s.update(gp));
+            s.sync();
+            if ((i & 7) == 0) pumpMessages();
+        }
+        s.detach();
+        pumpMessages();
+    }
+
+    // Verify no lingering host/backdrop child or owned companion HWND remains
+    assert(FindWindowExW(nullptr, nullptr, L"DasteLiveGlassBackdrop", nullptr) == nullptr);
+    DestroyWindow(hwnd);
+    pumpMessages();
+
+    const DWORD gdiAfter = GetGuiResources(self, GR_GDIOBJECTS);
+    const DWORD userAfter = GetGuiResources(self, GR_USEROBJECTS);
+    PROCESS_MEMORY_COUNTERS pmcAfter{};
+    pmcAfter.cb = sizeof(pmcAfter);
+    GetProcessMemoryInfo(self, &pmcAfter, sizeof(pmcAfter));
+
+    const long gdiDelta = static_cast<long>(gdiAfter) - static_cast<long>(gdiBefore);
+    const long userDelta = static_cast<long>(userAfter) - static_cast<long>(userBefore);
+    const double wsBeforeMb = static_cast<double>(pmcBefore.WorkingSetSize) / (1024.0 * 1024.0);
+    const double wsAfterMb = static_cast<double>(pmcAfter.WorkingSetSize) / (1024.0 * 1024.0);
+
+    std::cout << "DKMaterial stress soak passed | showHide=1000 modeSwitch=100 themeSwitch=50"
+              << " GDI=" << gdiBefore << "->" << gdiAfter << " (delta=" << gdiDelta << ")"
+              << " USER=" << userBefore << "->" << userAfter << " (delta=" << userDelta << ")"
+              << " WS_MiB=" << wsBeforeMb << "->" << wsAfterMb << "\n";
+
+    assert(gdiDelta <= 8);
+    assert(userDelta <= 8);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    bool stress = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--stress") == 0) {
+            stress = true;
+        }
+    }
     testParametersAndBlendMath();
     testAbiValidationAndLifecycle();
+    if (stress) {
+        runStressSoakTest();
+    }
     const auto caps = queryCapabilities();
     std::cout << "DKMaterial test passed | OS build=" << caps.osBuild
               << " backdropAllowed=" << caps.backdropAllowed

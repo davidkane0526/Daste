@@ -1,0 +1,67 @@
+{
+    "timestamp":  "2026-12-18T02:12:43.5727097+08:00",
+    "exe":  "C:\\Users\\DK\\.gemini\\antigravity\\scratch\\Daste-material-engine\\build\\group-d-native\\standalone-package-test\\Daste.exe",
+    "allPassed":  true,
+    "modes":  [
+                  {
+                      "mode":  1,
+                      "pid":  12372,
+                      "materialBackend":  1,
+                      "acrylicBackend":  0,
+                      "backdropState":  1,
+                      "moduleCount":  119,
+                      "forbiddenMatches":  [
+
+                                           ],
+                      "passed":  true
+                  },
+                  {
+                      "mode":  2,
+                      "pid":  26256,
+                      "materialBackend":  1,
+                      "acrylicBackend":  0,
+                      "backdropState":  1,
+                      "moduleCount":  119,
+                      "forbiddenMatches":  [
+
+                                           ],
+                      "passed":  true
+                  },
+                  {
+                      "mode":  3,
+                      "pid":  5460,
+                      "materialBackend":  2,
+                      "acrylicBackend":  4,
+                      "backdropState":  1,
+                      "moduleCount":  120,
+                      "forbiddenMatches":  [
+
+                                           ],
+                      "passed":  true
+                  },
+                  {
+                      "mode":  6,
+                      "pid":  46972,
+                      "materialBackend":  3,
+                      "acrylicBackend":  0,
+                      "backdropState":  1,
+                      "moduleCount":  119,
+                      "forbiddenMatches":  [
+
+                                           ],
+                      "passed":  true
+                  },
+                  {
+                      "mode":  8,
+                      "pid":  51420,
+                      "materialBackend":  2,
+                      "acrylicBackend":  0,
+                      "backdropState":  1,
+                      "moduleCount":  120,
+                      "forbiddenMatches":  [
+
+                                           ],
+                      "passed":  true
+                  }
+              ]
+}

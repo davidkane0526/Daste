@@ -1,0 +1,296 @@
+{
+  "mode0_dark_default_active.png": {
+    "ssim": 0.99812,
+    "mean_de00_full": 0.0355,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode0_light_default_active.png": {
+    "ssim": 0.99811,
+    "mean_de00_full": 0.0296,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode1_dark_default_active.png": {
+    "ssim": 0.49032,
+    "mean_de00_full": 47.4532,
+    "p95_de00_full": 74.6206,
+    "mean_de00_top_glass": 68.7719,
+    "mean_de00_bottom_glass": 72.9388
+  },
+  "mode1_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode1_dark_default_inactive.png": {
+    "ssim": 0.49067,
+    "mean_de00_full": 47.3481,
+    "p95_de00_full": 74.4414,
+    "mean_de00_top_glass": 68.6151,
+    "mean_de00_bottom_glass": 72.7537
+  },
+  "mode1_light_default_active.png": {
+    "ssim": 0.99809,
+    "mean_de00_full": 0.0238,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode1_light_default_dialog.png": {
+    "ssim": 0.99996,
+    "mean_de00_full": 0.0028,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0149
+  },
+  "mode1_light_default_inactive.png": {
+    "ssim": 0.99803,
+    "mean_de00_full": 1.7632,
+    "p95_de00_full": 2.7256,
+    "mean_de00_top_glass": 2.5383,
+    "mean_de00_bottom_glass": 2.6539
+  },
+  "mode2_dark_default_active.png": {
+    "ssim": 0.39425,
+    "mean_de00_full": 42.8515,
+    "p95_de00_full": 67.2938,
+    "mean_de00_top_glass": 62.2568,
+    "mean_de00_bottom_glass": 65.6936
+  },
+  "mode2_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode2_dark_default_inactive.png": {
+    "ssim": 0.38915,
+    "mean_de00_full": 46.9997,
+    "p95_de00_full": 73.6985,
+    "mean_de00_top_glass": 68.1648,
+    "mean_de00_bottom_glass": 72.186
+  },
+  "mode2_light_default_active.png": {
+    "ssim": 0.99809,
+    "mean_de00_full": 0.0238,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode2_light_default_dialog.png": {
+    "ssim": 0.99998,
+    "mean_de00_full": 0.0017,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0092
+  },
+  "mode2_light_default_inactive.png": {
+    "ssim": 0.9949,
+    "mean_de00_full": 3.6629,
+    "p95_de00_full": 6.9512,
+    "mean_de00_top_glass": 5.689,
+    "mean_de00_bottom_glass": 5.0334
+  },
+  "mode3_dark_default_active.png": {
+    "ssim": 0.98688,
+    "mean_de00_full": 1.8589,
+    "p95_de00_full": 5.152,
+    "mean_de00_top_glass": 2.6681,
+    "mean_de00_bottom_glass": 2.7735
+  },
+  "mode3_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode3_dark_default_inactive.png": {
+    "ssim": 0.76352,
+    "mean_de00_full": 13.1293,
+    "p95_de00_full": 29.0666,
+    "mean_de00_top_glass": 23.9895,
+    "mean_de00_bottom_glass": 12.9621
+  },
+  "mode3_dark_high_active.png": {
+    "ssim": 0.98659,
+    "mean_de00_full": 1.4322,
+    "p95_de00_full": 3.5721,
+    "mean_de00_top_glass": 1.8752,
+    "mean_de00_bottom_glass": 1.1442
+  },
+  "mode3_dark_low_active.png": {
+    "ssim": 0.98801,
+    "mean_de00_full": 1.5162,
+    "p95_de00_full": 3.4282,
+    "mean_de00_top_glass": 2.5138,
+    "mean_de00_bottom_glass": 1.4119
+  },
+  "mode3_dark_mid_active.png": {
+    "ssim": 0.98569,
+    "mean_de00_full": 1.6174,
+    "p95_de00_full": 4.096,
+    "mean_de00_top_glass": 2.2731,
+    "mean_de00_bottom_glass": 1.8926
+  },
+  "mode3_light_default_active.png": {
+    "ssim": 0.97547,
+    "mean_de00_full": 1.599,
+    "p95_de00_full": 2.7969,
+    "mean_de00_top_glass": 1.8634,
+    "mean_de00_bottom_glass": 1.8836
+  },
+  "mode3_light_default_dialog.png": {
+    "ssim": 0.99997,
+    "mean_de00_full": 0.0018,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0103
+  },
+  "mode3_light_default_inactive.png": {
+    "ssim": 0.96096,
+    "mean_de00_full": 10.4151,
+    "p95_de00_full": 23.57,
+    "mean_de00_top_glass": 19.2134,
+    "mean_de00_bottom_glass": 6.6335
+  },
+  "mode3_light_high_active.png": {
+    "ssim": 0.97692,
+    "mean_de00_full": 1.1024,
+    "p95_de00_full": 2.1432,
+    "mean_de00_top_glass": 1.312,
+    "mean_de00_bottom_glass": 0.5376
+  },
+  "mode3_light_low_active.png": {
+    "ssim": 0.97357,
+    "mean_de00_full": 0.9556,
+    "p95_de00_full": 1.8915,
+    "mean_de00_top_glass": 1.2731,
+    "mean_de00_bottom_glass": 0.6739
+  },
+  "mode3_light_mid_active.png": {
+    "ssim": 0.9755,
+    "mean_de00_full": 1.7962,
+    "p95_de00_full": 2.9008,
+    "mean_de00_top_glass": 2.1784,
+    "mean_de00_bottom_glass": 2.0129
+  },
+  "mode4_dark_default_active.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0002,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode4_light_default_active.png": {
+    "ssim": 0.99809,
+    "mean_de00_full": 0.024,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0008,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_dark_default_active.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_dark_default_inactive.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_light_default_active.png": {
+    "ssim": 0.99808,
+    "mean_de00_full": 0.024,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_light_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_light_default_inactive.png": {
+    "ssim": 0.99808,
+    "mean_de00_full": 0.024,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode7_dark_default_active.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode7_light_default_active.png": {
+    "ssim": 0.99808,
+    "mean_de00_full": 0.024,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_active.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0001,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_inactive.png": {
+    "ssim": 0.99807,
+    "mean_de00_full": 0.0305,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0001,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_light_default_active.png": {
+    "ssim": 0.99809,
+    "mean_de00_full": 0.0239,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0002,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_light_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_light_default_inactive.png": {
+    "ssim": 0.99809,
+    "mean_de00_full": 0.0239,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0002,
+    "mean_de00_bottom_glass": 0.0
+  }
+}

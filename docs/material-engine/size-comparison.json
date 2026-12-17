@@ -1,0 +1,597 @@
+{
+  "toolchain": "MSVC 19.52 / Windows SDK 10.0.26100.0 / x64 Release / /MT static / SQLite 3.55.0",
+  "official_installer_alpha203": {
+    "path": "Daste-alpha203-setup-x64.exe",
+    "bytes": 31777561,
+    "mib": 30.3054,
+    "note": "Inno Setup 6 (ISCC.exe) is not installed on this workstation; Groups B/C/D Inno .exe sizes are NOT RUN."
+  },
+  "groups": {
+    "alpha203_official_zip": {
+      "zip_bytes": 44161220,
+      "zip_mib": 42.1154,
+      "total": {
+        "count": 289,
+        "unpacked_bytes": 112572696,
+        "unpacked_mib": 107.3577,
+        "compressed_bytes": 44074718,
+        "compressed_mib": 42.0329
+      },
+      "acrylic_runtime": {
+        "count": 282,
+        "unpacked_bytes": 106567481,
+        "unpacked_mib": 101.6307,
+        "compressed_bytes": 41950205,
+        "compressed_mib": 40.0068
+      },
+      "core_app": {
+        "count": 7,
+        "unpacked_bytes": 6005215,
+        "unpacked_mib": 5.727,
+        "compressed_bytes": 2124513,
+        "compressed_mib": 2.0261
+      },
+      "largest": [
+        {
+          "path": "AcrylicRuntime/onnxruntime.dll",
+          "bytes": 21723896,
+          "mib": 20.7175,
+          "compressed_bytes": 7168791
+        },
+        {
+          "path": "AcrylicRuntime/DirectML.dll",
+          "bytes": 18700264,
+          "mib": 17.834,
+          "compressed_bytes": 9469458
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.ui.xaml.dll",
+          "bytes": 15083832,
+          "mib": 14.3851,
+          "compressed_bytes": 5657790
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.dll",
+          "bytes": 6592312,
+          "mib": 6.2869,
+          "compressed_bytes": 2513079
+        },
+        {
+          "path": "Daste.exe",
+          "bytes": 5927936,
+          "mib": 5.6533,
+          "compressed_bytes": 2099323
+        },
+        {
+          "path": "AcrylicRuntime/WinUIEdit.dll",
+          "bytes": 3420000,
+          "mib": 3.2616,
+          "compressed_bytes": 1707362
+        },
+        {
+          "path": "AcrylicRuntime/DWriteCore.dll",
+          "bytes": 3098184,
+          "mib": 2.9547,
+          "compressed_bytes": 1300178
+        },
+        {
+          "path": "AcrylicRuntime/dwmcorei.dll",
+          "bytes": 2852664,
+          "mib": 2.7205,
+          "compressed_bytes": 1120779
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Windows.Widgets.dll",
+          "bytes": 2404896,
+          "mib": 2.2935,
+          "compressed_bytes": 642554
+        },
+        {
+          "path": "AcrylicRuntime/DwmSceneI.dll",
+          "bytes": 2365240,
+          "mib": 2.2557,
+          "compressed_bytes": 775660
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.WindowsAppRuntime.dll",
+          "bytes": 2360160,
+          "mib": 2.2508,
+          "compressed_bytes": 821421
+        },
+        {
+          "path": "AcrylicRuntime/dcompi.dll",
+          "bytes": 1644384,
+          "mib": 1.5682,
+          "compressed_bytes": 636664
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.winmd",
+          "bytes": 1628472,
+          "mib": 1.553,
+          "compressed_bytes": 460990
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Input.dll",
+          "bytes": 1562424,
+          "mib": 1.49,
+          "compressed_bytes": 578183
+        },
+        {
+          "path": "AcrylicRuntime/DasteAcrylicBridge.dll",
+          "bytes": 1444864,
+          "mib": 1.3779,
+          "compressed_bytes": 242831
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.pri",
+          "bytes": 1258296,
+          "mib": 1.2,
+          "compressed_bytes": 323625
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Phone.dll",
+          "bytes": 1096032,
+          "mib": 1.0453,
+          "compressed_bytes": 398445
+        },
+        {
+          "path": "AcrylicRuntime/CoreMessagingXP.dll",
+          "bytes": 1046328,
+          "mib": 0.9979,
+          "compressed_bytes": 431416
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Internal.dll",
+          "bytes": 935224,
+          "mib": 0.8919,
+          "compressed_bytes": 430454
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Internal.FrameworkUdk.dll",
+          "bytes": 927496,
+          "mib": 0.8845,
+          "compressed_bytes": 296323
+        }
+      ]
+    },
+    "group_a_repro_zip": {
+      "zip_bytes": 44188965,
+      "zip_mib": 42.1419,
+      "total": {
+        "count": 289,
+        "unpacked_bytes": 113078552,
+        "unpacked_mib": 107.8401,
+        "compressed_bytes": 44102463,
+        "compressed_mib": 42.0594
+      },
+      "acrylic_runtime": {
+        "count": 282,
+        "unpacked_bytes": 106567481,
+        "unpacked_mib": 101.6307,
+        "compressed_bytes": 41950287,
+        "compressed_mib": 40.0069
+      },
+      "core_app": {
+        "count": 7,
+        "unpacked_bytes": 6511071,
+        "unpacked_mib": 6.2094,
+        "compressed_bytes": 2152176,
+        "compressed_mib": 2.0525
+      },
+      "largest": [
+        {
+          "path": "AcrylicRuntime/onnxruntime.dll",
+          "bytes": 21723896,
+          "mib": 20.7175,
+          "compressed_bytes": 7168791
+        },
+        {
+          "path": "AcrylicRuntime/DirectML.dll",
+          "bytes": 18700264,
+          "mib": 17.834,
+          "compressed_bytes": 9469458
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.ui.xaml.dll",
+          "bytes": 15083832,
+          "mib": 14.3851,
+          "compressed_bytes": 5657790
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.dll",
+          "bytes": 6592312,
+          "mib": 6.2869,
+          "compressed_bytes": 2513079
+        },
+        {
+          "path": "Daste.exe",
+          "bytes": 6433792,
+          "mib": 6.1357,
+          "compressed_bytes": 2126987
+        },
+        {
+          "path": "AcrylicRuntime/WinUIEdit.dll",
+          "bytes": 3420000,
+          "mib": 3.2616,
+          "compressed_bytes": 1707362
+        },
+        {
+          "path": "AcrylicRuntime/DWriteCore.dll",
+          "bytes": 3098184,
+          "mib": 2.9547,
+          "compressed_bytes": 1300178
+        },
+        {
+          "path": "AcrylicRuntime/dwmcorei.dll",
+          "bytes": 2852664,
+          "mib": 2.7205,
+          "compressed_bytes": 1120779
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Windows.Widgets.dll",
+          "bytes": 2404896,
+          "mib": 2.2935,
+          "compressed_bytes": 642554
+        },
+        {
+          "path": "AcrylicRuntime/DwmSceneI.dll",
+          "bytes": 2365240,
+          "mib": 2.2557,
+          "compressed_bytes": 775660
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.WindowsAppRuntime.dll",
+          "bytes": 2360160,
+          "mib": 2.2508,
+          "compressed_bytes": 821421
+        },
+        {
+          "path": "AcrylicRuntime/dcompi.dll",
+          "bytes": 1644384,
+          "mib": 1.5682,
+          "compressed_bytes": 636664
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.winmd",
+          "bytes": 1628472,
+          "mib": 1.553,
+          "compressed_bytes": 460990
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Input.dll",
+          "bytes": 1562424,
+          "mib": 1.49,
+          "compressed_bytes": 578183
+        },
+        {
+          "path": "AcrylicRuntime/DasteAcrylicBridge.dll",
+          "bytes": 1444864,
+          "mib": 1.3779,
+          "compressed_bytes": 242913
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.pri",
+          "bytes": 1258296,
+          "mib": 1.2,
+          "compressed_bytes": 323625
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Phone.dll",
+          "bytes": 1096032,
+          "mib": 1.0453,
+          "compressed_bytes": 398445
+        },
+        {
+          "path": "AcrylicRuntime/CoreMessagingXP.dll",
+          "bytes": 1046328,
+          "mib": 0.9979,
+          "compressed_bytes": 431416
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Internal.dll",
+          "bytes": 935224,
+          "mib": 0.8919,
+          "compressed_bytes": 430454
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Internal.FrameworkUdk.dll",
+          "bytes": 927496,
+          "mib": 0.8845,
+          "compressed_bytes": 296323
+        }
+      ]
+    },
+    "group_b_no_runtime_zip": {
+      "zip_bytes": 2153568,
+      "zip_mib": 2.0538,
+      "total": {
+        "count": 7,
+        "unpacked_bytes": 6511071,
+        "unpacked_mib": 6.2094,
+        "compressed_bytes": 2152176,
+        "compressed_mib": 2.0525
+      },
+      "acrylic_runtime": {
+        "count": 0,
+        "unpacked_bytes": 0,
+        "unpacked_mib": 0.0,
+        "compressed_bytes": 0,
+        "compressed_mib": 0.0
+      },
+      "core_app": {
+        "count": 7,
+        "unpacked_bytes": 6511071,
+        "unpacked_mib": 6.2094,
+        "compressed_bytes": 2152176,
+        "compressed_mib": 2.0525
+      },
+      "largest": [
+        {
+          "path": "Daste.exe",
+          "bytes": 6433792,
+          "mib": 6.1357,
+          "compressed_bytes": 2126987
+        },
+        {
+          "path": "DasteUpdate.ps1",
+          "bytes": 37651,
+          "mib": 0.0359,
+          "compressed_bytes": 11222
+        },
+        {
+          "path": "LICENSE.txt",
+          "bytes": 36926,
+          "mib": 0.0352,
+          "compressed_bytes": 12697
+        },
+        {
+          "path": "ui/Daste.ui.json",
+          "bytes": 1395,
+          "mib": 0.0013,
+          "compressed_bytes": 500
+        },
+        {
+          "path": "READ-FIRST.md",
+          "bytes": 1243,
+          "mib": 0.0012,
+          "compressed_bytes": 703
+        },
+        {
+          "path": "source-commit.txt",
+          "bytes": 42,
+          "mib": 0.0,
+          "compressed_bytes": 43
+        },
+        {
+          "path": "Daste-version.txt",
+          "bytes": 22,
+          "mib": 0.0,
+          "compressed_bytes": 24
+        }
+      ]
+    },
+    "group_c_dkmaterial_sdk_zip": {
+      "zip_bytes": 44047805,
+      "zip_mib": 42.0073,
+      "total": {
+        "count": 289,
+        "unpacked_bytes": 112813848,
+        "unpacked_mib": 107.5877,
+        "compressed_bytes": 43961303,
+        "compressed_mib": 41.9248
+      },
+      "acrylic_runtime": {
+        "count": 282,
+        "unpacked_bytes": 106567481,
+        "unpacked_mib": 101.6307,
+        "compressed_bytes": 41950287,
+        "compressed_mib": 40.0069
+      },
+      "core_app": {
+        "count": 7,
+        "unpacked_bytes": 6246367,
+        "unpacked_mib": 5.957,
+        "compressed_bytes": 2011016,
+        "compressed_mib": 1.9179
+      },
+      "largest": [
+        {
+          "path": "AcrylicRuntime/onnxruntime.dll",
+          "bytes": 21723896,
+          "mib": 20.7175,
+          "compressed_bytes": 7168791
+        },
+        {
+          "path": "AcrylicRuntime/DirectML.dll",
+          "bytes": 18700264,
+          "mib": 17.834,
+          "compressed_bytes": 9469458
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.ui.xaml.dll",
+          "bytes": 15083832,
+          "mib": 14.3851,
+          "compressed_bytes": 5657790
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.dll",
+          "bytes": 6592312,
+          "mib": 6.2869,
+          "compressed_bytes": 2513079
+        },
+        {
+          "path": "Daste.exe",
+          "bytes": 6169088,
+          "mib": 5.8833,
+          "compressed_bytes": 1985827
+        },
+        {
+          "path": "AcrylicRuntime/WinUIEdit.dll",
+          "bytes": 3420000,
+          "mib": 3.2616,
+          "compressed_bytes": 1707362
+        },
+        {
+          "path": "AcrylicRuntime/DWriteCore.dll",
+          "bytes": 3098184,
+          "mib": 2.9547,
+          "compressed_bytes": 1300178
+        },
+        {
+          "path": "AcrylicRuntime/dwmcorei.dll",
+          "bytes": 2852664,
+          "mib": 2.7205,
+          "compressed_bytes": 1120779
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Windows.Widgets.dll",
+          "bytes": 2404896,
+          "mib": 2.2935,
+          "compressed_bytes": 642554
+        },
+        {
+          "path": "AcrylicRuntime/DwmSceneI.dll",
+          "bytes": 2365240,
+          "mib": 2.2557,
+          "compressed_bytes": 775660
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.WindowsAppRuntime.dll",
+          "bytes": 2360160,
+          "mib": 2.2508,
+          "compressed_bytes": 821421
+        },
+        {
+          "path": "AcrylicRuntime/dcompi.dll",
+          "bytes": 1644384,
+          "mib": 1.5682,
+          "compressed_bytes": 636664
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.winmd",
+          "bytes": 1628472,
+          "mib": 1.553,
+          "compressed_bytes": 460990
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Input.dll",
+          "bytes": 1562424,
+          "mib": 1.49,
+          "compressed_bytes": 578183
+        },
+        {
+          "path": "AcrylicRuntime/DasteAcrylicBridge.dll",
+          "bytes": 1444864,
+          "mib": 1.3779,
+          "compressed_bytes": 242913
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Controls.pri",
+          "bytes": 1258296,
+          "mib": 1.2,
+          "compressed_bytes": 323625
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Phone.dll",
+          "bytes": 1096032,
+          "mib": 1.0453,
+          "compressed_bytes": 398445
+        },
+        {
+          "path": "AcrylicRuntime/CoreMessagingXP.dll",
+          "bytes": 1046328,
+          "mib": 0.9979,
+          "compressed_bytes": 431416
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.UI.Xaml.Internal.dll",
+          "bytes": 935224,
+          "mib": 0.8919,
+          "compressed_bytes": 430454
+        },
+        {
+          "path": "AcrylicRuntime/Microsoft.Internal.FrameworkUdk.dll",
+          "bytes": 927496,
+          "mib": 0.8845,
+          "compressed_bytes": 296323
+        }
+      ]
+    },
+    "group_d_no_sdk_zip": {
+      "zip_bytes": 2009350,
+      "zip_mib": 1.9163,
+      "total": {
+        "count": 7,
+        "unpacked_bytes": 6243930,
+        "unpacked_mib": 5.9547,
+        "compressed_bytes": 2007958,
+        "compressed_mib": 1.9149
+      },
+      "acrylic_runtime": {
+        "count": 0,
+        "unpacked_bytes": 0,
+        "unpacked_mib": 0.0,
+        "compressed_bytes": 0,
+        "compressed_mib": 0.0
+      },
+      "core_app": {
+        "count": 7,
+        "unpacked_bytes": 6243930,
+        "unpacked_mib": 5.9547,
+        "compressed_bytes": 2007958,
+        "compressed_mib": 1.9149
+      },
+      "largest": [
+        {
+          "path": "Daste.exe",
+          "bytes": 6160896,
+          "mib": 5.8755,
+          "compressed_bytes": 1981721
+        },
+        {
+          "path": "DasteUpdate.ps1",
+          "bytes": 43406,
+          "mib": 0.0414,
+          "compressed_bytes": 12269
+        },
+        {
+          "path": "LICENSE.txt",
+          "bytes": 36926,
+          "mib": 0.0352,
+          "compressed_bytes": 12697
+        },
+        {
+          "path": "ui/Daste.ui.json",
+          "bytes": 1395,
+          "mib": 0.0013,
+          "compressed_bytes": 500
+        },
+        {
+          "path": "READ-FIRST.md",
+          "bytes": 1243,
+          "mib": 0.0012,
+          "compressed_bytes": 704
+        },
+        {
+          "path": "source-commit.txt",
+          "bytes": 42,
+          "mib": 0.0,
+          "compressed_bytes": 43
+        },
+        {
+          "path": "Daste-version.txt",
+          "bytes": 22,
+          "mib": 0.0,
+          "compressed_bytes": 24
+        }
+      ]
+    }
+  },
+  "savings": {
+    "zip_vs_group_a_repro_percent": 95.45,
+    "zip_vs_alpha203_official_percent": 95.45,
+    "unpacked_vs_group_a_repro_percent": 94.48,
+    "unpacked_vs_alpha203_official_percent": 94.45,
+    "inno_installer_status": "NOT RUN (ISCC.exe not installed on host)"
+  }
+}
