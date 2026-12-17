@@ -83,11 +83,13 @@ function Get-ManagedFiles([string]$Root){
   [pscustomobject]@{name=$name;hash=(FileHash $path)}
  }
  $runtime=Join-Path $Root 'AcrylicRuntime'
- foreach($item in Get-PlainTree $runtime){
-  if($item.PSIsContainer){continue}
-  $name=Relative $Root $item
-  if(-not(Test-SafeName $name) -or -not(Test-Runtime $name)){throw 'Unexpected file in private SDK; no update attempted'}
-  [pscustomobject]@{name=$name;hash=(FileHash $item.FullName)}
+ if(Test-Path -LiteralPath $runtime -PathType Container){
+  foreach($item in Get-PlainTree $runtime){
+   if($item.PSIsContainer){continue}
+   $name=Relative $Root $item
+   if(-not(Test-SafeName $name) -or -not(Test-Runtime $name)){throw 'Unexpected file in private SDK; no update attempted'}
+   [pscustomobject]@{name=$name;hash=(FileHash $item.FullName)}
+  }
  }
 }
 function FileMap($Files){
@@ -331,6 +333,40 @@ function Remove-VerifiedTree([string]$Work,$Allowed){
  [IO.Directory]::Delete($Work,$false)
  $stats.removed++
 }
+function Remove-ObsoleteRuntime([string]$Root,$Transaction){
+ if($Transaction.status -ne 'committed'){return}
+ $dirs=@{}
+ foreach($name in $Transaction.old.Keys){
+  if($Transaction.next.ContainsKey($name) -or -not(Test-Runtime $name)){continue}
+  try{
+   $live=ManagedPath $Root $name
+   $parent=$name
+   while($parent.Contains('/')){$parent=$parent.Substring(0,$parent.LastIndexOf('/'));if($parent){$dirs[$parent]=$true}}
+   if(-not(Test-Path -LiteralPath $live -PathType Leaf)){continue}
+   if((FileHash $live) -ne $Transaction.old[$name]){Note-Retained 'obsolete-hash-conflict';continue}
+   $length=[IO.FileInfo]::new($live).Length
+   [IO.File]::Delete($live)
+   $stats.bytes+=$length
+  }catch{
+   $reason=$_.Exception.Message
+   if($reason -match 'Reparse point'){Note-Retained 'reparse-point'}
+   elseif($_.Exception.GetBaseException() -is [IO.IOException] -or $_.Exception.GetBaseException() -is [UnauthorizedAccessException]){Note-Retained 'locked-or-inaccessible'}
+   else{Note-Retained 'obsolete-cleanup-error'}
+  }
+ }
+ foreach($relDir in @($dirs.Keys | Sort-Object @{Expression={$_.Length};Descending=$true})){
+  try{
+   $dirPath=ManagedPath $Root $relDir
+   if(-not(Test-Path -LiteralPath $dirPath -PathType Container)){continue}
+   Assert-Ordinary $dirPath
+   if(@(Get-ChildItem -LiteralPath $dirPath -Force).Count -eq 0){
+    [IO.Directory]::Delete($dirPath,$false)
+   }else{
+    Note-Retained 'obsolete-dir-not-empty'
+   }
+  }catch{Note-Retained 'obsolete-dir-retained'}
+ }
+}
 function Clear-Resolved([string]$Root){
  # Count remaining workspaces once, even when preflight and completion both scan.
  $stats.retained=0;$stats.reasons=@{}
@@ -345,6 +381,7 @@ function Clear-Resolved([string]$Root){
     $tx=Read-Transaction $Root $dir.FullName
     if($tx.status -eq 'pending'){Note-Retained 'pending';$dir.FullName;continue}
     if($tx.status -eq 'preparation'){Assert-LiveFiles $Root $tx.old}
+    if($tx.status -eq 'committed'){Remove-ObsoleteRuntime $Root $tx}
     # A failed prune of a resolved, verified transaction is not itself an active install.
     $standalone=$false
     $allowed=$tx.allowed
@@ -499,7 +536,69 @@ function Invoke-UpdateSelfTest {
   Wait-Healthy $self 192 {param($ownerId,$v) $ownerId -eq $PID -and $v -eq 192} 1000 1
   Expect-Rejection {Wait-Healthy $self 192 {$false} 1 1} 'No confirmed history frame'
   Expect-Rejection {Wait-Healthy ([pscustomobject]@{HasExited=$true}) 192 {$true} 1 1} 'exited before startup'
-  Write-Host 'PASS Daste offline updater: 9 transaction cases, 7 legacy states, protected data, lock, partial download, health and cleanup evidence'
+  # No-runtime migration & rollback self-tests (v191 -> v204, v204 -> v205)
+  function Fixture-NoRuntimeApp([string]$Path,[int]$Version){
+   [void][IO.Directory]::CreateDirectory($Path)
+   foreach($name in $managed){[IO.File]::WriteAllText((Join-Path $Path $name),"$name-$Version")}
+   [IO.File]::WriteAllText((Join-Path $Path 'Daste-installed.txt'),'DASTE-STANDALONE-INSTALLED 1')
+   [IO.File]::WriteAllText((Join-Path $Path 'Daste-version.txt'),"DASTE-STANDALONE $Version")
+  }
+  # 1) Legacy (with AcrylicRuntime) -> New (no AcrylicRuntime), clean commit deletes verified SDK files
+  $stage204=Join-Path $fixture 'stage-204'
+  Fixture-NoRuntimeApp $stage204 204
+  $payload204=New-Payload $stage204 204
+  $migRoot=Join-Path $fixture 'migrate-clean'
+  Fixture-App $migRoot 191
+  $migDir=Join-Path $migRoot ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
+  New-Journal $migRoot $migDir 191 204
+  Write-New (Join-Path $migDir 'installing') (FileHash (Join-Path $migDir 'transaction.json'))
+  Fixture-NoRuntimeApp $migRoot 204
+  Write-New (Join-Path $migDir 'payload.json') $payload204
+  $txMig=Read-Transaction $migRoot $migDir
+  Assert-LiveFiles $migRoot $txMig.next
+  Write-Resolution $txMig 'committed'
+  [void](Clear-Resolved $migRoot)
+  if(Test-Path -LiteralPath (Join-Path $migRoot 'AcrylicRuntime')){throw 'Clean migration did not remove empty AcrylicRuntime'}
+  if((Read-Small (Join-Path $migRoot 'Daste.exe')) -ne 'Daste.exe-204'){throw 'Migrated binary mismatch'}
+  # 2) Legacy -> New with foreign/user file inside AcrylicRuntime: delete verified SDK files, preserve foreign file
+  $forRoot=Join-Path $fixture 'migrate-foreign'
+  Fixture-App $forRoot 191
+  $forDir=Join-Path $forRoot ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
+  New-Journal $forRoot $forDir 191 204
+  Write-New (Join-Path $forDir 'installing') (FileHash (Join-Path $forDir 'transaction.json'))
+  [IO.File]::WriteAllText((Join-Path $forRoot 'AcrylicRuntime/user-note.txt'),'keep-user-file')
+  Fixture-NoRuntimeApp $forRoot 204
+  Write-New (Join-Path $forDir 'payload.json') $payload204
+  $txFor=Read-Transaction $forRoot $forDir
+  Write-Resolution $txFor 'committed'
+  [void](Clear-Resolved $forRoot)
+  if(Test-Path -LiteralPath (Join-Path $forRoot 'AcrylicRuntime/fixture.dll')){throw 'Old verified SDK DLL was not removed'}
+  if((Read-Small (Join-Path $forRoot 'AcrylicRuntime/user-note.txt')) -ne 'keep-user-file'){throw 'Foreign file inside AcrylicRuntime was removed'}
+  # 3) Legacy -> New rollback: Restore-Managed restores both Daste.exe and old AcrylicRuntime/*
+  $rbRoot=Join-Path $fixture 'migrate-rollback'
+  Fixture-App $rbRoot 191
+  $rbDir=Join-Path $rbRoot ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
+  New-Journal $rbRoot $rbDir 191 204
+  Write-New (Join-Path $rbDir 'installing') (FileHash (Join-Path $rbDir 'transaction.json'))
+  Fixture-NoRuntimeApp $rbRoot 204
+  Write-New (Join-Path $rbDir 'payload.json') $payload204
+  [IO.File]::Delete((Join-Path $rbRoot 'AcrylicRuntime/fixture.dll'))
+  Restore-Managed $rbRoot $rbDir
+  if((Read-Small (Join-Path $rbRoot 'AcrylicRuntime/fixture.dll')) -ne 'runtime-191' -or (Read-Small (Join-Path $rbRoot 'Daste.exe')) -ne 'Daste.exe-191'){throw 'Migration rollback failed'}
+  [void](Clear-Resolved $rbRoot)
+  # 4) New (no AcrylicRuntime) -> New (no AcrylicRuntime) commit & rollback
+  $nRoot=Join-Path $fixture 'new-to-new'
+  Fixture-NoRuntimeApp $nRoot 204
+  $nDir=Join-Path $nRoot ('.daste-update-'+[Guid]::NewGuid().ToString('N'))
+  New-Journal $nRoot $nDir 204 205
+  Write-New (Join-Path $nDir 'installing') (FileHash (Join-Path $nDir 'transaction.json'))
+  Fixture-NoRuntimeApp $nRoot 205
+  Write-New (Join-Path $nDir 'payload.json') (New-Payload $nRoot 205)
+  $txNew=Read-Transaction $nRoot $nDir
+  Write-Resolution $txNew 'committed'
+  [void](Clear-Resolved $nRoot)
+  if((Read-Small (Join-Path $nRoot 'Daste.exe')) -ne 'Daste.exe-205' -or (Test-Path -LiteralPath (Join-Path $nRoot 'AcrylicRuntime'))){throw 'New-to-new update failed'}
+  Write-Host 'PASS Daste offline updater: 9 transaction cases, 7 legacy states, 4 no-runtime migration/rollback cases, protected data, lock, partial download, health and cleanup evidence'
  }finally{
   # Only the generated self-test sandbox, never a live transaction or user folder.
   if([IO.Directory]::Exists($fixture)){[IO.Directory]::Delete($fixture,$true)}

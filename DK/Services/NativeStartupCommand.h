@@ -7,7 +7,7 @@ namespace dk::app {
 // raw command line: an interactive profile may persist, not fixture flags.
 inline bool transientStartupArgument(std::wstring_view arg)noexcept{
  return arg==L"--isolated-peer"||arg==L"--no-consent-prompt"||
-        arg==L"--self-test"||arg==L"--self-test-acrylic";
+        arg==L"--self-test"||arg==L"--self-test-acrylic"||arg==L"--self-test-materials";
 }
 inline std::wstring nativeStartupCommand(std::wstring_view exe,std::wstring_view profile,bool transient){
  const auto valid=[](std::wstring_view s){

@@ -9,7 +9,7 @@ if($marker -ne 'DASTE-STANDALONE 203'){throw 'Wrong native package version'}
 $source=(Get-Content (Join-Path $Payload 'source-commit.txt') -Raw).Trim()
 if($source -ne (& git -C $root rev-parse HEAD).Trim()){throw 'Native package source mismatch'}
 $exe=Join-Path $Payload 'Daste.exe'
-foreach($required in @('DasteAcrylicBridge.dll','Microsoft.WindowsAppRuntime.dll')){if(-not(Test-Path (Join-Path $Payload "AcrylicRuntime/$required") -PathType Leaf)){throw "Missing $required"}}
+if(Test-Path (Join-Path $Payload 'AcrylicRuntime')){throw 'Legacy AcrylicRuntime directory must not be bundled in native payload'}
 & python (Join-Path $root 'scripts/verify_native_pe_imports.py') $exe
 if($LASTEXITCODE){throw 'Independent PE check failed'}
 $compiler=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6/ISCC.exe'
@@ -53,8 +53,8 @@ if($Verify){
   if(Test-Path -LiteralPath (Join-Path $dir '.daste-update-manual')){throw 'Manual setup created a transaction'}
   $installed=Join-Path $dir 'Daste.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
-  $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-acrylic' -PassThru
-  if(-not $smoke.WaitForExit(90000)){Stop-Process -Id $smoke.Id -Force;throw 'Installed Acrylic smoke timeout'}
+  $smoke=Start-Process -FilePath $installed -ArgumentList '--self-test-materials' -PassThru
+  if(-not $smoke.WaitForExit(90000)){Stop-Process -Id $smoke.Id -Force;throw 'Installed native material smoke timeout'}
   if($smoke.ExitCode){throw "Installed app smoke failed: $($smoke.ExitCode)"}
   $ui=Join-Path $dir 'ui/Daste.ui.json'
   Add-Content -LiteralPath $ui -Value ' '

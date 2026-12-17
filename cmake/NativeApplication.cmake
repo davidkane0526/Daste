@@ -51,17 +51,6 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llhttp/LICENSE" native_http_l
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" "${native_license}\n\nllhttp\n${native_http_license}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" DESTINATION . COMPONENT Native)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA203.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
-# Optional SDK bridge, built independently by the packaging script. When
-# absent, the native panel retains its Direct2D/Win32 material fallback.
-set(DASTE_NATIVE_ACRYLIC_RUNTIME "" CACHE PATH "Optional private Windows App SDK runtime directory")
-if(DASTE_NATIVE_ACRYLIC_RUNTIME)
-  if(NOT EXISTS "${DASTE_NATIVE_ACRYLIC_RUNTIME}/DasteAcrylicBridge.dll" OR
-     NOT EXISTS "${DASTE_NATIVE_ACRYLIC_RUNTIME}/Microsoft.WindowsAppRuntime.dll")
-    message(FATAL_ERROR "Incomplete private acrylic runtime")
-  endif()
-  install(DIRECTORY "${DASTE_NATIVE_ACRYLIC_RUNTIME}/" DESTINATION AcrylicRuntime COMPONENT Native
-    PATTERN "*.pdb" EXCLUDE PATTERN "*.lib" EXCLUDE PATTERN "*.exp" EXCLUDE PATTERN "*.obj" EXCLUDE PATTERN "*.ilk" EXCLUDE PATTERN "*.tlog" EXCLUDE)
-endif()
 if(BUILD_TESTING)
   add_test(NAME standalone_native_package
     COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"

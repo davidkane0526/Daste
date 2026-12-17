@@ -767,7 +767,13 @@ int selfTest(bool acrylic=false){
   while(GetTickCount64()<deadline){
    MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)return 21;TranslateMessage(&msg);DispatchMessageW(&msg);}
    if(dk_native::panel&&IsWindow(dk_native::panel)&&dk_native::historyReady&&dk_native::panelRowCount()==2&&dk_native::panelPinnedCount()==1){
-    if(!acrylic||(reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicBackend"))==1&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicRuntimePath"))==2&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicTintApplied"))==13&&reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicLuminosityApplied"))==66)){shown=true;break;}
+    const auto matBackend=reinterpret_cast<INT_PTR>(GetPropW(dk_native::panel,L"Daste.MaterialBackend"));
+    const auto acrBackend=reinterpret_cast<INT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicBackend"));
+    const auto backdropState=reinterpret_cast<UINT_PTR>(GetPropW(dk_native::panel,L"Daste.BackdropState"));
+    const auto tintApplied=reinterpret_cast<INT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicTintApplied"));
+    const auto lumApplied=reinterpret_cast<INT_PTR>(GetPropW(dk_native::panel,L"Daste.AcrylicLuminosityApplied"));
+    const bool validBackend=(matBackend==2&&acrBackend==4)||(matBackend==1&&acrBackend==2);
+    if(!acrylic||(validBackend&&backdropState==1&&tintApplied==13&&lumApplied==66&&GetPropW(dk_native::panel,L"Daste.AcrylicRuntimePath")==nullptr)){shown=true;break;}
    }
    MsgWaitForMultipleObjects(0,nullptr,FALSE,50,QS_ALLINPUT);
   }
@@ -940,8 +946,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    }
    RaiseException(0xe000da58,EXCEPTION_NONCONTINUABLE,0,nullptr);return 53;
   }
-  if(!(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic")))dk::diagnostics::initialize();
-  if(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic")){try{return selfTest(std::wstring_view(argv[1])==L"--self-test-acrylic");}catch(...){return 99;}}
+  const bool selfTestArg=(argc==2&&(std::wstring_view(argv[1])==L"--self-test"||std::wstring_view(argv[1])==L"--self-test-acrylic"||std::wstring_view(argv[1])==L"--self-test-materials"));
+  const bool verifyMaterialsArg=(argc==2&&(std::wstring_view(argv[1])==L"--self-test-acrylic"||std::wstring_view(argv[1])==L"--self-test-materials"));
+  if(!selfTestArg)dk::diagnostics::initialize();
+  if(selfTestArg){try{return selfTest(verifyMaterialsArg);}catch(...){return 99;}}
   if(argc==2&&std::wstring_view(argv[1])==L"--forget"){
    // Remove the discovery pointer first; no silent native auto-start remains.
    const auto saved=dk::win32::loadReviewLaunch();

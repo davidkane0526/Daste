@@ -100,20 +100,17 @@ try {
  }
  if(-not $ok){Write-Host ([DasteWindowCheck]::Describe([uint32]$proc.Id));throw 'Daste native panel did not become visible. No GUI acceptance claimed.'}
  if($VerifyAcrylic){
+   $matBackend=[DasteWindowCheck]::GetProp($hwnd,'Daste.MaterialBackend').ToInt64()
    $backend=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicBackend').ToInt64()
+   $backdropState=[DasteWindowCheck]::GetProp($hwnd,'Daste.BackdropState').ToInt64()
    $errorCode=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicError').ToInt64()
    $tint=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicTintApplied').ToInt64()
    $lum=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicLuminosityApplied').ToInt64()
-   $stage=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicStage').ToInt64()
    $runtimePath=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicRuntimePath').ToInt64()
-   Write-Host ("Acrylic controller backend={0}, HRESULT=0x{1:X8}, tint readback={2}, luminosity readback={3}, stage={4}, runtime path={5}" -f $backend,$errorCode,$tint,$lum,$stage,$runtimePath)
-   $factoryStatus=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicFactoryStatus').ToInt64()
-   $supportStatus=[DasteWindowCheck]::GetProp($hwnd,'Daste.AcrylicSupportStatus').ToInt64()
-   Write-Host ("WinRT factory HRESULT=0x{0:X8}, capability HRESULT=0x{1:X8}" -f $factoryStatus,$supportStatus)
-   if(($RuntimeKind -eq 'Private' -and $runtimePath -ne 2) -or ($RuntimeKind -eq 'Shared' -and $runtimePath -ne 1)){throw 'Wrong SDK deployment path'}
-   if($backend -ne 1 -or $tint -ne 13 -or $lum -ne 66){throw 'Real Acrylic controller unavailable or actual SDK values differ from 12/65; do not treat fallback as verified'}
-   if([DasteWindowCheck]::GetProp($hwnd,'Daste.NativeBackdropMode').ToInt64() -ne 3 -or [DasteWindowCheck]::GetProp($hwnd,'Daste.BackdropInputActive').ToInt64() -ne 1){throw 'Main panel native backdrop is not explicitly input-active'}
-   Write-Host 'PASS: actual native Acrylic controller, SDK opacity and independent material activation readback'
+   Write-Host ("Native material backend={0}, acrylicBackend={1}, state={2}, HRESULT=0x{3:X8}, tint readback={4}, luminosity readback={5}, runtimePath={6}" -f $matBackend,$backend,$backdropState,$errorCode,$tint,$lum,$runtimePath)
+   if($runtimePath -ne 0){throw 'Unexpected legacy SDK runtime path property'}
+   if($matBackend -ne 2 -or $backend -ne 4 -or $backdropState -ne 1 -or $tint -ne 13 -or $lum -ne 66){throw 'Native CalibratedComposition Mode 3 unavailable or readback mismatch'}
+   Write-Host 'PASS: native CalibratedComposition Mode 3 active without Windows App SDK runtime'
  }
  if($proc.ProcessName -ne 'Daste'){throw 'Expected independent Daste.exe process'}
  $newProfile=Join-Path $dir 'Daste.Settings'
@@ -145,7 +142,7 @@ try {
    $menuBackdrop=[DasteWindowCheck]::GetProp($popup,'Daste.MenuBackdrop').ToInt64()
    Write-Host "Tray composition path=$menuPath, popup mode=$menuBackdrop"
    if($menuPath -ne 2 -or $menuBackdrop -ne 8 -or [DasteWindowCheck]::GetProp($popup,'Daste.LiveBlurValue').ToInt64() -ne 27){throw 'Material-enabled tray menu did not use shared persistent glass'}
-   Write-Host 'PASS: native main panel retains SDK controller and tray uses shared persistent glass'
+   Write-Host 'PASS: native main panel uses CalibratedComposition Mode 3 and tray uses shared persistent glass'
  }
  if(-not [DasteWindowCheck]::PostMessage($popup,256,[IntPtr]27,[IntPtr]0)){throw 'Tray menu Escape could not be posted'}
  $until=[DateTime]::UtcNow.AddSeconds(5)

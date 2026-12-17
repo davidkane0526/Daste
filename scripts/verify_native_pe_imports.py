@@ -52,5 +52,5 @@ def imports(path):
 if __name__=="__main__":
     names=imports(sys.argv[1])
     print("Direct PE DLL imports:",", ".join(names))
-    forbidden=[n for n in names if n.startswith(("mfc","mfcm","ditto")) or n in {"focus.dll","icu_loader.dll","dittoutil.dll"}]
-    if forbidden: raise SystemExit("Forbidden compatibility imports: "+", ".join(forbidden))
+    forbidden=[n for n in names if n.startswith(("mfc","mfcm","ditto","microsoft.windowsappruntime","dasteacrylicbridge","microsoft.ui.composition","microsoft.windowsappsdk")) or n in {"focus.dll","icu_loader.dll","dittoutil.dll"}]
+    if forbidden: raise SystemExit("Forbidden compatibility/SDK imports: "+", ".join(forbidden))

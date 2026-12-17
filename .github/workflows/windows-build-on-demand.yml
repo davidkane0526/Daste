@@ -14,7 +14,6 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'scripts/build-native.ps1'
-      - 'scripts/build-native-acrylic.ps1'
       - 'scripts/publish-daste.ps1'
       - 'scripts/compare-native-binaries.ps1'
       - 'scripts/test-native-tray-commands.ps1'
@@ -106,7 +105,7 @@ jobs:
       - name: Check parity fixture scripts parse before build
         shell: pwsh
         run: |
-          foreach ($script in @("scripts/build-native.ps1","scripts/build-native-acrylic.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1","scripts/test-alpha192-in-app-update.ps1","scripts/test-alpha193-in-app-update.ps1","scripts/test-alpha194-in-app-update.ps1","scripts/test-alpha195-in-app-update.ps1","scripts/test-alpha196-in-app-update.ps1","scripts/test-alpha197-in-app-update.ps1","scripts/test-alpha198-in-app-update.ps1")) {
+          foreach ($script in @("scripts/build-native.ps1","scripts/compare-native-binaries.ps1","scripts/test-native-tray-commands.ps1","scripts/test-native-office-worker.ps1","scripts/test-alpha192-in-app-update.ps1","scripts/test-alpha193-in-app-update.ps1","scripts/test-alpha194-in-app-update.ps1","scripts/test-alpha195-in-app-update.ps1","scripts/test-alpha196-in-app-update.ps1","scripts/test-alpha197-in-app-update.ps1","scripts/test-alpha198-in-app-update.ps1")) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { $errors | Format-List; throw "Invalid fixture script: $script" }
@@ -169,9 +168,7 @@ jobs:
       - name: Verify standalone-only configure
         shell: pwsh
         run: |
-          .\scripts\build-native-acrylic.ps1 -Output build/standalone-acrylic
-          $acrylic = (Resolve-Path 'build/standalone-acrylic').Path
-          cmake -S . -B build/standalone-only -A x64 "-DDASTE_NATIVE_ACRYLIC_RUNTIME=$acrylic" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake -S . -B build/standalone-only -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { throw 'Standalone-only configure failed' }
           $timer=[Diagnostics.Stopwatch]::StartNew()
           cmake --build build/standalone-only --config Release --target Daste --parallel 4
