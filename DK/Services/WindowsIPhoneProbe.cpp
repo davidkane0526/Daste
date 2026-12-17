@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <iphlpapi.h>
+#include <tcpmib.h>
 #include <windns.h>
 #include <wincrypt.h>
 #include "WindowsIPhoneProbe.h"
@@ -480,7 +481,19 @@ IPhoneProbeResult runUsb(bool pair) noexcept {
                 scopedRsd.get(), "com.apple.coredevice.pasteboardservice", &available))) {
             return Result::usbTunnelUnavailable;
         }
-        return available ? Result::pasteboardAvailable : Result::pasteboardUnavailable;
+        if (available) return Result::pasteboardAvailable;
+        bool hasAnyCoreDevice = false;
+        for (const char* probeSvc : {
+                 "com.apple.coredevice.deviceinfo",
+                 "com.apple.coredevice.appservice",
+                 "com.apple.coredevice.diagnosticsservice"}) {
+            bool svcOk = false;
+            if (sdk.ok(sdk.rsd_service_available(scopedRsd.get(), probeSvc, &svcOk)) && svcOk) {
+                hasAnyCoreDevice = true;
+                break;
+            }
+        }
+        return hasAnyCoreDevice ? Result::pasteboardUnavailable : Result::ddiRequired;
     } catch (...) {
         return Result::usbTunnelUnavailable;
     }
@@ -1039,6 +1052,7 @@ IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) n
                     for (const auto& service : rsd->services) trace << service.first << '\n';
                 }
             }
+            if (!hasCoreDeviceServices(*rsd)) return Result::ddiRequired;
             const bool hasPasteboard =
                 rsd->services.find("com.apple.coredevice.pasteboardservice") != rsd->services.end();
             const bool hasNotify =
@@ -1053,6 +1067,84 @@ IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) n
     } catch (...) {
         return Result::tunnelFailed;
     }
+}
+
+bool hasCoreDeviceServices(const sync::apple::RsdHandshakeResult& rsd) noexcept {
+    for (const auto& [name, _] : rsd.services) {
+        if (name.rfind("com.apple.coredevice.", 0) == 0) return true;
+    }
+    return false;
+}
+
+IPhoneEnvironmentCheck probeIPhoneEnvironment() noexcept {
+    IPhoneEnvironmentCheck out;
+    try {
+        // 1. Check idevice_ffi.dll next to executable (without calling USB functions).
+        std::wstring executable(32768, L'\0');
+        const auto length = GetModuleFileNameW(
+            nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (length > 0 && length < executable.size()) {
+            executable.resize(length);
+            const auto dll = std::filesystem::path(executable).parent_path() / L"idevice_ffi.dll";
+            if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                HMODULE mod = LoadLibraryExW(
+                    dll.c_str(), nullptr,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+                if (mod) {
+                    out.ideviceFfiLoadable = GetProcAddress(mod, "tunnel_create_usb") != nullptr;
+                    FreeLibrary(mod);
+                }
+            }
+        }
+
+        // 2. Check Apple Mobile Device Service (AMDS) status via SCM.
+        if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+            SC_HANDLE svc = OpenServiceW(scm, L"Apple Mobile Device Service", SERVICE_QUERY_STATUS);
+            if (!svc) svc = OpenServiceW(scm, L"AppleMobileDeviceService", SERVICE_QUERY_STATUS);
+            if (svc) {
+                out.amdsServiceInstalled = true;
+                SERVICE_STATUS_PROCESS ssp{};
+                DWORD needed = 0;
+                if (QueryServiceStatusEx(
+                        svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp),
+                        sizeof(ssp), &needed)) {
+                    out.amdsServiceRunning = (ssp.dwCurrentState == SERVICE_RUNNING);
+                }
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+
+        // 3. Check localhost:27015 TCP listener (usbmuxd on Windows).
+        DWORD size = 0;
+        if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) ==
+            ERROR_INSUFFICIENT_BUFFER && size > 0) {
+            std::vector<std::uint8_t> buf(size);
+            if (GetExtendedTcpTable(buf.data(), &size, FALSE, AF_INET,
+                                    TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+                const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+                for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                    const auto& row = table->table[i];
+                    if (row.dwState == MIB_TCP_STATE_LISTEN &&
+                        ntohs(static_cast<u_short>(row.dwLocalPort)) == 27015) {
+                        out.usbmuxdPortListening = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 4. Inspect saved DPAPI pairing record (non-sensitive display fields only).
+        sync::apple::IPhonePairingRecord rec;
+        out.pairingStatus = sync::apple::loadPairingRecord(sync::apple::defaultPairingRecordPath(), rec);
+        if (out.pairingStatus == sync::apple::PairingLoadStatus::ok) {
+            out.deviceName = rec.deviceName;
+            out.deviceModel = rec.deviceModel;
+            out.lastEndpoint = rec.lastEndpoint;
+        }
+    } catch (...) {
+    }
+    return out;
 }
 
 } // namespace dk::win32

@@ -172,10 +172,198 @@ void testSingleThreadSteppingModeAndDisconnectWakeup() {
     client.stop();
 }
 
+Bytes buildRawIpv6Tcp(
+    std::array<std::uint8_t, 16> srcIp, std::array<std::uint8_t, 16> dstIp,
+    std::uint16_t srcPort, std::uint16_t dstPort,
+    std::uint32_t seq, std::uint32_t ack, std::uint8_t flags, std::uint16_t window) {
+    Bytes pkt(60, 0);
+    pkt[0] = 0x60;
+    pkt[5] = 20;
+    pkt[6] = 6;
+    pkt[7] = 64;
+    std::copy(srcIp.begin(), srcIp.end(), pkt.begin() + 8);
+    std::copy(dstIp.begin(), dstIp.end(), pkt.begin() + 24);
+    auto* tcp = pkt.data() + 40;
+    tcp[0] = static_cast<std::uint8_t>(srcPort >> 8);
+    tcp[1] = static_cast<std::uint8_t>(srcPort & 0xff);
+    tcp[2] = static_cast<std::uint8_t>(dstPort >> 8);
+    tcp[3] = static_cast<std::uint8_t>(dstPort & 0xff);
+    tcp[4] = static_cast<std::uint8_t>(seq >> 24);
+    tcp[5] = static_cast<std::uint8_t>((seq >> 16) & 0xff);
+    tcp[6] = static_cast<std::uint8_t>((seq >> 8) & 0xff);
+    tcp[7] = static_cast<std::uint8_t>(seq & 0xff);
+    tcp[8] = static_cast<std::uint8_t>(ack >> 24);
+    tcp[9] = static_cast<std::uint8_t>((ack >> 16) & 0xff);
+    tcp[10] = static_cast<std::uint8_t>((ack >> 8) & 0xff);
+    tcp[11] = static_cast<std::uint8_t>(ack & 0xff);
+    tcp[12] = 0x50;
+    tcp[13] = flags;
+    tcp[14] = static_cast<std::uint8_t>(window >> 8);
+    tcp[15] = static_cast<std::uint8_t>(window & 0xff);
+    std::uint32_t sum = 0;
+    auto addSpan = [&](const std::uint8_t* p, std::size_t n) {
+        for (std::size_t i = 0; i + 1 < n; i += 2) sum += (std::uint32_t(p[i]) << 8) | p[i + 1];
+    };
+    addSpan(srcIp.data(), 16);
+    addSpan(dstIp.data(), 16);
+    sum += 20;
+    sum += 6;
+    addSpan(tcp, 20);
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    const std::uint16_t csum = static_cast<std::uint16_t>(~sum & 0xffff);
+    tcp[16] = static_cast<std::uint8_t>(csum >> 8);
+    tcp[17] = static_cast<std::uint8_t>(csum & 0xff);
+    return pkt;
+}
+
+class RawInspectCarrier final : public IIpv6PacketCarrier {
+public:
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<Bytes> rxQueue;
+    std::vector<Bytes> txPackets;
+    bool closed = false;
+
+    void inject(Bytes pkt) {
+        {
+            std::lock_guard lk(m);
+            rxQueue.push_back(std::move(pkt));
+        }
+        cv.notify_all();
+    }
+
+    bool sendPacket(std::span<const std::uint8_t> packet, int) override {
+        {
+            std::lock_guard lk(m);
+            if (closed) return false;
+            txPackets.emplace_back(packet.begin(), packet.end());
+        }
+        cv.notify_all();
+        return true;
+    }
+
+    bool recvPacket(Bytes& outPacket, int timeoutMs, bool& timedOut) override {
+        timedOut = false;
+        std::unique_lock lk(m);
+        if (rxQueue.empty() && !closed) {
+            cv.wait_for(lk, std::chrono::milliseconds(timeoutMs),
+                        [&] { return !rxQueue.empty() || closed; });
+        }
+        if (!rxQueue.empty()) {
+            outPacket = std::move(rxQueue.front());
+            rxQueue.pop_front();
+            return true;
+        }
+        if (closed) return false;
+        timedOut = true;
+        return false;
+    }
+
+    void closeCarrier() noexcept override {
+        {
+            std::lock_guard lk(m);
+            closed = true;
+        }
+        cv.notify_all();
+    }
+};
+
+void testKeepaliveAckRfc5961RstAndGracefulClose() {
+    RawInspectCarrier raw;
+    constexpr std::array<std::uint8_t, 16> clientIp{0xfd, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,1};
+    constexpr std::array<std::uint8_t, 16> peerIp{0xfd, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,2};
+    UserspaceTcpStack client(raw, "fd00::1", "fd00::2", 1500, false);
+
+    // Drive handshake manually using stepOnce() + injected peer SYN|ACK.
+    std::unique_ptr<VirtualTcpStream> stream;
+    std::thread connector([&] { stream = client.connect(5000, 3000); });
+    // Wait for SYN
+    std::uint16_t localPort = 0;
+    std::uint32_t clientSeq = 0;
+    {
+        std::unique_lock lk(raw.m);
+        assert(raw.cv.wait_for(lk, std::chrono::seconds(2), [&] { return !raw.txPackets.empty(); }));
+        const auto& syn = raw.txPackets.front();
+        localPort = static_cast<std::uint16_t>((syn[40] << 8) | syn[41]);
+        clientSeq = (std::uint32_t(syn[44]) << 24) | (std::uint32_t(syn[45]) << 16) |
+                    (std::uint32_t(syn[46]) << 8) | syn[47];
+    }
+    const std::uint32_t peerSeq0 = 0x50001000u;
+    raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5000, localPort, peerSeq0, clientSeq + 1, 0x12 /*SYN|ACK*/, 65535));
+    connector.join();
+    assert(stream != nullptr);
+
+    const std::uint32_t rcvNxt = peerSeq0 + 1;
+    std::size_t txBefore = raw.txPackets.size();
+
+    // 1) TCP Keepalive probe: seq = rcvNxt - 1, 0 payload, ACK flag -> must reply pure ACK.
+    raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5000, localPort, rcvNxt - 1, clientSeq + 1, 0x10 /*ACK*/, 65535));
+    assert(client.stepOnce(500));
+    assert(raw.txPackets.size() == txBefore + 1);
+    assert((raw.txPackets.back()[53] & 0x17) == 0x10); // ACK only
+
+    // 2) RFC 5961 out-of-window RST -> silently dropped (no tx, stream stays open).
+    txBefore = raw.txPackets.size();
+    raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5000, localPort, rcvNxt - 10, 0, 0x04 /*RST*/, 0));
+    assert(client.stepOnce(500));
+    assert(raw.txPackets.size() == txBefore);
+
+    // 3) RFC 5961 in-window non-exact RST -> challenge ACK, stream still open.
+    raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5000, localPort, rcvNxt + 10, 0, 0x04 /*RST*/, 0));
+    assert(client.stepOnce(500));
+    assert(raw.txPackets.size() == txBefore + 1);
+    assert((raw.txPackets.back()[53] & 0x17) == 0x10); // Challenge ACK
+
+    // 4) Graceful close: client sends FIN|ACK, peer subsequently sends FIN|ACK -> client replies ACK (not RST!).
+    txBefore = raw.txPackets.size();
+    stream->close();
+    assert(raw.txPackets.size() == txBefore + 1);
+    assert((raw.txPackets.back()[53] & 0x05) == 0x01); // FIN (no RST)
+    raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5000, localPort, rcvNxt, clientSeq + 2, 0x11 /*FIN|ACK*/, 65535));
+    assert(client.stepOnce(500));
+    assert(raw.txPackets.size() == txBefore + 2);
+    assert((raw.txPackets.back()[53] & 0x04) == 0); // NOT RST
+    assert((raw.txPackets.back()[53] & 0x10) == 0x10); // ACK
+
+    // 5) Exact rcvNxt RST resets another stream.
+    {
+        std::unique_ptr<VirtualTcpStream> stream2;
+        std::thread connector2([&] { stream2 = client.connect(5001, 3000); });
+        std::uint16_t localPort2 = 0;
+        std::uint32_t clientSeq2 = 0;
+        {
+            std::unique_lock lk(raw.m);
+            const std::size_t prevSize = raw.txPackets.size();
+            assert(raw.cv.wait_for(lk, std::chrono::seconds(2), [&] {
+                return raw.txPackets.size() > prevSize;
+            }));
+            const auto& syn2 = raw.txPackets.back();
+            localPort2 = static_cast<std::uint16_t>((syn2[40] << 8) | syn2[41]);
+            clientSeq2 = (std::uint32_t(syn2[44]) << 24) | (std::uint32_t(syn2[45]) << 16) |
+                         (std::uint32_t(syn2[46]) << 8) | syn2[47];
+        }
+        const std::uint32_t peerSeq2 = 0x60002000u;
+        raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5001, localPort2, peerSeq2, clientSeq2 + 1, 0x12 /*SYN|ACK*/, 65535));
+        connector2.join();
+        assert(stream2 != nullptr);
+
+        // Exact rcvNxt = peerSeq2 + 1 RST must reset the stream cleanly.
+        raw.inject(buildRawIpv6Tcp(peerIp, clientIp, 5001, localPort2, peerSeq2 + 1, 0, 0x04 /*RST*/, 0));
+        assert(client.stepOnce(500));
+        const Bytes oneByte{'x'};
+        assert(!stream2->writeAll(oneByte, 200));
+        std::array<std::uint8_t, 16> rxBuf{};
+        const auto got = stream2->readSome(rxBuf, 200);
+        assert(!got || *got == 0);
+    }
+    client.stop();
+}
+
 } // namespace
 
 int main() {
     testMultiplexedBigTransferAndFin();
     testSingleThreadSteppingModeAndDisconnectWakeup();
+    testKeepaliveAckRfc5961RstAndGracefulClose();
     return 0;
 }

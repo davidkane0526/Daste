@@ -673,6 +673,7 @@ struct WindowsIPhoneClipboard::ActiveSession {
     std::unique_ptr<apple::UserspaceTcpStack> stack;
     std::unique_ptr<apple::VirtualTcpStream> notifyStream;
     std::uint16_t pasteboardPort = 0;
+    std::uint16_t notifyPort = 0;
     std::atomic_bool broken{false};
 
     ~ActiveSession() {
@@ -703,10 +704,26 @@ bool WindowsIPhoneClipboard::start(sync::CapturePolicy policy, std::string expli
         return false;
     }
 
-    policy_ = std::move(policy);
+    {
+        std::lock_guard lock(policyMutex_);
+        policy_ = std::move(policy);
+    }
     explicitEndpoint_ = std::move(explicitEndpoint);
+    {
+        std::lock_guard dlock(diagMutex_);
+        diagDeviceName_ = rec.deviceName;
+        diagDeviceModel_ = rec.deviceModel;
+        diagLastEndpoint_ = rec.lastEndpoint;
+        phase_ = IPhoneSyncPhase::discovering;
+        recentDiagnostics_.clear();
+    }
+    {
+        std::lock_guard clock(coordMutex_);
+        wakeRequested_ = false;
+    }
     stopRequested_.store(false, std::memory_order_release);
     running_.store(true, std::memory_order_release);
+    appendDiag("service_started");
 
     pusherThread_ = std::thread([this] { runPusher(); });
     coordinatorThread_ = std::thread([this] { runCoordinator(); });
@@ -729,20 +746,107 @@ void WindowsIPhoneClipboard::stop() noexcept {
         pendingPushUtf8_.reset();
     }
     pushCv_.notify_all();
+    {
+        std::lock_guard lock(coordMutex_);
+        wakeRequested_ = true;
+    }
+    coordCv_.notify_all();
 
     if (coordinatorThread_.joinable()) coordinatorThread_.join();
     if (pusherThread_.joinable()) pusherThread_.join();
+    setPhase(IPhoneSyncPhase::stopped);
+    appendDiag("service_stopped");
+}
+
+void WindowsIPhoneClipboard::setSendEnabled(bool enabled) noexcept {
+    sendEnabled_.store(enabled, std::memory_order_release);
+    if (!enabled) {
+        std::lock_guard lock(pushMutex_);
+        pendingPushUtf8_.reset();
+    }
+    appendDiag("toggle_send", enabled ? 1 : 0);
+}
+
+void WindowsIPhoneClipboard::setReceiveEnabled(bool enabled) noexcept {
+    receiveEnabled_.store(enabled, std::memory_order_release);
+    appendDiag("toggle_receive", enabled ? 1 : 0);
+}
+
+void WindowsIPhoneClipboard::setPolicy(sync::CapturePolicy policy) {
+    if (!sync::capturePolicyValid(policy)) return;
+    std::lock_guard lock(policyMutex_);
+    policy_ = std::move(policy);
+}
+
+void WindowsIPhoneClipboard::notifyPowerResumed() noexcept {
+    wakeCoordinator("wake_power_resumed");
+}
+
+void WindowsIPhoneClipboard::notifyNetworkChanged() noexcept {
+    wakeCoordinator("wake_network_changed");
+}
+
+void WindowsIPhoneClipboard::requestReconnectNow() noexcept {
+    wakeCoordinator("wake_manual_reconnect");
+}
+
+void WindowsIPhoneClipboard::wakeCoordinator(std::string_view reasonTag) noexcept {
+    appendDiag(reasonTag);
+    {
+        std::lock_guard lock(coordMutex_);
+        wakeRequested_ = true;
+    }
+    coordCv_.notify_all();
+}
+
+void WindowsIPhoneClipboard::setPhase(IPhoneSyncPhase phase) noexcept {
+    std::lock_guard lock(diagMutex_);
+    phase_ = phase;
+}
+
+void WindowsIPhoneClipboard::appendDiag(std::string_view tag, long long code) noexcept {
+    try {
+        auto line = sanitizeDiagnosticEvent(tag, code);
+        if (line.empty()) return;
+        std::lock_guard lock(diagMutex_);
+        if (recentDiagnostics_.size() >= maxDiagEntries) {
+            recentDiagnostics_.pop_front();
+        }
+        recentDiagnostics_.push_back(std::move(line));
+    } catch (...) {
+    }
+}
+
+IPhoneSyncSnapshot WindowsIPhoneClipboard::snapshot() const {
+    IPhoneSyncSnapshot out;
+    std::lock_guard lock(diagMutex_);
+    out.phase = phase_;
+    out.deviceName = diagDeviceName_;
+    out.deviceModel = diagDeviceModel_;
+    out.lastEndpoint = diagLastEndpoint_;
+    out.sendEnabled = sendEnabled_.load(std::memory_order_acquire);
+    out.receiveEnabled = receiveEnabled_.load(std::memory_order_acquire);
+    out.pushedCount = pushedCount_;
+    out.pulledCount = pulledCount_;
+    out.recentDiagnostics.assign(recentDiagnostics_.begin(), recentDiagnostics_.end());
+    return out;
 }
 
 void WindowsIPhoneClipboard::publish(
     const sync::CaptureSource& source, const ClipboardPayload& payload) noexcept {
     try {
         if (!running_.load(std::memory_order_acquire) ||
-            stopRequested_.load(std::memory_order_acquire)) {
+            stopRequested_.load(std::memory_order_acquire) ||
+            !sendEnabled_.load(std::memory_order_acquire)) {
             return;
         }
         syncTrace("publish.called");
-        if (!sync::sourceAllowed(policy_, source)) { syncTrace("publish.sourceRejected"); return; }
+        bool allowed = false;
+        {
+            std::lock_guard plock(policyMutex_);
+            allowed = sync::sourceAllowed(policy_, source);
+        }
+        if (!allowed) { syncTrace("publish.sourceRejected"); return; }
 
         const auto projected = sync::projectAutoPayload(payload, false);
         if (!projected) { syncTrace("publish.notText"); return; }
@@ -777,6 +881,7 @@ void WindowsIPhoneClipboard::publish(
         {
             std::lock_guard lock(pushMutex_);
             pendingPushUtf8_ = std::move(*utf8);
+            pushGeneration_.fetch_add(1, std::memory_order_acq_rel);
         }
         pushCv_.notify_all();
     } catch (...) {
@@ -794,15 +899,40 @@ void WindowsIPhoneClipboard::closeActiveSession(std::shared_ptr<ActiveSession> s
 
 void WindowsIPhoneClipboard::runCoordinator() {
     int backoffMs = 1000;
+    int missCount = 0;
     while (!stopRequested_.load(std::memory_order_acquire)) {
-        runOneSession(explicitEndpoint_, backoffMs);
+        const auto startedAt = std::chrono::steady_clock::now();
+        const auto outcome = runOneSession(explicitEndpoint_);
         if (stopRequested_.load(std::memory_order_acquire)) break;
 
-        std::unique_lock lock(pushMutex_);
-        pushCv_.wait_for(lock, std::chrono::milliseconds(backoffMs), [this] {
-            return stopRequested_.load(std::memory_order_acquire);
+        if (outcome == IPhoneSessionAttemptOutcome::connectedEnded &&
+            (std::chrono::steady_clock::now() - startedAt) >= std::chrono::seconds(5)) {
+            backoffMs = 1000;
+            missCount = 0;
+        }
+
+        const auto decision = computeIPhoneReconnectDecision(outcome, missCount, backoffMs);
+        setPhase(decision.phase);
+        if (decision.stopCoordinator) {
+            appendDiag("coord_stopped_fatal", static_cast<long long>(decision.phase));
+            break;
+        }
+
+        backoffMs = decision.nextBackoffMs;
+        missCount = decision.nextMissCount;
+        if (decision.phase == IPhoneSyncPhase::phoneAway) {
+            appendDiag("coord_phone_away_wait_ms", decision.nextWaitMs);
+        }
+
+        std::unique_lock lock(coordMutex_);
+        coordCv_.wait_for(lock, std::chrono::milliseconds(decision.nextWaitMs), [this] {
+            return stopRequested_.load(std::memory_order_acquire) || wakeRequested_;
         });
-        backoffMs = (std::min)(backoffMs * 2, 10000);
+        if (wakeRequested_) {
+            wakeRequested_ = false;
+            backoffMs = 1000;
+            missCount = 0;
+        }
     }
 }
 
@@ -834,6 +964,7 @@ void WindowsIPhoneClipboard::runPusher() {
         syncTrace("push.begin.bytes", static_cast<long long>(textUtf8.size()));
         if (!pushPendingToPhone(*sess, textUtf8)) {
             syncTrace("push.failed.sessionClosed");
+            appendDiag("push_failed_session_closed");
             closeActiveSession(sess);
             std::lock_guard lock(pushMutex_);
             if (!pendingPushUtf8_.has_value()) pendingPushUtf8_ = std::move(textUtf8);
@@ -841,14 +972,23 @@ void WindowsIPhoneClipboard::runPusher() {
     }
 }
 
-void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, int& backoffMs) {
+IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint) {
+    using Outcome = IPhoneSessionAttemptOutcome;
     try {
         apple::IPhonePairingRecord rec;
         const auto path = apple::defaultPairingRecordPath();
-        if (apple::loadPairingRecord(path, rec) != apple::PairingLoadStatus::ok) {
-            return;
+        const auto loadSt = apple::loadPairingRecord(path, rec);
+        if (loadSt == apple::PairingLoadStatus::notFound) return Outcome::notPaired;
+        if (loadSt != apple::PairingLoadStatus::ok) return Outcome::legacyPairingNeedsRepair;
+
+        {
+            std::lock_guard dlock(diagMutex_);
+            diagDeviceName_ = rec.deviceName;
+            diagDeviceModel_ = rec.deviceModel;
+            diagLastEndpoint_ = rec.lastEndpoint;
         }
 
+        setPhase(IPhoneSyncPhase::discovering);
         std::vector<IPhoneEndpoint> candidates;
         if (!explicitEndpoint.empty()) {
             if (auto ep = parseIPhoneEndpoint(explicitEndpoint, 49152)) {
@@ -862,11 +1002,14 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
                 }
             }
         }
-        if (candidates.empty()) return;
+        if (candidates.empty()) return Outcome::noEndpoint;
 
+        bool sawDdiMissing = false;
+        bool sawPasteboardUnavailable = false;
         for (const auto& ep : candidates) {
-            if (stopRequested_.load(std::memory_order_acquire)) return;
+            if (stopRequested_.load(std::memory_order_acquire)) return Outcome::connectedEnded;
 
+            setPhase(IPhoneSyncPhase::connecting);
             auto controlStream = connectWinsockStream(ep, 4000, &stopRequested_);
             if (!controlStream) continue;
 
@@ -876,8 +1019,8 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
             if (verifySt == apple::PairVerifyStatus::deviceIdentityMismatch ||
                 verifySt == apple::PairVerifyStatus::deviceRejected) {
                 controlStream->close();
-                backoffMs = 10000;
-                return;
+                appendDiag("pair_verify_identity_mismatch");
+                return Outcome::deviceIdentityMismatch;
             }
             if (verifySt != apple::PairVerifyStatus::ok) {
                 controlStream->close();
@@ -938,9 +1081,20 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
                 continue;
             }
 
+            if (!hasCoreDeviceServices(*rsd)) {
+                sawDdiMissing = true;
+                appendDiag("rsd_ddi_missing");
+                stack->stop();
+                tunnel->close();
+                controlStream->close();
+                continue;
+            }
+
             const auto pbIt = rsd->services.find(std::string(kPasteboardService));
             const auto npIt = rsd->services.find(std::string(kNotificationProxyService));
             if (pbIt == rsd->services.end() || npIt == rsd->services.end()) {
+                sawPasteboardUnavailable = true;
+                appendDiag("rsd_pasteboard_unavailable");
                 stack->stop();
                 tunnel->close();
                 controlStream->close();
@@ -960,6 +1114,8 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
             if (rec.lastEndpoint != ep.display) {
                 rec.lastEndpoint = ep.display;
                 apple::savePairingRecord(path, rec);
+                std::lock_guard dlock(diagMutex_);
+                diagLastEndpoint_ = ep.display;
             }
 
             auto session = std::make_shared<ActiveSession>();
@@ -970,14 +1126,18 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
             session->stack = std::move(stack);
             session->notifyStream = std::move(notifyStream);
             session->pasteboardPort = pbIt->second.port;
+            session->notifyPort = npIt->second.port;
 
             // Baseline initial PULL: record changeId without clobbering current Windows clipboard.
             if (!pullAndApply(*session, false)) {
                 syncTrace("session.baselinePullFailed");
+                appendDiag("session_baseline_pull_failed");
                 closeActiveSession(session);
-                return;
+                return Outcome::endpointUnreachable;
             }
             syncTrace("session.active");
+            appendDiag("session_active");
+            setPhase(IPhoneSyncPhase::connected);
 
             {
                 std::lock_guard lock(sessionMutex_);
@@ -988,55 +1148,141 @@ void WindowsIPhoneClipboard::runOneSession(const std::string& explicitEndpoint, 
             }
             pushCv_.notify_all();
 
-            const auto connectedAt = std::chrono::steady_clock::now();
             apple::Bytes raw;
+            auto lastPollAt = std::chrono::steady_clock::now();
+            int consecutivePollFailures = 0;
             while (!stopRequested_.load(std::memory_order_acquire) &&
                    !session->broken.load(std::memory_order_acquire)) {
                 const auto st = recvLengthPrefixedPlist(
                     *session->notifyStream, raw, 500, stopRequested_, session->broken);
-                if (st == PlistReadStatus::timeout) continue;
+                if (st == PlistReadStatus::timeout) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if ((now - lastPollAt) >= std::chrono::seconds(2)) {
+                        lastPollAt = now;
+                        const auto poll = pullMetadataChangeId(*session);
+                        if (!poll.transportOk) {
+                            ++consecutivePollFailures;
+                            appendDiag("poll_fail", consecutivePollFailures);
+                            if (consecutivePollFailures >= 3) {
+                                syncTrace("poll.failedLimit");
+                                break;
+                            }
+                        } else {
+                            consecutivePollFailures = 0;
+                            if (!poll.universalClipboard && !poll.changeId.empty()) {
+                                bool changed = false;
+                                {
+                                    std::lock_guard lock(stateMutex_);
+                                    changed = !hasLastChange_ || poll.changeId != lastChangeId_;
+                                }
+                                if (changed) {
+                                    syncTrace("poll.changeDetected");
+                                    const bool apply = receiveEnabled_.load(std::memory_order_acquire);
+                                    if (!pullAndApply(*session, apply)) break;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if (st == PlistReadStatus::eofOrError) {
+                    if (stopRequested_.load(std::memory_order_acquire) ||
+                        session->broken.load(std::memory_order_acquire)) {
+                        break;
+                    }
                     const std::string why = session->stack->stopped()
                         ? std::string("notify.eof.tunnelDown.") + session->tunnel->lastRecvFailure()
                         : std::string("notify.eof.streamOnly");
                     syncTrace(why.c_str());
+
+                    if (!session->stack->stopped() && session->stack->valid()) {
+                        appendDiag("notify_stream_recreate");
+                        session->notifyStream->close();
+                        session->notifyStream.reset();
+                        auto freshNotify = session->stack->connect(session->notifyPort, 5000);
+                        if (freshNotify && sendRsdCheckinAndObserve(*freshNotify, stopRequested_, session->broken)) {
+                            session->notifyStream = std::move(freshNotify);
+                            syncTrace("notify.recreated");
+                            appendDiag("notify_recreated");
+                            continue;
+                        }
+                        if (freshNotify) freshNotify->close();
+                        appendDiag("notify_recreate_failed");
+                    } else {
+                        appendDiag("tunnel_closed");
+                    }
                     break;
                 }
 
                 const auto msg = parseNotificationPlist(raw);
                 if (!msg) { syncTrace("notify.parseFailed.bytes", static_cast<long long>(raw.size())); break; }
                 const auto cmd = msg->find("Command");
-                if (cmd == "ProxyDeath") { syncTrace("notify.proxyDeath"); break; }
+                if (cmd == "ProxyDeath") { syncTrace("notify.proxyDeath"); appendDiag("notify_proxy_death"); break; }
                 if (cmd == "RelayNotification") {
                     const auto name = msg->find("Name");
                     syncTrace(name == "com.apple.pasteboard.notify.changed" ? "notify.pasteboardChanged" : "notify.other");
                     if (name == "com.apple.pasteboard.notify.changed" ||
                         name == "com.apple.mobile.keybagd.lock_status" ||
                         name == "com.apple.springboard.lockstate") {
-                        if (!pullAndApply(*session, true)) break;
+                        const bool apply = receiveEnabled_.load(std::memory_order_acquire);
+                        if (!pullAndApply(*session, apply)) break;
                     }
                 }
             }
 
             syncTrace("session.ended");
+            appendDiag("session_ended");
             {
                 std::lock_guard lock(sessionMutex_);
                 if (activeSession_ == session) activeSession_.reset();
             }
             closeActiveSession(session);
-
-            if (std::chrono::steady_clock::now() - connectedAt >= std::chrono::seconds(5)) {
-                backoffMs = 1000;
-            }
-            return;
+            return Outcome::connectedEnded;
         }
+        if (sawDdiMissing) return Outcome::ddiMissing;
+        if (sawPasteboardUnavailable) return Outcome::pasteboardUnavailable;
+        return Outcome::endpointUnreachable;
     } catch (...) {
+        return Outcome::endpointUnreachable;
     }
 }
 
+WindowsIPhoneClipboard::MetadataPollResult WindowsIPhoneClipboard::pullMetadataChangeId(ActiveSession& session) {
+    MetadataPollResult result;
+    std::lock_guard rpcLock(pullRpcMutex_);
+    if (session.broken.load(std::memory_order_acquire) || !session.stack) return result;
+
+    auto stream = session.stack->connect(session.pasteboardPort, 4000);
+    if (!stream) return result;
+
+    apple::RemoteXpcSession xpc(*stream);
+    if (!xpc.init(5000)) {
+        stream->close();
+        return result;
+    }
+    if (!xpc.sendObject(buildPasteboardPullRequest(true), true, 5000)) {
+        stream->close();
+        return result;
+    }
+    const auto reply = xpc.recvReply(5000);
+    stream->close();
+    if (!reply) return result;
+
+    result.transportOk = true;
+    const auto parsed = parsePasteboardPullReply(*reply);
+    if (parsed.status == PullReplyStatus::universalClipboardSkipped) {
+        result.universalClipboard = true;
+    } else {
+        result.changeId = parsed.changeId;
+    }
+    return result;
+}
+
 bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToClipboard) {
-    std::lock_guard rpcLock(pasteboardRpcMutex_);
+    std::lock_guard rpcLock(pullRpcMutex_);
     if (session.broken.load(std::memory_order_acquire) || !session.stack) return false;
+
+    const std::uint64_t pushGenAtStart = pushGeneration_.load(std::memory_order_acquire);
 
     auto stream = session.stack->connect(session.pasteboardPort, 5000);
     if (!stream) { syncTrace("pull.connectFailed"); return false; }
@@ -1108,22 +1354,41 @@ bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToCl
         }
     }
 
+    bool hasPending = false;
+    {
+        std::lock_guard plock(pushMutex_);
+        hasPending = pendingPushUtf8_.has_value();
+    }
+    const std::uint64_t currentGen = pushGeneration_.load(std::memory_order_acquire);
+    if (!shouldApplyPullResult(pushGenAtStart, currentGen, hasPending)) {
+        syncTrace("pull.discardedForNewerPush");
+        appendDiag("pull_discarded_newer_push");
+        return true;
+    }
+
     const auto wide = utf8ToStrictWide(parsed.textUtf8);
     if (!wide) return true;
     const bool written = writeWindowsClipboardText(*wide);
     syncTrace(written ? "pull.wroteWindowsClipboard.bytes" : "pull.windowsClipboardWriteFailed",
               static_cast<long long>(parsed.textUtf8.size()));
     if (written) {
-        std::lock_guard lock(stateMutex_);
-        lastPullHash_ = *hash;
-        lastPullAt_ = std::chrono::steady_clock::now();
-        hasLastPull_ = true;
+        {
+            std::lock_guard lock(stateMutex_);
+            lastPullHash_ = *hash;
+            lastPullAt_ = std::chrono::steady_clock::now();
+            hasLastPull_ = true;
+        }
+        {
+            std::lock_guard dlock(diagMutex_);
+            ++pulledCount_;
+        }
+        appendDiag("pull_applied");
     }
     return true;
 }
 
 bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const std::string& textUtf8) {
-    std::lock_guard rpcLock(pasteboardRpcMutex_);
+    std::lock_guard rpcLock(pushRpcMutex_);
     if (session.broken.load(std::memory_order_acquire) || !session.stack) return false;
 
     const auto hash = apple::crypto::sha256(
@@ -1162,9 +1427,15 @@ bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const st
     const auto* cmd = cmdVal ? cmdVal->asString() : nullptr;
     if (!cmd || *cmd != "SET_REPLY") {
         syncTrace(reply->find("error") ? "push.replyError" : "push.unexpectedReply");
+        appendDiag("push_reply_error");
         return false;
     }
     syncTrace("push.ok");
+    {
+        std::lock_guard dlock(diagMutex_);
+        ++pushedCount_;
+    }
+    appendDiag("push_ok");
 
     const auto cid = extractChangeId(*reply);
     if (!cid.empty()) {
@@ -1173,6 +1444,104 @@ bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const st
         hasLastChange_ = true;
     }
     return true;
+}
+
+IPhoneReconnectDecision computeIPhoneReconnectDecision(
+    IPhoneSessionAttemptOutcome outcome,
+    int consecutiveNoEndpointCount,
+    int currentBackoffMs) noexcept {
+    using Outcome = IPhoneSessionAttemptOutcome;
+    using Phase = IPhoneSyncPhase;
+
+    IPhoneReconnectDecision decision;
+    const int safeBackoff = currentBackoffMs < 1000 ? 1000 : currentBackoffMs;
+    switch (outcome) {
+    case Outcome::notPaired:
+        decision.phase = Phase::notPaired;
+        decision.stopCoordinator = true;
+        return decision;
+    case Outcome::legacyPairingNeedsRepair:
+        decision.phase = Phase::legacyPairingNeedsRepair;
+        decision.stopCoordinator = true;
+        return decision;
+    case Outcome::deviceIdentityMismatch:
+        decision.phase = Phase::identityMismatch;
+        decision.stopCoordinator = true;
+        return decision;
+    case Outcome::ddiMissing:
+        decision.phase = Phase::ddiMissing;
+        decision.stopCoordinator = false;
+        decision.nextWaitMs = 15000;
+        decision.nextBackoffMs = 4000;
+        decision.nextMissCount = consecutiveNoEndpointCount;
+        return decision;
+    case Outcome::pasteboardUnavailable:
+        decision.phase = Phase::pasteboardUnavailable;
+        decision.stopCoordinator = false;
+        decision.nextWaitMs = 5000;
+        decision.nextBackoffMs = 2000;
+        decision.nextMissCount = consecutiveNoEndpointCount;
+        return decision;
+    case Outcome::connectedEnded:
+        decision.phase = Phase::backoff;
+        decision.stopCoordinator = false;
+        decision.nextWaitMs = safeBackoff;
+        decision.nextBackoffMs = (std::min)(safeBackoff * 2, 4000);
+        decision.nextMissCount = 0;
+        return decision;
+    case Outcome::noEndpoint:
+    case Outcome::endpointUnreachable:
+        decision.stopCoordinator = false;
+        decision.nextMissCount = consecutiveNoEndpointCount + 1;
+        if (decision.nextMissCount >= 6) {
+            decision.phase = Phase::phoneAway;
+            decision.nextWaitMs = 30000;
+            decision.nextBackoffMs = 4000;
+        } else {
+            decision.phase = (outcome == Outcome::endpointUnreachable)
+                ? Phase::endpointUnreachable
+                : Phase::backoff;
+            decision.nextWaitMs = safeBackoff;
+            decision.nextBackoffMs = (std::min)(safeBackoff * 2, 4000);
+        }
+        return decision;
+    }
+    return decision;
+}
+
+bool shouldApplyPullResult(
+    std::uint64_t generationAtPullStart,
+    std::uint64_t currentGeneration,
+    bool hasPendingPush) noexcept {
+    return generationAtPullStart == currentGeneration && !hasPendingPush;
+}
+
+std::string sanitizeDiagnosticEvent(std::string_view tag, long long code) {
+    std::string cleanTag;
+    cleanTag.reserve(tag.size());
+    for (char ch : tag) {
+        const unsigned char uch = static_cast<unsigned char>(ch);
+        if ((uch >= 'a' && uch <= 'z') || (uch >= 'A' && uch <= 'Z') ||
+            (uch >= '0' && uch <= '9') || uch == '_' || uch == '.' || uch == '-' || uch == ':') {
+            cleanTag.push_back(ch);
+        } else {
+            cleanTag.push_back('_');
+        }
+        if (cleanTag.size() >= 64) break;
+    }
+    if (cleanTag.empty()) return {};
+
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char ts[24]{};
+    std::snprintf(ts, sizeof ts, "%02u:%02u:%02u.%03u ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    std::string out(ts);
+    out += cleanTag;
+    if (code >= 0) {
+        out += " code=";
+        out += std::to_string(code);
+    }
+    return out;
 }
 
 } // namespace dk::win32

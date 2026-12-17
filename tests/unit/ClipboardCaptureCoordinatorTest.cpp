@@ -59,17 +59,42 @@ public:
     }
 };
 
+struct FakeAdmission final : dk::ICaptureAdmission {
+    bool excluded = false;
+    bool uncertain = false;
+    bool syncAllowed(const dk::ClipboardCaptureToken&) override { return !excluded; }
+    dk::sync::CaptureSource source(const dk::ClipboardCaptureToken&) override {
+        dk::sync::CaptureSource s{"win32:notepad.exe"};
+        s.uncertainOwner = uncertain;
+        return s;
+    }
+};
+
+struct FakeCommitPort final : dk::sync::ICaptureCommitPort {
+    int permitsCalls = 0;
+    int newLocalCommits = 0;
+    std::uint64_t observation() const noexcept override { return 1; }
+    bool permits(std::uint64_t, const dk::sync::CaptureSource&, const dk::ClipboardPayload&) noexcept override {
+        ++permitsCalls;
+        return true;
+    }
+    bool committed(const dk::sync::LocalCaptureCommit& record, const dk::ClipboardPayload&) noexcept override {
+        if (record.kind == dk::sync::LocalCommitKind::newLocal) ++newLocalCommits;
+        return true;
+    }
+};
+
 void testMobileCapture() {
-    struct Admission final : dk::ICaptureAdmission {
-        bool excluded = false;
-        bool syncAllowed(const dk::ClipboardCaptureToken&) override { return !excluded; }
-        dk::sync::CaptureSource source(const dk::ClipboardCaptureToken&) override { return {"win32:notepad.exe"}; }
-    } admission;
+    FakeAdmission admission;
     struct Store final : dk::ILocalClipboardStore {
         bool partial = false;
+        bool lastLocalOnly = false;
         dk::LocalSaveStatus status = dk::LocalSaveStatus::inserted;
         bool prepareLocal(dk::LocalClipboardRecord& record) override { record.partial = partial; return true; }
-        dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord&) override { return {status, 1, 0}; }
+        dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord& record) override {
+            lastLocalOnly = record.localOnly;
+            return {status, 1, 0};
+        }
     } store;
     struct Sink final : dk::ILocalTextSyncSink {
         int published = 0;
@@ -80,36 +105,74 @@ void testMobileCapture() {
     } sink;
     FakePort port;
     FakeReader reader;
+    FakeCommitPort syncCommit;
+    std::atomic_bool includePrivacy{true};
     dk::sync::CapturePolicy policy;
     policy.allowed = {"win32:notepad.exe"};
     policy.images = true;
-    dk::NativeCapturePipeline pipeline(port, reader, admission, store, policy, nullptr, {}, &sink);
+    dk::NativeCapturePipeline pipeline(port, reader, admission, store, policy, &syncCommit, "profile-a", &sink, &includePrivacy);
     auto capture = [&](bool manual = false) {
         ++port.observation.token.generation;
         return pipeline.capture([](std::int64_t) {}, nullptr, manual);
     };
 
-    assert(capture().status == dk::LocalSaveStatus::inserted && sink.published == 1);
+    assert(capture().status == dk::LocalSaveStatus::inserted && sink.published == 1 && syncCommit.permitsCalls == 1 && syncCommit.newLocalCommits == 1);
     // The default Windows reader may provide an eligible named representation.
     reader.namedText = true;
     store.status = dk::LocalSaveStatus::duplicate;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 2 && syncCommit.permitsCalls == 2 && syncCommit.newLocalCommits == 1);
     assert(capture(true).status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+
+    // P2-2: Password-manager privacy marker (syncAllowed()==false) allows iPhone plain-text projection
+    // when includePrivacy=true, while staying excluded from cloud/multi-PC sync (localOnly = true, permits/commits unchanged).
+    store.status = dk::LocalSaveStatus::inserted;
     admission.excluded = true;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+    assert(capture().status == dk::LocalSaveStatus::inserted && sink.published == 3 && store.lastLocalOnly && syncCommit.permitsCalls == 2 && syncCommit.newLocalCommits == 1);
+    store.status = dk::LocalSaveStatus::duplicate;
+
+    // P2-2: Disabling includePrivacy blocks privacy-marked captures from iPhone sync too.
+    includePrivacy.store(false);
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
     admission.excluded = false;
+
+    // Uncertain owner stays blocked regardless of includePrivacy (both at admission and pipeline gate).
+    admission.uncertain = true;
+    includePrivacy.store(true);
+    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 3);
+    includePrivacy.store(false);
+    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 3);
+    admission.uncertain = false;
+    includePrivacy.store(true);
+
+    // Also verify uncertainOwner stays blocked inside a pipeline with allLocalApplications = true.
+    {
+        dk::sync::CapturePolicy localAllPolicy = policy;
+        localAllPolicy.allLocalApplications = true;
+        dk::NativeCapturePipeline localAllPipeline(port, reader, admission, store, localAllPolicy, &syncCommit, "profile-a", &sink, &includePrivacy);
+        admission.uncertain = true;
+        ++port.observation.token.generation;
+        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+        includePrivacy.store(false);
+        ++port.observation.token.generation;
+        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+        admission.uncertain = false;
+        includePrivacy.store(true);
+    }
+
     // An incomplete read of other formats (e.g. app-private formats Windows 11 Notepad
     // adds) keeps the record local-only, but the plain-text projection still reaches
     // text sinks: they never receive anything except that text.
     store.partial = true;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
-    // Privacy markers still win over partial captures.
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 4);
+    // Privacy markers obey includePrivacy even over partial captures.
+    includePrivacy.store(false);
     admission.excluded = true;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 4);
     admission.excluded = false;
+    includePrivacy.store(true);
     store.partial = false;
     store.status = dk::LocalSaveStatus::failed;
-    assert(capture().status == dk::LocalSaveStatus::failed && sink.published == 3);
+    assert(capture().status == dk::LocalSaveStatus::failed && sink.published == 4);
 }
 }
 

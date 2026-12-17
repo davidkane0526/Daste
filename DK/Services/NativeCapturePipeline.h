@@ -2,6 +2,7 @@
 #include "CaptureWriter.h"
 #include "CaptureSourcePolicy.h"
 #include "CaptureCommitPort.h"
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -30,6 +31,7 @@ class NativeCapturePipeline{
  ClipboardCaptureToken last_{};LocalSaveResult lastResult_{};
  sync::ICaptureCommitPort* syncCommit_=nullptr;std::string profile_;
  ILocalTextSyncSink* mobile_=nullptr;
+ const std::atomic_bool* mobileIncludePrivacy_=nullptr;
  std::unique_ptr<CaptureWriter> writer_;
  struct Pending {
   ClipboardCaptureToken token;
@@ -67,8 +69,8 @@ public:
    return result;
   }catch(...){return LocalSaveResult{LocalSaveStatus::failed};}
  }
- NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={},ILocalTextSyncSink* mobile=nullptr)
- :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)),mobile_(mobile){}
+ NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={},ILocalTextSyncSink* mobile=nullptr,const std::atomic_bool* mobileIncludePrivacy=nullptr)
+ :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)),mobile_(mobile),mobileIncludePrivacy_(mobileIncludePrivacy){}
  // Selection shortcuts reuse a committed exact observation; explicit
  // manual saves retain their separate behavior.
  LocalSaveResult committedSelection(const ClipboardCaptureToken& token)const noexcept{return last_.matches(token)?lastResult_:LocalSaveResult{LocalSaveStatus::rejected};}
@@ -93,8 +95,12 @@ public:
    if(!privacyAllowsSync){record.localOnly=true;record.namedSyncEligible=false;}
    // Plain-text phone sync (iPhone CoreDevice) only ever receives the UTF-16LE projection,
    // so an incomplete read of unrelated rich or app-private formats must not block it.
-   // Privacy markers (configurable), uncertain owners and manual saves are enforced below.
-   const bool textSinkEligible=privacyAllowsSync&&record.payload.contains(ClipboardFormatId::unicodeText);
+   // Uncertain owners and manual saves always remain blocked; password-manager privacy
+   // markers may optionally still project plain text to iPhone when enabled by the user
+   // while staying excluded from local history/multi-PC sync (record.localOnly = true).
+   const bool allowPrivacyText=!mobileIncludePrivacy_||mobileIncludePrivacy_->load(std::memory_order_acquire);
+   const bool mobilePrivacyAllows=!source.uncertainOwner&&((!source.privacyExcluded&&admission_.syncAllowed(observed.token))||allowPrivacyText);
+   const bool textSinkEligible=mobilePrivacyAllows&&record.payload.contains(ClipboardFormatId::unicodeText);
    // Privacy and data must agree at the end of the snapshot. Later clipboard
    // changes do not invalidate bytes already copied into our own memory.
    if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};

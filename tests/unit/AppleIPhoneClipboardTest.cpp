@@ -1,4 +1,5 @@
 #include "WindowsIPhoneClipboard.h"
+#include "WindowsIPhoneProbe.h"
 #include "AppleRemoteXpc.h"
 #include <cassert>
 #include <cstdint>
@@ -223,6 +224,68 @@ void testSetRequestRoundTrip() {
     }
 }
 
+void testPhase1HelpersAndState() {
+    // 1. DDI detection via RSD CoreDevice service prefix.
+    RsdHandshakeResult rsdEmpty;
+    rsdEmpty.services["com.apple.mobile.notification_proxy.shim.remote"] = {"", 1234, false};
+    assert(!hasCoreDeviceServices(rsdEmpty));
+
+    RsdHandshakeResult rsdReady = rsdEmpty;
+    rsdReady.services["com.apple.coredevice.deviceinfo"] = {"", 5678, true};
+    assert(hasCoreDeviceServices(rsdReady));
+
+    // 2. P1-3 stale-pull discard guard: any newer push generation or queued push blocks overwrite.
+    assert(shouldApplyPullResult(10, 10, false));
+    assert(!shouldApplyPullResult(10, 11, false));
+    assert(!shouldApplyPullResult(10, 10, true));
+
+    // 3. P1-2 reconnect backoff & state transitions.
+    using Outcome = IPhoneSessionAttemptOutcome;
+    using Phase = IPhoneSyncPhase;
+    {
+        auto d1 = computeIPhoneReconnectDecision(Outcome::noEndpoint, 0, 1000);
+        assert(!d1.stopCoordinator && d1.phase == Phase::backoff && d1.nextWaitMs == 1000 && d1.nextBackoffMs == 2000 && d1.nextMissCount == 1);
+        auto d5 = computeIPhoneReconnectDecision(Outcome::endpointUnreachable, 4, 4000);
+        assert(!d5.stopCoordinator && d5.phase == Phase::endpointUnreachable && d5.nextWaitMs == 4000 && d5.nextMissCount == 5);
+        auto d6 = computeIPhoneReconnectDecision(Outcome::noEndpoint, 5, 4000);
+        assert(!d6.stopCoordinator && d6.phase == Phase::phoneAway && d6.nextWaitMs == 30000 && d6.nextMissCount == 6);
+        auto dDdi = computeIPhoneReconnectDecision(Outcome::ddiMissing, 2, 1000);
+        assert(!dDdi.stopCoordinator && dDdi.phase == Phase::ddiMissing && dDdi.nextWaitMs == 15000);
+        auto dFatal = computeIPhoneReconnectDecision(Outcome::deviceIdentityMismatch, 1, 1000);
+        assert(dFatal.stopCoordinator && dFatal.phase == Phase::identityMismatch);
+        auto dLegacy = computeIPhoneReconnectDecision(Outcome::legacyPairingNeedsRepair, 0, 1000);
+        assert(dLegacy.stopCoordinator && dLegacy.phase == Phase::legacyPairingNeedsRepair);
+    }
+
+    // 4. Sanitized diagnostics strip untrusted control / non-ASCII characters.
+    {
+        const auto ev = sanitizeDiagnosticEvent("poll_fail\nsecret=1\t中文", 3);
+        assert(ev.find('\n') == std::string::npos);
+        assert(ev.find('\t') == std::string::npos);
+        assert(ev.find("poll_fail") != std::string::npos);
+        assert(ev.find("code=3") != std::string::npos);
+        for (unsigned char ch : ev) {
+            assert(ch >= 0x20 && ch <= 0x7E);
+        }
+    }
+
+    // 5. Runtime send/receive toggles and snapshot defaults.
+    {
+        WindowsIPhoneClipboard svc;
+        auto snap = svc.snapshot();
+        assert(snap.phase == Phase::stopped);
+        assert(snap.sendEnabled && snap.receiveEnabled);
+        svc.setSendEnabled(false);
+        svc.setReceiveEnabled(false);
+        snap = svc.snapshot();
+        assert(!snap.sendEnabled && !snap.receiveEnabled);
+        assert(!snap.recentDiagnostics.empty());
+    }
+
+    // 6. Non-invasive local environment probe does not crash or touch hardware.
+    (void)probeIPhoneEnvironment();
+}
+
 } // namespace
 
 int main() {
@@ -230,6 +293,7 @@ int main() {
     testPullRequestEncoding();
     testPullReplyParsing();
     testSetRequestRoundTrip();
+    testPhase1HelpersAndState();
     std::cout << "apple_iphone_clipboard_test PASSED\n";
     return 0;
 }

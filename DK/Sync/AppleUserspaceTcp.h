@@ -95,6 +95,7 @@ private:
 
     bool sendRawPacket(std::span<const std::uint8_t> pkt, int timeoutMs);
     void handleIncomingPacket(std::span<const std::uint8_t> pkt, int timeoutMs);
+    void sweepClosedStreamsLocked() noexcept;
     bool waitStream(VirtualTcpStream::ControlBlock& cb, int timeoutMs, const std::function<bool()>& pred);
 
     IIpv6PacketCarrier& carrier_;

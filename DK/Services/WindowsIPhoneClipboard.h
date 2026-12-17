@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -43,9 +44,68 @@ PullReplyInfo parsePasteboardPullReply(const sync::apple::XpcValue& reply);
 sync::apple::XpcValue buildPasteboardPullRequest(bool allPromised);
 sync::apple::XpcValue buildPasteboardSetRequest(std::string_view textUtf8);
 
+enum class IPhoneSyncPhase {
+    stopped,
+    notPaired,
+    legacyPairingNeedsRepair,
+    identityMismatch,
+    ddiMissing,
+    pasteboardUnavailable,
+    discovering,
+    connecting,
+    connected,
+    endpointUnreachable,
+    phoneAway,
+    backoff
+};
+
+struct IPhoneSyncSnapshot {
+    IPhoneSyncPhase phase = IPhoneSyncPhase::stopped;
+    std::string deviceName;
+    std::string deviceModel;
+    std::string lastEndpoint;
+    bool sendEnabled = true;
+    bool receiveEnabled = true;
+    std::uint64_t pushedCount = 0;
+    std::uint64_t pulledCount = 0;
+    std::vector<std::string> recentDiagnostics;
+};
+
+enum class IPhoneSessionAttemptOutcome {
+    connectedEnded,
+    notPaired,
+    legacyPairingNeedsRepair,
+    deviceIdentityMismatch,
+    ddiMissing,
+    pasteboardUnavailable,
+    noEndpoint,
+    endpointUnreachable
+};
+
+struct IPhoneReconnectDecision {
+    IPhoneSyncPhase phase = IPhoneSyncPhase::backoff;
+    bool stopCoordinator = false;
+    int nextWaitMs = 1000;
+    int nextBackoffMs = 1000;
+    int nextMissCount = 0;
+};
+
+IPhoneReconnectDecision computeIPhoneReconnectDecision(
+    IPhoneSessionAttemptOutcome outcome,
+    int consecutiveNoEndpointCount,
+    int currentBackoffMs) noexcept;
+
+bool shouldApplyPullResult(
+    std::uint64_t generationAtPullStart,
+    std::uint64_t currentGeneration,
+    bool hasPendingPush) noexcept;
+
+std::string sanitizeDiagnosticEvent(std::string_view tag, long long code = -1);
+
 class WindowsIPhoneClipboard final : public dk::ILocalTextSyncSink {
 public:
     static constexpr std::size_t maxTextBytes = 65536;
+    static constexpr std::size_t maxDiagEntries = 32;
     static constexpr auto echoSuppressionWindow = std::chrono::seconds(120);
 
     WindowsIPhoneClipboard() = default;
@@ -59,21 +119,46 @@ public:
 
     void publish(const sync::CaptureSource& source, const ClipboardPayload& payload) noexcept override;
 
+    void setSendEnabled(bool enabled) noexcept;
+    void setReceiveEnabled(bool enabled) noexcept;
+    bool sendEnabled() const noexcept { return sendEnabled_.load(std::memory_order_acquire); }
+    bool receiveEnabled() const noexcept { return receiveEnabled_.load(std::memory_order_acquire); }
+    void setPolicy(sync::CapturePolicy policy);
+
+    void notifyPowerResumed() noexcept;
+    void notifyNetworkChanged() noexcept;
+    void requestReconnectNow() noexcept;
+
+    IPhoneSyncSnapshot snapshot() const;
+
 private:
     struct ActiveSession;
+    struct MetadataPollResult {
+        bool transportOk = false;
+        bool universalClipboard = false;
+        std::string changeId;
+    };
 
     void runCoordinator();
     void runPusher();
-    void runOneSession(const std::string& explicitEndpoint, int& backoffMs);
+    IPhoneSessionAttemptOutcome runOneSession(const std::string& explicitEndpoint);
+    MetadataPollResult pullMetadataChangeId(ActiveSession& session);
     bool pullAndApply(ActiveSession& session, bool applyToClipboard);
     bool pushPendingToPhone(ActiveSession& session, const std::string& textUtf8);
     void closeActiveSession(std::shared_ptr<ActiveSession> session) noexcept;
+    void setPhase(IPhoneSyncPhase phase) noexcept;
+    void appendDiag(std::string_view tag, long long code = -1) noexcept;
+    void wakeCoordinator(std::string_view reasonTag) noexcept;
 
+    mutable std::mutex policyMutex_;
     sync::CapturePolicy policy_{};
     std::string explicitEndpoint_;
 
     std::atomic_bool running_{false};
     std::atomic_bool stopRequested_{false};
+    std::atomic_bool sendEnabled_{true};
+    std::atomic_bool receiveEnabled_{true};
+    std::atomic<std::uint64_t> pushGeneration_{0};
 
     std::mutex sessionMutex_;
     std::shared_ptr<ActiveSession> activeSession_;
@@ -81,6 +166,10 @@ private:
     std::mutex pushMutex_;
     std::condition_variable pushCv_;
     std::optional<std::string> pendingPushUtf8_;
+
+    std::mutex coordMutex_;
+    std::condition_variable coordCv_;
+    bool wakeRequested_ = false;
 
     std::mutex stateMutex_;
     std::string lastChangeId_;
@@ -92,7 +181,17 @@ private:
     std::chrono::steady_clock::time_point lastPullAt_{};
     bool hasLastPull_ = false;
 
-    std::mutex pasteboardRpcMutex_;
+    mutable std::mutex diagMutex_;
+    IPhoneSyncPhase phase_ = IPhoneSyncPhase::stopped;
+    std::string diagDeviceName_;
+    std::string diagDeviceModel_;
+    std::string diagLastEndpoint_;
+    std::uint64_t pushedCount_ = 0;
+    std::uint64_t pulledCount_ = 0;
+    std::deque<std::string> recentDiagnostics_;
+
+    std::mutex pullRpcMutex_;
+    std::mutex pushRpcMutex_;
     std::thread coordinatorThread_;
     std::thread pusherThread_;
 };

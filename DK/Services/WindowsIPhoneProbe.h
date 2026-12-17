@@ -1,6 +1,7 @@
 #pragma once
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "../Sync/AppleRemotePairing.h"
 #include "../Sync/AppleRemoteXpc.h"
 #include <atomic>
 #include <cstdint>
@@ -18,6 +19,7 @@ enum class IPhoneProbeResult {
     multipleUsbDevices,
     missingTrust,
     usbTunnelUnavailable,
+    ddiRequired,
     pasteboardUnavailable,
     pasteboardAvailable,
     remotePairingAlreadySaved,
@@ -53,9 +55,29 @@ enum class IPhoneWifiVerifyResult {
     deviceIdentityMismatch,
     tunnelFailed,
     rsdFailed,
+    ddiRequired,
     pasteboardUnavailable,
     verified
 };
+
+struct IPhoneEnvironmentCheck {
+    bool ideviceFfiLoadable = false;
+    bool amdsServiceInstalled = false;
+    bool amdsServiceRunning = false;
+    bool usbmuxdPortListening = false;
+    sync::apple::PairingLoadStatus pairingStatus = sync::apple::PairingLoadStatus::notFound;
+    std::string deviceName;
+    std::string deviceModel;
+    std::string lastEndpoint;
+};
+
+// Pure helper: returns true if RSD announced at least one com.apple.coredevice.* service.
+// When false over an authenticated CoreDevice tunnel, iOS needs a Personalized DDI mounted.
+bool hasCoreDeviceServices(const sync::apple::RsdHandshakeResult& rsd) noexcept;
+
+// Non-invasive local Windows environment & pairing metadata inspection.
+// Never reads keys, altIRK, device IDs, or contacts any network peer.
+IPhoneEnvironmentCheck probeIPhoneEnvironment() noexcept;
 
 std::optional<IPhoneEndpoint> parseIPhoneEndpoint(
     std::string_view text, std::uint16_t defaultPort = 49152) noexcept;

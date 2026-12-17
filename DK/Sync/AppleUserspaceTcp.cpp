@@ -79,7 +79,7 @@ std::uint32_t randomSeq() noexcept {
 } // namespace
 
 struct VirtualTcpStream::ControlBlock {
-    enum class State { SynSent, SynReceived, Established, FinWait1, CloseWait, Closed };
+    enum class State { SynSent, SynReceived, Established, FinWait1, FinWait2, CloseWait, TimeWait, Closed };
 
     std::uint16_t localPort = 0;
     std::uint16_t remotePort = 0;
@@ -92,10 +92,14 @@ struct VirtualTcpStream::ControlBlock {
     bool peerFin = false;
     bool reset = false;
     bool closedByApp = false;
+    std::chrono::steady_clock::time_point closedAt{};
     std::deque<std::uint8_t> rxBuf;
 
     std::uint16_t localWindow() const noexcept {
-        if (rxBuf.size() >= kMaxRxBuffer) return 0;
+        if (closedByApp || state == State::FinWait1 || state == State::FinWait2 ||
+            state == State::TimeWait || state == State::Closed || rxBuf.size() >= kMaxRxBuffer) {
+            return 0;
+        }
         return static_cast<std::uint16_t>(std::min<std::size_t>(65535, kMaxRxBuffer - rxBuf.size()));
     }
 };
@@ -209,6 +213,7 @@ void VirtualTcpStream::close() noexcept {
         std::lock_guard lk(stack_.mutex_);
         if (cb_->closedByApp) return;
         cb_->closedByApp = true;
+        cb_->closedAt = std::chrono::steady_clock::now();
         if ((cb_->state == ControlBlock::State::Established ||
              cb_->state == ControlBlock::State::CloseWait ||
              cb_->state == ControlBlock::State::SynSent) && !stack_.stopped_) {
@@ -219,11 +224,20 @@ void VirtualTcpStream::close() noexcept {
                 cb_->localPort, cb_->remotePort,
                 cb_->sndNxt, cb_->rcvNxt, flags, 0, {}, {});
             if (flags & kTcpFin) ++cb_->sndNxt;
-            cb_->state = (cb_->state == ControlBlock::State::Established)
-                             ? ControlBlock::State::FinWait1
-                             : ControlBlock::State::Closed;
+            if (cb_->state == ControlBlock::State::Established) {
+                cb_->state = ControlBlock::State::FinWait1;
+            } else if (cb_->state == ControlBlock::State::CloseWait) {
+                cb_->state = ControlBlock::State::TimeWait;
+            } else {
+                cb_->state = ControlBlock::State::Closed;
+            }
         }
-        stack_.streams_.erase({cb_->localPort, cb_->remotePort});
+        // Keep closing/TimeWait control blocks until the 5s sweep so peer FIN/ACK
+        // does not get treated as an unknown tuple and answered with a spurious RST.
+        if (cb_->state == ControlBlock::State::SynSent) {
+            stack_.streams_.erase({cb_->localPort, cb_->remotePort});
+        }
+        stack_.sweepClosedStreamsLocked();
     }
     stack_.cv_.notify_all();
     if (!finPkt.empty()) {
@@ -315,6 +329,24 @@ bool UserspaceTcpStack::sendRawPacket(std::span<const std::uint8_t> pkt, int tim
     return carrier_.sendPacket(pkt, timeoutMs);
 }
 
+void UserspaceTcpStack::sweepClosedStreamsLocked() noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = streams_.begin(); it != streams_.end();) {
+        const auto st = it->second->state;
+        const bool terminalOrClosing =
+            (st == VirtualTcpStream::ControlBlock::State::TimeWait ||
+             st == VirtualTcpStream::ControlBlock::State::Closed ||
+             st == VirtualTcpStream::ControlBlock::State::FinWait1 ||
+             st == VirtualTcpStream::ControlBlock::State::FinWait2);
+        if (terminalOrClosing && it->second->closedAt != std::chrono::steady_clock::time_point{} &&
+            (now - it->second->closedAt) >= std::chrono::seconds(5)) {
+            it = streams_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 bool UserspaceTcpStack::stepOnce(int timeoutMs) {
     Bytes pkt;
     bool timedOut = false;
@@ -324,6 +356,9 @@ bool UserspaceTcpStack::stepOnce(int timeoutMs) {
             stopped_ = true;
             for (auto& [k, cb] : streams_) cb->reset = true;
             cv_.notify_all();
+        } else {
+            std::lock_guard lk(mutex_);
+            sweepClosedStreamsLocked();
         }
         return timedOut; // true = keep running on timeout, false = carrier closed
     }
@@ -402,9 +437,21 @@ void UserspaceTcpStack::handleIncomingPacket(std::span<const std::uint8_t> pkt, 
         } else {
             auto& cb = *it->second;
             if (flags & kTcpRst) {
-                cb.reset = true;
-                cb.state = VirtualTcpStream::ControlBlock::State::Closed;
-                notify = true;
+                // RFC 5961 RST validation: exact rcvNxt resets; in-window other seq sends challenge ACK;
+                // outside window is silently dropped.
+                if (seq == cb.rcvNxt) {
+                    cb.reset = true;
+                    cb.state = VirtualTcpStream::ControlBlock::State::Closed;
+                    cb.closedAt = std::chrono::steady_clock::now();
+                    notify = true;
+                } else if (cb.state != VirtualTcpStream::ControlBlock::State::SynSent) {
+                    const std::uint32_t win = std::max<std::uint32_t>(cb.localWindow(), 1u);
+                    const std::uint32_t rel = seq - cb.rcvNxt;
+                    if (rel > 0 && rel < win) {
+                        reply = buildTcpPacket(localPort, remotePort, cb.sndNxt, cb.rcvNxt,
+                                               kTcpAck, cb.localWindow(), {}, {});
+                    }
+                }
             } else if (cb.state == VirtualTcpStream::ControlBlock::State::SynSent) {
                 if ((flags & (kTcpSyn | kTcpAck)) == (kTcpSyn | kTcpAck) && ack == cb.sndNxt) {
                     cb.sndUna = ack;
@@ -417,6 +464,7 @@ void UserspaceTcpStack::handleIncomingPacket(std::span<const std::uint8_t> pkt, 
                     notify = true;
                 }
             } else {
+                bool needAck = false;
                 if (flags & kTcpAck) {
                     const std::int32_t adv = static_cast<std::int32_t>(ack - cb.sndUna);
                     const std::int32_t rem = static_cast<std::int32_t>(cb.sndNxt - ack);
@@ -424,36 +472,59 @@ void UserspaceTcpStack::handleIncomingPacket(std::span<const std::uint8_t> pkt, 
                         cb.sndUna = ack;
                         notify = true;
                     }
+                    if (cb.state == VirtualTcpStream::ControlBlock::State::FinWait1 &&
+                        cb.sndUna == cb.sndNxt) {
+                        cb.state = VirtualTcpStream::ControlBlock::State::FinWait2;
+                    }
                     cb.peerWindow = window;
                 }
-                if (!data.empty()) {
-                    const std::int32_t rel = static_cast<std::int32_t>(cb.rcvNxt - seq);
-                    if (rel >= 0 && static_cast<std::size_t>(rel) < data.size()) {
-                        const auto fresh = data.subspan(static_cast<std::size_t>(rel));
+                if (seq != cb.rcvNxt) {
+                    // RFC 9293: ACK keepalive probes (seq == rcvNxt - 1, 0 data) and out-of-order segments.
+                    if (!data.empty() && !cb.closedByApp) {
+                        const std::int32_t rel = static_cast<std::int32_t>(cb.rcvNxt - seq);
+                        if (rel >= 0 && static_cast<std::size_t>(rel) < data.size()) {
+                            const auto fresh = data.subspan(static_cast<std::size_t>(rel));
+                            const std::size_t room = cb.rxBuf.size() < kMaxRxBuffer ? kMaxRxBuffer - cb.rxBuf.size() : 0;
+                            const std::size_t take = std::min(fresh.size(), room);
+                            cb.rxBuf.insert(cb.rxBuf.end(), fresh.begin(),
+                                            fresh.begin() + static_cast<std::ptrdiff_t>(take));
+                            cb.rcvNxt += static_cast<std::uint32_t>(take);
+                            notify = true;
+                        }
+                    }
+                    needAck = true;
+                } else if (!data.empty()) {
+                    if (!cb.closedByApp) {
                         const std::size_t room = cb.rxBuf.size() < kMaxRxBuffer ? kMaxRxBuffer - cb.rxBuf.size() : 0;
-                        const std::size_t take = std::min(fresh.size(), room);
-                        cb.rxBuf.insert(cb.rxBuf.end(), fresh.begin(),
-                                        fresh.begin() + static_cast<std::ptrdiff_t>(take));
+                        const std::size_t take = std::min(data.size(), room);
+                        cb.rxBuf.insert(cb.rxBuf.end(), data.begin(),
+                                        data.begin() + static_cast<std::ptrdiff_t>(take));
                         cb.rcvNxt += static_cast<std::uint32_t>(take);
                         notify = true;
                     }
-                    reply = buildTcpPacket(localPort, remotePort, cb.sndNxt, cb.rcvNxt,
-                                           kTcpAck, cb.localWindow(), {}, {});
+                    needAck = true;
                 }
-                if ((flags & kTcpFin) && !cb.peerFin) {
+                if (flags & kTcpFin) {
                     const std::uint32_t finSeq = seq + static_cast<std::uint32_t>(data.size());
-                    if (finSeq == cb.rcvNxt) {
+                    if (!cb.peerFin && finSeq == cb.rcvNxt) {
                         cb.rcvNxt += 1;
                         cb.peerFin = true;
                         if (cb.state == VirtualTcpStream::ControlBlock::State::Established) {
                             cb.state = VirtualTcpStream::ControlBlock::State::CloseWait;
-                        } else if (cb.state == VirtualTcpStream::ControlBlock::State::FinWait1) {
-                            cb.state = VirtualTcpStream::ControlBlock::State::Closed;
+                        } else if (cb.state == VirtualTcpStream::ControlBlock::State::FinWait1 ||
+                                   cb.state == VirtualTcpStream::ControlBlock::State::FinWait2) {
+                            cb.state = VirtualTcpStream::ControlBlock::State::TimeWait;
+                            cb.closedAt = std::chrono::steady_clock::now();
                         }
-                        reply = buildTcpPacket(localPort, remotePort, cb.sndNxt, cb.rcvNxt,
-                                               kTcpAck, cb.localWindow(), {}, {});
+                        needAck = true;
                         notify = true;
+                    } else if (cb.peerFin) {
+                        needAck = true;
                     }
+                }
+                if (needAck) {
+                    reply = buildTcpPacket(localPort, remotePort, cb.sndNxt, cb.rcvNxt,
+                                           kTcpAck, cb.localWindow(), {}, {});
                 }
             }
         }
@@ -495,6 +566,7 @@ std::unique_ptr<VirtualTcpStream> UserspaceTcpStack::connect(std::uint16_t remot
     Bytes synPkt;
     {
         std::lock_guard lk(mutex_);
+        sweepClosedStreamsLocked();
         if (stopped_) return nullptr;
         std::uint16_t chosen = 0;
         for (int tries = 0; tries < 16384; ++tries) {

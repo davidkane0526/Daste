@@ -645,6 +645,7 @@ int showIPhoneProbe(bool pair=false){
  case IPhoneProbeResult::multipleUsbDevices:return warning(L"检测到多台 USB Apple 移动设备。请只保留要诊断的设备。");
  case IPhoneProbeResult::missingTrust:return warning(L"Apple 连接服务未提供 USB 信任记录。请解锁 iPhone，并在 Apple Devices 中完成信任后重试。");
  case IPhoneProbeResult::usbTunnelUnavailable:return warning(L"无法打开 iPhone 的 USB CoreDevice 会话。请检查解锁状态、USB 信任、iOS 版本和开发者模式。");
+ case IPhoneProbeResult::ddiRequired:return warning(L"USB CoreDevice 已连接，但尚未挂载 iOS 开发者镜像（DDI），剪贴板服务不可用。");
  case IPhoneProbeResult::pasteboardUnavailable:return warning(L"USB CoreDevice 已连接，但设备尚未公布剪贴板服务。请检查开发者模式和开发者服务准备状态。");
  case IPhoneProbeResult::pasteboardAvailable:
   MessageBoxW(nullptr,L"USB CoreDevice 已连接，设备已公布剪贴板服务。",L"Daste",MB_OK|MB_ICONINFORMATION);
@@ -689,6 +690,7 @@ int showIPhoneWifiVerify(std::wstring_view endpointW={}){
  case IPhoneWifiVerifyResult::deviceIdentityMismatch:return warning(L"无线对端身份校验失败：对端签名或设备标识与 USB 配对记录不一致，已拒绝连接。");
  case IPhoneWifiVerifyResult::tunnelFailed:return warning(L"已通过身份校验，但 TLS-PSK 加密隧道或 CoreDevice 数据通道建立失败。");
  case IPhoneWifiVerifyResult::rsdFailed:return warning(L"加密隧道已建立，但 RSD 服务发现失败。");
+ case IPhoneWifiVerifyResult::ddiRequired:return warning(L"CoreDevice 加密隧道已连接，但设备尚未挂载开发者镜像（DDI），无法启用剪贴板服务。");
  case IPhoneWifiVerifyResult::pasteboardUnavailable:return warning(L"CoreDevice 隧道已验证，但手机未公布剪贴板或通知代理服务，请解锁 iPhone 后重试。");
  case IPhoneWifiVerifyResult::verified:
   MessageBoxW(nullptr,L"iPhone 无线身份校验、TLS-PSK 加密隧道及 Pasteboard 服务验证全部通过。",L"Daste",MB_OK|MB_ICONINFORMATION);
