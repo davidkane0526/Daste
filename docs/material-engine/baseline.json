@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "generatedUtc": "2026-12-18T01:32:00+08:00",
+  "baselines": {
+    "audited_commit": "89a3ee653438fe098663082408e22a0321da1d80",
+    "origin_main_head": "89a3ee653438fe098663082408e22a0321da1d80",
+    "head_matches_audited": true,
+    "development_branch": "feat/native-material-engine",
+    "isolated_repo_path": "C:\\Users\\DK\\.gemini\\antigravity\\scratch\\Daste-material-engine",
+    "untouched_user_repo": "D:\\文稿\\ChatGPT\\Daste (e01ce0e + uncommitted iPhone sync)",
+    "untouched_installed_prod": "E:\\Daste (Alpha 203)",
+    "dnest_v106_zip_sha256": "4a81bb9507af0eb3346dbd603b344dcf970fefc3b66dd6dd9c4b409ce819b07d",
+    "alpha203_official_release": {
+      "tag": "v0.1.0-alpha.203",
+      "target_commitish": "6200176ed79e66c66f85b52d21c7d1cfbfb83347",
+      "setup_exe_bytes": 31777561,
+      "setup_exe_sha256": "4dec9e7ffe6744ca105a58cc76f595c40eca22a9bb9dabb0ed946bfd75f91adf",
+      "zip_bytes": 44161220,
+      "zip_sha256": "7db268977274750c92390322966c6e4045a84ce05da0fc3f285b1ef199f7fc77",
+      "daste_exe_bytes": 5927936,
+      "daste_exe_sha256": "aa94c484ced1ed14d682af4fae3f245eeecfa065a9d20e131c36a39c796b9a7f"
+    },
+    "group_a_repro": {
+      "daste_exe_bytes": 6433792,
+      "daste_exe_sha256": "16bcbbb0ef74c37efbe889ecb8a20b130bd7167a8709dcfc06936f05a5c6008e",
+      "zip_bytes": 44188965,
+      "zip_sha256": "354358cf84a3696bbfb9aa944106db2acfeaa7a3105d3168a4906c6d50d5848d",
+      "acrylic_runtime_files": 282,
+      "acrylic_runtime_bytes": 106567481
+    }
+  },
+  "environment": {
+    "os": "Microsoft Windows 11 家庭版 中文版",
+    "os_version": "10.0.26300",
+    "os_build": 26300,
+    "gpus": [
+      { "name": "Intel(R) UHD Graphics", "driver": "32.0.101.7095", "resolution": "2560x1600", "dpi": 144 },
+      { "name": "NVIDIA GeForce RTX 3060 Laptop GPU", "driver": "32.0.16.2140" }
+    ],
+    "display_hdr_capability": {
+      "topologyKnown": 1,
+      "advancedKnown": 1,
+      "hdrSignal": 5,
+      "hdrSignalName": "HdrSignal::Off",
+      "outputColor": 1,
+      "outputColorName": "OutputColor::SDR",
+      "whiteKnown": 1,
+      "bitsPerColor": 8,
+      "physical_hdr_acceptance_status": "NOT RUN (SDR panel; HDR inactive/unsupported)"
+    },
+    "windows_app_runtime_appx_preinstalled": true,
+    "inno_setup_installed": false,
+    "toolchain": {
+      "msvc": "19.52.37029.0 (VS 2026 / Toolset v145)",
+      "windows_sdk": "10.0.26100.0",
+      "cmake": "G:\\Visual Studio\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe",
+      "sqlite3_vcpkg": "3.55.0 x64-windows-static"
+    }
+  },
+  "performance_group_a": {
+    "iterations": 30,
+    "coldFirstPresentMsMedian": 996.16,
+    "coldFirstPresentMsP95": 1124.0,
+    "workingSetMbMedian": 141.8,
+    "workingSetMbP95": 142.72
+  },
+  "tests_m0": {
+    "standalone_native_package": "PASS (16.43s)",
+    "popup_material_policy": "PASS",
+    "hdr_policy": "PASS",
+    "windows_display_capability": "PASS",
+    "windows_composition_surface": "PASS",
+    "prompt_policy": "PASS",
+    "native_application_lifecycle": "PASS"
+  }
+}
