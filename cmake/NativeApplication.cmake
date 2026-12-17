@@ -1,13 +1,17 @@
 # Standalone target and install tree. No vendor checkout, MFC, staging or
 # legacy build script. The existing Windows CI also compiles this target.
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp)
+  DK/App/NativePanelMain.cpp DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsMobileClipboard.cpp
+  DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp
+  DK/Sync/AppleCrypto.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp
+  DK/Sync/AppleTlsPskTunnel.cpp DK/Sync/AppleUserspaceTcp.cpp
+  DK/UI/Renderer/LiquidGlass.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
   DASTE_STANDALONE_VERSION=186 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads
   d2d1 dwrite user32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
-  advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
+  advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi dnsapi winhttp httpapi dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 if(MSVC)
   target_compile_options(Daste PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)

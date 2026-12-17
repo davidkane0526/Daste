@@ -2,6 +2,8 @@
 #include "CaptureWriter.h"
 #include "CaptureSourcePolicy.h"
 #include "CaptureCommitPort.h"
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <optional>
 namespace dk {
@@ -12,6 +14,11 @@ public:
  virtual bool syncAllowed(const ClipboardCaptureToken&){return true;}
  virtual std::vector<std::uint8_t> icon(const ClipboardCaptureToken&){return {};}
 };
+class ILocalTextSyncSink {
+public:
+ virtual ~ILocalTextSyncSink()=default;
+ virtual void publish(const sync::CaptureSource&,const ClipboardPayload&)noexcept=0;
+};
 // Owner-thread snapshot/read; store and notification may run on a dedicated
 // capture worker. No window, Ditto, or database API in this coordinator.
 // Not activated beside the production legacy capture listener.
@@ -20,21 +27,24 @@ class NativeCapturePipeline{
  ILocalClipboardStore& store_;sync::CapturePolicy policy_;
  ClipboardCaptureToken last_{};LocalSaveResult lastResult_{};
  sync::ICaptureCommitPort* syncCommit_=nullptr;std::string profile_;
+ ILocalTextSyncSink* mobile_=nullptr;
  std::unique_ptr<CaptureWriter> writer_;
  struct Pending {
   ClipboardCaptureToken token;
   std::uint64_t ticket;
   bool permitted;
+  bool mobilePermitted;
   sync::CaptureSource source;
   std::shared_ptr<const LocalClipboardRecord> record;
   std::future<LocalSaveResult> saved;
  };
  std::optional<Pending> pending_;
- template<class Notify> void publish(LocalSaveResult result,const ClipboardCaptureToken& token,std::uint64_t ticket,bool permitted,
+ template<class Notify> void publish(LocalSaveResult result,const ClipboardCaptureToken& token,std::uint64_t ticket,bool permitted,bool mobilePermitted,
    const sync::CaptureSource& source,const LocalClipboardRecord& record,Notify& notify){
    using S=LocalSaveStatus;
    if(result.status==S::inserted||result.status==S::duplicate){
     last_=token;lastResult_=result;
+    if(mobilePermitted)mobile_->publish(source,record.payload);
     if(result.status==S::inserted){
      if(permitted)syncCommit_->committed({sync::LocalCommitKind::newLocal,ticket,profile_,result.id,result.revision,source},record.payload);
      try{notify(result.id);}catch(...){}
@@ -51,12 +61,12 @@ public:
   auto item=std::move(*pending_);pending_.reset();
   try{
    auto result=item.saved.get();
-   publish(result,item.token,item.ticket,item.permitted,item.source,*item.record,notify);
+   publish(result,item.token,item.ticket,item.permitted,item.mobilePermitted,item.source,*item.record,notify);
    return result;
   }catch(...){return LocalSaveResult{LocalSaveStatus::failed};}
  }
- NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={})
- :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)){}
+ NativeCapturePipeline(IClipboardCapturePort& p,IClipboardPayloadReader& r,ICaptureAdmission& a,ILocalClipboardStore& s,sync::CapturePolicy policy,sync::ICaptureCommitPort* syncCommit=nullptr,std::string profile={},ILocalTextSyncSink* mobile=nullptr)
+ :port_(p),reader_(r),admission_(a),store_(s),policy_(std::move(policy)),syncCommit_(syncCommit),profile_(std::move(profile)),mobile_(mobile){}
  // Selection shortcuts reuse a committed exact observation; explicit
  // manual saves retain their separate behavior.
  LocalSaveResult committedSelection(const ClipboardCaptureToken& token)const noexcept{return last_.matches(token)?lastResult_:LocalSaveResult{LocalSaveStatus::rejected};}
@@ -77,7 +87,12 @@ public:
    if(finalSource.id!=source.id||!sync::sourceAllowed(policy_,finalSource)||port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
    LocalClipboardRecord record{std::move(snapshot.payload),source.id,observed.observedAtUnixMs,std::move(snapshot.named),snapshot.namedSyncEligible&&!snapshot.localOnly,snapshot.localOnly};
    record.destinationGroup=group;record.partial=snapshot.partial;record.uncertainSource=source.uncertainOwner;
-   if(source.uncertainOwner||!admission_.syncAllowed(observed.token)){record.localOnly=true;record.namedSyncEligible=false;}
+   const bool privacyAllowsSync=!source.uncertainOwner&&!source.privacyExcluded&&admission_.syncAllowed(observed.token);
+   if(!privacyAllowsSync){record.localOnly=true;record.namedSyncEligible=false;}
+   // Text sinks (iPhone / phone HTTPS) only ever receive the plain-text projection, so an
+   // incomplete read of unrelated rich or app-private formats must not block them. Privacy
+   // markers, uncertain owners and manual saves still do.
+   const bool textSinkEligible=privacyAllowsSync&&record.payload.contains(ClipboardFormatId::unicodeText);
    // Privacy and data must agree at the end of the snapshot. Later clipboard
    // changes do not invalidate bytes already copied into our own memory.
    if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
@@ -88,17 +103,23 @@ public:
    try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed)record.sourceIcon=admission_.icon(observed.token);}catch(...){}
    if(cancel&&cancel->load())return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
+   const bool mobilePermitted=mobile_&&!manual&&textSinkEligible;
+   if(mobile_){
+    if(const char* t=std::getenv("DASTE_CI_CAPTURE_TRACE");t&&t[0]=='1'&&!t[1])
+     std::fprintf(stderr,"Mobile admission: permitted=%d manual=%d privacyAllows=%d hasText=%d localOnly=%d partial=%d named=%zu\n",
+      int(mobilePermitted),int(manual),int(privacyAllowsSync),int(record.payload.contains(ClipboardFormatId::unicodeText)),int(record.localOnly),int(record.partial),record.named.size());
+   }
    if(writer_&&!manual&&!cancel){
     std::size_t bytes=0;
     for(const auto& item:record.named)bytes+=item.bytes.size();
     if(bytes<=ClipboardPayload::maxBytes){
      auto owned=std::make_shared<const LocalClipboardRecord>(std::move(record));
-     pending_.emplace(Pending{observed.token,ticket,permitted,std::move(source),owned,writer_->submit(owned)});
+     pending_.emplace(Pending{observed.token,ticket,permitted,mobilePermitted,std::move(source),owned,writer_->submit(owned)});
      return {S::queued};
     }
    }
    auto result=store_.saveLocal(record);
-   publish(result,observed.token,ticket,permitted,source,record,notify);
+   publish(result,observed.token,ticket,permitted,mobilePermitted,source,record,notify);
    return result;
   }catch(...){return {S::failed};}
  }

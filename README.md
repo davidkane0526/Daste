@@ -10,6 +10,10 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 新用户的历史保存在 %LOCALAPPDATA%\Daste\History.db。已有独立版历史会继续从原位置读取。旧版 Ditto 数据库请通过导入功能从备份副本迁移。不要同时运行两个剪贴板管理器。
 
+[iPhone 与 Windows 纯文本同步](docs/MOBILE_CLIPBOARD.md)说明如何配置 HTTPS 配对和 iPhone 快捷指令自动化，并列出真机验收步骤。
+
+[iPhone 原生配对与诊断](docs/IPHONE_COREDEVICE.md)说明如何检查 Apple USB 信任、完成 Daste 的 USB 配对，以及诊断同一 Wi-Fi 内的设备发现。
+
 ## 开发
 
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。

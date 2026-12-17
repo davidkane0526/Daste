@@ -37,6 +37,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  std::unique_ptr<Win32NativeRuntime> runtime_;
  NativeApplicationLifecycle lifecycle_;
  bool review_=false,uiOle_=false,namedCapture_=false;
+ ILocalTextSyncSink* mobile_;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
  static void committed(void*,std::int64_t)noexcept{
   dk::historyCommitted();
@@ -93,7 +94,7 @@ class Win32NativeAppHost final:private INativeApplicationParts {
    NativeSettingsStore settings(candidate_.path());
    if(settings.integer(u"DastePrimaryHotkey",-1)==-1&&!settings.setInteger(u"DastePrimaryHotkey",MAKEWORD(VK_OEM_3,HOTKEYF_CONTROL))){lease_.reset();return false;}
    platform_=std::make_unique<Win32NativePlatform>(candidate_.path(),nativePath(candidate_.path()));
-   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_,platform_->captureStatus().captureEnabled());
+   runtime_=std::make_unique<Win32NativeRuntime>(candidate_.path(),platform_->ports(),policy_,committed,nullptr,&sync::autoCaptureMailbox.commitPort(),namedCapture_,platform_->captureStatus().captureEnabled(),mobile_);
    if(lifecycle_.start(true,true)){
     if(remember&&(!win32::saveStandaloneNamedConsent(candidate_,approved,namedCapture_)||!win32::saveStandalonePolicy(candidate_,approved))){stop();return false;}
     return true;
@@ -124,8 +125,8 @@ class Win32NativeAppHost final:private INativeApplicationParts {
   runtime_.reset();platform_.reset();lease_.reset();return false;
  }
 public:
- Win32NativeAppHost(const std::wstring& source,const std::wstring& candidate,INativeApplicationUi& ui,HICON icon,sync::CapturePolicy policy,bool namedCapture=false)
- :ui_(ui),icon_(icon),source_(source),candidate_(candidate),policy_(std::move(policy)),lifecycle_(*this),namedCapture_(namedCapture){}
+ Win32NativeAppHost(const std::wstring& source,const std::wstring& candidate,INativeApplicationUi& ui,HICON icon,sync::CapturePolicy policy,bool namedCapture=false,ILocalTextSyncSink* mobile=nullptr)
+ :ui_(ui),icon_(icon),source_(source),candidate_(candidate),policy_(std::move(policy)),lifecycle_(*this),namedCapture_(namedCapture),mobile_(mobile){}
  ~Win32NativeAppHost(){stop();}
  Win32NativeAppHost(const Win32NativeAppHost&)=delete;
  Win32NativeAppHost& operator=(const Win32NativeAppHost&)=delete;

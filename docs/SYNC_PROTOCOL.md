@@ -199,3 +199,14 @@ The singleton sync preference row defaults to disabled. Sending local captures a
 ## Alpha 123 — Secure Sync settings integration
 
 The Secure Sync page reads the local device ID/name and default-off consent from the sidecar using a dedicated background task. The worker owns its SQLite connection and returns an immutable value snapshot; the UI rechecks the active history database path before applying it. A local device-name edit is persisted to the sidecar. The UI explicitly reports that the transport is not connected. Sending and receive-to-clipboard remain disabled and are not user-toggleable until pairing and transport are implemented.
+# 手机快捷指令 HTTPS 接口
+
+独立 Windows 版会在用户显式传入 `--mobile-sync <host:port>` 时，通过 Windows HTTP.sys 暴露 `/daste-mobile/v1/`。该接口使用受信任的 HTTPS 服务器证书和单台手机的 256 位随机配对密钥（`Authorization: Bearer …`）。本机密钥由用户范围的 DPAPI 保护，退出后可重置密钥。此接口拥有独立的身份与短时内存状态。
+
+| 方法和路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /daste-mobile/v1/pull` | 无请求体 | JSON，含最新待发送项的 `id` 和 `base64`，无可收取项时两者为空 |
+| `POST /daste-mobile/v1/ack` | `X-Daste-Clip` 为已写入 iPhone 剪贴板的响应 ID，请求体为空或 `{}` | `{"ok":true}`，仅清除 ID 匹配的当前待发送项 |
+| `POST /daste-mobile/v1/push` | `X-Daste-Event` 为 64 个十六进制字符的事件 ID，请求体为无换行的标准 Base64 编码 UTF-8 文本 | `{"ok":true}`，表示 Windows 剪贴板已写入或由去重规则跳过 |
+
+文本换算成 Windows 的 UTF-16LE（含终止符）最多 64 KiB，HTTP 实体最多 128 KiB。手机提交的空文本、嵌入 NUL、非法 Unicode 和含配对标记的内容被拒绝。Windows 只发布已提交且符合独立应用白名单、既有本地规则和自动同步隐私条件的本地文本观察。手机重试通过最近 64 个事件 ID 去重，最近 8 个已提供给手机的待发送值在有效期内跳过回传。待发送项十分钟后不可取，且每次会话只保留最新一条。手机成功写入 Windows 剪贴板时，此前待发送的 Windows 文本随之作废。Windows 收到的剪贴板写入带忽略标记。HTTPS 访问日志与剪贴板负载记录均不由 Daste 启用。设置与验收见 [iPhone 与 Windows 剪贴板同步](MOBILE_CLIPBOARD.md)。

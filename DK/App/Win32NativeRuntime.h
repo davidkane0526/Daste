@@ -15,6 +15,7 @@ class Win32NativeRuntime{
  sync::CapturePolicy policy_;
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_;void* context_;sync::ICaptureCommitPort* sync_;
+ ILocalTextSyncSink* mobile_;
  DWORD owner_=GetCurrentThreadId();
  std::thread capture_;
  std::atomic_bool stop_{false},running_{false};std::atomic<std::uint64_t> saveRequested_{0};
@@ -26,10 +27,10 @@ class Win32NativeRuntime{
  bool namedCapture_=false;const std::atomic_bool* enabled_=nullptr;
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
-                    Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* sync=nullptr,bool namedCapture=false,const std::atomic_bool* enabled=nullptr)
+                    Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* sync=nullptr,bool namedCapture=false,const std::atomic_bool* enabled=nullptr,ILocalTextSyncSink* mobile=nullptr)
  :path_(std::move(path)),
   backend_(std::make_unique<NativeBackend>(path_,NativeBackendPorts{ports.settings,ports.location,ports.shortcuts,ports.startup,ports.capture,ports.engine,writer_})),
-  policy_(std::move(policy)),notify_(notify),context_(context),sync_(sync),namedCapture_(namedCapture),enabled_(enabled){}
+  policy_(std::move(policy)),notify_(notify),context_(context),sync_(sync),mobile_(mobile),namedCapture_(namedCapture),enabled_(enabled){}
  ~Win32NativeRuntime(){stop();}
  Win32NativeRuntime(const Win32NativeRuntime&)=delete;
  Win32NativeRuntime& operator=(const Win32NativeRuntime&)=delete;
@@ -43,7 +44,7 @@ public:
     bool signalled=false;
     try{
      NativeHistoryStore store(path_,false);
-     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_);
+     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_,mobile_);
      session.startWriter([this]{return std::make_unique<NativeHistoryStore>(path_,false);});
      const bool started=session.start(true);running_.store(started);ready.set_value(started);signalled=true;
      if(started){
