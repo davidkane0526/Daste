@@ -1,44 +1,67 @@
 # iPhone CoreDevice 无线同步架构与验证状态
 
-Daste 采用**纯 C++20** 原生协议栈实现免快捷指令的 iPhone <-> Windows 同一局域网双向剪贴板自动同步：
-- USB 一次性建信阶段仍复用同目录的 `idevice_ffi.dll`（`lockdownd` 开启 Wi-Fi 连接并通过 `core_device_proxy` 转发隧道 TCP 流），在其上由 Daste 原生 `UserspaceTcpStack` + `RemoteXpcSession` + `AppleRemotePairingClient` 完成 Pair-Setup M6 签名验证与公钥固定。
-- 无线重连、身份校验、TLS-PSK 隧道与剪贴板服务 **完全使用纯 C++20 + Windows 原生 API（`bcrypt.dll`、`crypt32.dll`、`ws2_32.dll`、`dnsapi.dll`）**，不依赖 OpenSSL 或额外 Rust 运行时。
+Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同一局域网双向纯文本剪贴板同步（Daste 原生 Win32 / Direct2D 面板与四步配对向导直接管理，亦支持命令行工具）：
+- **USB 一次性建信**：复用同目录的 `idevice_ffi.dll`（`idevice` 项目，MIT 许可证；仅用于 `lockdownd` 开启 `EnableWifiConnections` 与 `core_device_proxy` 隧道转发）。其上由 Daste 原生 C++20 `UserspaceTcpStack` + `RemoteXpcSession` + `AppleRemotePairingClient` 完成 Pair-Setup M6 签名验证与设备公钥固定。
+- **无线重连、Cryptex1 DDI 准备与剪贴板服务**：完全使用**纯 C++20 + Windows 原生 API（`bcrypt.dll`、`crypt32.dll`、`ws2_32.dll`、`dnsapi.dll`、`iphlpapi.dll`、`winhttp.dll`）**，不依赖 OpenSSL、Python、Qt、Electron 或 WebView2。
 
-## 配对记录与无线身份校验
+---
 
-1. `--iphone-pair-usb` 将 USB 配对所得数据保存为 DPAPI v2 记录（`%LOCALAPPDATA%\Daste\iPhonePairing.dpapi`）：
-   - `hostIdentifier` / `hostPublicKey` / `hostPrivateKey`
-   - `deviceIdentifier` / 固定的 **设备 Ed25519 长期公钥 (`devicePublicKey`)**
-   - 无线发现密钥 `altIRK`（用于 mDNS `_remotepairing._tcp.local.` `authTag` 校验）
-2. 无线建连执行严格的 Pair-Verify 校验：
-   - 仅当 Pair-Verify M2 解密后的 `peerId == deviceIdentifier` 且 Ed25519 签名对 `(yPub || peerId || xPub)` 验签通过时，才发送 M3 并建立 TLS 1.2 PSK (`0x00AF`) CDTunnel。
-   - 若检测到旧版 v1 配对记录（缺少设备公钥）或签名/身份不匹配，立即中止并提示通过 `--iphone-forget` 与 `--iphone-pair-usb` 重新 USB 配对，绝不静默降级或自动重配对。
+## 日常使用与原生 UI 引导
+
+- **设置页面（设置 > `iPhone 同步`）**：
+  - 总开关与实时连接状态展示（开机或正常启动独立版 Daste 时，如已配置并完成 v2 配对，将在后台自动连接）。
+  - **四步设置向导**：
+    1. **环境检查**：非侵入式检测同目录 `idevice_ffi.dll`、Apple Mobile Device Service 运行状态、本地 `27015` 端口监听及已保存的 DPAPI 配对元数据；提供微软商店 Apple Devices 入口及管理员启动服务入口。
+    2. **USB 信任与配对**：引导插线、解锁、信任、开启开发者模式（需 iOS 17.4+），完成 Pair-Setup 并固定设备 Ed25519 公钥。
+    3. **开发者服务（Cryptex1 DDI）**：检测 RSD 是否公布 `com.apple.coredevice.*`。首次下载前会明确征得用户同意：从 GitHub 镜像下载固定版本（`doronz88/DeveloperDiskImage@dcec53989fa57695c2b3d3e11c2585f4735b2fef`）5 个文件并通过内置 SHA-256 严格校验，缓存在 `%LOCALAPPDATA%\Daste\iPhoneDdi\cryptex-dcec5398\`，再向 Apple 签名服务器（`gs.apple.com`）申请个性化票据并通过 `cryptexd` 安装。支持开启「手机重启后自动恢复 DDI」。
+    4. **拔线无线验证**：验证无线隧道、RSD 握手及 `pasteboardservice` 可用性，通过后自动开启后台无线同步。
+  - **双向独立开关**：分别控制「发送到 iPhone」与「从 iPhone 接收」。
+  - **包括密码管理器复制的内容（默认开启）**：允许将系统剪贴板带隐私标记或已知密码管理器复制的**纯文本**单向投影至 iPhone；同时严格保持原有隔离边界——**绝不写入 Daste 本地历史数据库，也不进入其他多电脑端到端同步**；来源进程不明（`uncertainOwner`）与手动保存仍始终阻止。可在设置页随时关闭。
+  - **应用白/黑名单与手动 IP**：默认 `*`，可配置排除列表及可选手动端点；提供脱敏诊断信息复制与「遗忘此 iPhone」。
+- **托盘菜单集成**：显示防抖实时状态（抑制 < 3 秒的短暂重连闪烁），失连时提供「立即重连 iPhone」快捷项，并响应电源唤醒（`WM_POWERBROADCAST`）及网络接口变化（`NotifyIpInterfaceChange`）。
+
+---
+
+## 配对记录、连接稳定性与并发保护
+
+1. **DPAPI v2 配对记录**（`%LOCALAPPDATA%\Daste\iPhonePairing.dpapi`）：
+   - 严格校验 `peerId == deviceIdentifier` 与 Ed25519 `(yPub || peerId || xPub)` 签名，签名或标识不匹配时立即停止并提示用户重新 USB 配对，绝不静默降级。
+2. **协议栈与长连接稳定性**：
+   - `UserspaceTcpStack` 实现 RFC 9293 对 `seq != rcvNxt`（含无载荷 TCP 保活探测与乱序段）的 ACK 响应、RFC 5961 RST 序号校验及 `FinWait2`/`TimeWait` 优雅关闭，避免误发 RST。
+   - 会话主循环除监听 `notification_proxy` 外，每 2 秒执行一次轻量级 `allPromised` 元数据轮询（连续 3 次失败才判定隧道失活），`notifyStream` 单独断开且隧道存活时仅重建通知流。
+   - 连续 6 次未找到设备进入 30 秒可唤醒休眠等待（`phoneAway`），区分「未发现手机」与「发现但连不上（隔离/VPN）」。
+   - 读（`pullRpcMutex_`）与写（`pushRpcMutex_`）通道分离，并通过推送代数计数器防止在途 `PULL` 覆盖电脑刚复制的新文本。
+3. **脱敏诊断**：诊断环缓冲与 `DASTE_IPHONE_SYNC_TRACE` 仅记录阶段名与状态码，绝不记录剪贴板正文、密钥、配对记录、设备标识或手机原始响应；如曾使用早期本地快捷指令调试产物 `%LOCALAPPDATA%\Daste\MobileSync.key`，可自行手动删除。
+
+---
 
 ## 常用 CLI 命令
 
-- `Daste.exe --iphone-probe`：检查本机 Apple 连接服务、USB 信任状态及 CoreDevice/Pasteboard 可用性。
+- `Daste.exe --iphone-probe`：诊断本机 Apple 服务、USB 信任状态及 CoreDevice/DDI 可用性。
 - `Daste.exe --iphone-pair-usb`：通过 USB 完成 v2 配对并固定设备 Ed25519 公钥。
 - `Daste.exe --iphone-discover`：基于 `altIRK` 进行同局域网 mDNS `_remotepairing._tcp.local.` 发现。
-- `Daste.exe --iphone-wifi-verify [<ip[:port]>]`：在不开启面板的情况下验证无线 Pair-Verify、TLS-PSK CDTunnel、RSD 握手及 `pasteboardservice` / `notification_proxy` 服务可达性。
-- `Daste.exe --iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]`：启动 Daste 独立面板并开启同一 Wi-Fi 免快捷指令双向剪贴板同步（默认允许本机所有应用 `*`；含 120 秒 SHA-256 防回环窗口与系统剪贴板防上传/防重采标记，自动跳过 Universal Clipboard 错误码 `26006`）。
-- `Daste.exe --iphone-forget`：清除已保存的 iPhone DPAPI 配对记录。
+- `Daste.exe --iphone-wifi-verify [<ip[:port]>]`：验证无线 Pair-Verify、TLS-PSK 隧道、RSD 与剪贴板服务。
+- `Daste.exe --iphone-install-ddi [<ip[:port]>]`：经确认后下载/校验 Cryptex1 DDI、向 Apple TSS 签名并安装到 iPhone。
+- `Daste.exe --iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]`：启动面板并强制启用 iPhone 无线同步。
+- `Daste.exe --iphone-forget`：移除已保存的 iPhone DPAPI 配对记录。
 
-## 验证状态
+---
 
-- 纯 C++20 密码学（ChaCha20-Poly1305、X25519、Ed25519、HKDF-SHA512、AES-CBC、SRP-3072）、TLV8/OPACK/XPC/HTTP2、RemotePairing（含 M6 验签与 M2 恶意公钥拦截）、TLS-PSK CDTunnel 及 Userspace IPv6/TCP 协议栈单元/离线测试：已由本机 CTest 覆盖。
-- 物理 iPhone 真机（2026-12-18，拔掉 USB、手机解锁、同一 Wi-Fi）：
-  - `--iphone-discover`：**通过**（找到与配对记录 `altIRK` 匹配的 mDNS 广播）。
-  - `--iphone-wifi-verify` 首次运行：Pair-Verify 身份校验、TLS-PSK CDTunnel、RSD 握手**通过**，但 RSD 服务列表中**没有任何 `com.apple.coredevice.*` 服务**（含 `pasteboardservice`），结果为 `pasteboardUnavailable`。插回 USB 后 `--iphone-probe` 同样未公布剪贴板服务。原因：手机（iOS 27.0.1，开发者模式已开）**未安装开发者磁盘映像（DDI）**。
-  - 用 idevice 参考工具 `idevice-tools cryptexd install-ddi` 安装 cryptex 格式 DDI（`com.apple.MobileAsset.DDI 27.2.52.0`）后：`--iphone-probe` **通过**；`--iphone-wifi-verify` **全部通过**（RSD 公布 85 个服务，含 `com.apple.coredevice.pasteboardservice`）。iOS 27 不接受旧的 Personalized 格式 DDI（`mobile_image_mounter` 返回 `BadBuildManifest`）。
-  - **前提条件**：剪贴板服务依赖 DDI，手机每次重启后 DDI 会被卸载，需要重新安装。Daste 目前**没有**检测/安装 DDI 的逻辑，只会报告 `pasteboardUnavailable`。
-  - 设置环境变量 `DASTE_IPHONE_RSD_TRACE=<文件路径>` 后运行 `--iphone-wifi-verify`，会把 RSD 公布的服务名（不含密钥或剪贴板内容）写入该文件，用于诊断。
-- 同一 Wi-Fi `--iphone-sync` 双向剪贴板同步（2026-12-18，拔线，iOS 27.0.1，已装 DDI）：
-  - iPhone → Windows：**通过**（手机复制后 Daste 收到剪贴板变化通知，读取文本并写入 Windows 剪贴板）。
-  - Windows → iPhone：**通过**（记事本复制中文、换行、表情，约 80 ms 内 `SET` 成功，iPhone 可直接粘贴）。
-  - 为此修复的问题：
-    1. `AppleTlsPskTunnel::recvIpv6Packet` 原先不可续读：协议栈 50 ms 轮询时若只收到半条 TLS 记录/半个 IPv6 包，会被当作隧道错误并重置全部连接（Wi-Fi 下频繁发生，USB 下几乎不出现）。现改为把未完成的记录和包保留在缓冲区。
-    2. 毫秒取整导致 `readSome` 正常超时被误判为 socket 错误，同样会关闭隧道。
-    3. Win11 记事本附带的私有格式读不全时，整条记录被标记为部分捕获/仅本地，连纯文本也不发。现在纯文本同步只受隐私标记、来源不明和手动保存约束（见 `NativeCapturePipeline.h` 与 `ClipboardCaptureCoordinatorTest`）。
-  - 已知问题：手机约每 30 秒关闭一次 `notification_proxy` 连接（隧道本身不断），Daste 约 2 秒内自动重连；重连空档内手机端的复制要等到下一次通知才会同步。未查明原因。
-  - 诊断：`DASTE_IPHONE_SYNC_TRACE=<文件>` 记录同步各阶段名称与字节数；`DASTE_CI_CAPTURE_TRACE=1` 把捕获结果和手机同步准入原因写到 stderr。两者均不记录剪贴板内容、密钥或配对数据。
-- 公网 Tailscale/DERP 中转：**NOT RUN**。
+## 构建与验证状态
+
+- **构建路径建议**：请将仓库放在纯 ASCII 路径下（避免中文目录名导致部分构建工具头文件依赖 tracking 异常）。
+- **离线单元测试与打包验收（已运行，全部通过）**：
+  - `apple_cryptex_ddi`（资产哈希表、XML plist 编解码、`BuildManifest` 筛选、Nonce 解包、`Cryptex1,UDID` 与 TSS 请求/响应解析）
+  - `apple_userspace_tcp`（多流大包转发、RFC 9293 保活探测 ACK、RFC 5961 RST 校验、优雅四次挥手）
+  - `apple_iphone_clipboard`（通知 plist 解析、PULL/SET XPC 编码、Universal Clipboard 26006 跳过、P1-2 重连决策状态机、P1-3 推送代数保护、脱敏诊断、DDI RSD 检测、本地环境检测）
+  - `apple_crypto`、`apple_protocol_codec`（含 `sendFileTransfer`）、`apple_remote_pairing`、`apple_pairing_discovery_tag`
+  - `clipboard_capture_coordinator`、`auto_capture_mailbox`（验证密码管理器标记文本在开启/关闭选项时的行为及 `localOnly` 隔离）
+  - `native_application_lifecycle`、`native_backend_composition`、`dk_material_engine`、`hdr_policy`、`popup_material_policy`、`standalone_native_package`（含全设置页遍历与托盘菜单自检）
+- **物理 iPhone 真机基准验证（2026-12-18 合并前原分支记录，iOS 27.0.1，手动 DDI）**：
+  - `--iphone-discover`、`--iphone-wifi-verify`、Wi-Fi 双向剪贴板同步（约 80 ms `SET`）已实测通过。
+- **本轮新增能力的物理真机实测（尚未在实体设备运行）**：
+  - 四步向导 UI 实体真机交互走通：**NOT RUN**
+  - 纯 C++20 `cryptexd` 自动下载、Apple TSS 签名与无线自动重装 DDI 真机实测：**NOT RUN**
+  - 10 分钟以上无线稳定性与保活防断连真机压测（P0-2/P1-1）：**NOT RUN**
+  - 睡眠唤醒、Wi-Fi 切换、校园网隔离及密码管理器真机实测：**NOT RUN**
+  - 公网 Tailscale/DERP 中转：**NOT RUN**

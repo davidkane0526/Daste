@@ -29,7 +29,7 @@ public:
  NativeCaptureAdmission(){try{dk::appnames::Catalog::get().current();}catch(...){}}
  sync::CaptureSource source(const ClipboardCaptureToken& token)override{
   const auto ignore=RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
-  if(!token.valid()||!ignore||IsClipboardFormatAvailable(ignore)||localClipboardPrivacyExcluded())return {{},true,false};
+  if(!token.valid()||!ignore||IsClipboardFormatAvailable(ignore))return {{},true,false};
   const auto owner=sourceWindow(token);
   DWORD pid=0;if(!owner||!GetWindowThreadProcessId(owner,&pid)||!pid||pid==GetCurrentProcessId())return {};
   HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};
@@ -37,11 +37,17 @@ public:
   wchar_t name[32768]{};DWORD size=static_cast<DWORD>(sizeof(name)/sizeof(*name));
   if(!QueryFullProcessImageNameW(process,0,name,&size))return {};
   const auto* tail=wcsrchr(name,L'\\');if(!tail||!tail[1])return {};
-  // Never admit known password manager or Daste/Ditto process names.
-  for(auto blocked:{L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe",L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
+  // Never admit Daste/Ditto self copies.
+  for(auto blocked:{L"daste.exe",L"dastenativecandidate.exe",L"dastenative.exe",L"ditto.exe"})
    if(sync::autoNameEqual(tail+1,blocked))return {};
   DWORD current=0;GetWindowThreadProcessId(owner,&current);if(current!=pid)return {};
-  auto source=sync::windowsLocalCaptureSource(tail+1);source.uncertainOwner=!token.owner;return source;
+  auto source=sync::windowsLocalCaptureSource(tail+1);
+  source.uncertainOwner=!token.owner;
+  bool isPasswordManager=false;
+  for(auto pm:{L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
+   if(sync::autoNameEqual(tail+1,pm)){isPasswordManager=true;break;}
+  if(isPasswordManager||localClipboardPrivacyExcluded())source.privacyExcluded=true;
+  return source;
  }
  bool syncAllowed(const ClipboardCaptureToken& token)override{return token.owner&&!autoClipboardPrivacyExcluded();}
  std::vector<std::uint8_t> icon(const ClipboardCaptureToken& token)override{

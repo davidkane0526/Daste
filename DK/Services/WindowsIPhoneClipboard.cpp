@@ -850,7 +850,11 @@ void WindowsIPhoneClipboard::publish(
         bool allowed = false;
         {
             std::lock_guard plock(policyMutex_);
-            allowed = sync::sourceAllowed(policy_, source);
+            // Privacy-excluded password-manager text is admitted only by NativeCapturePipeline's
+            // mobileIncludePrivacy gate, while still obeying the user's app allow/exclude list.
+            auto checkSource = source;
+            checkSource.privacyExcluded = false;
+            allowed = sync::sourceAllowed(policy_, checkSource);
         }
         if (!allowed) { syncTrace("publish.sourceRejected"); return; }
 

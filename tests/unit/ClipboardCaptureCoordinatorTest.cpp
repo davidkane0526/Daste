@@ -61,10 +61,12 @@ public:
 
 struct FakeAdmission final : dk::ICaptureAdmission {
     bool excluded = false;
+    bool sourcePrivacy = false;
     bool uncertain = false;
     bool syncAllowed(const dk::ClipboardCaptureToken&) override { return !excluded; }
     dk::sync::CaptureSource source(const dk::ClipboardCaptureToken&) override {
         dk::sync::CaptureSource s{"win32:notepad.exe"};
+        s.privacyExcluded = sourcePrivacy;
         s.uncertainOwner = uncertain;
         return s;
     }
@@ -89,9 +91,16 @@ void testMobileCapture() {
     struct Store final : dk::ILocalClipboardStore {
         bool partial = false;
         bool lastLocalOnly = false;
+        int prepareCalls = 0;
+        int saveCalls = 0;
         dk::LocalSaveStatus status = dk::LocalSaveStatus::inserted;
-        bool prepareLocal(dk::LocalClipboardRecord& record) override { record.partial = partial; return true; }
+        bool prepareLocal(dk::LocalClipboardRecord& record) override {
+            ++prepareCalls;
+            record.partial = partial;
+            return true;
+        }
         dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord& record) override {
+            ++saveCalls;
             lastLocalOnly = record.localOnly;
             return {status, 1, 0};
         }
@@ -135,12 +144,30 @@ void testMobileCapture() {
     assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
     admission.excluded = false;
 
+    // P2-2: Password-manager / localClipboardPrivacyExcluded (source.privacyExcluded=true)
+    // NEVER writes to local history store or multi-PC syncCommit (returns rejected),
+    // yet forwards plain text to iPhone sink iff includePrivacy == true.
+    {
+        const int prevPrep = store.prepareCalls;
+        const int prevSave = store.saveCalls;
+        admission.sourcePrivacy = true;
+        includePrivacy.store(true);
+        assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 4 &&
+               store.prepareCalls == prevPrep && store.saveCalls == prevSave &&
+               syncCommit.permitsCalls == 2 && syncCommit.newLocalCommits == 1);
+        includePrivacy.store(false);
+        assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 4 &&
+               store.prepareCalls == prevPrep && store.saveCalls == prevSave);
+        admission.sourcePrivacy = false;
+        includePrivacy.store(true);
+    }
+
     // Uncertain owner stays blocked regardless of includePrivacy (both at admission and pipeline gate).
     admission.uncertain = true;
     includePrivacy.store(true);
-    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 3);
+    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 4);
     includePrivacy.store(false);
-    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 3);
+    assert(capture().status == dk::LocalSaveStatus::rejected && sink.published == 4);
     admission.uncertain = false;
     includePrivacy.store(true);
 
@@ -151,10 +178,10 @@ void testMobileCapture() {
         dk::NativeCapturePipeline localAllPipeline(port, reader, admission, store, localAllPolicy, &syncCommit, "profile-a", &sink, &includePrivacy);
         admission.uncertain = true;
         ++port.observation.token.generation;
-        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 4);
         includePrivacy.store(false);
         ++port.observation.token.generation;
-        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+        assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 4);
         admission.uncertain = false;
         includePrivacy.store(true);
     }
@@ -163,16 +190,16 @@ void testMobileCapture() {
     // adds) keeps the record local-only, but the plain-text projection still reaches
     // text sinks: they never receive anything except that text.
     store.partial = true;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 4);
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 5);
     // Privacy markers obey includePrivacy even over partial captures.
     includePrivacy.store(false);
     admission.excluded = true;
-    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 4);
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 5);
     admission.excluded = false;
     includePrivacy.store(true);
     store.partial = false;
     store.status = dk::LocalSaveStatus::failed;
-    assert(capture().status == dk::LocalSaveStatus::failed && sink.published == 4);
+    assert(capture().status == dk::LocalSaveStatus::failed && sink.published == 5);
 }
 }
 

@@ -6,7 +6,10 @@
 #pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <wtsapi32.h>
 #include <sqlite3.h>
 #include <shellapi.h>
@@ -47,6 +50,13 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncInitialized_=false;
  dk::app::IMcpSession* mcpSession_=nullptr;
+ dk::win32::WindowsIPhoneClipboard* iphone_=nullptr;
+ std::atomic_bool* iphoneIncludePrivacy_=nullptr;
+ HANDLE netChangeHandle_=nullptr;
+ ULONGLONG lastLiveConnectedAtMs_=0;
+ bool everLiveConnected_=false;
+ dk::win32::IPhoneSyncPhase lastPolledPhase_=dk::win32::IPhoneSyncPhase::stopped;
+ std::uint64_t lastPolledCounts_=0;
  bool(*manualSave_)(void*)noexcept=nullptr;void* manualSaveContext_=nullptr;
  dk::win32::PasteTarget quickTarget_;std::int64_t quickId_=0;DWORD quickSequence_=0;ULONGLONG quickDeadline_=0;
  dk::win32::ClipboardSnapshot bufferClipboard_;
@@ -58,7 +68,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  unsigned copySlot_=0;std::int64_t copyGroup_=0;DWORD groupSequence_=0;bool cut_=false,copyRestore_=false,copySaveOnly_=false,quickUpdateOrder_=false;ULONGLONG copyDeadline_=0,copyReadyAt_=0;DWORD delayedGeneration_=0;
  dk::ShortcutSlot lastPositionSlot_{};ULONGLONG lastPositionTick_=0;
  ULONGLONG restoreAt_=0,restoreDeadline_=0;
- static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034;
+ static constexpr UINT_PTR quickTimer=9031,importTimer=9032,restoreTimer=9033,copyTimer=9034,iphoneTimer=9035;
  std::future<dk::NativeHistoryStore::ImportReport> importTask_;bool resumeCapture_=false;HWND importOwner_=nullptr;
  UINT_PTR trayDispatchSerial_=0;
  static bool external(HWND hwnd)noexcept{
@@ -75,17 +85,41 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   lastRoot_=root;lastFocus_=focus;lastPid_=pid;lastTid_=tid;
  }
  static void CALLBACK foregroundEvent(HWINEVENTHOOK,DWORD,HWND hwnd,LONG,LONG,DWORD,DWORD)noexcept{if(instance_)instance_->remember(hwnd);}
+ static void NETIOAPI_API_ ipInterfaceChanged(PVOID ctx,PMIB_IPINTERFACE_ROW,MIB_NOTIFICATION_TYPE)noexcept{
+  auto* self=reinterpret_cast<NativePanelFrontend*>(ctx);
+  if(self&&self->iphone_)self->iphone_->notifyNetworkChanged();
+ }
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_CLOSE){dk::diagnostics::line("owner_close_requested");PostQuitMessage(0);return 0;}
-  if(msg==WM_POWERBROADCAST&&wp==PBT_APMRESUMEAUTOMATIC&&instance_&&instance_->persistentSync_){
+  if(msg==WM_POWERBROADCAST&&(wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND)&&instance_&&instance_->persistentSync_){
    // Wake only existing, authorized workers. Never restore a paused device.
-   dk_native::liveSync.reconnect(true);return TRUE;
+   dk_native::liveSync.reconnect(true);
+   if(instance_->iphone_)instance_->iphone_->notifyPowerResumed();
+   return TRUE;
   }
   if(msg==WM_TIMER&&wp==quickTimer&&instance_){instance_->completeQuickPaste();return 0;}
   if(msg==WM_TIMER&&wp==restoreTimer&&instance_){instance_->completeBufferRestore();return 0;}
   if(msg==WM_TIMER&&wp==copyTimer&&instance_){instance_->completeBufferCopy();return 0;}
   if(msg==WM_TIMER&&wp==importTimer&&instance_){instance_->completeLocalImport();return 0;}
+  if(msg==WM_TIMER&&wp==iphoneTimer&&instance_){instance_->pollIPhoneStatus();return 0;}
   return DefWindowProcW(hwnd,msg,wp,lp);
+ }
+ void pollIPhoneStatus()noexcept{
+  if(!persistentSync_||!iphone_)return;
+  const auto snap=iphone_->snapshot();
+  if(snap.phase==dk::win32::IPhoneSyncPhase::connected){
+   everLiveConnected_=true;
+   lastLiveConnectedAtMs_=GetTickCount64();
+  }else if(snap.phase==dk::win32::IPhoneSyncPhase::stopped){
+   everLiveConnected_=false;
+  }
+  const std::uint64_t counts=snap.pushedCount+snap.pulledCount;
+  if(snap.phase!=lastPolledPhase_||counts!=lastPolledCounts_){
+   lastPolledPhase_=snap.phase;lastPolledCounts_=counts;
+   if(dk_native::panel&&IsWindow(dk_native::panel)&&dk_native::settingsOpen&&dk_native::settingsPage==dk_native::iphoneSyncPage){
+    dk_native::refreshAccess(dk_native::panel);InvalidateRect(dk_native::panel,nullptr,FALSE);
+   }
+  }
  }
  void completeLocalImport()noexcept{
   if(!importTask_.valid()||importTask_.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
@@ -183,6 +217,88 @@ public:
  explicit NativePanelFrontend(bool standalone=false):persistentSync_(standalone){}
  bool allowsPersistentNativeSync()const noexcept override{return persistentSync_;}
  dk::app::IMcpSession* mcpSession()const noexcept override{return mcpSession_;}
+ void bindIPhoneSync(dk::win32::WindowsIPhoneClipboard* iphone,std::atomic_bool* includePrivacy)noexcept{
+  iphone_=iphone;iphoneIncludePrivacy_=includePrivacy;
+ }
+ dk::win32::WindowsIPhoneClipboard* iphoneSync()const noexcept override{return iphone_;}
+ bool iphoneSyncEnabled()const noexcept override{
+  return persistentSync_&&backend_&&iphone_&&backend_->settings().integer(u"DasteIPhoneSyncEnabled",0)!=0;
+ }
+ bool iphoneIncludePrivacy()const noexcept override{
+  if(iphoneIncludePrivacy_)return iphoneIncludePrivacy_->load(std::memory_order_acquire);
+  return backend_?backend_->settings().integer(u"DasteIPhoneSyncIncludePrivacy",1)!=0:true;
+ }
+ void setIPhoneIncludePrivacy(bool enabled)noexcept override{
+  if(backend_)backend_->settings().setInteger(u"DasteIPhoneSyncIncludePrivacy",enabled?1:0);
+  if(iphoneIncludePrivacy_)iphoneIncludePrivacy_->store(enabled,std::memory_order_release);
+ }
+ void applyIPhoneSyncSettings()noexcept override{
+  if(!persistentSync_||!backend_)return;
+  auto& s=backend_->settings();
+  const bool send=s.integer(u"DasteIPhoneSyncSend",1)!=0;
+  const bool recv=s.integer(u"DasteIPhoneSyncReceive",1)!=0;
+  const bool priv=s.integer(u"DasteIPhoneSyncIncludePrivacy",1)!=0;
+  const bool autoDdi=s.integer(u"DasteIPhoneDdiAutoInstall",0)!=0;
+  if(iphoneIncludePrivacy_)iphoneIncludePrivacy_->store(priv,std::memory_order_release);
+  if(iphone_){
+   iphone_->setSendEnabled(send);
+   iphone_->setReceiveEnabled(recv);
+   iphone_->setAutoDdiInstallEnabled(autoDdi);
+   const auto allowU16=s.text(u"DasteIPhoneSyncAllowedApps",u"*");
+   const auto exclU16=s.text(u"DasteIPhoneSyncExcludedApps",u"");
+   const std::wstring allowW(allowU16.begin(),allowU16.end());
+   const std::wstring exclW(exclU16.begin(),exclU16.end());
+   auto pol=dk::sync::windowsStandaloneCapturePolicy({allowW.empty()?L"*":allowW,exclW,false});
+   if(dk::sync::localPolicyHasSources(pol))iphone_->setPolicy(std::move(pol));
+  }
+ }
+ bool setIPhoneSyncEnabled(bool enabled)noexcept override{
+  if(!persistentSync_||!backend_||!iphone_)return false;
+  auto& s=backend_->settings();
+  if(!enabled){
+   s.setInteger(u"DasteIPhoneSyncEnabled",0);
+   iphone_->stop();
+   return true;
+  }
+  applyIPhoneSyncSettings();
+  const auto allowU16=s.text(u"DasteIPhoneSyncAllowedApps",u"*");
+  const auto exclU16=s.text(u"DasteIPhoneSyncExcludedApps",u"");
+  const auto epU16=s.text(u"DasteIPhoneSyncEndpoint",u"");
+  const std::wstring allowW(allowU16.begin(),allowU16.end());
+  const std::wstring exclW(exclU16.begin(),exclU16.end());
+  auto pol=dk::sync::windowsStandaloneCapturePolicy({allowW.empty()?L"*":allowW,exclW,false});
+  if(!dk::sync::localPolicyHasSources(pol))return false;
+  std::string epAscii;
+  for(char16_t ch:epU16){if(ch>32&&ch<=126)epAscii.push_back(static_cast<char>(ch));}
+  if(!iphone_->running()){
+   if(!iphone_->start(std::move(pol),std::move(epAscii))){
+    s.setInteger(u"DasteIPhoneSyncEnabled",0);
+    return false;
+   }
+  }
+  s.setInteger(u"DasteIPhoneSyncEnabled",1);
+  return true;
+ }
+ bool startPersistedIPhoneSync(bool cliForce,const dk::sync::AutoCapturePolicy& cliApps,const std::string& cliEndpoint)noexcept{
+  if(!persistentSync_||!backend_||!iphone_)return true;
+  auto& s=backend_->settings();
+  if(cliForce){
+   if(!cliApps.allowed.empty()){
+    s.setText(u"DasteIPhoneSyncAllowedApps",std::u16string(cliApps.allowed.begin(),cliApps.allowed.end()));
+   }
+   if(!cliEndpoint.empty()){
+    s.setText(u"DasteIPhoneSyncEndpoint",std::u16string(cliEndpoint.begin(),cliEndpoint.end()));
+   }
+   return setIPhoneSyncEnabled(true);
+  }
+  if(s.integer(u"DasteIPhoneSyncEnabled",0)!=0){
+   dk::sync::apple::IPhonePairingRecord rec;
+   if(dk::sync::apple::loadPairingRecord(dk::sync::apple::defaultPairingRecordPath(),rec)==dk::sync::apple::PairingLoadStatus::ok){
+    (void)setIPhoneSyncEnabled(true);
+   }
+  }
+  return true;
+ }
  void bindMcpSession(dk::app::IMcpSession* session)noexcept override{
   mcpSession_=session;
   if(session&&dk_native::panel&&dk_native::settingsOpen&&dk_native::settingsPage==dk_native::mcpPage){
@@ -452,6 +568,10 @@ public:
   if(!owner_)return false;
   remember(GetForegroundWindow());instance_=this;
   foreground_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,foregroundEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+  if(persistentSync_){
+   SetTimer(owner_,iphoneTimer,500,nullptr);
+   (void)NotifyIpInterfaceChange(AF_UNSPEC,ipInterfaceChanged,this,FALSE,&netChangeHandle_);
+  }
   return true;
  }
  bool deleteAllUnprotectedHistory(HWND hwnd)noexcept{
@@ -484,6 +604,7 @@ public:
     AppendMenuW(popup,MF_STRING,12,chinese?L"导入旧版设置":L"Import legacy preferences");
     AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");
     AppendMenuW(popup,MF_STRING,17,chinese?L"AI 连接 (MCP)":L"AI connection (MCP)");
+    AppendMenuW(popup,MF_STRING,18,chinese?L"iPhone 同步":L"iPhone sync");
    }
    AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
    AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
@@ -492,15 +613,42 @@ public:
    AppendMenuW(popup,MF_STRING,3,chinese?L"退出 Daste":L"Exit Daste");
    return popup;
  }
- HMENU buildTrayMenu(){return buildTrayMenu(backend_->settings().integer(u"DasteLanguage",1)==1,backend_->captureControl().requested());}
+ HMENU buildTrayMenu(){
+  const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+  const bool capturing=backend_->captureControl().requested();
+  HMENU popup=buildTrayMenu(chinese,capturing);
+  if(!popup||!persistentSync_||!iphone_||!iphoneSyncEnabled())return popup;
+  const auto snap=iphone_->snapshot();
+  using P=dk::win32::IPhoneSyncPhase;
+  const bool briefBlip=everLiveConnected_&&(snap.phase==P::discovering||snap.phase==P::connecting||snap.phase==P::backoff)&&(GetTickCount64()-lastLiveConnectedAtMs_<3000ULL);
+  const wchar_t* suffix=L"";
+  bool showReconnect=false;
+  if(snap.phase==P::connected||briefBlip)suffix=chinese?L" · 已连接":L" · Connected";
+  else if(snap.phase==P::ddiMissing){suffix=chinese?L" · 需准备 DDI":L" · DDI needed";showReconnect=true;}
+  else if(snap.phase==P::phoneAway){suffix=chinese?L" · 未发现手机":L" · Away";showReconnect=true;}
+  else if(snap.phase==P::endpointUnreachable){suffix=chinese?L" · 连接受阻":L" · Unreachable";showReconnect=true;}
+  else if(snap.phase==P::identityMismatch){suffix=chinese?L" · 身份校验失败":L" · Mismatch";}
+  if(suffix[0]){
+   std::wstring label=std::wstring(chinese?L"iPhone 同步":L"iPhone sync")+suffix;
+   MENUITEMINFOW mii{sizeof(mii)};mii.fMask=MIIM_STRING;mii.dwTypeData=label.data();
+   SetMenuItemInfoW(popup,18,FALSE,&mii);
+  }
+  if(showReconnect){
+   const int cnt=GetMenuItemCount(popup);
+   int pos=-1;
+   for(int idx=0;idx<cnt;++idx){if(GetMenuItemID(popup,idx)==18){pos=idx+1;break;}}
+   if(pos>=0)InsertMenuW(popup,static_cast<UINT>(pos),MF_BYPOSITION|MF_STRING,19,chinese?L"立即重连 iPhone":L"Reconnect iPhone now");
+  }
+  return popup;
+ }
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{18,L"iPhone 同步",L"iPhone sync"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
    for(const auto& item:expected){
-    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=17)))continue;
+    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=19)))continue;
     MENUITEMINFOW info{sizeof(info)};wchar_t label[128]{};
     info.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING;info.dwTypeData=label;info.cch=128;
     if(!GetMenuItemInfoW(menu,position++,TRUE,&info)){good=false;break;}
@@ -520,7 +668,7 @@ public:
   SetPropW(owner_,L"Daste.TrayDispatchSerial",reinterpret_cast<HANDLE>(trayDispatchSerial_));
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=17)))return;
+  if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=19)))return;
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
@@ -534,6 +682,8 @@ public:
    else if(cmd==12)actionResult(importLocalPreferences(owner_));
    else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
    else if(cmd==17){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::mcpPage);}
+   else if(cmd==18){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::iphoneSyncPage);}
+   else if(cmd==19){if(iphone_)iphone_->requestReconnectNow();}
    else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
    else if(cmd==10){
     const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
@@ -555,7 +705,7 @@ public:
   dispatchTrayCommand(2);if(!dk_native::settingsOpen)return false;
   // Persistent-only actions must be no-ops in the disposable review host.
   const auto page=dk_native::settingsPage;
-  for(UINT cmd:{6u,7u,8u,12u,13u,14u,15u,16u})dispatchTrayCommand(cmd);
+  for(UINT cmd:{6u,7u,8u,12u,13u,14u,15u,16u,18u,19u})dispatchTrayCommand(cmd);
   return dk_native::settingsOpen&&dk_native::settingsPage==page&&!importTask_.valid();
  }
  void activate(bool menu)noexcept override{
@@ -582,8 +732,10 @@ public:
   }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
-  if(owner_){KillTimer(owner_,quickTimer);KillTimer(owner_,importTimer);}quickId_=0;
+  if(netChangeHandle_){CancelMibChangeNotify2(netChangeHandle_);netChangeHandle_=nullptr;}
+  if(owner_){KillTimer(owner_,quickTimer);KillTimer(owner_,importTimer);KillTimer(owner_,iphoneTimer);}quickId_=0;
   if(owner_)KillTimer(owner_,copyTimer);
+  iphone_=nullptr;iphoneIncludePrivacy_=nullptr;
   // Shutdown cannot prove an outstanding copy/cut was committed. Preserve
   // the current selection clipboard instead of discarding a possible cut.
   if(bufferClipboard_.ready()&&bufferCopy_==BufferCopyPhase::idle)bufferClipboard_.restore(owner_);finishBufferRestore();
@@ -741,13 +893,14 @@ int showIPhoneDdiInstall(std::wstring_view endpointW={}){
  }
  return 1;
 }
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::CapturePolicy& iphonePolicy={},const std::string& iphoneEndpoint={}){
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::AutoCapturePolicy& iphoneApps={L"*",{},false},const std::string& iphoneEndpoint={}){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  dk::win32::WindowsIPhoneClipboard iphone;
- dk::ILocalTextSyncSink* sink=iphoneSync?&iphone:nullptr;
+ std::atomic_bool iphoneIncludePrivacy{true};
+ dk::ILocalTextSyncSink* sink=&iphone;
  auto run=[&](NativePanelFrontend& ui,dk::app::Win32NativeAppHost& host){
-  if(iphoneSync&&!iphone.start(iphonePolicy,iphoneEndpoint))
-   return warning(L"iPhone 原生无线同步无法启动：请先通过 --iphone-pair-usb 完成 v2 配对，并检查是否指定了有效地址。");
+  if(!ui.startPersistedIPhoneSync(iphoneSync,iphoneApps,iphoneEndpoint)&&iphoneSync)
+   return warning(L"iPhone 原生无线同步无法启动：请先完成 USB 配对（设置 > iPhone 同步），并检查是否指定了有效地址。");
   ui.activate(false);
   const int rc=host.run(diagnosticsMode);
   iphone.stop();
@@ -769,7 +922,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
     else settings.setInteger(u"DasteLocalCaptureUpgrade168",1);
    }
    if(!explicitPolicy){
-   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved),sink);
+   NativePanelFrontend ui(true);ui.bindIPhoneSync(&iphone,&iphoneIncludePrivacy);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved),sink,&iphoneIncludePrivacy);
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
    return run(ui,host);
    }
@@ -780,7 +933,7 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nLocal capture applications: "+(raw.allowed==L"*"?std::wstring(L"All ordinary applications / 所有普通应用"):raw.allowed)+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local formats enabled. Only eligible portable formats can sync; other data stays local.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember this capture policy, including the selected local format mode, for future launches?";
  if(!skipConsentPrompt&&MessageBoxW(nullptr,prompt.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
- NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture,sink);
+ NativePanelFrontend ui(true);ui.bindIPhoneSync(&iphone,&iphoneIncludePrivacy);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture,sink,&iphoneIncludePrivacy);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
  return run(ui,host);
 }
@@ -1148,7 +1301,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
     }
    }
    else if(arg==L"--iphone-allow"&&i+1<argc&&!iphoneAllow){iphoneApps.allowed=argv[++i];iphoneAllow=true;}
-   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--mcp-diagnostics] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats] [--iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]], or --iphone-probe, --iphone-pair-usb, --iphone-discover, --iphone-wifi-verify [<ip>], --iphone-forget, --import <original.db>, --source <original.db>, --forget.");
+   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--mcp-diagnostics] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats] [--iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]], or --iphone-probe, --iphone-pair-usb, --iphone-discover, --iphone-wifi-verify [<ip>], --iphone-install-ddi [<ip>], --iphone-forget, --import <original.db>, --source <original.db>, --forget.");
   }
   if(exposeDiagnostics&&(isolatedPeer||noConsentPrompt||reviewRequested||!importSource.empty()))
    return warning(L"--mcp-diagnostics requires a regular standalone session.");
@@ -1175,7 +1328,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   if(!reviewRequested&&!restored){
    const auto mode=isolatedPeer||noConsentPrompt?dk::app::McpLaunch::restricted:
     exposeDiagnostics?dk::app::McpLaunch::commandLine:dk::app::McpLaunch::off;
-   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode,iphoneSync,iphonePolicy,iphoneEndpoint);
+   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode,iphoneSync,iphoneApps,iphoneEndpoint);
   }
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";

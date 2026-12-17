@@ -82,8 +82,8 @@ constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 // SettingsPage is declared in EmbeddedPanelApi.h.
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)"};
-constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage};
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync"};
+constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage,iphoneSyncPage};
 constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));
 int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
 dk::core::SyncSetup syncSetup;
@@ -144,8 +144,10 @@ dk::app::McpSharing mcpState()noexcept{
 }
 bool syncReadOnly(int i);
 bool mcpHttpActive();
+bool iphoneSyncReadOnly(int i);
 bool nativeSettingSupported(int){return true;}
 bool nativeSettingReadOnly(int i){
+ if(settingsPage==iphoneSyncPage)return iphoneSyncReadOnly(i);
  if(settingsPage==mcpPage)return (i==6&&mcpHttpActive())||
     ((i==0||i==2||i==3||i==4||i==6)&&mcpState()==dk::app::McpSharing::restricted);
  if(syncReadOnly(i))return true;

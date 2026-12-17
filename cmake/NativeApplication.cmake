@@ -4,7 +4,7 @@ if(NOT TARGET DKMaterial)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/DK/UI/Material" "${CMAKE_BINARY_DIR}/DKMaterial")
 endif()
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp
+  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/App/EmbeddedHistory/IPhoneSettings.cpp
   DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp
   DK/Sync/AppleCryptexDdi.cpp DK/Sync/AppleCrypto.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp
   DK/Sync/AppleTlsPskTunnel.cpp DK/Sync/AppleUserspaceTcp.cpp

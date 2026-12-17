@@ -14,7 +14,7 @@
 #include "../Services/ShortcutRegistry.h"
 namespace dk { class NativeMenu; }
 namespace dk_native {
-enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage, mcpPage };
+enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage, mcpPage, iphoneSyncPage };
 extern HWND panel;
 extern bool busy,settingsOpen,previewEditing,historyReady,darkAppearance,favorites;
 extern int settingsPage,language,filter;

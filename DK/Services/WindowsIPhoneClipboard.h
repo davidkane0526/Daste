@@ -122,6 +122,7 @@ public:
     void setSendEnabled(bool enabled) noexcept;
     void setReceiveEnabled(bool enabled) noexcept;
     void setAutoDdiInstallEnabled(bool enabled) noexcept;
+    bool running() const noexcept { return running_.load(std::memory_order_acquire); }
     bool sendEnabled() const noexcept { return sendEnabled_.load(std::memory_order_acquire); }
     bool receiveEnabled() const noexcept { return receiveEnabled_.load(std::memory_order_acquire); }
     bool autoDdiInstallEnabled() const noexcept { return autoDdiInstallEnabled_.load(std::memory_order_acquire); }

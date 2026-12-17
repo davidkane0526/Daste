@@ -84,7 +84,19 @@ public:
    if(!observed.ready()||(expectedGeneration&&observed.token.generation!=expectedGeneration)||(exact&&!exact->matches(observed.token))||(!manual&&last_.matches(observed.token))||group<0||(group&&!manual))return {S::rejected};
    if(pending_&&pending_->token.matches(observed.token))return {S::queued};
    auto source=admission_.source(observed.token);
-   if(!sync::sourceAllowed(policy_,source))return {S::rejected};
+   if(!sync::sourceAllowed(policy_,source)){
+    const bool allowPrivacyText=!mobileIncludePrivacy_||mobileIncludePrivacy_->load(std::memory_order_acquire);
+    if(mobile_&&!manual&&source.privacyExcluded&&!source.uncertainOwner&&sync::sourceIdValid(source.id)&&allowPrivacyText){
+     auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);
+     auto finalSource=admission_.source(observed.token);
+     if(snapshot.captured()&&finalSource.id==source.id&&finalSource.privacyExcluded&&!finalSource.uncertainOwner&&
+        port_.validate(observed.token)==ClipboardCaptureStatus::observed&&!(cancel&&cancel->load())){
+      last_=observed.token;
+      if(snapshot.payload.contains(ClipboardFormatId::unicodeText))mobile_->publish(source,snapshot.payload);
+     }
+    }
+    return {S::rejected};
+   }
    auto snapshot=ClipboardCaptureCoordinator::captureObserved(port_,reader_,observed.token,cancel);
    if(!snapshot.captured()||(!policy_.images&&(!snapshot.named.empty()||snapshot.payload.contains(ClipboardFormatId::png)||snapshot.payload.contains(ClipboardFormatId::dib)||snapshot.payload.contains(ClipboardFormatId::dibV5))))return {S::rejected};
    auto finalSource=admission_.source(observed.token);

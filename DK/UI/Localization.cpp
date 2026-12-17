@@ -561,7 +561,16 @@ const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
 {L"Trim whitespace",L"\u53bb\u9664\u9996\u5c3e\u7a7a\u767d"},
 {L"Append current timestamp",L"\u9644\u52a0\u5f53\u524d\u65f6\u95f4\u6233"},
 {L"Remove a stored format...",L"\u5220\u9664\u6307\u5b9a\u5b58\u50a8\u683c\u5f0f\u2026"},
-{L"Stored formats:",L"\u5df2\u5b58\u50a8\u683c\u5f0f\uff1a"}
+{L"Stored formats:",L"\u5df2\u5b58\u50a8\u683c\u5f0f\uff1a"},
+{L"iPhone sync",L"iPhone \u540c\u6b65"},
+{L"iPhone wireless sync",L"iPhone \u65e0\u7ebf\u540c\u6b65"},
+{L"Setup wizard / pair iPhone",L"\u914d\u5bf9\u5411\u5bfc / \u8fde\u63a5 iPhone"},
+{L"Send to iPhone",L"\u53d1\u9001\u5230 iPhone"},
+{L"Receive from iPhone",L"\u4ece iPhone \u63a5\u6536"},
+{L"Include password manager copies",L"\u5305\u62ec\u5bc6\u7801\u7ba1\u7406\u5668\u590d\u5236\u7684\u5185\u5bb9"},
+{L"Source app rules & endpoint",L"\u6765\u6e90\u5e94\u7528\u89c4\u5219\u4e0e\u5730\u5740"},
+{L"Reconnect / prepare developer service",L"\u91cd\u8fde / \u51c6\u5907\u5f00\u53d1\u8005\u670d\u52a1"},
+{L"Diagnostics & forget iPhone",L"\u8bca\u65ad\u4e0e\u9057\u5fd8 iPhone"}
  };for(const auto& p:pairs)if(std::wcscmp(s,p[0])==0)return p[1];return s;
 }
 }

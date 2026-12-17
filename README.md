@@ -10,7 +10,7 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 新用户的历史保存在 %LOCALAPPDATA%\Daste\History.db。已有独立版历史会继续从原位置读取。旧版 Ditto 数据库请通过导入功能从备份副本迁移。不要同时运行两个剪贴板管理器。
 
-[iPhone 原生配对与诊断](docs/IPHONE_COREDEVICE.md)说明如何检查 Apple USB 信任、完成 Daste 的 USB 配对，以及诊断同一 Wi-Fi 内的设备发现。
+[iPhone 原生配对、四步向导与无线同步](docs/IPHONE_COREDEVICE.md)说明如何通过设置页中的 `iPhone 同步` 与四步向导检查本机环境、完成 USB 配对、下载校验 Cryptex1 DDI（含 Apple TSS 签名）、以及同一 Wi-Fi 免快捷指令双向同步（含密码管理器纯文本仅投影至手机的开关与说明）。
 
 ## 开发
 
@@ -18,7 +18,7 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 [经自己的服务器同步](docs/RELAY_SERVER.md)：Alpha 195 起，两台不在同一网络的电脑可以都连到你自己的中转服务器完成配对和同步。服务器只盲转发，同步内容仍在两台电脑之间端到端加密。
 
-默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
+默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite（建议将源码置于纯 ASCII 路径以获得完整增量头文件依赖支持）。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 
 - [DK/Core](DK/Core) 和 [DK/Services](DK/Services) 包含核心算法和服务接口。
 - [DK/Storage](DK/Storage) 负责持久化、历史查询和数据迁移。
