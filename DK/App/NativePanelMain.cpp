@@ -18,6 +18,8 @@
 #include "../Adapters/Win32NativeStartupChoice.h"
 #include "../Adapters/Win32ClipboardSnapshot.h"
 #include "../Adapters/Win32LegacyPreferences.h"
+#include "../Services/WindowsIPhoneClipboard.h"
+#include "../Services/WindowsIPhoneProbe.h"
 #include "PanelHostServices.h"
 #include "EmbeddedPanelApi.h"
 #include "../UI/Renderer/NativeMenu.h"
@@ -632,8 +634,81 @@ int rejectCompetingLaunch()noexcept{
  }
  return 1;
 }
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted){
+int showIPhoneProbe(bool pair=false){
+ using dk::win32::IPhoneProbeResult;
+ if(pair&&MessageBoxW(nullptr,L"通过 USB 授权这台 iPhone 给 Daste？请解锁手机并确认你发起的配对提示。",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return 0;
+ const auto result=std::async(std::launch::async,pair?dk::win32::pairIPhoneOverUsb:dk::win32::probeIPhoneOverUsb).get();
+ switch(result){
+ case IPhoneProbeResult::sdkUnavailable:return warning(L"未能加载 Daste.exe 同目录下的 idevice_ffi.dll。请检查 iPhone USB 诊断指南。");
+ case IPhoneProbeResult::appleServiceUnavailable:return warning(L"无法连接本机 Apple 设备连接服务。请检查 Apple Devices 和 USB 驱动。");
+ case IPhoneProbeResult::noUsbDevice:return warning(L"未发现 USB 连接的 Apple 移动设备。请连接数据线并解锁手机。");
+ case IPhoneProbeResult::multipleUsbDevices:return warning(L"检测到多台 USB Apple 移动设备。请只保留要诊断的设备。");
+ case IPhoneProbeResult::missingTrust:return warning(L"Apple 连接服务未提供 USB 信任记录。请解锁 iPhone，并在 Apple Devices 中完成信任后重试。");
+ case IPhoneProbeResult::usbTunnelUnavailable:return warning(L"无法打开 iPhone 的 USB CoreDevice 会话。请检查解锁状态、USB 信任、iOS 版本和开发者模式。");
+ case IPhoneProbeResult::pasteboardUnavailable:return warning(L"USB CoreDevice 已连接，但设备尚未公布剪贴板服务。请检查开发者模式和开发者服务准备状态。");
+ case IPhoneProbeResult::pasteboardAvailable:
+  MessageBoxW(nullptr,L"USB CoreDevice 已连接，设备已公布剪贴板服务。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ case IPhoneProbeResult::remotePairingAlreadySaved:return warning(L"Daste 已有一条 iPhone 配对记录。此操作不会替换当前记录。");
+ case IPhoneProbeResult::remotePairingFailed:return warning(L"USB 远程配对未完成。请检查开发者模式，并在解锁的 iPhone 上确认配对。");
+ case IPhoneProbeResult::remotePairingSaveFailed:return warning(L"无法保存当前 Windows 用户的 iPhone 配对记录。");
+ case IPhoneProbeResult::remotePairingSaved:
+  MessageBoxW(nullptr,L"iPhone USB 配对已完成，配对记录已加密保存。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ }
+ return 1;
+}
+int showIPhoneDiscovery(){
+ using dk::win32::IPhoneDiscoveryResult;
+ const auto result=std::async(std::launch::async,dk::win32::discoverPairedIPhoneOnLan).get();
+ switch(result){
+ case IPhoneDiscoveryResult::missingPairing:return warning(L"找不到可读取的 iPhone 无线发现密钥。请先运行 --iphone-pair-usb。");
+ case IPhoneDiscoveryResult::noLocalNetwork:return warning(L"没有可用的本地 Wi-Fi 或以太网发现接口。");
+ case IPhoneDiscoveryResult::noMatch:return warning(L"未找到与 USB 配对记录匹配的无线广播。请确认 iPhone 和电脑处于同一局域网，并解锁 iPhone。");
+ case IPhoneDiscoveryResult::candidateFound:
+  MessageBoxW(nullptr,L"找到与 USB 配对记录匹配的无线广播。需要完成连接级身份验证，才能同步剪贴板。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ }
+ return 1;
+}
+int showIPhoneWifiVerify(std::wstring_view endpointW={}){
+ std::string endpoint;
+ if(!endpointW.empty()){
+  for(wchar_t ch:endpointW){
+   if(ch<=32||ch>126)return warning(L"iPhone 地址格式无效，请提供 IPv4 或 IPv6:port。");
+   endpoint.push_back(static_cast<char>(ch));
+  }
+ }
+ using dk::win32::IPhoneWifiVerifyResult;
+ const auto result=std::async(std::launch::async,[&]{return dk::win32::verifyIPhoneOverWifi(endpoint);}).get();
+ switch(result){
+ case IPhoneWifiVerifyResult::missingPairing:return warning(L"找不到 iPhone 配对记录。请先通过 USB 运行 --iphone-pair-usb。");
+ case IPhoneWifiVerifyResult::legacyPairingNeedsRepair:return warning(L"检测到旧版配对记录（缺少设备 Ed25519 公钥，无法验证无线对端身份）。请先运行 --iphone-forget，再用 USB 数据线运行 --iphone-pair-usb 重新配对。");
+ case IPhoneWifiVerifyResult::noEndpoint:return warning(L"未找到可连接的 iPhone 无线地址。请确认手机和电脑在同一局域网，或通过 --iphone-wifi-verify <ip> 指定地址。");
+ case IPhoneWifiVerifyResult::tcpConnectFailed:return warning(L"无法连接到 iPhone 无线配对端口。请确认手机未处于隔离网络且在同一局域网内。");
+ case IPhoneWifiVerifyResult::deviceIdentityMismatch:return warning(L"无线对端身份校验失败：对端签名或设备标识与 USB 配对记录不一致，已拒绝连接。");
+ case IPhoneWifiVerifyResult::tunnelFailed:return warning(L"已通过身份校验，但 TLS-PSK 加密隧道或 CoreDevice 数据通道建立失败。");
+ case IPhoneWifiVerifyResult::rsdFailed:return warning(L"加密隧道已建立，但 RSD 服务发现失败。");
+ case IPhoneWifiVerifyResult::pasteboardUnavailable:return warning(L"CoreDevice 隧道已验证，但手机未公布剪贴板或通知代理服务，请解锁 iPhone 后重试。");
+ case IPhoneWifiVerifyResult::verified:
+  MessageBoxW(nullptr,L"iPhone 无线身份校验、TLS-PSK 加密隧道及 Pasteboard 服务验证全部通过。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ }
+ return 1;
+}
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::CapturePolicy& iphonePolicy={},const std::string& iphoneEndpoint={}){
  if(path.empty())return warning(L"Native local profile location unavailable.");
+ dk::win32::WindowsIPhoneClipboard iphone;
+ dk::ILocalTextSyncSink* sink=iphoneSync?&iphone:nullptr;
+ auto run=[&](NativePanelFrontend& ui,dk::app::Win32NativeAppHost& host){
+  if(iphoneSync&&!iphone.start(iphonePolicy,iphoneEndpoint))
+   return warning(L"iPhone 原生无线同步无法启动：请先通过 --iphone-pair-usb 完成 v2 配对，并检查是否指定了有效地址。");
+  ui.activate(false);
+  const int rc=host.run(diagnosticsMode);
+  iphone.stop();
+  if(rc)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");
+  return rc;
+ };
  const auto attr=GetFileAttributesW(path.c_str());
  const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
  if(!exists&&GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND)return warning(L"Could not inspect native history location.");
@@ -649,9 +724,9 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
     else settings.setInteger(u"DasteLocalCaptureUpgrade168",1);
    }
    if(!explicitPolicy){
-   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved));
+   NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(*saved),dk::win32::loadStandaloneNamedConsent(file,*saved),sink);
    if(!host.startStandalone(*saved,false,false))return warning(L"Saved native profile could not start. No compatibility host was launched.");
-   ui.activate(false);const auto result=host.run(diagnosticsMode);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+   return run(ui,host);
    }
   }
  }
@@ -660,9 +735,9 @@ int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bo
  const auto prompt=std::wstring(L"Start Daste with its independent native database?\n\nHistory: ")+path+L"\nLocal capture applications: "+(raw.allowed==L"*"?std::wstring(L"All ordinary applications / 所有普通应用"):raw.allowed)+(raw.images?L"\nImages enabled":L"\nText only")+(namedCapture?L"\nExtended local formats enabled. Only eligible portable formats can sync; other data stays local.":L"")+L"\n\nThis does not import, replace or open a Ditto database. Remember this capture policy, including the selected local format mode, for future launches?";
  if(!skipConsentPrompt&&MessageBoxW(nullptr,prompt.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
  if(!exists&&!dk::win32::createStandaloneProfile(path))return warning(L"Could not create a new native profile; existing files were not overwritten.");
- NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture);
+ NativePanelFrontend ui(true);dk::app::Win32NativeAppHost host({},path,ui,ui.windowIcon(),dk::sync::windowsStandaloneCapturePolicy(raw),namedCapture,sink);
  if(!host.startStandalone(raw,true,true))return warning(L"Native host failed to start or persist its policy.");
- ui.activate(false);const auto result=host.run(diagnosticsMode);if(result)warning(L"Daste stopped unexpectedly. See %LOCALAPPDATA%\\Daste\\Diagnostics for the reason.");return result;
+ return run(ui,host);
 }
 // Import into a fresh independent profile, never into the active legacy file
 // or an existing native profile. Only a fully committed and checked import
@@ -950,6 +1025,15 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   const bool verifyMaterialsArg=(argc==2&&(std::wstring_view(argv[1])==L"--self-test-acrylic"||std::wstring_view(argv[1])==L"--self-test-materials"));
   if(!selfTestArg)dk::diagnostics::initialize();
   if(selfTestArg){try{return selfTest(verifyMaterialsArg);}catch(...){return 99;}}
+  if(argc==2&&std::wstring_view(argv[1])==L"--iphone-probe")return showIPhoneProbe();
+  if(argc==2&&std::wstring_view(argv[1])==L"--iphone-pair-usb")return showIPhoneProbe(true);
+  if(argc==2&&std::wstring_view(argv[1])==L"--iphone-discover")return showIPhoneDiscovery();
+  if((argc==2||argc==3)&&std::wstring_view(argv[1])==L"--iphone-wifi-verify")
+   return showIPhoneWifiVerify(argc==3?std::wstring_view(argv[2]):std::wstring_view{});
+  if(argc==2&&std::wstring_view(argv[1])==L"--iphone-forget"){
+   if(MessageBoxW(nullptr,L"移除 Daste 保存的 iPhone 配对记录？",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return 0;
+   return dk::win32::forgetIPhonePairing()?0:warning(L"无法移除 iPhone 配对记录。请确认没有正在进行的 USB 配对。");
+  }
   if(argc==2&&std::wstring_view(argv[1])==L"--forget"){
    // Remove the discovery pointer first; no silent native auto-start remains.
    const auto saved=dk::win32::loadReviewLaunch();
@@ -989,6 +1073,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    return migrateStandalone(source,{L"*",{},true});
   }
   std::wstring importSource;
+  bool iphoneSync=false;
+  std::wstring iphoneEndpointW;
+  dk::sync::AutoCapturePolicy iphoneApps{L"*",{},false};
+  bool iphoneAllow=false;
   dk::sync::AutoCapturePolicy standalone{L"*",{},true};
   for(int i=1;i<argc;++i){
    std::wstring_view arg(argv[i]);
@@ -1005,10 +1093,28 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
    else if(arg==L"--local-formats"){namedCapture=true;explicitPolicy=true;standalone.images=true;}
    else if(arg==L"--basic-formats"){namedCapture=false;standalone.images=false;explicitPolicy=true;}
-   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--mcp-diagnostics] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats], or --import <original.db>, or --source <original.db>, or --forget.");
+   else if(arg==L"--iphone-sync"&&!iphoneSync){
+    iphoneSync=true;
+    if(i+1<argc&&std::wstring_view(argv[i+1]).rfind(L"--",0)!=0){
+     iphoneEndpointW=argv[++i];
+     if(iphoneEndpointW.empty())return warning(L"iPhone 同步地址不能为空。");
+    }
+   }
+   else if(arg==L"--iphone-allow"&&i+1<argc&&!iphoneAllow){iphoneApps.allowed=argv[++i];iphoneAllow=true;}
+   else return warning(L"Usage: Daste [--profile-dir <dir>] [--isolated-peer] [--fresh] [--mcp-diagnostics] [--allow <exe;exe>] [--images] [--local-formats|--basic-formats] [--iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]], or --iphone-probe, --iphone-pair-usb, --iphone-discover, --iphone-wifi-verify [<ip>], --iphone-forget, --import <original.db>, --source <original.db>, --forget.");
   }
   if(exposeDiagnostics&&(isolatedPeer||noConsentPrompt||reviewRequested||!importSource.empty()))
    return warning(L"--mcp-diagnostics requires a regular standalone session.");
+  const auto iphonePolicy=dk::sync::windowsStandaloneCapturePolicy(iphoneApps);
+  if((iphoneAllow&&!iphoneSync)||(iphoneSync&&(reviewRequested||!importSource.empty()||!dk::sync::localPolicyHasSources(iphonePolicy))))
+   return warning(L"iPhone sync requires the standalone profile and a valid allowlist (default *).");
+  std::string iphoneEndpoint;
+  for(wchar_t ch:iphoneEndpointW){
+   if(ch<=32||ch>126)return warning(L"iPhone 同步地址包含无效字符。");
+   iphoneEndpoint.push_back(static_cast<char>(ch));
+  }
+  if(iphoneSync&&!iphoneEndpoint.empty()&&!dk::win32::parseIPhoneEndpoint(iphoneEndpoint,49152))
+   return warning(L"iPhone 同步地址格式无效，请提供 IPv4 或 IPv6:port。");
   if(!importSource.empty()){
    if(freshRequested||reviewRequested)return warning(L"Choose import, fresh profile or review separately. Enable extended local formats on the next launch.");
    return migrateStandalone(importSource,standalone);
@@ -1022,7 +1128,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   if(!reviewRequested&&!restored){
    const auto mode=isolatedPeer||noConsentPrompt?dk::app::McpLaunch::restricted:
     exposeDiagnostics?dk::app::McpLaunch::commandLine:dk::app::McpLaunch::off;
-   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode);
+   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode,iphoneSync,iphonePolicy,iphoneEndpoint);
   }
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";

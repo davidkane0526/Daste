@@ -10,6 +10,8 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 新用户的历史保存在 %LOCALAPPDATA%\Daste\History.db。已有独立版历史会继续从原位置读取。旧版 Ditto 数据库请通过导入功能从备份副本迁移。不要同时运行两个剪贴板管理器。
 
+[iPhone 原生配对与诊断](docs/IPHONE_COREDEVICE.md)说明如何检查 Apple USB 信任、完成 Daste 的 USB 配对，以及诊断同一 Wi-Fi 内的设备发现。
+
 ## 开发
 
 [AI 连接 (MCP)](docs/MCP_CLIENT_SETUP.md)：Alpha 194 支持 Streamable HTTP 与本机 STDIO。默认关闭，仅本次运行有效；读取一条选中文本或一张图片预览还需逐次确认。Alpha 193 只提供本机 STDIO 诊断。

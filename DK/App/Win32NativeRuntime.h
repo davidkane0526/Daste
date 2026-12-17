@@ -17,6 +17,8 @@ class Win32NativeRuntime{
  sync::CapturePolicy policy_;
  using Notify=void(*)(void*,std::int64_t)noexcept;
  Notify notify_;void* context_;sync::ICaptureCommitPort* sync_;
+ ILocalTextSyncSink* mobile_=nullptr;
+ const std::atomic_bool* mobileIncludePrivacy_=nullptr;
  DWORD owner_=GetCurrentThreadId();
  std::thread capture_;
  // The worker publishes the reason at teardown. Read it only after join.
@@ -30,10 +32,10 @@ class Win32NativeRuntime{
  bool namedCapture_=false;const std::atomic_bool* enabled_=nullptr;
 public:
  Win32NativeRuntime(std::string path,NativeBackendPorts ports,sync::CapturePolicy policy,
-                    Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* sync=nullptr,bool namedCapture=false,const std::atomic_bool* enabled=nullptr)
+                    Notify notify=nullptr,void* context=nullptr,sync::ICaptureCommitPort* sync=nullptr,bool namedCapture=false,const std::atomic_bool* enabled=nullptr,ILocalTextSyncSink* mobile=nullptr,const std::atomic_bool* mobileIncludePrivacy=nullptr)
  :path_(std::move(path)),
   backend_(std::make_unique<NativeBackend>(path_,NativeBackendPorts{ports.settings,ports.location,ports.shortcuts,ports.startup,ports.capture,ports.engine,writer_})),
-  policy_(std::move(policy)),notify_(notify),context_(context),sync_(sync),namedCapture_(namedCapture),enabled_(enabled){}
+  policy_(std::move(policy)),notify_(notify),context_(context),sync_(sync),mobile_(mobile),mobileIncludePrivacy_(mobileIncludePrivacy),namedCapture_(namedCapture),enabled_(enabled){}
  ~Win32NativeRuntime(){stop();}
  Win32NativeRuntime(const Win32NativeRuntime&)=delete;
  Win32NativeRuntime& operator=(const Win32NativeRuntime&)=delete;
@@ -49,7 +51,7 @@ public:
     try{
      NativeHistoryStore store(path_,false);
      NativeSettingsStore workerSettings(path_);
-     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_,&workerSettings);
+     win32::NativeCaptureSession session(store,policy_,notify_,context_,sync_,path_,namedCapture_,enabled_,&selectionPid_,&selectionFocusPid_,&workerSettings,mobile_,mobileIncludePrivacy_);
      session.startWriter([this]{return std::make_unique<NativeHistoryStore>(path_,false);});
      const bool started=session.start(true,recoveryUsed_);diagnostics::line(started?"capture_worker_started":"capture_worker_start_failed");running_.store(started);ready.set_value(started);signalled=true;
      if(started){

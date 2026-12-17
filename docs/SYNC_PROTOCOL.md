@@ -200,7 +200,6 @@ The singleton sync preference row defaults to disabled. Sending local captures a
 
 The Secure Sync page reads the local device ID/name and default-off consent from the sidecar using a dedicated background task. The worker owns its SQLite connection and returns an immutable value snapshot; the UI rechecks the active history database path before applying it. A local device-name edit is persisted to the sidecar. The UI explicitly reports that the transport is not connected. Sending and receive-to-clipboard remain disabled and are not user-toggleable until pairing and transport are implemented.
 
-
 ## 经中转服务器（DASTE3）
 
 邀请码 `DASTE3|中转主机|中转端口|过期时间|设备 ID|证书指纹|邀请密钥|模式|中转访问密钥`。中转主机为小写域名或公网 IPv4，访问密钥为 64 位十六进制且不得等于邀请密钥或证书指纹。DASTE2 只接受私有 IPv4，且不得带访问密钥。

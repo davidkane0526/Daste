@@ -1,0 +1,71 @@
+#pragma once
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include "../Sync/AppleRemoteXpc.h"
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace dk::win32 {
+enum class IPhoneProbeResult {
+    sdkUnavailable,
+    appleServiceUnavailable,
+    noUsbDevice,
+    multipleUsbDevices,
+    missingTrust,
+    usbTunnelUnavailable,
+    pasteboardUnavailable,
+    pasteboardAvailable,
+    remotePairingAlreadySaved,
+    remotePairingFailed,
+    remotePairingSaveFailed,
+    remotePairingSaved
+};
+
+// Diagnose the already trusted USB path. Never pairs, provisions a developer
+// image, starts a wireless connection, or opens the pasteboard service.
+IPhoneProbeResult probeIPhoneOverUsb() noexcept;
+// Explicit enrollment only. Pins the device's Ed25519 public key and altIRK,
+// then protects the pairing record for the Windows user.
+IPhoneProbeResult pairIPhoneOverUsb() noexcept;
+bool forgetIPhonePairing() noexcept;
+
+enum class IPhoneDiscoveryResult { missingPairing, noLocalNetwork, noMatch, candidateFound };
+IPhoneDiscoveryResult discoverPairedIPhoneOnLan() noexcept;
+
+struct IPhoneEndpoint {
+    sockaddr_storage addr{};
+    int addrLen = 0;
+    std::uint16_t port = 0;
+    bool isIpv4 = false;
+    std::string display;
+};
+
+enum class IPhoneWifiVerifyResult {
+    missingPairing,
+    legacyPairingNeedsRepair,
+    noEndpoint,
+    tcpConnectFailed,
+    deviceIdentityMismatch,
+    tunnelFailed,
+    rsdFailed,
+    pasteboardUnavailable,
+    verified
+};
+
+std::optional<IPhoneEndpoint> parseIPhoneEndpoint(
+    std::string_view text, std::uint16_t defaultPort = 49152) noexcept;
+
+std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
+    int timeoutMs = 5000, const std::atomic_bool* cancel = nullptr) noexcept;
+
+std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
+    const IPhoneEndpoint& endpoint, int timeoutMs = 4000,
+    const std::atomic_bool* cancel = nullptr) noexcept;
+
+IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint = {}) noexcept;
+} // namespace dk::win32

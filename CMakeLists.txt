@@ -53,6 +53,62 @@ if(BUILD_TESTING)
   target_compile_features(native_application_lifecycle_test PRIVATE cxx_std_17)
   target_compile_options(native_application_lifecycle_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME native_application_lifecycle COMMAND native_application_lifecycle_test)
+  add_executable(apple_pairing_discovery_tag_test tests/unit/ApplePairingDiscoveryTagTest.cpp)
+  target_include_directories(apple_pairing_discovery_tag_test PRIVATE DK/Services)
+  target_compile_features(apple_pairing_discovery_tag_test PRIVATE cxx_std_20)
+  target_compile_options(apple_pairing_discovery_tag_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_pairing_discovery_tag COMMAND apple_pairing_discovery_tag_test)
+  add_executable(apple_crypto_test tests/unit/AppleCryptoTest.cpp DK/Sync/AppleCrypto.cpp)
+  target_include_directories(apple_crypto_test PRIVATE DK/Sync)
+  target_compile_features(apple_crypto_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_crypto_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_crypto_test PRIVATE bcrypt crypt32)
+  target_compile_options(apple_crypto_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_crypto COMMAND apple_crypto_test)
+  add_executable(apple_protocol_codec_test tests/unit/AppleProtocolCodecTest.cpp DK/Sync/AppleRemoteXpc.cpp)
+  target_include_directories(apple_protocol_codec_test PRIVATE DK/Sync)
+  target_compile_features(apple_protocol_codec_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_protocol_codec_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_protocol_codec_test PRIVATE bcrypt Threads::Threads)
+  target_compile_options(apple_protocol_codec_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_protocol_codec COMMAND apple_protocol_codec_test)
+  add_executable(apple_remote_pairing_test
+    tests/unit/AppleRemotePairingTest.cpp
+    DK/Sync/AppleRemotePairing.cpp
+    DK/Sync/AppleRemoteXpc.cpp
+    DK/Sync/AppleTlsPskTunnel.cpp
+    DK/Sync/AppleCrypto.cpp)
+  target_include_directories(apple_remote_pairing_test PRIVATE DK/Sync)
+  target_compile_features(apple_remote_pairing_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_remote_pairing_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_remote_pairing_test PRIVATE bcrypt crypt32 Threads::Threads)
+  target_compile_options(apple_remote_pairing_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_remote_pairing COMMAND apple_remote_pairing_test)
+  add_executable(apple_userspace_tcp_test
+    tests/unit/AppleUserspaceTcpTest.cpp
+    DK/Sync/AppleUserspaceTcp.cpp
+    DK/Sync/AppleCrypto.cpp)
+  target_include_directories(apple_userspace_tcp_test PRIVATE DK/Sync)
+  target_compile_features(apple_userspace_tcp_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_userspace_tcp_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_userspace_tcp_test PRIVATE ws2_32 bcrypt crypt32 Threads::Threads)
+  target_compile_options(apple_userspace_tcp_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_userspace_tcp COMMAND apple_userspace_tcp_test)
+  add_executable(apple_iphone_clipboard_test
+    tests/unit/AppleIPhoneClipboardTest.cpp
+    DK/Services/WindowsIPhoneClipboard.cpp
+    DK/Services/WindowsIPhoneProbe.cpp
+    DK/Sync/AppleCrypto.cpp
+    DK/Sync/AppleRemoteXpc.cpp
+    DK/Sync/AppleRemotePairing.cpp
+    DK/Sync/AppleTlsPskTunnel.cpp
+    DK/Sync/AppleUserspaceTcp.cpp)
+  target_include_directories(apple_iphone_clipboard_test PRIVATE DK/Services DK/Sync DK/Core)
+  target_compile_features(apple_iphone_clipboard_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_iphone_clipboard_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_iphone_clipboard_test PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 Threads::Threads)
+  target_compile_options(apple_iphone_clipboard_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_iphone_clipboard COMMAND apple_iphone_clipboard_test)
   add_executable(focus_paste_policy_test tests/unit/FocusPastePolicyTest.cpp)
   target_include_directories(focus_paste_policy_test PRIVATE DK/Services)
   target_compile_features(focus_paste_policy_test PRIVATE cxx_std_17)

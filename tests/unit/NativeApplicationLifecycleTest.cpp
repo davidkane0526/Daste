@@ -38,7 +38,7 @@ void startupProfileTest(){
  assert(nativeStartupCommand(exe+L'\0'+L"b",profile,false).empty());
  assert(nativeStartupCommand(exe,L"C:\\"+std::wstring(260,L'x'),false).empty());
  assert(nativeStartupCommand(exe,profile,true).empty());
- for(const auto& arg:{L"--isolated-peer",L"--no-consent-prompt",L"--self-test",L"--self-test-acrylic",L"--self-test-materials"})
+ for(const auto& arg:{L"--isolated-peer",L"--no-consent-prompt",L"--self-test",L"--self-test-acrylic",L"--self-test-materials",L"--iphone-probe",L"--iphone-pair-usb",L"--iphone-discover",L"--iphone-wifi-verify",L"--iphone-forget"})
   assert(transientStartupArgument(arg));
  assert(!transientStartupArgument(L"--profile-dir")&&!transientStartupArgument(L"--fresh"));
  using S=StartupState;

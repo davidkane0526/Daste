@@ -1,4 +1,5 @@
 #include "ClipboardCaptureCoordinator.h"
+#include "NativeCapturePipeline.h"
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -31,6 +32,7 @@ public:
     bool mutateClipboard = false;
     bool cancelDuringRead = false;
     bool returnEmptyPayload = false;
+    bool namedText = false;
 
     dk::ClipboardPayloadReadResult read(
         dk::IClipboardCapturePort& port,
@@ -49,9 +51,66 @@ public:
         result.status = status;
         if (status == dk::ClipboardPayloadReadStatus::ok && !returnEmptyPayload)
             result.payload.add(dk::ClipboardFormatId::unicodeText, std::vector<std::uint8_t>{65, 0, 0, 0});
+        if (namedText) {
+            result.named.push_back({"CF_UNICODETEXT", {65, 0, 0, 0}});
+            result.namedSyncEligible = true;
+        }
         return result;
     }
 };
+
+void testMobileCapture() {
+    struct Admission final : dk::ICaptureAdmission {
+        bool excluded = false;
+        bool syncAllowed(const dk::ClipboardCaptureToken&) override { return !excluded; }
+        dk::sync::CaptureSource source(const dk::ClipboardCaptureToken&) override { return {"win32:notepad.exe"}; }
+    } admission;
+    struct Store final : dk::ILocalClipboardStore {
+        bool partial = false;
+        dk::LocalSaveStatus status = dk::LocalSaveStatus::inserted;
+        bool prepareLocal(dk::LocalClipboardRecord& record) override { record.partial = partial; return true; }
+        dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord&) override { return {status, 1, 0}; }
+    } store;
+    struct Sink final : dk::ILocalTextSyncSink {
+        int published = 0;
+        void publish(const dk::sync::CaptureSource& source,const dk::ClipboardPayload& payload) noexcept override {
+            assert(source.id == "win32:notepad.exe" && payload.contains(dk::ClipboardFormatId::unicodeText));
+            ++published;
+        }
+    } sink;
+    FakePort port;
+    FakeReader reader;
+    dk::sync::CapturePolicy policy;
+    policy.allowed = {"win32:notepad.exe"};
+    policy.images = true;
+    dk::NativeCapturePipeline pipeline(port, reader, admission, store, policy, nullptr, {}, &sink);
+    auto capture = [&](bool manual = false) {
+        ++port.observation.token.generation;
+        return pipeline.capture([](std::int64_t) {}, nullptr, manual);
+    };
+
+    assert(capture().status == dk::LocalSaveStatus::inserted && sink.published == 1);
+    // The default Windows reader may provide an eligible named representation.
+    reader.namedText = true;
+    store.status = dk::LocalSaveStatus::duplicate;
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+    assert(capture(true).status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+    admission.excluded = true;
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 2);
+    admission.excluded = false;
+    // An incomplete read of other formats (e.g. app-private formats Windows 11 Notepad
+    // adds) keeps the record local-only, but the plain-text projection still reaches
+    // text sinks: they never receive anything except that text.
+    store.partial = true;
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+    // Privacy markers still win over partial captures.
+    admission.excluded = true;
+    assert(capture().status == dk::LocalSaveStatus::duplicate && sink.published == 3);
+    admission.excluded = false;
+    store.partial = false;
+    store.status = dk::LocalSaveStatus::failed;
+    assert(capture().status == dk::LocalSaveStatus::failed && sink.published == 3);
+}
 }
 
 int main() {
@@ -116,4 +175,5 @@ int main() {
     port.validation = ClipboardCaptureStatus::unavailable;
     auto unavailableAfterRead = ClipboardCaptureCoordinator::capture(port, reader);
     assert(unavailableAfterRead.outcome == ClipboardCaptureOutcome::unavailable);
+    testMobileCapture();
 }

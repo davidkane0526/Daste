@@ -4,13 +4,17 @@ if(NOT TARGET DKMaterial)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/DK/UI/Material" "${CMAKE_BINARY_DIR}/DKMaterial")
 endif()
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/Services/WindowsPeerConnection.cpp DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
+  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp
+  DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp
+  DK/Sync/AppleCrypto.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp
+  DK/Sync/AppleTlsPskTunnel.cpp DK/Sync/AppleUserspaceTcp.cpp
+  DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
   DASTE_STANDALONE_VERSION=203 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads daste_mcp_http DKMaterial
   d2d1 dwrite user32 wtsapi32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
-  advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi winhttp dwmapi
+  advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi dnsapi winhttp dwmapi
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 option(DASTE_ENABLE_PCH "Experimental STL-only PCH for the desktop application" OFF)
 option(DASTE_PROFILE_COMPILE "MSVC compilation timing diagnostics (local experiments)" OFF)
