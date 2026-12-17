@@ -270,6 +270,8 @@ function Run-Case([string]$caseId, [hashtable]$settings, [bool]$captureInactive 
             Start-Sleep -Milliseconds 80
         }
         if ($hwnd -eq [IntPtr]::Zero -or -not [DasteInspect]::IsWindowVisible($hwnd)) { throw "Panel not visible for $caseId" }
+        [void][DasteInspect]::Activate($bgForm.Handle)
+        [System.Windows.Forms.Application]::DoEvents()
         [void][DasteInspect]::Activate($hwnd)
         Start-Sleep -Milliseconds 450
         [System.Windows.Forms.Application]::DoEvents()

@@ -220,6 +220,12 @@ public:
         // bright inset outline would recreate the double rounded edge.
         return;
       }
+      if(radius>0.f&&materialMode_==3){
+        const auto rim=D2D1::RoundedRect(D2D1::RectF(.5f,.5f,w-.5f,h-.5f),radius,radius);
+        brush_->SetColor(D2D1::ColorF(0xffffff,.12f));
+        target_->DrawRoundedRectangle(rim,brush_.Get(),1.f);
+        return;
+      }
       const auto bounds=D2D1::RoundedRect(D2D1::RectF(1,1,w-1,h-1),12,12);
       if(materialMode_==6){
         // Directional reflection, a bright crown and a faint inner shadow.

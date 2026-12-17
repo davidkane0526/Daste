@@ -90,14 +90,14 @@ GlassParamsV1 calibrateDesktopAcrylicParams(const GlassParamsV1& requested, Surf
     //   systemLuminosity -> DasteSystemAcrylicLuminosity (0..100, default 65)
     //   overlay -> DasteAcrylicTint (0..100, default 12, drawn by D2DRenderer on foreground)
     const float lumNorm = out.systemLuminosity / 100.f;
-    out.blur = 28.f;
-    out.saturation = dark ? 140.f : 125.f;
-    // Map systemLuminosity (0..100) into a balanced white/darkness brightness shift around 100
-    // Dark theme: higher luminosity shifts slightly darker/more opaque toward dark neutral;
-    // Light theme: higher luminosity brightens the frosted backdrop toward light neutral.
-    const float lumShift = lumNorm * 58.f;
-    out.brightness = dark ? clampRange(100.f - lumShift, 15.f, 100.f)
-                          : clampRange(100.f + lumShift, 100.f, 185.f);
+    out.blur = 34.f;
+    out.saturation = dark ? 116.f : 112.f;
+    // Calibrated against Windows 11 DesktopAcrylicController (Round 2):
+    // Fine-tunes dark/light luminosity ramps across tint/luminosity sweeps (low/default/mid/high).
+    const float darkShift = clampRange(lumNorm * 68.f, 0.f, 80.f);
+    const float lightShift = clampRange(4.f + lumNorm * 71.f, 0.f, 82.f);
+    out.brightness = dark ? clampRange(100.f - darkShift, 18.f, 100.f)
+                          : clampRange(100.f + lightShift, 100.f, 182.f);
     // Keep foreground D2DRenderer drawing panel overlay without double-tinting main panel
     out.blendPolicy = (role == SurfaceRole::MainPanel)
         ? BlendPolicy::DasteMultiLayer

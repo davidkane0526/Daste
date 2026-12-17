@@ -9,6 +9,7 @@
 #include "LiquidGlass.h"
 #include "LiveGlassAlpha.h"
 #include "NativeAcrylicBridge.h"
+#include "MaterialEngine.h"
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
 #include "../../Models/HistoryPresentation.h"
@@ -27,7 +28,53 @@ class AcrylicLayer {
  template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
  LiquidGlass lens_;
  NativeAcrylicBridge native_;
+ dk::material::MaterialSession nativeSession_;
+ enum class MaterialCandidate{Sdk=0,Dwm=1,Composition=2};
+ static MaterialCandidate materialCandidate() noexcept {
+  wchar_t buf[32]{};
+  const DWORD n=GetEnvironmentVariableW(L"DASTE_MATERIAL_CANDIDATE",buf,32);
+  if(n>0&&n<32){
+   if(_wcsicmp(buf,L"dwm")==0)return MaterialCandidate::Dwm;
+   if(_wcsicmp(buf,L"composition")==0)return MaterialCandidate::Composition;
+  }
+  return MaterialCandidate::Sdk;
+ }
+ static dk::material::MaterialKind materialKindFor(int mode) noexcept {
+  using dk::material::MaterialKind;
+  switch(mode){
+   case 1:return MaterialKind::Mica;
+   case 2:return MaterialKind::MicaAlt;
+   case 3:return MaterialKind::DesktopAcrylic;
+   case 4:return MaterialKind::Aero;
+   case 6:return MaterialKind::LiquidGlass;
+   case 7:return MaterialKind::AlphaTransparency;
+   case 8:return MaterialKind::PersistentAcrylic;
+   default:return MaterialKind::Solid;
+  }
+ }
+ dk::material::GlassParamsV1 makeNativeSessionParams(bool dark) const noexcept {
+  dk::material::GlassParamsV1 gp{};
+  gp.rgb=nativeRgb_;
+  gp.tint=static_cast<float>(nativeTint_);
+  gp.systemLuminosity=static_cast<float>(nativeLuminosity_);
+  gp.overlay=0.f;
+  gp.cornerRadiusDip=mainPanel_?static_cast<float>(dk::mainPanelCornerDip):8.f;
+  gp.blendPolicy=dk::material::BlendPolicy::DasteMultiLayer;
+  gp.flags=dark?dk::material::kGlassFlagDark:dk::material::kGlassFlagNone;
+  return gp;
+ }
+ void writeSessionDiagnostics(int requestedMode,const dk::material::MaterialResult& res) const noexcept {
+  if(!hwnd_)return;
+  SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(requestedMode)));
+  SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(res.actual))));
+  SetPropW(hwnd_,L"Daste.MaterialFallbackReason",reinterpret_cast<HANDLE>(UINT_PTR(res.fallbackReason)));
+  SetPropW(hwnd_,L"Daste.MaterialHResult",reinterpret_cast<HANDLE>(UINT_PTR(static_cast<UINT32>(res.hresult))));
+  SetPropW(hwnd_,L"Daste.BackdropState",reinterpret_cast<HANDLE>(UINT_PTR(res.state)));
+ }
+ bool compositionAcrylicActive()const{return nativeComposing_&&nativeSession_.active();}
+ bool dwmSessionActive()const{return !nativeComposing_&&nativeSession_.active();}
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
+ bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;
  HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;bool mainPanel_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
@@ -75,20 +122,25 @@ public:
   return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&transparencyEnabled&&
     !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
  }
- bool refracting()const{return lens_.refracting();}
- bool panelContour()const{return mainPanel_&&lens_.refracting();}
+ bool refracting()const{return lens_.refracting()||compositionAcrylicActive();}
+ bool panelContour()const{return mainPanel_&&refracting();}
  float panelRadiusPx()const{return panelContour()?float(mainPanelCornerPx(hwnd_)):0.f;}
- bool nativeAcrylicActive()const{return native_.mode()==3;}
+ bool nativeAcrylicActive()const{return native_.mode()==3||compositionAcrylicActive();}
  bool nativeParameters(UINT32 rgb,int tint,int luminosity){
   const bool changed=!nativeWanted_||nativeRgb_!=rgb||nativeTint_!=tint||nativeLuminosity_!=luminosity;
   nativeWanted_=true;nativeRgb_=rgb;nativeTint_=tint;nativeLuminosity_=luminosity;
-  return !changed||!native_.active()||native_.update(rgb,tint,luminosity);
+  bool ok=true;
+  if(changed&&native_.active())ok=native_.update(rgb,tint,luminosity);
+  if(changed&&nativeSession_.active())ok=nativeSession_.update(makeNativeSessionParams(nativeDark_))&&ok;
+  return ok;
  }
- void visible(bool value){lens_.visible(value);}
+ void visible(bool value){lens_.visible(value);if(compositionAcrylicActive())nativeSession_.setVisible(value);}
  void reset(){
   lens_.reset();
   native_.reset();
-  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");}
+  nativeSession_.detach();
+  nativeComposing_=false;nativeRequestedMode_=0;
+  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
@@ -132,10 +184,66 @@ public:
    entry.source=image.hdrPixels;entry.rect=rect;entry.pending=true;hdrImages_.push_back(std::move(entry));return true;
   }catch(...){return false;}
  }
- void syncBackdrop(){lens_.sync();}
+ void syncBackdrop(){lens_.sync();if(nativeSession_.active())nativeSession_.sync();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
+  nativeDark_=dark;nativeRequestedMode_=mode;
   if(mode!=6&&mode!=8)lens_.reset();
+  const auto candidate=materialCandidate();
+  if(candidate!=MaterialCandidate::Sdk&&(mode==1||mode==2||mode==3||mode==4)){
+   native_.reset();
+   if(accent_){accentBlur(hwnd_,0);accent_=false;}
+   const bool wantComposition=(candidate==MaterialCandidate::Composition&&mode==3);
+   if(nativeSession_.active()&&(nativeSession_.queryResult().requested!=materialKindFor(mode)||nativeComposing_!=wantComposition)){
+    nativeSession_.detach();nativeComposing_=false;
+   }
+   if(nativeSession_.active()){
+    const bool updated=nativeSession_.update(makeNativeSessionParams(dark));
+    writeSessionDiagnostics(mode,nativeSession_.queryResult());
+    return updated;
+   }
+   if(wantComposition){
+    BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
+    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
+    MARGINS frame{};DwmExtendFrameIntoClientArea(hwnd_,&frame);
+    redirect(hwnd_,false,false);
+    if(!liveGlassAlpha::enable(hwnd_))return false;
+    dk::material::EngineOptions opts{};
+    opts.acrylicStrategy=dk::material::DesktopAcrylicStrategy::CalibratedComposition;
+    opts.manageDwmFrame=true;
+    const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:dk::material::SurfaceRole::Other;
+    const bool ok=nativeSession_.attach(reinterpret_cast<std::uintptr_t>(hwnd_),role,materialKindFor(mode),makeNativeSessionParams(dark),opts);
+    const auto res=nativeSession_.queryResult();
+    nativeComposing_=ok&&(res.actual==dk::material::Backend::CompositionGlass);
+    writeSessionDiagnostics(mode,res);
+    if(!ok)return false;
+    const INT_PTR backendTag=nativeComposing_?4:((res.actual==dk::material::Backend::DwmSystem)?2:3);
+    SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(backendTag));
+    if(!nativeComposing_){
+     liveGlassAlpha::disable(hwnd_);
+     redirect(hwnd_,true,false);
+     return true;
+    }
+    if(context_){nativeSession_.setVisible(true);InvalidateRect(hwnd_,nullptr,TRUE);}
+    return true;
+   }
+   redirect(hwnd_,true,false);
+   dk::material::EngineOptions opts{};
+   opts.acrylicStrategy=dk::material::DesktopAcrylicStrategy::DwmTransient;
+   opts.manageDwmFrame=true;
+   const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:dk::material::SurfaceRole::Other;
+   const bool ok=nativeSession_.attach(reinterpret_cast<std::uintptr_t>(hwnd_),role,materialKindFor(mode),makeNativeSessionParams(dark),opts);
+   nativeComposing_=false;
+   const auto res=nativeSession_.queryResult();
+   writeSessionDiagnostics(mode,res);
+   if(!ok)return false;
+   if(mode==3){
+    const INT_PTR backendTag=(res.actual==dk::material::Backend::DwmSystem)?2:3;
+    SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(backendTag));
+   }
+   return true;
+  }
+  if(nativeSession_.active()){nativeSession_.detach();nativeComposing_=false;}
   const int nativeMode=mode==1||mode==2?mode:mode==3&&nativeWanted_?3:0;
   if(native_.active()&&native_.mode()!=nativeMode)native_.reset();
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
@@ -146,13 +254,19 @@ public:
    if(native_.active()&&native_.update(nativeRgb_,nativeTint_,nativeLuminosity_,dark))return true;
    redirect(hwnd_,true,false);
    if(native_.start(hwnd_,nativeRgb_,nativeTint_,nativeLuminosity_,nativeMode,dark)){
+    SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+    SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(dk::material::Backend::LegacyAppSdk))));
     if(mode==3)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(1)));
     return true;
    }
    // Preserve the previous redirection policy for DWM Mica fallback.
    redirect(hwnd_,mode==1||mode==2,false);
   }
-  if(mode==7)return true;
+  if(mode==7){
+   SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+   SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(dk::material::Backend::AlphaSurface))));
+   return true;
+  }
   if(mode==6||mode==8){
    if(!liveGlassAlpha::enable(hwnd_))return false;
    if(mode==8){
@@ -163,6 +277,8 @@ public:
     if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurValue"))return false;
    }else lens_.attach(hwnd_,0.f,0,0,false,mainPanel_);
    if(!lens_.refracting())return false;
+   SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+   SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(mode==8?dk::material::Backend::CompositionGlass:dk::material::Backend::OpticalGlass))));
    // A new scene starts hidden. start() shows it once the surface exists;
    // a theme change rebuilds it in place on a live surface, so show it now
    // (otherwise the material stays missing until the panel is hidden and shown).
@@ -174,17 +290,27 @@ public:
   DwmExtendFrameIntoClientArea(hwnd_,&frame);
   if(mode==4){
     accent_=accentBlur(hwnd_,3,dark);
-    if(accent_)return true;
+    if(accent_){
+     SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+     SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(dk::material::Backend::LegacyAccent))));
+     return true;
+    }
   }
   DWORD type=mode==1?2:mode==2?4:3;
   frame={-1,-1,-1,-1};
   if(SUCCEEDED(DwmSetWindowAttribute(hwnd_,38,&type,sizeof(type)))&&
      SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd_,&frame))){
+    SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+    SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(dk::material::Backend::DwmSystem))));
     if(mode==3)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(2)));
     return true;
   }
   accent_=accentBlur(hwnd_,4,dark);
-  if(mode==3&&accent_)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
+  if(accent_){
+   SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
+   SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(dk::material::Backend::LegacyAccent))));
+   if(mode==3)SetPropW(hwnd_,L"Daste.AcrylicBackend",reinterpret_cast<HANDLE>(INT_PTR(3)));
+  }
   return accent_;
  }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false,std::uint32_t hdrWhiteLevel=0){
@@ -211,10 +337,11 @@ public:
   if(FAILED(display::bindCompositionTarget(context_.Get(),swap_.Get(),encoding_,dpi,surface_)))return fail();
   if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return fail();
   if(FAILED(DCompositionCreateDevice(dxgi.Get(),IID_PPV_ARGS(composition_.GetAddressOf())))||
-     FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
+     FAILED(composition_->CreateTargetForHwnd(hwnd,(topmost||native_.active()||dwmSessionActive())?TRUE:FALSE,compositionTarget_.GetAddressOf()))||
      FAILED(composition_->CreateVisual(visual_.GetAddressOf()))||
      FAILED(visual_->SetContent(swap_.Get()))||FAILED(compositionTarget_->SetRoot(visual_.Get()))||FAILED(composition_->Commit()))return fail();
   if(mode==6||mode==8)lens_.visible(true);
+  if(compositionAcrylicActive())nativeSession_.setVisible(true);
   return true;
  }
  bool resize(UINT width,UINT height,float dpi){
@@ -223,10 +350,12 @@ public:
   if(FAILED(display::resizeCompositionTarget(context_.Get(),swap_.Get(),width,height,encoding_,dpi,surface_)))return false;
   if(whiteLevel_&&FAILED(hdrFrame_.start(context_.Get(),d3d_.Get(),surface_.Get(),width,height,dpi,whiteLevel_)))return false;
   if(whiteLevel_)alphaProbeDone_=false;
-  lens_.resize(width,height,GetDpiForWindow(hwnd_));return true;
+  lens_.resize(width,height,GetDpiForWindow(hwnd_));
+  if(nativeSession_.active())nativeSession_.resize(width,height,GetDpiForWindow(hwnd_));
+  return true;
  }
  void probeGlassBackbufferAlpha() noexcept {
-  if(alphaProbeDone_||!lens_.refracting()||!swap_||!d3d_||!context_||!surface_||!hwnd_)return;
+  if(alphaProbeDone_||!refracting()||!swap_||!d3d_||!context_||!surface_||!hwnd_)return;
   alphaProbeDone_=true;
   Ptr<ID2D1Image> previousTarget;context_->GetTarget(previousTarget.GetAddressOf());
   context_->SetTarget(nullptr);
@@ -291,7 +420,7 @@ public:
    for(const auto& entry:hdrImages_)if(entry.pending){hr=hdrFrame_.overlayImage(context_.Get(),surface_.Get(),entry.bitmap.Get(),entry.rect);if(FAILED(hr))return hr;}
    hdrImages_.erase(std::remove_if(hdrImages_.begin(),hdrImages_.end(),[](const auto& entry){return !entry.pending;}),hdrImages_.end());
   }
-  probeGlassBackbufferAlpha();lens_.sync();const auto hr=swap_->Present(1,0);
+  probeGlassBackbufferAlpha();syncBackdrop();const auto hr=swap_->Present(1,0);
   hdrImagePresented_=SUCCEEDED(hr)&&!hdrImages_.empty()&&hdrActive();return hr;
  }
 };
