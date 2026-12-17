@@ -1,0 +1,86 @@
+{
+  "mode6_dark_default_active.png": {
+    "ssim": 0.99919,
+    "mean_de00_full": 0.0145,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_dark_default_dialog.png": {
+    "ssim": 0.99996,
+    "mean_de00_full": 0.0033,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0217
+  },
+  "mode6_dark_default_inactive.png": {
+    "ssim": 0.99919,
+    "mean_de00_full": 0.0145,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_light_default_active.png": {
+    "ssim": 0.9992,
+    "mean_de00_full": 0.0115,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode6_light_default_dialog.png": {
+    "ssim": 0.99996,
+    "mean_de00_full": 0.0025,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0154
+  },
+  "mode6_light_default_inactive.png": {
+    "ssim": 0.9992,
+    "mean_de00_full": 0.0115,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_active.png": {
+    "ssim": 0.9992,
+    "mean_de00_full": 0.0145,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0001,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_dialog.png": {
+    "ssim": 1.0,
+    "mean_de00_full": 0.0,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_dark_default_inactive.png": {
+    "ssim": 0.9992,
+    "mean_de00_full": 0.0145,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0001,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_light_default_active.png": {
+    "ssim": 0.99921,
+    "mean_de00_full": 0.0115,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0002,
+    "mean_de00_bottom_glass": 0.0
+  },
+  "mode8_light_default_dialog.png": {
+    "ssim": 0.99995,
+    "mean_de00_full": 0.0026,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0,
+    "mean_de00_bottom_glass": 0.0172
+  },
+  "mode8_light_default_inactive.png": {
+    "ssim": 0.99921,
+    "mean_de00_full": 0.0115,
+    "p95_de00_full": 0.0,
+    "mean_de00_top_glass": 0.0002,
+    "mean_de00_bottom_glass": 0.0
+  }
+}
