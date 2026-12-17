@@ -157,6 +157,7 @@ public:
     bool init(int timeoutMs = 10000);
     bool sendDeviceHandshake(const std::array<std::uint8_t, 16>& hostUuid, int timeoutMs = 10000);
     bool sendObject(const XpcValue& obj, bool expectReply, int timeoutMs = 10000);
+    bool sendFileTransfer(std::uint64_t transferId, std::span<const std::uint8_t> data, int timeoutMs = 120000);
     std::optional<XpcValue> recvRoot(int timeoutMs = 10000);
     std::optional<XpcValue> recvReply(int timeoutMs = 10000);
     std::optional<XpcValue> recvAny(int timeoutMs = 10000);
@@ -168,6 +169,7 @@ private:
 
     Http2StreamClient h2_;
     std::uint64_t rootId_ = 1;
+    std::uint32_t nextOutboundFileStream_ = 5;
     std::unordered_map<std::uint32_t, Bytes> partial_;
 };
 

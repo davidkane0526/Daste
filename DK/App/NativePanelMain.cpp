@@ -698,6 +698,49 @@ int showIPhoneWifiVerify(std::wstring_view endpointW={}){
  }
  return 1;
 }
+int showIPhoneDdiInstall(std::wstring_view endpointW={}){
+ std::string endpoint;
+ if(!endpointW.empty()){
+  for(wchar_t ch:endpointW){
+   if(ch<=32||ch>126)return warning(L"iPhone 地址格式无效，请提供 IPv4 或 IPv6:port。");
+   endpoint.push_back(static_cast<char>(ch));
+  }
+ }
+ const bool cached=dk::sync::apple::isCryptexDdiCacheValid(dk::sync::apple::defaultCryptexDdiCacheDir());
+ if(!cached){
+  const int ans=MessageBoxW(nullptr,L"需要准备 iOS 开发者镜像（DDI）以启用无线剪贴板服务。\n\n将从 GitHub（doronz88/DeveloperDiskImage）下载固定版本的 Cryptex1 DDI 并通过内置 SHA-256 校验，随后连接 Apple 签名服务器（gs.apple.com）为当前设备签名并安装。\n\n是否允许下载并安装？",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
+  if(ans!=IDYES)return 0;
+ }
+ using dk::win32::IPhoneDdiInstallResult;
+ const auto result=std::async(std::launch::async,[&]{
+  return dk::win32::installIPhoneDdiOverWifi(endpoint,true);
+ }).get();
+ switch(result){
+ case IPhoneDdiInstallResult::missingPairing:return warning(L"找不到 iPhone 配对记录。请先通过 USB 运行 --iphone-pair-usb。");
+ case IPhoneDdiInstallResult::legacyPairingNeedsRepair:return warning(L"检测到旧版配对记录。请先运行 --iphone-forget，再用 USB 数据线重新配对。");
+ case IPhoneDdiInstallResult::noEndpoint:return warning(L"未找到可连接的 iPhone 无线地址。请确认手机和电脑在同一局域网，或手动指定地址。");
+ case IPhoneDdiInstallResult::tcpConnectFailed:return warning(L"无法连接到 iPhone 无线配对端口。请确认处于同一局域网且未被隔离。");
+ case IPhoneDdiInstallResult::deviceIdentityMismatch:return warning(L"无线对端身份校验失败，已拒绝连接。");
+ case IPhoneDdiInstallResult::tunnelFailed:
+ case IPhoneDdiInstallResult::rsdFailed:return warning(L"建立 CoreDevice 加密隧道或 RSD 会话失败，请解锁 iPhone 后重试。");
+ case IPhoneDdiInstallResult::alreadyInstalled:
+  MessageBoxW(nullptr,L"iPhone 已挂载开发者镜像（CoreDevice 服务就绪）。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ case IPhoneDdiInstallResult::hashMismatch:return warning(L"下载的开发者镜像 SHA-256 校验不匹配，已中止安装。");
+ case IPhoneDdiInstallResult::downloadRequired:
+ case IPhoneDdiInstallResult::downloadFailed:return warning(L"无法下载 iOS 开发者镜像，请检查网络连接后重试。");
+ case IPhoneDdiInstallResult::tssNetworkFailed:return warning(L"无法连接 Apple 签名服务器（gs.apple.com）。请检查网络或代理设置。");
+ case IPhoneDdiInstallResult::tssRejected:return warning(L"Apple 签名服务器拒绝签发该设备的个性化票据。");
+ case IPhoneDdiInstallResult::cryptexdUnavailable:return warning(L"设备未公布 cryptexd 安装服务，请确认 iOS 17.4+ 且已解锁 iPhone。");
+ case IPhoneDdiInstallResult::badManifest:
+ case IPhoneDdiInstallResult::installFailed:return warning(L"向 iPhone 安装开发者镜像失败，请保持手机解锁并在同一 Wi-Fi 下重试。");
+ case IPhoneDdiInstallResult::cancelled:return 0;
+ case IPhoneDdiInstallResult::installed:
+  MessageBoxW(nullptr,L"开发者镜像（DDI）已成功签名并安装到 iPhone，现可进行无线剪贴板同步。",L"Daste",MB_OK|MB_ICONINFORMATION);
+  return 0;
+ }
+ return 1;
+}
 int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::CapturePolicy& iphonePolicy={},const std::string& iphoneEndpoint={}){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  dk::win32::WindowsIPhoneClipboard iphone;
@@ -1032,6 +1075,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   if(argc==2&&std::wstring_view(argv[1])==L"--iphone-discover")return showIPhoneDiscovery();
   if((argc==2||argc==3)&&std::wstring_view(argv[1])==L"--iphone-wifi-verify")
    return showIPhoneWifiVerify(argc==3?std::wstring_view(argv[2]):std::wstring_view{});
+  if((argc==2||argc==3)&&std::wstring_view(argv[1])==L"--iphone-install-ddi")
+   return showIPhoneDdiInstall(argc==3?std::wstring_view(argv[2]):std::wstring_view{});
   if(argc==2&&std::wstring_view(argv[1])==L"--iphone-forget"){
    if(MessageBoxW(nullptr,L"移除 Daste 保存的 iPhone 配对记录？",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return 0;
    return dk::win32::forgetIPhonePairing()?0:warning(L"无法移除 iPhone 配对记录。请确认没有正在进行的 USB 配对。");

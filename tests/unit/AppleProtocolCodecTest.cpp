@@ -263,6 +263,74 @@ void testRsdHandshakeOverHttp2Pipe() {
     server.join();
 }
 
+void testSendFileTransfer() {
+    MemoryBytePipe pipe;
+    std::thread server([&] {
+        std::array<std::uint8_t, 24> preface{};
+        assert(pipe.b->readExact(preface, 2000));
+
+        auto readFrame = [&](std::uint8_t& type, std::uint8_t& flags, std::uint32_t& sid, Bytes& body) -> bool {
+            std::array<std::uint8_t, 9> hdr{};
+            if (!pipe.b->readExact(hdr, 2000)) return false;
+            const std::size_t len = (std::size_t(hdr[0]) << 16) | (std::size_t(hdr[1]) << 8) | hdr[2];
+            type = hdr[3];
+            flags = hdr[4];
+            sid = (std::uint32_t(hdr[5]) << 24) | (std::uint32_t(hdr[6]) << 16) |
+                  (std::uint32_t(hdr[7]) << 8) | hdr[8];
+            body.resize(len);
+            return len == 0 || pipe.b->readExact(body, 2000);
+        };
+
+        auto collectStream = [&](std::uint32_t expectedSid) -> Bytes {
+            bool sawHeaders = false;
+            Bytes data;
+            for (;;) {
+                std::uint8_t type = 0, flags = 0;
+                std::uint32_t sid = 0;
+                Bytes body;
+                assert(readFrame(type, flags, sid, body));
+                if (sid != expectedSid) continue;
+                if (type == 0x01) {
+                    assert((flags & 0x04) != 0); // END_HEADERS
+                    sawHeaders = true;
+                } else if (type == 0x00) {
+                    assert(sawHeaders);
+                    data.insert(data.end(), body.begin(), body.end());
+                    if ((flags & 0x01) != 0) break; // END_STREAM
+                }
+            }
+            return data;
+        };
+
+        // 1st file transfer on stream 5
+        const Bytes rx5 = collectStream(5);
+        bool malformed = false;
+        const auto dec5 = XpcMessage::tryDecode(rx5, malformed);
+        assert(!malformed && dec5.has_value());
+        assert(dec5->first.flags == (xpc_flags::FileTxStreamRequest | xpc_flags::AlwaysSet));
+        assert(dec5->first.messageId == 1);
+        assert(!dec5->first.body.has_value());
+        const Bytes payload5(rx5.begin() + static_cast<std::ptrdiff_t>(dec5->second), rx5.end());
+        assert((payload5 == Bytes{10, 20, 30, 40}));
+
+        // 2nd file transfer advances to stream 7
+        const Bytes rx7 = collectStream(7);
+        const auto dec7 = XpcMessage::tryDecode(rx7, malformed);
+        assert(!malformed && dec7.has_value());
+        assert(dec7->first.flags == (xpc_flags::FileTxStreamRequest | xpc_flags::AlwaysSet));
+        assert(dec7->first.messageId == 2);
+        assert(dec7->second == rx7.size()); // empty payload
+    });
+
+    RemoteXpcSession xpc(*pipe.a);
+    assert(xpc.init(2000));
+    const Bytes p1{10, 20, 30, 40};
+    assert(xpc.sendFileTransfer(1, p1, 2000));
+    assert(xpc.sendFileTransfer(2, {}, 2000));
+    pipe.a->close();
+    server.join();
+}
+
 } // namespace
 
 int main() {
@@ -270,5 +338,6 @@ int main() {
     testOpack();
     testXpcValueAndMessage();
     testRsdHandshakeOverHttp2Pipe();
+    testSendFileTransfer();
     return 0;
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "../Sync/AppleCryptexDdi.h"
 #include "../Sync/AppleRemotePairing.h"
 #include "../Sync/AppleRemoteXpc.h"
 #include <atomic>
@@ -90,4 +91,31 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
     const std::atomic_bool* cancel = nullptr) noexcept;
 
 IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint = {}) noexcept;
+
+enum class IPhoneDdiInstallResult {
+    missingPairing,
+    legacyPairingNeedsRepair,
+    noEndpoint,
+    tcpConnectFailed,
+    deviceIdentityMismatch,
+    tunnelFailed,
+    rsdFailed,
+    alreadyInstalled,
+    cancelled,
+    downloadRequired,
+    downloadFailed,
+    hashMismatch,
+    badManifest,
+    tssNetworkFailed,
+    tssRejected,
+    cryptexdUnavailable,
+    installFailed,
+    installed
+};
+
+IPhoneDdiInstallResult installIPhoneDdiOverWifi(
+    std::string_view explicitEndpoint,
+    bool allowDownload,
+    const sync::apple::DdiProgressCallback& progress = {},
+    const std::atomic_bool* cancel = nullptr) noexcept;
 } // namespace dk::win32

@@ -1,6 +1,7 @@
 #include "WindowsIPhoneClipboard.h"
 #include "WindowsIPhoneProbe.h"
 #include "../Core/TextModel.h"
+#include "../Sync/AppleCryptexDdi.h"
 #include "../Sync/AppleCrypto.h"
 #include "../Sync/AppleRemotePairing.h"
 #include "../Sync/AppleRemoteXpc.h"
@@ -772,6 +773,11 @@ void WindowsIPhoneClipboard::setReceiveEnabled(bool enabled) noexcept {
     appendDiag("toggle_receive", enabled ? 1 : 0);
 }
 
+void WindowsIPhoneClipboard::setAutoDdiInstallEnabled(bool enabled) noexcept {
+    autoDdiInstallEnabled_.store(enabled, std::memory_order_release);
+    appendDiag("toggle_auto_ddi", enabled ? 1 : 0);
+}
+
 void WindowsIPhoneClipboard::setPolicy(sync::CapturePolicy policy) {
     if (!sync::capturePolicyValid(policy)) return;
     std::lock_guard lock(policyMutex_);
@@ -1006,7 +1012,10 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
 
         bool sawDdiMissing = false;
         bool sawPasteboardUnavailable = false;
-        for (const auto& ep : candidates) {
+        for (std::size_t candIdx = 0; candIdx < candidates.size(); ++candIdx) {
+            const auto& ep = candidates[candIdx];
+            bool retriedAfterDdi = false;
+            retryEndpointAfterDdi:
             if (stopRequested_.load(std::memory_order_acquire)) return Outcome::connectedEnded;
 
             setPhase(IPhoneSyncPhase::connecting);
@@ -1082,11 +1091,33 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
             }
 
             if (!hasCoreDeviceServices(*rsd)) {
+                if (!retriedAfterDdi && autoDdiInstallEnabled_.load(std::memory_order_acquire)) {
+                    const auto ddiDir = apple::defaultCryptexDdiCacheDir();
+                    auto ddiSt = apple::ensureCryptexDdiCached(ddiDir, true, {}, &stopRequested_);
+                    if (ddiSt == apple::DdiInstallStatus::ok) {
+                        ddiSt = apple::installCryptexDdiOverRsd(*stack, *rsd, ddiDir, {}, &stopRequested_);
+                    }
+                    stack->stop();
+                    tunnel->close();
+                    controlStream->close();
+                    if (ddiSt == apple::DdiInstallStatus::ok &&
+                        !stopRequested_.load(std::memory_order_acquire)) {
+                        appendDiag("ddi_auto_installed");
+                        retriedAfterDdi = true;
+                        std::unique_lock waitLock(coordMutex_);
+                        coordCv_.wait_for(waitLock, std::chrono::milliseconds(500), [this] {
+                            return stopRequested_.load(std::memory_order_acquire);
+                        });
+                        goto retryEndpointAfterDdi;
+                    }
+                    appendDiag("ddi_auto_failed", static_cast<long long>(ddiSt));
+                } else {
+                    stack->stop();
+                    tunnel->close();
+                    controlStream->close();
+                }
                 sawDdiMissing = true;
                 appendDiag("rsd_ddi_missing");
-                stack->stop();
-                tunnel->close();
-                controlStream->close();
                 continue;
             }
 

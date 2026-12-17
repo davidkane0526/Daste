@@ -646,6 +646,22 @@ bool RemoteXpcSession::sendObject(const XpcValue& obj, bool expectReply, int tim
     return sendMessage(RootChannel, XpcMessage{flags, rootId_, obj}, timeoutMs);
 }
 
+bool RemoteXpcSession::sendFileTransfer(
+    std::uint64_t transferId, std::span<const std::uint8_t> data, int timeoutMs) {
+    const std::uint32_t streamId = nextOutboundFileStream_;
+    nextOutboundFileStream_ += 2;
+    if (!h2_.openStream(streamId, timeoutMs)) return false;
+
+    const auto preamble = XpcMessage{
+        xpc_flags::FileTxStreamRequest | xpc_flags::AlwaysSet, transferId, std::nullopt}.encode();
+    if (!preamble) return false;
+    if (!h2_.sendData(streamId, *preamble, false, timeoutMs)) return false;
+    if (!data.empty()) {
+        return h2_.sendData(streamId, data, true, timeoutMs);
+    }
+    return h2_.sendData(streamId, {}, true, timeoutMs);
+}
+
 std::optional<XpcMessage> RemoteXpcSession::takeBuffered(std::uint32_t channel, bool& malformed) {
     malformed = false;
     auto& buf = partial_[channel];

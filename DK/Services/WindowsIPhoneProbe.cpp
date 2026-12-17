@@ -1069,6 +1069,150 @@ IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) n
     }
 }
 
+IPhoneDdiInstallResult installIPhoneDdiOverWifi(
+    std::string_view explicitEndpoint,
+    bool allowDownload,
+    const sync::apple::DdiProgressCallback& progress,
+    const std::atomic_bool* cancel) noexcept {
+    using Result = IPhoneDdiInstallResult;
+    using DdiSt = sync::apple::DdiInstallStatus;
+    try {
+        const auto path = sync::apple::defaultPairingRecordPath();
+        sync::apple::IPhonePairingRecord rec;
+        const auto loadSt = sync::apple::loadPairingRecord(path, rec);
+        if (loadSt == sync::apple::PairingLoadStatus::notFound) return Result::missingPairing;
+        if (loadSt != sync::apple::PairingLoadStatus::ok) return Result::legacyPairingNeedsRepair;
+
+        const auto cacheDir = sync::apple::defaultCryptexDdiCacheDir();
+        const auto cacheSt = sync::apple::ensureCryptexDdiCached(cacheDir, allowDownload, progress, cancel);
+        switch (cacheSt) {
+        case DdiSt::ok: break;
+        case DdiSt::cancelled: return Result::cancelled;
+        case DdiSt::downloadRequired: return Result::downloadRequired;
+        case DdiSt::hashMismatch: return Result::hashMismatch;
+        default: return Result::downloadFailed;
+        }
+
+        std::vector<IPhoneEndpoint> candidates;
+        if (!explicitEndpoint.empty()) {
+            auto parsed = parseIPhoneEndpoint(explicitEndpoint, 49152);
+            if (!parsed) return Result::noEndpoint;
+            candidates.push_back(std::move(*parsed));
+        } else {
+            candidates = findPairedIPhoneEndpoints(5000, cancel);
+            if (candidates.empty() && !rec.lastEndpoint.empty()) {
+                if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
+                    candidates.push_back(std::move(*cached));
+                }
+            }
+        }
+        if (candidates.empty()) return Result::noEndpoint;
+
+        for (const auto& ep : candidates) {
+            if (cancel && cancel->load(std::memory_order_acquire)) return Result::cancelled;
+            auto controlStream = connectWinsockStream(ep, 4000, cancel);
+            if (!controlStream) continue;
+
+            sync::apple::JsonRpPairingTransport rpTx(*controlStream);
+            sync::apple::AppleRemotePairingClient rpClient;
+            const auto verifySt = rpClient.pairVerify(rpTx, rec, 6000);
+            if (verifySt == sync::apple::PairVerifyStatus::deviceIdentityMismatch ||
+                verifySt == sync::apple::PairVerifyStatus::deviceRejected) {
+                controlStream->close();
+                return Result::deviceIdentityMismatch;
+            }
+            if (verifySt != sync::apple::PairVerifyStatus::ok) {
+                controlStream->close();
+                continue;
+            }
+
+            const auto tunnelPort = rpClient.createTcpListener(rpTx, GetCurrentProcessId(), 5000);
+            if (!tunnelPort) {
+                controlStream->close();
+                return Result::tunnelFailed;
+            }
+
+            IPhoneEndpoint dataEp = ep;
+            dataEp.port = *tunnelPort;
+            if (dataEp.addr.ss_family == AF_INET) {
+                reinterpret_cast<sockaddr_in*>(&dataEp.addr)->sin_port = htons(*tunnelPort);
+            } else {
+                reinterpret_cast<sockaddr_in6*>(&dataEp.addr)->sin6_port = htons(*tunnelPort);
+            }
+
+            auto dataStream = connectWinsockStream(dataEp, 4000, cancel);
+            if (!dataStream) {
+                controlStream->close();
+                return Result::tunnelFailed;
+            }
+
+            sync::apple::AppleTlsPskTunnel tunnel(*dataStream);
+            if (!tunnel.connect(rpClient.encryptionKey(), 8000)) {
+                tunnel.close();
+                controlStream->close();
+                return Result::tunnelFailed;
+            }
+
+            TlsCarrier carrier(tunnel);
+            sync::apple::UserspaceTcpStack stack(
+                carrier, tunnel.info().clientAddress, tunnel.info().serverAddress,
+                tunnel.info().mtu, true);
+            if (!stack.valid()) {
+                tunnel.close();
+                controlStream->close();
+                return Result::tunnelFailed;
+            }
+
+            auto rsdStream = stack.connect(tunnel.info().serverRsdPort, 5000);
+            if (!rsdStream) {
+                stack.stop();
+                tunnel.close();
+                controlStream->close();
+                return Result::rsdFailed;
+            }
+
+            const auto rsd = sync::apple::performRsdHandshake(
+                *rsdStream, sync::apple::defaultRsdHostUuid(), 6000);
+            rsdStream->close();
+            if (!rsd) {
+                stack.stop();
+                tunnel.close();
+                controlStream->close();
+                return Result::rsdFailed;
+            }
+
+            if (hasCoreDeviceServices(*rsd)) {
+                stack.stop();
+                tunnel.close();
+                controlStream->close();
+                return Result::alreadyInstalled;
+            }
+
+            const auto ddiSt = sync::apple::installCryptexDdiOverRsd(
+                stack, *rsd, cacheDir, progress, cancel);
+            stack.stop();
+            tunnel.close();
+            controlStream->close();
+
+            switch (ddiSt) {
+            case DdiSt::ok:
+                rec.lastEndpoint = ep.display;
+                sync::apple::savePairingRecord(path, rec);
+                return Result::installed;
+            case DdiSt::cancelled: return Result::cancelled;
+            case DdiSt::badManifest: return Result::badManifest;
+            case DdiSt::tssNetworkFailed: return Result::tssNetworkFailed;
+            case DdiSt::tssRejected: return Result::tssRejected;
+            case DdiSt::cryptexdUnavailable: return Result::cryptexdUnavailable;
+            default: return Result::installFailed;
+            }
+        }
+        return Result::tcpConnectFailed;
+    } catch (...) {
+        return Result::installFailed;
+    }
+}
+
 bool hasCoreDeviceServices(const sync::apple::RsdHandshakeResult& rsd) noexcept {
     for (const auto& [name, _] : rsd.services) {
         if (name.rfind("com.apple.coredevice.", 0) == 0) return true;

@@ -121,8 +121,10 @@ public:
 
     void setSendEnabled(bool enabled) noexcept;
     void setReceiveEnabled(bool enabled) noexcept;
+    void setAutoDdiInstallEnabled(bool enabled) noexcept;
     bool sendEnabled() const noexcept { return sendEnabled_.load(std::memory_order_acquire); }
     bool receiveEnabled() const noexcept { return receiveEnabled_.load(std::memory_order_acquire); }
+    bool autoDdiInstallEnabled() const noexcept { return autoDdiInstallEnabled_.load(std::memory_order_acquire); }
     void setPolicy(sync::CapturePolicy policy);
 
     void notifyPowerResumed() noexcept;
@@ -158,6 +160,7 @@ private:
     std::atomic_bool stopRequested_{false};
     std::atomic_bool sendEnabled_{true};
     std::atomic_bool receiveEnabled_{true};
+    std::atomic_bool autoDdiInstallEnabled_{false};
     std::atomic<std::uint64_t> pushGeneration_{0};
 
     std::mutex sessionMutex_;
