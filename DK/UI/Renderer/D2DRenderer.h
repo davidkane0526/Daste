@@ -34,6 +34,8 @@ class D2DRenderer {
         Microsoft::WRL::ComPtr<ID2D1PathGeometry> shape;
     };
     ActionIcon actionIcons_[2];
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> warningIcon_;
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> roundStroke_;
     struct CachedBitmap {std::int64_t key;int channel;std::size_t bytes;Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;};
     std::vector<CachedBitmap> bitmaps_;
     std::size_t bitmapBytes_=0;
@@ -95,7 +97,7 @@ public:
     UINT_PTR resizeSkipped()const noexcept{return resizeSkipped_;}
     UINT_PTR dpiCalls()const noexcept{return dpiCalls_;}
     UINT_PTR dpiSkipped()const noexcept{return dpiSkipped_;}
-    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};warningIcon_.Reset();roundStroke_.Reset();clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;
@@ -460,6 +462,41 @@ public:
       if(fillAlpha>0.f){brush_->SetColor(D2D1::ColorF(ink,fillAlpha));target_->FillGeometry(icon.shape.Get(),brush_.Get());}
       brush_->SetColor(D2D1::ColorF(ink));
       target_->DrawGeometry(icon.shape.Get(),brush_.Get(),stroke);
+      target_->SetTransform(old);
+    }
+    void warningGlyph(float x,float y,float size,UINT32 rgb){
+      if(!target_)return;
+      if(!warningIcon_||!roundStroke_){
+        Microsoft::WRL::ComPtr<ID2D1Factory> factory;target_->GetFactory(factory.GetAddressOf());
+        if(!factory)return;
+        if(!roundStroke_){
+          const auto sp=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
+          factory->CreateStrokeStyle(&sp,nullptr,0,roundStroke_.ReleaseAndGetAddressOf());
+        }
+        if(!warningIcon_){
+          Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+          if(SUCCEEDED(factory->CreatePathGeometry(warningIcon_.ReleaseAndGetAddressOf()))&&SUCCEEDED(warningIcon_->Open(sink.GetAddressOf()))){
+            static constexpr D2D1_POINT_2F pts[]={{12.f,3.0f},{21.2f,19.5f},{2.8f,19.5f}};
+            auto nearPoint=[](D2D1_POINT_2F a,D2D1_POINT_2F b){return D2D1::Point2F(a.x+.10f*(b.x-a.x),a.y+.10f*(b.y-a.y));};
+            sink->BeginFigure(nearPoint(pts[0],pts[2]),D2D1_FIGURE_BEGIN_FILLED);
+            for(int i=0;i<3;++i){
+              const int next=(i+1)%3;
+              sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pts[i],nearPoint(pts[i],pts[next])));
+              sink->AddLine(nearPoint(pts[next],pts[i]));
+            }
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            if(FAILED(sink->Close()))warningIcon_.Reset();
+          }else warningIcon_.Reset();
+        }
+      }
+      if(!warningIcon_){glyph(0,x,y,size,rgb);return;}
+      D2D1::Matrix3x2F old{};target_->GetTransform(&old);
+      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24.f,size/24.f)*D2D1::Matrix3x2F::Translation(x,y)*old);
+      constexpr float stroke=1.9f;
+      brush_->SetColor(D2D1::ColorF(rgb));
+      target_->DrawGeometry(warningIcon_.Get(),brush_.Get(),stroke,roundStroke_.Get());
+      target_->DrawLine(D2D1::Point2F(12.f,9.2f),D2D1::Point2F(12.f,13.8f),brush_.Get(),stroke,roundStroke_.Get());
+      target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(12.f,16.9f),1.05f,1.05f),brush_.Get());
       target_->SetTransform(old);
     }
     void glyph(int type,float x,float y,float size,UINT32 rgb){

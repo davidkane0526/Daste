@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <tcpmib.h>
 #include <windns.h>
 #include <wincrypt.h>
@@ -508,6 +509,7 @@ struct RawMdnsSocket {
     SOCKET sock = INVALID_SOCKET;
     LanInterface iface;
     bool isIpv6 = false;
+    bool isPort5353 = false;
     std::set<std::string> probedInstances;
 
     RawMdnsSocket() = default;
@@ -515,7 +517,8 @@ struct RawMdnsSocket {
     RawMdnsSocket& operator=(const RawMdnsSocket&) = delete;
     RawMdnsSocket(RawMdnsSocket&& other) noexcept
         : sock(other.sock), iface(std::move(other.iface)),
-          isIpv6(other.isIpv6), probedInstances(std::move(other.probedInstances)) {
+          isIpv6(other.isIpv6), isPort5353(other.isPort5353),
+          probedInstances(std::move(other.probedInstances)) {
         other.sock = INVALID_SOCKET;
     }
     ~RawMdnsSocket() {
@@ -546,12 +549,31 @@ struct RawMdnsSocket {
     }
 };
 
+std::uint64_t sumActiveLanMulticastPkts(const std::vector<LanInterface>& ifaces) noexcept {
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR || !table) return 0;
+    std::uint64_t total = 0;
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const auto& row = table->Table[i];
+        const bool match = std::any_of(ifaces.begin(), ifaces.end(), [&](const LanInterface& lan) {
+            return row.InterfaceIndex == lan.ipv4Index ||
+                   (lan.ipv6Index != 0 && row.InterfaceIndex == lan.ipv6Index);
+        });
+        if (match) {
+            total += row.InMulticastOctets;
+        }
+    }
+    FreeMibTable(table);
+    return total;
+}
+
 struct DnsRequest;
 struct PairingDiscovery {
     sync::apple::DiscoveryKey key{};
     std::mutex mutex;
     std::condition_variable changed;
     std::vector<IPhoneEndpoint> matches;
+    std::vector<MdnsParsedService> observedServices;
     std::set<std::string> seenEndpoints;
     std::set<std::string> startedResolves;
     std::set<std::string> seenInstances;
@@ -609,6 +631,34 @@ std::pair<std::shared_ptr<PairingDiscovery>, LanInterface> discoveryState(void* 
     return found->second;
 }
 
+void recordObservedServiceLocked(PairingDiscovery& state, MdnsParsedService svc) {
+    if (state.observedServices.size() >= 32) return;
+    const std::string key = asciiLowerTrimDot(svc.instanceName);
+    for (auto& existing : state.observedServices) {
+        if (!key.empty() && asciiLowerTrimDot(existing.instanceName) == key) {
+            if (!svc.targetHost.empty()) existing.targetHost = svc.targetHost;
+            if (svc.port != 0) existing.port = svc.port;
+            if (!svc.identifier.empty()) existing.identifier = svc.identifier;
+            if (!svc.authTagB64.empty()) existing.authTagB64 = svc.authTagB64;
+            if (svc.authTagMatched) existing.authTagMatched = true;
+            for (const auto& v4 : svc.ipv4s) {
+                if (std::none_of(existing.ipv4s.begin(), existing.ipv4s.end(),
+                                 [&](const in_addr& a) { return a.s_addr == v4.s_addr; })) {
+                    existing.ipv4s.push_back(v4);
+                }
+            }
+            for (const auto& v6 : svc.ipv6s) {
+                if (std::none_of(existing.ipv6s.begin(), existing.ipv6s.end(),
+                                 [&](const in6_addr& a) { return std::memcmp(&a, &v6, sizeof(in6_addr)) == 0; })) {
+                    existing.ipv6s.push_back(v6);
+                }
+            }
+            return;
+        }
+    }
+    state.observedServices.push_back(std::move(svc));
+}
+
 void WINAPI resolveCompleted(DWORD status, void* context, PDNS_SERVICE_INSTANCE instance) noexcept {
     try {
         auto [state, iface] = discoveryState(context);
@@ -634,7 +684,37 @@ void WINAPI resolveCompleted(DWORD status, void* context, PDNS_SERVICE_INSTANCE 
                 if (!valid) break;
             }
             if (valid && !identifier.empty() && token.size() == 8) {
-                if (matchesBase64DiscoveryTag(state->key, identifier, token)) {
+                const bool matched = matchesBase64DiscoveryTag(state->key, identifier, token);
+                MdnsParsedService obs;
+                if (instance->pszInstanceName) {
+                    for (const wchar_t* p = instance->pszInstanceName; *p && obs.instanceName.size() < 255; ++p) {
+                        if (*p >= 32 && *p < 127) obs.instanceName.push_back(static_cast<char>(*p));
+                    }
+                }
+                if (instance->pszHostName) {
+                    for (const wchar_t* p = instance->pszHostName; *p && obs.targetHost.size() < 255; ++p) {
+                        if (*p >= 32 && *p < 127) obs.targetHost.push_back(static_cast<char>(*p));
+                    }
+                }
+                obs.port = instance->wPort;
+                obs.identifier = identifier;
+                obs.authTagB64 = token;
+                obs.authTagMatched = matched;
+                if (instance->ip4Address) {
+                    in_addr v4{};
+                    std::memcpy(&v4.s_addr, instance->ip4Address, 4);
+                    obs.ipv4s.push_back(v4);
+                }
+                if (instance->ip6Address) {
+                    in6_addr v6{};
+                    std::memcpy(&v6.u.Byte, instance->ip6Address, 16);
+                    obs.ipv6s.push_back(v6);
+                }
+                {
+                    std::lock_guard lock(state->mutex);
+                    recordObservedServiceLocked(*state, obs);
+                }
+                if (matched) {
                     const std::uint16_t port = instance->wPort;
                     std::vector<IPhoneEndpoint> found;
 
@@ -1048,61 +1128,144 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
         }
         diag.dnsServiceBrowseStarted = static_cast<int>(browsers.size());
 
-        // Concurrently run ephemeral-port UDP 5353 mDNS QU queries directly on every active NIC
-        // in case Windows Dnscache/DnsServiceBrowse drops responses on Public/multi-NIC profiles.
+        const auto rxBefore = sumActiveLanMulticastPkts(ifaces);
+
+        // Concurrently run both ephemeral-port QU (0x8001) and port-5353 QM (0x0001) multicast
+        // UDP sockets on every active NIC so multicast responses arrive even if Windows Firewall
+        // drops unicast replies to ephemeral ports or Dnscache drops Public-profile responses.
         std::vector<RawMdnsSocket> rawSockets;
-        const auto ptrQuery = buildMdnsPtrQuery("_remotepairing._tcp.local", true);
+        const auto ptrQueryQu = buildMdnsPtrQuery("_remotepairing._tcp.local", true);
+        const auto ptrQueryQm = buildMdnsPtrQuery("_remotepairing._tcp.local", false);
         for (const auto& iface : ifaces) {
             for (const in_addr v4 : iface.ipv4Addrs) {
-                SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-                if (s == INVALID_SOCKET) continue;
-                BOOL reuse = TRUE;
-                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
-                sockaddr_in bindAddr{};
-                bindAddr.sin_family = AF_INET;
-                bindAddr.sin_addr = v4;
-                bindAddr.sin_port = 0;
-                in_addr mif = v4;
-                DWORD ttl = 255;
-                u_long nb = 1;
-                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
-                    ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&mif), sizeof(mif)) == 0 &&
-                    ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl)) == 0 &&
-                    ::ioctlsocket(s, FIONBIO, &nb) == 0) {
-                    RawMdnsSocket rs;
-                    rs.sock = s;
-                    rs.iface = iface;
-                    rs.isIpv6 = false;
-                    if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
-                    rawSockets.push_back(std::move(rs));
-                } else {
-                    ::closesocket(s);
+                // 1) Ephemeral QU socket
+                {
+                    SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                    if (s != INVALID_SOCKET) {
+                        BOOL reuse = TRUE;
+                        ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                        sockaddr_in bindAddr{};
+                        bindAddr.sin_family = AF_INET;
+                        bindAddr.sin_addr = v4;
+                        bindAddr.sin_port = 0;
+                        in_addr mif = v4;
+                        DWORD ttl = 255;
+                        u_long nb = 1;
+                        if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                            ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&mif), sizeof(mif)) == 0 &&
+                            ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl)) == 0 &&
+                            ::ioctlsocket(s, FIONBIO, &nb) == 0) {
+                            RawMdnsSocket rs;
+                            rs.sock = s;
+                            rs.iface = iface;
+                            rs.isIpv6 = false;
+                            rs.isPort5353 = false;
+                            if (rs.sendMdnsQuery(ptrQueryQu)) ++diag.rawMdnsQueriesSent;
+                            rawSockets.push_back(std::move(rs));
+                        } else {
+                            ::closesocket(s);
+                        }
+                    }
+                }
+                // 2) Multicast port 5353 QM listener + sender socket
+                {
+                    SOCKET s5353 = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                    if (s5353 != INVALID_SOCKET) {
+                        BOOL reuse = TRUE;
+                        ::setsockopt(s5353, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                        sockaddr_in bindAddr{};
+                        bindAddr.sin_family = AF_INET;
+                        bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+                        bindAddr.sin_port = htons(5353);
+                        ip_mreq mreq{};
+                        mreq.imr_multiaddr.s_addr = htonl(0xE00000FBu); // 224.0.0.251
+                        mreq.imr_interface = v4;
+                        in_addr mif = v4;
+                        DWORD ttl = 255;
+                        u_long nb = 1;
+                        if (::bind(s5353, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&mreq), sizeof(mreq)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&mif), sizeof(mif)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl)) == 0 &&
+                            ::ioctlsocket(s5353, FIONBIO, &nb) == 0) {
+                            RawMdnsSocket rs;
+                            rs.sock = s5353;
+                            rs.iface = iface;
+                            rs.isIpv6 = false;
+                            rs.isPort5353 = true;
+                            ++diag.multicastPort5353Sockets;
+                            if (rs.sendMdnsQuery(ptrQueryQm)) ++diag.rawMdnsQueriesSent;
+                            rawSockets.push_back(std::move(rs));
+                        } else {
+                            ::closesocket(s5353);
+                        }
+                    }
                 }
             }
             for (const in6_addr& v6 : iface.ipv6LinkLocals) {
-                SOCKET s = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
-                if (s == INVALID_SOCKET) continue;
-                BOOL reuse = TRUE;
-                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
-                sockaddr_in6 bindAddr{};
-                bindAddr.sin6_family = AF_INET6;
-                bindAddr.sin6_addr = v6;
-                bindAddr.sin6_scope_id = iface.ipv6Index;
-                DWORD ifIdx = iface.ipv6Index;
-                DWORD hops = 255;
-                u_long nb = 1;
-                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
-                    ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_IF, reinterpret_cast<const char*>(&ifIdx), sizeof(ifIdx)) == 0 &&
-                    ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, reinterpret_cast<const char*>(&hops), sizeof(hops)) == 0 &&
-                    ::ioctlsocket(s, FIONBIO, &nb) == 0) {
-                    RawMdnsSocket rs;
-                    rs.sock = s;
-                    rs.iface = iface;
-                    rs.isIpv6 = true;
-                    if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
-                    rawSockets.push_back(std::move(rs));
-                } else {
-                    ::closesocket(s);
+                // 1) Ephemeral QU IPv6 socket
+                {
+                    SOCKET s = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+                    if (s != INVALID_SOCKET) {
+                        BOOL reuse = TRUE;
+                        ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                        sockaddr_in6 bindAddr{};
+                        bindAddr.sin6_family = AF_INET6;
+                        bindAddr.sin6_addr = v6;
+                        bindAddr.sin6_scope_id = iface.ipv6Index;
+                        DWORD ifIdx = iface.ipv6Index;
+                        DWORD hops = 255;
+                        u_long nb = 1;
+                        if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                            ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_IF, reinterpret_cast<const char*>(&ifIdx), sizeof(ifIdx)) == 0 &&
+                            ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, reinterpret_cast<const char*>(&hops), sizeof(hops)) == 0 &&
+                            ::ioctlsocket(s, FIONBIO, &nb) == 0) {
+                            RawMdnsSocket rs;
+                            rs.sock = s;
+                            rs.iface = iface;
+                            rs.isIpv6 = true;
+                            rs.isPort5353 = false;
+                            if (rs.sendMdnsQuery(ptrQueryQu)) ++diag.rawMdnsQueriesSent;
+                            rawSockets.push_back(std::move(rs));
+                        } else {
+                            ::closesocket(s);
+                        }
+                    }
+                }
+                // 2) Multicast port 5353 QM IPv6 socket
+                {
+                    SOCKET s5353 = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+                    if (s5353 != INVALID_SOCKET) {
+                        BOOL reuse = TRUE;
+                        ::setsockopt(s5353, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                        sockaddr_in6 bindAddr{};
+                        bindAddr.sin6_family = AF_INET6;
+                        bindAddr.sin6_port = htons(5353);
+                        ipv6_mreq mreq6{};
+                        mreq6.ipv6mr_multiaddr.u.Byte[0] = 0xFF;
+                        mreq6.ipv6mr_multiaddr.u.Byte[1] = 0x02;
+                        mreq6.ipv6mr_multiaddr.u.Byte[15] = 0xFB;
+                        mreq6.ipv6mr_interface = iface.ipv6Index;
+                        DWORD ifIdx = iface.ipv6Index;
+                        DWORD hops = 255;
+                        u_long nb = 1;
+                        if (::bind(s5353, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&mreq6), sizeof(mreq6)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IPV6, IPV6_MULTICAST_IF, reinterpret_cast<const char*>(&ifIdx), sizeof(ifIdx)) == 0 &&
+                            ::setsockopt(s5353, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, reinterpret_cast<const char*>(&hops), sizeof(hops)) == 0 &&
+                            ::ioctlsocket(s5353, FIONBIO, &nb) == 0) {
+                            RawMdnsSocket rs;
+                            rs.sock = s5353;
+                            rs.iface = iface;
+                            rs.isIpv6 = true;
+                            rs.isPort5353 = true;
+                            ++diag.multicastPort5353Sockets;
+                            if (rs.sendMdnsQuery(ptrQueryQm)) ++diag.rawMdnsQueriesSent;
+                            rawSockets.push_back(std::move(rs));
+                        } else {
+                            ::closesocket(s5353);
+                        }
+                    }
                 }
             }
         }
@@ -1138,10 +1301,15 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
                         {
                             std::lock_guard slock(state->mutex);
                             if (!instKey.empty()) state->seenInstances.insert(instKey);
+                            MdnsParsedService obs = svc;
+                            if (obs.port != 0 && !obs.identifier.empty() && obs.authTagB64.size() == 8) {
+                                obs.authTagMatched = matchesBase64DiscoveryTag(state->key, obs.identifier, obs.authTagB64);
+                            }
+                            recordObservedServiceLocked(*state, std::move(obs));
                         }
                         if ((svc.port == 0 || svc.identifier.empty() || svc.authTagB64.empty()) &&
                             !instKey.empty() && rs.probedInstances.insert(instKey).second) {
-                            const auto anyQ = buildMdnsDnsQuery(svc.instanceName, 255, true);
+                            const auto anyQ = buildMdnsDnsQuery(svc.instanceName, 255, !rs.isPort5353);
                             if (rs.sendMdnsQuery(anyQ)) ++diag.rawMdnsQueriesSent;
                             continue;
                         }
@@ -1200,7 +1368,7 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
                 }
                 if (emptyNow) {
                     for (const auto& rs : rawSockets) {
-                        if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
+                        if (rs.sendMdnsQuery(rs.isPort5353 ? ptrQueryQm : ptrQueryQu)) ++diag.rawMdnsQueriesSent;
                     }
                 }
             }
@@ -1220,6 +1388,7 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
         diag.sawRemotePairingServices = static_cast<int>(state->seenInstances.size());
         diag.authTagMismatches = static_cast<int>(state->mismatchedInstances.size());
         diag.matchedViaRawMdns = state->matchedViaRaw;
+        diag.observedServices = state->observedServices;
         lock.unlock();
         rawSockets.clear();
         browsers.clear();
@@ -1227,6 +1396,10 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
             std::lock_guard rlock(state->mutex);
             state->resolvers.clear();
         }
+        const auto rxAfter = sumActiveLanMulticastPkts(ifaces);
+        diag.rxMulticastDelta = rxAfter >= rxBefore ? (rxAfter - rxBefore) : 0;
+        diag.multicastBlockedSuspected =
+            (diag.sawRemotePairingServices == 0 && diag.rxMulticastDelta == 0 && diag.rawMdnsQueriesSent > 0);
         std::stable_sort(result.begin(), result.end(),
                          [](const IPhoneEndpoint& a, const IPhoneEndpoint& b) {
                              return a.isIpv4 && !b.isIpv4;
@@ -1254,14 +1427,26 @@ IPhoneDiscoveryResult discoverPairedIPhoneOnLan() noexcept {
     }
 }
 
-std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
-    const IPhoneEndpoint& endpoint, int timeoutMs, const std::atomic_bool* cancel) noexcept {
+std::unique_ptr<sync::apple::IByteStream> connectWinsockStreamEx(
+    const IPhoneEndpoint& endpoint, int timeoutMs, int* outWsaError,
+    const std::atomic_bool* cancel) noexcept {
+    if (outWsaError) *outWsaError = 0;
+    auto setErr = [&](int code) {
+        if (outWsaError) *outWsaError = code;
+    };
     try {
-        if (!ensureWinsock() || endpoint.addrLen <= 0 || (cancel && cancel->load())) return nullptr;
+        if (!ensureWinsock() || endpoint.addrLen <= 0 || (cancel && cancel->load())) {
+            setErr(WSAEINVAL);
+            return nullptr;
+        }
         const SOCKET s = ::socket(endpoint.addr.ss_family, SOCK_STREAM, IPPROTO_TCP);
-        if (s == INVALID_SOCKET) return nullptr;
+        if (s == INVALID_SOCKET) {
+            setErr(WSAGetLastError());
+            return nullptr;
+        }
         u_long nonBlocking = 1;
         if (ioctlsocket(s, FIONBIO, &nonBlocking) != 0) {
+            setErr(WSAGetLastError());
             ::closesocket(s);
             return nullptr;
         }
@@ -1269,19 +1454,23 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
         ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
 
         if (::connect(s, reinterpret_cast<const sockaddr*>(&endpoint.addr), endpoint.addrLen) == SOCKET_ERROR) {
-            if (WSAGetLastError() != WSAEWOULDBLOCK) {
+            const int wsaErr = WSAGetLastError();
+            if (wsaErr != WSAEWOULDBLOCK) {
+                setErr(wsaErr);
                 ::closesocket(s);
                 return nullptr;
             }
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
             for (;;) {
                 if (cancel && cancel->load()) {
+                    setErr(WSAECANCELLED);
                     ::closesocket(s);
                     return nullptr;
                 }
                 auto leftUs = std::chrono::duration_cast<std::chrono::microseconds>(
                     deadline - std::chrono::steady_clock::now()).count();
                 if (leftUs <= 0) {
+                    setErr(WSAETIMEDOUT);
                     ::closesocket(s);
                     return nullptr;
                 }
@@ -1294,6 +1483,13 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
                 FD_SET(s, &errors);
                 const int n = ::select(0, nullptr, &writable, &errors, &tv);
                 if (n == SOCKET_ERROR || FD_ISSET(s, &errors)) {
+                    int soError = 0;
+                    int optLen = sizeof(soError);
+                    if (::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soError), &optLen) == 0 && soError != 0) {
+                        setErr(soError);
+                    } else {
+                        setErr(n == SOCKET_ERROR ? WSAGetLastError() : WSAECONNREFUSED);
+                    }
                     ::closesocket(s);
                     return nullptr;
                 }
@@ -1303,13 +1499,480 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
             int optLen = sizeof(soError);
             if (::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soError), &optLen) != 0 ||
                 soError != 0) {
+                setErr(soError != 0 ? soError : WSAGetLastError());
                 ::closesocket(s);
                 return nullptr;
             }
         }
         return std::make_unique<WinsockByteStream>(s, cancel);
     } catch (...) {
+        setErr(WSAEFAULT);
         return nullptr;
+    }
+}
+
+std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
+    const IPhoneEndpoint& endpoint, int timeoutMs, const std::atomic_bool* cancel) noexcept {
+    return connectWinsockStreamEx(endpoint, timeoutMs, nullptr, cancel);
+}
+
+namespace {
+
+struct PendingTcpProbe {
+    SOCKET sock = INVALID_SOCKET;
+    in_addr addr{};
+    bool open = false;
+};
+
+// Non-blocking connect() fan-out; select() is limited to FD_SETSIZE sockets,
+// so probe in batches. Sockets are closed immediately: this only checks that
+// something listens on the port, it never sends application data.
+void probeTcpBatch(std::vector<PendingTcpProbe>& batch, std::uint16_t port, int timeoutMs,
+                   const std::atomic_bool* cancel) noexcept {
+    for (auto& p : batch) {
+        p.sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (p.sock == INVALID_SOCKET) continue;
+        u_long nonBlocking = 1;
+        if (ioctlsocket(p.sock, FIONBIO, &nonBlocking) != 0) {
+            ::closesocket(p.sock);
+            p.sock = INVALID_SOCKET;
+            continue;
+        }
+        sockaddr_in sin{};
+        sin.sin_family = AF_INET;
+        sin.sin_addr = p.addr;
+        sin.sin_port = htons(port);
+        if (::connect(p.sock, reinterpret_cast<const sockaddr*>(&sin), sizeof(sin)) == 0) {
+            p.open = true;
+        } else if (WSAGetLastError() != WSAEWOULDBLOCK) {
+            ::closesocket(p.sock);
+            p.sock = INVALID_SOCKET;
+        }
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+        if (cancel && cancel->load()) break;
+        fd_set writable, errors;
+        FD_ZERO(&writable);
+        FD_ZERO(&errors);
+        int pending = 0;
+        for (const auto& p : batch) {
+            if (p.sock == INVALID_SOCKET || p.open) continue;
+            FD_SET(p.sock, &writable);
+            FD_SET(p.sock, &errors);
+            ++pending;
+        }
+        if (pending == 0) break;
+        auto leftUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (leftUs <= 0) break;
+        leftUs = std::min<decltype(leftUs)>(leftUs, 100000);
+        timeval tv{static_cast<long>(leftUs / 1000000), static_cast<long>(leftUs % 1000000)};
+        const int n = ::select(0, nullptr, &writable, &errors, &tv);
+        if (n == SOCKET_ERROR) break;
+        if (n == 0) continue;
+        for (auto& p : batch) {
+            if (p.sock == INVALID_SOCKET || p.open) continue;
+            if (FD_ISSET(p.sock, &errors)) {
+                ::closesocket(p.sock);
+                p.sock = INVALID_SOCKET;
+            } else if (FD_ISSET(p.sock, &writable)) {
+                int soError = 0;
+                int optLen = sizeof(soError);
+                if (::getsockopt(p.sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soError), &optLen) == 0 &&
+                    soError == 0) {
+                    p.open = true;
+                } else {
+                    ::closesocket(p.sock);
+                    p.sock = INVALID_SOCKET;
+                }
+            }
+        }
+    }
+    for (auto& p : batch) {
+        if (p.sock != INVALID_SOCKET) {
+            ::closesocket(p.sock);
+            p.sock = INVALID_SOCKET;
+        }
+    }
+}
+
+std::vector<in_addr> probeTcpHosts(const std::vector<in_addr>& hosts, std::uint16_t port, int timeoutMs,
+                                   const std::atomic_bool* cancel) noexcept {
+    constexpr std::size_t kBatch = (FD_SETSIZE < 64 ? FD_SETSIZE : 64);
+    std::vector<in_addr> open;
+    try {
+        for (std::size_t i = 0; i < hosts.size(); i += kBatch) {
+            if (cancel && cancel->load()) break;
+            std::vector<PendingTcpProbe> batch;
+            for (std::size_t j = i; j < hosts.size() && j < i + kBatch; ++j) {
+                PendingTcpProbe p;
+                p.addr = hosts[j];
+                batch.push_back(p);
+            }
+            probeTcpBatch(batch, port, timeoutMs, cancel);
+            for (const auto& p : batch) {
+                if (p.open) open.push_back(p.addr);
+            }
+        }
+    } catch (...) {
+    }
+    return open;
+}
+
+bool isUsableUnicastV4(std::uint32_t hostOrder) noexcept {
+    const std::uint8_t top = static_cast<std::uint8_t>(hostOrder >> 24);
+    const std::uint8_t low = static_cast<std::uint8_t>(hostOrder & 0xffu);
+    const bool isLinkLocal = ((hostOrder >> 16) == 0xa9feu);
+    return !(top == 0 || top == 127 || top >= 224 || isLinkLocal || low == 0 || low == 255);
+}
+
+} // namespace
+
+std::vector<IPhoneEndpoint> findIPhoneEndpointsBySubnetProbe(
+    std::uint16_t port, bool allowSweep, int connectTimeoutMs, const std::atomic_bool* cancel,
+    IPhoneSubnetScanStats* outStats) noexcept {
+    IPhoneSubnetScanStats stats;
+    std::vector<IPhoneEndpoint> result;
+    try {
+        if (!ensureWinsock() || port == 0) {
+            if (outStats) *outStats = stats;
+            return result;
+        }
+        // Own IPv4 addresses with their real on-link prefix. Enterprise WLANs
+        // (NTUSECURE hands out a /16) are far wider than a /24, so neighbour
+        // filtering must use the interface prefix, not a fixed /24.
+        struct OwnNet {
+            NET_IFINDEX ifIndex = 0;
+            std::uint32_t addr = 0;
+            std::uint32_t mask = 0;
+        };
+        // Physical NICs only: Hyper-V/WSL switches, VPN and tunnel adapters
+        // never carry the phone and would only multiply the probe.
+        std::set<ULONG> lanIfaces;
+        for (const auto& lan : activeLanInterfaces()) {
+            if (lan.ipv4Addrs.empty()) continue;
+            MIB_IF_ROW2 ifRow{};
+            ifRow.InterfaceIndex = lan.ipv4Index;
+            if (GetIfEntry2(&ifRow) != NO_ERROR) continue;
+            if (!ifRow.InterfaceAndOperStatusFlags.HardwareInterface) continue;
+            if (ifRow.Type != IF_TYPE_IEEE80211 && ifRow.Type != IF_TYPE_ETHERNET_CSMACD) continue;
+            lanIfaces.insert(lan.ipv4Index);
+        }
+        std::vector<OwnNet> own;
+        std::set<std::uint32_t> ownAddrs;
+        PMIB_UNICASTIPADDRESS_TABLE uni = nullptr;
+        if (GetUnicastIpAddressTable(AF_INET, &uni) == NO_ERROR && uni) {
+            for (ULONG i = 0; i < uni->NumEntries; ++i) {
+                const auto& row = uni->Table[i];
+                if (lanIfaces.count(row.InterfaceIndex) == 0) continue;
+                const std::uint32_t h = ntohl(row.Address.Ipv4.sin_addr.s_addr);
+                const unsigned prefix = row.OnLinkPrefixLength;
+                if (!isUsableUnicastV4(h) || prefix < 16 || prefix > 30) continue;
+                OwnNet n;
+                n.ifIndex = row.InterfaceIndex;
+                n.addr = h;
+                n.mask = prefix == 0 ? 0u : (0xffffffffu << (32 - prefix));
+                own.push_back(n);
+                ownAddrs.insert(h);
+            }
+            FreeMibTable(uni);
+        }
+        if (own.empty()) {
+            if (outStats) *outStats = stats;
+            return result;
+        }
+        auto onLink = [&](NET_IFINDEX ifIndex, std::uint32_t h) {
+            return std::any_of(own.begin(), own.end(), [&](const OwnNet& n) {
+                return n.ifIndex == ifIndex && (h & n.mask) == (n.addr & n.mask) &&
+                       (h & ~n.mask) != 0 && (h | n.mask) != 0xffffffffu;
+            });
+        };
+
+        // 1. Ethernet/Wi-Fi ARP neighbours on those prefixes, most recently
+        //    confirmed first. Capped so a busy campus LAN stays a small probe.
+        constexpr std::size_t kMaxNeighbours = 256;
+        std::vector<std::pair<int, in_addr>> ranked;
+        std::set<std::uint32_t> seen;
+        PMIB_IPNET_TABLE2 table = nullptr;
+        if (GetIpNetTable2(AF_INET, &table) == NO_ERROR && table) {
+            for (ULONG i = 0; i < table->NumEntries; ++i) {
+                const auto& row = table->Table[i];
+                if (row.State == NlnsUnreachable || row.State == NlnsIncomplete ||
+                    row.State == NlnsPermanent) {
+                    continue;
+                }
+                if (row.PhysicalAddressLength != 6) continue;
+                const std::uint32_t h = ntohl(row.Address.Ipv4.sin_addr.s_addr);
+                if (!isUsableUnicastV4(h) || ownAddrs.count(h) != 0) continue;
+                if (!onLink(row.InterfaceIndex, h)) continue;
+                if (!seen.insert(h).second) continue;
+                in_addr a{};
+                a.s_addr = htonl(h);
+                const int rank = row.State == NlnsReachable ? 0 : (row.State == NlnsStale ? 2 : 1);
+                ranked.emplace_back(rank, a);
+            }
+            FreeMibTable(table);
+        }
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](const auto& x, const auto& y) { return x.first < y.first; });
+        std::vector<in_addr> neighbours;
+        for (const auto& r : ranked) {
+            if (neighbours.size() >= kMaxNeighbours) break;
+            neighbours.push_back(r.second);
+        }
+        stats.arpNeighbors = static_cast<int>(neighbours.size());
+        stats.probedHosts += static_cast<int>(neighbours.size());
+        auto open = probeTcpHosts(neighbours, port, connectTimeoutMs, cancel);
+
+        // 2. Sweep of the /24 around each own address (bounded to 254 hosts per
+        //    address), only when explicitly allowed and rate-limited by caller.
+        if (open.empty() && allowSweep && !(cancel && cancel->load())) {
+            std::vector<in_addr> sweep;
+            std::set<std::uint32_t> sweepNets;
+            for (const auto& n : own) {
+                const std::uint32_t net24 = n.addr & 0xffffff00u;
+                if (!sweepNets.insert(net24).second) continue;
+                for (std::uint32_t host = 1; host < 255; ++host) {
+                    const std::uint32_t h = net24 | host;
+                    if (ownAddrs.count(h) != 0 || seen.count(h) != 0) continue;
+                    if (!onLink(n.ifIndex, h)) continue;
+                    in_addr a{};
+                    a.s_addr = htonl(h);
+                    sweep.push_back(a);
+                }
+            }
+            stats.sweptSubnet = true;
+            stats.probedHosts += static_cast<int>(sweep.size());
+            open = probeTcpHosts(sweep, port, connectTimeoutMs, cancel);
+        }
+
+        for (const auto& a : open) {
+            appendValidIpv4Endpoint(a, port, result);
+        }
+        for (auto& ep : result) ep.speculative = true;
+        stats.openHosts = static_cast<int>(result.size());
+    } catch (...) {
+    }
+    if (outStats) *outStats = stats;
+    return result;
+}
+
+IPhoneWifiProbeTrace probeIPhoneOverWifiDetailed(
+    std::string_view explicitEndpoint, int discoveryTimeoutMs) noexcept {
+    IPhoneWifiProbeTrace trace;
+    auto addStep = [&](std::string stage, bool ok, int errCode,
+                       std::chrono::steady_clock::time_point t0, std::string detail = {}) {
+        const int ms = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t0).count());
+        trace.steps.push_back({std::move(stage), ok, errCode, ms, std::move(detail)});
+    };
+    try {
+        const auto tPair = std::chrono::steady_clock::now();
+        const auto path = sync::apple::defaultPairingRecordPath();
+        sync::apple::IPhonePairingRecord rec;
+        const auto loadSt = sync::apple::loadPairingRecord(path, rec);
+        if (loadSt != sync::apple::PairingLoadStatus::ok) {
+            addStep("load_pairing_record", false, static_cast<int>(loadSt), tPair,
+                    loadSt == sync::apple::PairingLoadStatus::notFound ? "missing_pairing" : "legacy_or_invalid");
+            trace.finalResult = loadSt == sync::apple::PairingLoadStatus::notFound
+                ? "missingPairing" : "legacyPairingNeedsRepair";
+            return trace;
+        }
+        addStep("load_pairing_record", true, 0, tPair, rec.deviceName);
+
+        const auto tEp = std::chrono::steady_clock::now();
+        std::vector<IPhoneEndpoint> candidates;
+        std::string epSource = "explicit";
+        if (!explicitEndpoint.empty()) {
+            auto parsed = parseIPhoneEndpoint(explicitEndpoint, 49152);
+            if (!parsed) {
+                addStep("resolve_endpoint", false, WSAEINVAL, tEp, "invalid_explicit_endpoint");
+                trace.finalResult = "noEndpoint";
+                return trace;
+            }
+            candidates.push_back(std::move(*parsed));
+        } else {
+            epSource = "mdns";
+            candidates = findPairedIPhoneEndpoints(discoveryTimeoutMs, nullptr, &trace.discovery);
+            if (candidates.empty() && !rec.lastEndpoint.empty()) {
+                if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
+                    epSource = "cached_last_endpoint";
+                    candidates.push_back(std::move(*cached));
+                }
+            }
+            if (trace.discovery.matchedEndpoints == 0) {
+                const auto tScan = std::chrono::steady_clock::now();
+                IPhoneSubnetScanStats scan;
+                auto scanned = findIPhoneEndpointsBySubnetProbe(
+                    49152, trace.discovery.multicastBlockedSuspected, 400, nullptr, &scan);
+                addStep("subnet_probe_49152", !scanned.empty(), scan.probedHosts, tScan,
+                        "arp=" + std::to_string(scan.arpNeighbors) + ",open=" + std::to_string(scan.openHosts) +
+                        (scan.sweptSubnet ? ",swept_24" : ""));
+                for (auto& ep : scanned) {
+                    const bool dup = std::any_of(candidates.begin(), candidates.end(),
+                                                 [&](const IPhoneEndpoint& c) { return c.display == ep.display; });
+                    if (!dup) candidates.push_back(std::move(ep));
+                }
+                if (epSource == "mdns" && !candidates.empty()) epSource = "subnet_probe";
+            }
+        }
+        if (candidates.empty()) {
+            addStep("resolve_endpoint", false, 0, tEp,
+                    trace.discovery.multicastBlockedSuspected ? "no_endpoint_multicast_blocked" : "no_endpoint");
+            trace.finalResult = "noEndpoint";
+            return trace;
+        }
+        addStep("resolve_endpoint", true, 0, tEp, epSource + ":" + candidates.front().display);
+
+        for (const auto& ep : candidates) {
+            trace.resolvedEndpoint = ep.display;
+
+            const auto tTcpCtrl = std::chrono::steady_clock::now();
+            int wsaErr = 0;
+            auto controlStream = connectWinsockStreamEx(ep, 4000, &wsaErr, nullptr);
+            if (!controlStream) {
+                addStep("tcp_connect_control", false, wsaErr, tTcpCtrl, ep.display);
+                continue;
+            }
+            addStep("tcp_connect_control", true, 0, tTcpCtrl, ep.display);
+
+            const auto tVerify = std::chrono::steady_clock::now();
+            sync::apple::JsonRpPairingTransport rpTx(*controlStream);
+            sync::apple::AppleRemotePairingClient rpClient;
+            const auto verifySt = rpClient.pairVerify(rpTx, rec, 6000);
+            if (verifySt != sync::apple::PairVerifyStatus::ok) {
+                addStep("pair_verify", false, static_cast<int>(verifySt), tVerify,
+                        verifySt == sync::apple::PairVerifyStatus::deviceIdentityMismatch ? "deviceIdentityMismatch"
+                        : verifySt == sync::apple::PairVerifyStatus::deviceRejected ? "deviceRejected"
+                        : verifySt == sync::apple::PairVerifyStatus::cryptoError ? "cryptoError" : "transportError");
+                controlStream->close();
+                if (!ep.speculative &&
+                    (verifySt == sync::apple::PairVerifyStatus::deviceIdentityMismatch ||
+                     verifySt == sync::apple::PairVerifyStatus::deviceRejected)) {
+                    trace.finalResult = "deviceIdentityMismatch";
+                    return trace;
+                }
+                continue;
+            }
+            addStep("pair_verify", true, 0, tVerify, "ok");
+
+            const auto tListener = std::chrono::steady_clock::now();
+            const auto tunnelPort = rpClient.createTcpListener(rpTx, GetCurrentProcessId(), 5000);
+            if (!tunnelPort) {
+                addStep("create_tcp_listener", false, -1, tListener, "createTcpListener_failed");
+                controlStream->close();
+                trace.finalResult = "tunnelFailed";
+                return trace;
+            }
+            addStep("create_tcp_listener", true, 0, tListener, "port=" + std::to_string(*tunnelPort));
+
+            IPhoneEndpoint dataEp = ep;
+            dataEp.port = *tunnelPort;
+            if (dataEp.addr.ss_family == AF_INET) {
+                reinterpret_cast<sockaddr_in*>(&dataEp.addr)->sin_port = htons(*tunnelPort);
+            } else {
+                reinterpret_cast<sockaddr_in6*>(&dataEp.addr)->sin6_port = htons(*tunnelPort);
+            }
+
+            const auto tTcpData = std::chrono::steady_clock::now();
+            int dataErr = 0;
+            auto dataStream = connectWinsockStreamEx(dataEp, 4000, &dataErr, nullptr);
+            if (!dataStream) {
+                addStep("tcp_connect_data", false, dataErr, tTcpData, std::to_string(*tunnelPort));
+                controlStream->close();
+                trace.finalResult = "tunnelFailed";
+                return trace;
+            }
+            addStep("tcp_connect_data", true, 0, tTcpData, std::to_string(*tunnelPort));
+
+            const auto tTls = std::chrono::steady_clock::now();
+            sync::apple::AppleTlsPskTunnel tunnel(*dataStream);
+            if (!tunnel.connect(rpClient.encryptionKey(), 8000)) {
+                addStep("tls_psk_handshake", false, -1, tTls, tunnel.lastRecvFailure());
+                tunnel.close();
+                controlStream->close();
+                trace.finalResult = "tunnelFailed";
+                return trace;
+            }
+            addStep("tls_psk_handshake", true, 0, tTls,
+                    tunnel.info().serverAddress + " rsdPort=" + std::to_string(tunnel.info().serverRsdPort));
+
+            const auto tStack = std::chrono::steady_clock::now();
+            TlsCarrier carrier(tunnel);
+            sync::apple::UserspaceTcpStack stack(
+                carrier, tunnel.info().clientAddress, tunnel.info().serverAddress,
+                tunnel.info().mtu, true);
+            if (!stack.valid()) {
+                addStep("userspace_tcp_init", false, -1, tStack, "stack_invalid");
+                tunnel.close();
+                controlStream->close();
+                trace.finalResult = "tunnelFailed";
+                return trace;
+            }
+            addStep("userspace_tcp_init", true, 0, tStack, "mtu=" + std::to_string(tunnel.info().mtu));
+
+            const auto tRsd = std::chrono::steady_clock::now();
+            auto rsdStream = stack.connect(tunnel.info().serverRsdPort, 5000);
+            if (!rsdStream) {
+                addStep("rsd_handshake", false, -1, tRsd, "rsd_tcp_connect_failed");
+                stack.stop();
+                tunnel.close();
+                controlStream->close();
+                trace.finalResult = "rsdFailed";
+                return trace;
+            }
+            const auto rsd = sync::apple::performRsdHandshake(
+                *rsdStream, sync::apple::defaultRsdHostUuid(), 6000);
+            rsdStream->close();
+            stack.stop();
+            tunnel.close();
+            controlStream->close();
+            if (!rsd) {
+                addStep("rsd_handshake", false, -1, tRsd, "rsd_protocol_failed");
+                trace.finalResult = "rsdFailed";
+                return trace;
+            }
+            for (const auto& svc : rsd->services) {
+                trace.rsdServices.push_back(svc.first + ":" + std::to_string(svc.second.port));
+            }
+            addStep("rsd_handshake", true, 0, tRsd,
+                    "services=" + std::to_string(rsd->services.size()));
+
+            const auto tDdi = std::chrono::steady_clock::now();
+            const bool hasCore = hasCoreDeviceServices(*rsd);
+            addStep("ddi_check", hasCore, hasCore ? 0 : -1, tDdi,
+                    hasCore ? "coredevice_present" : "ddi_required");
+            if (!hasCore) {
+                trace.finalResult = "ddiRequired";
+                return trace;
+            }
+
+            const auto tPb = std::chrono::steady_clock::now();
+            const bool hasPasteboard =
+                rsd->services.find("com.apple.coredevice.pasteboardservice") != rsd->services.end();
+            const bool hasNotify =
+                rsd->services.find("com.apple.mobile.notification_proxy.shim.remote") != rsd->services.end();
+            const bool pbOk = hasPasteboard && hasNotify;
+            addStep("pasteboard_and_notify_check", pbOk, pbOk ? 0 : -1, tPb,
+                    std::string("pasteboard=") + (hasPasteboard ? "1" : "0") +
+                    " notify=" + (hasNotify ? "1" : "0"));
+            if (!pbOk) {
+                trace.finalResult = "pasteboardUnavailable";
+                return trace;
+            }
+
+            trace.ok = true;
+            trace.finalResult = "verified";
+            return trace;
+        }
+
+        trace.finalResult = "tcpConnectFailed";
+        return trace;
+    } catch (...) {
+        trace.finalResult = "exception";
+        return trace;
     }
 }
 

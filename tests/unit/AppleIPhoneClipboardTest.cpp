@@ -250,6 +250,8 @@ void testPhase1HelpersAndState() {
         assert(!d1.stopCoordinator && d1.phase == Phase::backoff && d1.nextWaitMs == 1000 && d1.nextBackoffMs == 2000 && d1.nextMissCount == 1);
         auto d5 = computeIPhoneReconnectDecision(Outcome::endpointUnreachable, 4, 4000);
         assert(!d5.stopCoordinator && d5.phase == Phase::endpointUnreachable && d5.nextWaitMs == 4000 && d5.nextMissCount == 5);
+        auto d6Unreach = computeIPhoneReconnectDecision(Outcome::endpointUnreachable, 5, 4000);
+        assert(!d6Unreach.stopCoordinator && d6Unreach.phase == Phase::endpointUnreachable && d6Unreach.nextWaitMs == 30000 && d6Unreach.nextMissCount == 6);
         auto d6 = computeIPhoneReconnectDecision(Outcome::noEndpoint, 5, 4000);
         assert(!d6.stopCoordinator && d6.phase == Phase::phoneAway && d6.nextWaitMs == 30000 && d6.nextMissCount == 6);
         auto dDdi = computeIPhoneReconnectDecision(Outcome::ddiMissing, 2, 1000);
@@ -278,6 +280,7 @@ void testPhase1HelpersAndState() {
         auto snap = svc.snapshot();
         assert(snap.phase == Phase::stopped);
         assert(snap.sendEnabled && snap.receiveEnabled);
+        assert(snap.lastErrorCode == 0 && snap.consecutiveMissCount == 0 && snap.lastFailureStage.empty());
         svc.setSendEnabled(false);
         svc.setReceiveEnabled(false);
         snap = svc.snapshot();

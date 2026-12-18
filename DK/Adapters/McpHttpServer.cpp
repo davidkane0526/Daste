@@ -9,7 +9,7 @@
 namespace dk::app {
 namespace mcp_http {
 constexpr View modern="2026-07-28";
-constexpr std::size_t maxReply=288*1024;
+constexpr std::size_t maxReply=1024*1024;
 constexpr std::size_t poolSize=8,sessionLimit=12;
 using Session=std::shared_ptr<struct Peer>;
 struct Peer {
@@ -245,15 +245,22 @@ struct McpHttpServer::Impl {
     return selection([&]{return current?server.host.requestImageForCall(peer->grant,frame)
                                         :server.host.requestImage(peer->grant,frame);});
    };
+   mcp::KernelInvoke kernel{};
+   if(server.host.hasKernel()){
+    kernel=[&](std::string_view name,const mcp::json::Value& args){
+     return valid()?server.host.invokeKernelTool(name,args)
+                   :mcp::ValueResult{false,"Session inactive."};
+    };
+   }
    // Mutate only a new legacy handshake or its initialized notification.
    // Once ready, calls copy the small protocol state, never the host.
    if(!current&&!peer->ready){
     std::lock_guard guard(peer->negotiation);
-    reply.body=peer->protocol.message(req.body,read,select,image);
+    reply.body=peer->protocol.message(req.body,read,select,image,kernel);
     peer->ready=peer->protocol.ready();
    }else{
     auto protocol=peer->protocol;
-    reply.body=protocol.message(req.body,read,select,image);
+    reply.body=protocol.message(req.body,read,select,image,kernel);
    }
    reply.mapStatus(current);
    if(!current&&env.initialize&&peer->protocol.initialized()){

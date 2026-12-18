@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeCapturePipeline.h"
+#include "WindowsIPhoneProbe.h"
 #include "../Sync/AppleRemoteXpc.h"
 #include <array>
 #include <atomic>
@@ -64,10 +65,15 @@ struct IPhoneSyncSnapshot {
     std::string deviceName;
     std::string deviceModel;
     std::string lastEndpoint;
+    std::string explicitEndpoint;
+    std::string lastFailureStage;
+    int lastErrorCode = 0;
+    int consecutiveMissCount = 0;
     bool sendEnabled = true;
     bool receiveEnabled = true;
     std::uint64_t pushedCount = 0;
     std::uint64_t pulledCount = 0;
+    IPhoneDiscoveryDiagnostics lastDiscovery;
     std::vector<std::string> recentDiagnostics;
 };
 
@@ -150,6 +156,7 @@ private:
     bool pushPendingToPhone(ActiveSession& session, const std::string& textUtf8);
     void closeActiveSession(std::shared_ptr<ActiveSession> session) noexcept;
     void setPhase(IPhoneSyncPhase phase) noexcept;
+    void setFailureDetail(std::string_view stage, int code = 0) noexcept;
     void appendDiag(std::string_view tag, long long code = -1) noexcept;
     void wakeCoordinator(std::string_view reasonTag) noexcept;
 
@@ -180,6 +187,8 @@ private:
     bool hasLastChange_ = false;
     std::array<std::uint8_t, 32> lastPushHash_{};
     std::chrono::steady_clock::time_point lastPushAt_{};
+    // Coordinator thread only: rate limit for the full /24 port-49152 sweep.
+    std::chrono::steady_clock::time_point lastSubnetSweepAt_{};
     bool hasLastPush_ = false;
     std::array<std::uint8_t, 32> lastPullHash_{};
     std::chrono::steady_clock::time_point lastPullAt_{};
@@ -190,6 +199,10 @@ private:
     std::string diagDeviceName_;
     std::string diagDeviceModel_;
     std::string diagLastEndpoint_;
+    std::string diagLastFailureStage_;
+    int diagLastErrorCode_ = 0;
+    int diagConsecutiveMissCount_ = 0;
+    IPhoneDiscoveryDiagnostics diagLastDiscovery_{};
     std::uint64_t pushedCount_ = 0;
     std::uint64_t pulledCount_ = 0;
     std::deque<std::string> recentDiagnostics_;

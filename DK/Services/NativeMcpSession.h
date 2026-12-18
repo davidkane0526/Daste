@@ -2,6 +2,7 @@
 #include "NativeDiagnosticSnapshot.h"
 #include "McpSelectedImage.h"
 #include "McpHttpControl.h"
+#include "McpTools.h"
 #include <atomic>
 
 namespace dk::app {
@@ -31,6 +32,10 @@ public:
  virtual bool requestImageForCall(std::string_view,selected_image::Frame&)noexcept{return false;}
  virtual void revokeClient(std::string_view)noexcept=0;
  virtual void noteReply(std::string_view)noexcept=0;
+ virtual bool hasKernel()const noexcept{return false;}
+ virtual mcp::ValueResult invokeKernelTool(std::string_view,const mcp::json::Value&)noexcept{
+  return {false,"Kernel diagnostics unavailable in this host."};
+ }
 };
 
 // The host owns the sampler and bridge for exactly one message loop. A
@@ -40,6 +45,7 @@ template<class Bridge,class Sampler> class NativeMcpSession final:public IMcpSes
  Sampler& sample_;
  std::atomic<McpSharing> state_;
  IMcpHttpControl* http_=nullptr;
+ mcp::KernelInvoke kernel_{};
  bool recent_=false;
  std::uint64_t ticket_=0;
  HttpState httpState_=HttpState::off;
@@ -59,7 +65,13 @@ public:
  NativeMcpSession& operator=(const NativeMcpSession&)=delete;
  ~NativeMcpSession()override{http_=nullptr;disable();}
  void bindHttp(IMcpHttpControl* control)noexcept{http_=control;}
+ void bindKernel(mcp::KernelInvoke kernel)noexcept{kernel_=std::move(kernel);}
  IMcpHttpControl* http()noexcept override{return http_;}
+ bool hasKernel()const noexcept override{return static_cast<bool>(kernel_);}
+ mcp::ValueResult invokeKernelTool(std::string_view name,const mcp::json::Value& args)noexcept override{
+  if(state_!=McpSharing::live||!kernel_)return {false,"Kernel diagnostics unavailable."};
+  try{return kernel_(name,args);}catch(...){return {false,"Kernel tool invocation failed."};}
+ }
  bool recentClient()const noexcept override{return state_==McpSharing::live&&bridge_.recentClient();}
  std::uint64_t selectionRequest()const noexcept override{return state_==McpSharing::live?bridge_.selectionRequest():0;}
  bool selectionViaHttp(std::uint64_t ticket)const noexcept override{return ticket&&bridge_.selectionViaHttp(ticket);}

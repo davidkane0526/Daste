@@ -12,6 +12,7 @@ struct McpSetupDialog {
  enum : int {httpTab=2840,stdioTab,help,field1,field2,copy1,copy2,copyJson,copyToml,
              info,status,copyTest,feedback,usage};
  bool zh=false,dark=false,high=false,http=true;
+ int materialMode=0;
  PanelTheme theme{};
  std::wstring url,exe;
  std::function<Result(HWND,Copy)> copy;
@@ -40,14 +41,14 @@ struct McpSetupDialog {
   set(usage,zh?L"保存并重启客户端，再让 AI 调用 daste_status，确认 bridge = live。":L"Save and restart the client. Ask it to call daste_status and check for bridge = live.");
   for(auto id:{copy1,copy2,copyJson,copyToml})EnableWindow(GetDlgItem(h,id),usable);
   set(feedback,zh?L"只会复制到系统剪贴板，不会自动安装或修改客户端。":L"Copies to the system clipboard. No automatic setup or file changes.");
-  InvalidateRect(h,nullptr,TRUE);poll(h);
+  RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);poll(h);
  }
  bool initialize(HWND h){
   SetWindowTextW(h,zh?L"连接 AI (MCP)":L"Connect AI (MCP)");
   const auto dpi=GetDpiForWindow(h);auto px=[&](int v){return MulDiv(v,dpi?dpi:96,96);};
   font=dialogChrome::font(dpi?dpi:96);bg=CreateSolidBrush(dialogChrome::rgb(theme.bg));
   if(!font||!bg)return false;
-  dialogChrome::frame(h,dark,high,0);
+  dialogChrome::frame(h,dark,high,materialMode);
   const int top=dialogChrome::headerHeight(high);
   auto owner=GetWindow(h,GW_OWNER);MONITORINFO mi{sizeof(mi)};
   if(!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))return false;
@@ -75,7 +76,7 @@ struct McpSetupDialog {
   make(status,L"",18,285,350,42);make(copyTest,zh?L"复制测试指令":L"Copy test prompt",374,282,156,32,true);
   make(feedback,L"",18,335,380,50);make(IDCANCEL,zh?L"完成":L"Done",412,335,118,32,true);
   if(!valid||!dialogChrome::header(h,theme,high))return false;
-  dialogChrome::styleButtons(h);show(h);
+  dialogChrome::styleButtons(h);dialogChrome::styleLabels(h,theme,high);show(h);
   // DialogBox owns this modal loop, so the host's thread timer cannot
   // refresh live samples. Poll only while this owner-thread view exists.
   if(!SetTimer(h,1,500,nullptr))return false;
@@ -94,10 +95,13 @@ struct McpSetupDialog {
    case WM_CLOSE:EndDialog(h,IDCANCEL);return TRUE;
    case WM_DESTROY:KillTimer(h,1);break;
    case WM_TIMER:if(wp==1){self->poll(h);return TRUE;}break;
-   case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(self->bg);
+   case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:
+    dialogChrome::refresh(h,self->dark,self->high,self->materialMode);return FALSE;
+   case WM_ERASEBKGND:if(dialogChrome::erase(h,reinterpret_cast<HDC>(wp)))return TRUE;break;
+   case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(dialogChrome::background(h,self->bg));
    case WM_CTLCOLORSTATIC:{
     auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,dialogChrome::rgb(self->theme.foreground));SetBkColor(dc,dialogChrome::rgb(self->theme.bg));
-    return reinterpret_cast<INT_PTR>(self->bg);}
+    return reinterpret_cast<INT_PTR>(dialogChrome::labelBackground(h,reinterpret_cast<HWND>(lp),dc,self->bg));}
    case WM_DRAWITEM:{
     auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
     if(d&&dialogChrome::button(d,self->font,self->theme,d->CtlID==UINT(self->http?httpTab:stdioTab),self->high))return TRUE;

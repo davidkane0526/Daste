@@ -98,6 +98,18 @@ bool mcpRotateHttp(dk::app::IMcpHttpControl* http){
  else{auto token=http->credential(true);mcpSaveToken(token,now);if(!token.empty())SecureZeroMemory(token.data(),token.size());}
  return true;
 }
+bool mcpStartSavedHttp(dk::app::IMcpSession* session,unsigned port)noexcept{
+ try{
+  auto* http=session?session->http():nullptr;
+  if(!session||!http||session->state()==dk::app::McpSharing::restricted)return false;
+  if(session->state()!=dk::app::McpSharing::live)session->enable(true);
+  if(session->state()!=dk::app::McpSharing::live)return false;
+  if(http->status().state==dk::app::HttpState::running)return true;
+  auto opts=mcpDraft;
+  opts.port=(port>=1024&&port<=65535)?port:38473;
+  return mcpStartHttp(http,opts);
+ }catch(...){return false;}
+}
 void mcpChooseLifetime(HWND hwnd,dk::app::IMcpSession* session);
 bool mcpSettingsOwner(HWND h,dk::app::IMcpSession* session){
  return IsWindow(h)&&h==panel&&settingsOpen&&settingsPage==mcpPage&&session==currentMcp();
@@ -155,7 +167,7 @@ void mcpShowSetup(HWND hwnd,dk::app::IMcpSession* session){
  using Result=dk::McpSetupDialog::Result;
  const auto http=mcpHttpStatus();
  dk::McpSetupDialog d;
- d.zh=language!=0;d.dark=darkAppearance;d.high=highContrast;d.theme=palette;
+ d.zh=language!=0;d.dark=darkAppearance;d.high=highContrast;d.materialMode=dk::popupMaterialMode(materialPreference,materialMode);d.theme=palette;
  d.http=http.state==HttpState::running||mcpState()!=McpSharing::live;
  if(http.state==HttpState::running)d.url=wide(http.endpoint);
  d.exe.resize(32768);

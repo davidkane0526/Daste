@@ -2,6 +2,7 @@
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
 #include "../../UI/SyncStatusText.h"
+#include "IPhoneSettings.h"
 namespace dk_native {
 // Native setup and encrypted sync options.
 bool syncReadOnly(int i){
@@ -508,7 +509,8 @@ std::wstring syncSettingValue(int i){
    case 3:return liveSyncStatus();
    case 4:return std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off"));
    case 5:return liveSyncStatus()+L" · "+std::wstring(tr(L"Received"))+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncReceivedCount())+L" · "+tr(L"Sent")+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncSentCount());
-   case 6:case 7:return tr(L"Open");
+   case 6:return tr(L"Open");
+   case 7:return iphoneSettingValue(0);
   }
  }else if(settingsPage==syncDevicesPage){
   switch(i){
@@ -1111,7 +1113,7 @@ void syncSetupSetting(HWND hwnd,int choice){
    std::wstring ignored;syncInput(hwnd,L"Public pairing code",L"Copy this code to the other device. It is not a secret and does not grant trust.",dk::sync::pairingCode({syncDeviceId,syncCertificatePin}),ignored,210);return;
    }
   }
-  else if(choice==7)goSettingsPage(hwnd,systemPage);
+  else if(choice==7)goSettingsPage(hwnd,iphoneSyncPage);
   return;
  }
  if(settingsPage==syncDetailsPage){

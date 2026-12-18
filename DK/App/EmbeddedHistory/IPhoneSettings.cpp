@@ -190,7 +190,7 @@ std::wstring iphoneSettingValue(int i) {
                    : tr(L"Off");
     case 4:
         return host->iphoneIncludePrivacy()
-                   ? tx(L"On (iPhone text only; not saved locally)", L"开启（仅纯文本同步到手机，不存本地历史）")
+                   ? tx(L"On (sync password/private text to iPhone)", L"开启（同步密码与隐私文本到手机）")
                    : std::wstring(tr(L"Off"));
     case 5: {
         const auto allowed = dk::panel::PanelProfile::GetProfileString(L"DasteIPhoneSyncAllowedApps", L"*");
@@ -204,11 +204,11 @@ std::wstring iphoneSettingValue(int i) {
         if (snap.phase == dk::win32::IPhoneSyncPhase::ddiMissing) {
             return tx(L"DDI missing (click to install)", L"缺少 DDI · 点击安装");
         }
-        return autoDdi ? tx(L"Auto-restore DDI on", L"重启后自动恢复 DDI 已开启")
-                       : tx(L"Manual / reconnect", L"立即重连 / 准备 DDI");
+        return autoDdi ? tx(L"Auto-restore DDI · Diagnostics", L"自动恢复 DDI · 诊断")
+                       : tx(L"Reconnect · DDI · Diagnostics", L"重连 · DDI · 诊断");
     }
     case 7:
-        return tx(L"Copy diagnostics / forget", L"复制诊断信息 / 遗忘设备");
+        return tx(L"Device sync", L"设备同步");
     }
     return {};
 }
@@ -369,6 +369,9 @@ void iphoneSetting(HWND hwnd, int choice) {
         AppendMenuW(menu, MF_STRING, 7421, tx(L"Prepare / install Developer Disk Image (DDI)...", L"准备并安装 iOS 开发者服务（DDI）…"));
         AppendMenuW(menu, MF_STRING | (autoDdi ? MF_CHECKED : 0), 7422,
                     tx(L"Auto-restore DDI after iPhone reboot", L"手机重启后自动下载/签名恢复 DDI"));
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, 7430, tx(L"Copy sanitized diagnostics", L"复制脱敏诊断信息"));
+        AppendMenuW(menu, MF_STRING, 7431, tx(L"Forget paired iPhone...", L"遗忘此 iPhone 配对记录…"));
         RECT r{};
         GetWindowRect(hwnd, &r);
         busy = true;
@@ -394,25 +397,7 @@ void iphoneSetting(HWND hwnd, int choice) {
             }
             dk::panel::PanelProfile::SetProfileLong(L"DasteIPhoneDdiAutoInstall", autoDdi ? 0 : 1);
             host->applyIPhoneSyncSettings();
-        }
-        return;
-    }
-
-    if (choice == 7) {
-        HMENU menu = CreatePopupMenu();
-        if (!menu) return;
-        AppendMenuW(menu, MF_STRING, 7430, tx(L"Copy sanitized diagnostics", L"复制脱敏诊断信息"));
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, 7431, tx(L"Forget paired iPhone...", L"遗忘此 iPhone 配对记录…"));
-        RECT r{};
-        GetWindowRect(hwnd, &r);
-        busy = true;
-        const UINT id = styledMenu(hwnd, menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                                   r.left + 24, r.top + 180, 0, hwnd, nullptr);
-        busy = false;
-        DestroyMenu(menu);
-
-        if (id == 7430) {
+        } else if (id == 7430) {
             const auto env = dk::win32::probeIPhoneEnvironment();
             const auto snap = svc ? svc->snapshot() : dk::win32::IPhoneSyncSnapshot{};
             std::wstring report = L"Daste iPhone CoreDevice Diagnostics (sanitized)\r\n";
@@ -421,6 +406,9 @@ void iphoneSetting(HWND hwnd, int choice) {
                       L" receive=" + std::wstring(snap.receiveEnabled ? L"1" : L"0") +
                       L" includePrivacy=" + std::wstring(host->iphoneIncludePrivacy() ? L"1" : L"0") + L"\r\n";
             report += L"phase=" + phaseLabel(snap) +
+                      L" stage=" + safeAsciiToWide(snap.lastFailureStage) +
+                      L" err=" + std::to_wstring(snap.lastErrorCode) +
+                      L" miss=" + std::to_wstring(snap.consecutiveMissCount) +
                       L" pushed=" + std::to_wstring(snap.pushedCount) +
                       L" pulled=" + std::to_wstring(snap.pulledCount) + L"\r\n";
             report += L"env: usbStack=native"
@@ -446,6 +434,11 @@ void iphoneSetting(HWND hwnd, int choice) {
                 }
             }
         }
+        return;
+    }
+
+    if (choice == 7) {
+        goSettingsPage(hwnd, syncPage);
         return;
     }
 }

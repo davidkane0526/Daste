@@ -87,7 +87,7 @@ public:
  static std::string malformed() {return fail("null",-32700,"Parse error");}
  // All metadata is request-local. Only clients using the legacy handshake
  // have a lifecycle scoped to one STDIO process or HTTP session.
- std::string message(std::string_view line,const ReadSnapshot& read,const ReadSelection& selected={},const ReadImage& image={}) {
+ std::string message(std::string_view line,const ReadSnapshot& read,const ReadSelection& selected={},const ReadImage& image={},const KernelInvoke& kernel={}) {
   V root;
   if(!json::Decoder(line).decode(root))return malformed();
   const auto& method=root["method"];const auto& idValue=root["id"];
@@ -135,21 +135,22 @@ public:
              features+R"(,"serverInfo":)"+identity);
   }
   if(!current&&legacy_!=Legacy::ready)return fail(id,-32600,"Initialize first");
+  const bool hasKernel=static_cast<bool>(kernel);
   if(method.is("tools/list")) {
    // Exactly one page. No cursor has been issued.
    if(!accepts(p,{}))return bad();
-   return ok(std::string(current?cache:"")+R"("tools":)"+toolList());
+   return ok(std::string(current?cache:"")+R"("tools":)"+toolList(hasKernel));
   }
   if(method.is("resources/list")||method.is("resources/templates/list")) {
    if(!accepts(p,{}))return bad();
    return ok(std::string(current?cache:"")+(method.is("resources/list")?
-      R"("resources":)"+resourceList():std::string{R"("resourceTemplates":[])" }));
+      R"("resources":)"+resourceList(hasKernel):std::string{R"("resourceTemplates":[])" }));
   }
   if(method.is("resources/read")) {
    if(!accepts(p,{"uri"})||!p["uri"].is(V::string))return bad();
-   const auto* tool=findResource(p["uri"].text);
+   const auto* tool=findResource(p["uri"].text,hasKernel);
    if(!tool)return fail(id,-32002,"Resource not found");
-   auto value=evaluate(*tool,read,selected,image);
+   auto value=evaluate(*tool,read,selected,image,kernel);
    if(!value.success)return fail(id,-32002,"Resource unavailable");
    if(!value.image.empty())return ok(std::string(current?cache:"")+R"("contents":[{"uri":)"+json::quote(tool->uri)+
       R"(,"mimeType":"image/png","blob":")"+value.image+R"("}])");
@@ -158,12 +159,12 @@ public:
   }
   if(method.is("tools/call")) {
    if(!accepts(p,{"name","arguments"})||!p["name"].is(V::string))return bad();
-   const auto* tool=findTool(p["name"].text);
+   const auto* tool=findTool(p["name"].text,hasKernel);
    if(!tool)return fail(id,-32602,"Unknown tool");
    const auto& args=p["arguments"];
    if(!args.is(V::missing)&&!args.is(V::object))return bad();
-   if(!args.fields.empty())return ok(toolError("This read-only tool accepts no arguments."));
-   return ok(call(*tool,read,selected,image));
+   if(tool->inputProperties.empty()&&!args.fields.empty())return ok(toolError("This read-only tool accepts no arguments."));
+   return ok(call(*tool,read,selected,image,kernel,args));
   }
   return unknown();
  }
@@ -176,11 +177,11 @@ class Framer {
  std::string line_;
  bool overflow_=false;
 public:
- template<class Send>bool feed(std::string_view bytes,const ReadSnapshot& read,Send&& send,const ReadSelection& selected={},const ReadImage& image={}) {
+ template<class Send>bool feed(std::string_view bytes,const ReadSnapshot& read,Send&& send,const ReadSelection& selected={},const ReadImage& image={},const KernelInvoke& kernel={}) {
   for(char c:bytes) {
    if(c=='\n') {
     if(!line_.empty()&&line_.back()=='\r')line_.pop_back();
-    auto out=overflow_?Protocol::malformed():protocol_.message(line_,read,selected,image);
+    auto out=overflow_?Protocol::malformed():protocol_.message(line_,read,selected,image,kernel);
     line_.clear();overflow_=false;
     if(!out.empty()){out+='\n';const bool sent=send(out);app::selected_text::erase(out.data(),out.size());if(!sent)return false;}
    } else if(!overflow_) {

@@ -2,6 +2,7 @@
 #include "Win32ClipboardCapturePort.h"
 #include "Win32AutoCaptureHandoff.h"
 #include "../Services/NativeCapturePipeline.h"
+#include "../Services/SettingsStore.h"
 #include <cwchar>
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include "../UI/Renderer/WindowsOwnerName.h"
@@ -18,6 +19,11 @@ class NativeCaptureAdmission final:public ICaptureAdmission{
  HWND fallback_=nullptr;ClipboardCaptureToken fallbackToken_{};
  std::map<std::wstring,std::string> names_; // image path | AUMID -> friendly name
  std::mutex namesLock_;
+ ISettingsStore* settings_=nullptr;
+ bool privacyProtectionEnabled()const noexcept{
+  if(!settings_)return false;
+  try{return settings_->integer(u"DasteNativePrivacyProtection",0)!=0;}catch(...){return false;}
+ }
  HWND sourceWindow(const ClipboardCaptureToken& token){
   const auto owner=reinterpret_cast<HWND>(static_cast<std::uintptr_t>(token.owner));
   if(owner)return owner;
@@ -26,7 +32,7 @@ class NativeCaptureAdmission final:public ICaptureAdmission{
  }
 public:
  // Start reading the shell's application names before the first copy.
- NativeCaptureAdmission(){try{dk::appnames::Catalog::get().current();}catch(...){}}
+ explicit NativeCaptureAdmission(ISettingsStore* settings=nullptr):settings_(settings){try{dk::appnames::Catalog::get().current();}catch(...){}}
  sync::CaptureSource source(const ClipboardCaptureToken& token)override{
   const auto ignore=RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
   if(!token.valid()||!ignore||IsClipboardFormatAvailable(ignore))return {{},true,false};
@@ -46,10 +52,10 @@ public:
   bool isPasswordManager=false;
   for(auto pm:{L"keepass.exe",L"keepassxc.exe",L"1password.exe",L"bitwarden.exe",L"lastpass.exe"})
    if(sync::autoNameEqual(tail+1,pm)){isPasswordManager=true;break;}
-  if(isPasswordManager||localClipboardPrivacyExcluded())source.privacyExcluded=true;
+  if(privacyProtectionEnabled()&&(isPasswordManager||localClipboardPrivacyExcluded()))source.privacyExcluded=true;
   return source;
  }
- bool syncAllowed(const ClipboardCaptureToken& token)override{return token.owner&&!autoClipboardPrivacyExcluded();}
+ bool syncAllowed(const ClipboardCaptureToken& token)override{return token.owner&&(!privacyProtectionEnabled()||!autoClipboardPrivacyExcluded());}
  std::vector<std::uint8_t> icon(const ClipboardCaptureToken& token)override{
   const auto owner=sourceWindow(token);DWORD pid=0;if(!owner||!GetWindowThreadProcessId(owner,&pid)||!pid||pid==GetCurrentProcessId())return {};
   HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};

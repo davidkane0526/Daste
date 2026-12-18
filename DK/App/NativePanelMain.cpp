@@ -23,6 +23,7 @@
 #include "../Adapters/Win32LegacyPreferences.h"
 #include "../Services/WindowsIPhoneClipboard.h"
 #include "../Services/WindowsIPhoneProbe.h"
+#include "../Services/WindowsMcpKernel.h"
 #include "PanelHostServices.h"
 #include "EmbeddedPanelApi.h"
 #include "../UI/Renderer/NativeMenu.h"
@@ -49,9 +50,11 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  HWINEVENTHOOK foreground_=nullptr;
  inline static NativePanelFrontend* instance_=nullptr;
  bool persistentSync_=false,syncInitialized_=false;
+ bool autoStartMcpHttp_=false;unsigned autoStartMcpPort_=38473;
  dk::app::IMcpSession* mcpSession_=nullptr;
  dk::win32::WindowsIPhoneClipboard* iphone_=nullptr;
  std::atomic_bool* iphoneIncludePrivacy_=nullptr;
+ mutable dk::win32::McpSyncSnapshotCache syncSnapshotCache_;
  HANDLE netChangeHandle_=nullptr;
  ULONGLONG lastLiveConnectedAtMs_=0;
  bool everLiveConnected_=false;
@@ -129,7 +132,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   dk_native::busy=false;if(backend_)backend_->shortcuts().refreshHistory();dk::historyCommitted();
   auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
   if(report.pendingDeleteFormats)message+=L"\nFormats pending deletion in Ditto (excluded): "+std::to_wstring(report.pendingDeleteFormats);
-  MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
+  dk_native::prompt(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
   if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;copySaveOnly_=false;if(copyGroup_&&bufferCapture_)bufferCapture_->disarmGroupCapture();copyGroup_=0;groupSequence_=0;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
@@ -299,8 +302,16 @@ public:
   }
   return true;
  }
+ void setAutoStartMcpHttp(bool enable,unsigned port=38473)noexcept{
+  autoStartMcpHttp_=enable;
+  autoStartMcpPort_=(port>=1024&&port<=65535)?port:38473;
+ }
  void bindMcpSession(dk::app::IMcpSession* session)noexcept override{
   mcpSession_=session;
+  if(session&&autoStartMcpHttp_){
+   autoStartMcpHttp_=false;
+   (void)dk_native::mcpStartSavedHttp(session,autoStartMcpPort_);
+  }
   if(session&&dk_native::panel&&dk_native::settingsOpen&&dk_native::settingsPage==dk_native::mcpPage){
    dk_native::refreshAccess(dk_native::panel);InvalidateRect(dk_native::panel,nullptr,FALSE);
   }
@@ -317,6 +328,20 @@ public:
   syncInitialized_=true;
   dk_native::restoreSyncService(owner_);
  }
+ dk::mcp::KernelInvoke buildMcpKernel(dk::IApplicationBackend& backend,dk::app::IMcpSession& session,std::uint64_t startedTick)noexcept override{
+  dk::win32::McpKernelContext ctx;
+  ctx.backend=&backend;
+  ctx.iphone=iphone_;
+  ctx.syncCache=&syncSnapshotCache_;
+  ctx.sampleDiagnostic=[&session](){return session.diagnostic();};
+  ctx.startedTick=startedTick;
+  if(auto* http=session.http())ctx.mcpEndpoint=http->status().endpoint;
+  ctx.readMcpEndpoint=[&session]()->std::string{
+   auto* http=session.http();
+   return http?http->status().endpoint:std::string{};
+  };
+  return dk::win32::makeWindowsMcpKernel(std::move(ctx));
+ }
  dk::app::DiagnosticSyncStats diagnosticSync()const noexcept override{
   if(!persistentSync_||!syncInitialized_)return {};
   dk::app::DiagnosticSyncStats stats;stats.known=true;
@@ -324,6 +349,127 @@ public:
   stats.fault=dk_native::lastSyncFailure!=dk::sync::SyncState::off;
   // Active is worker state, not the saved sync switch.
   using P=dk::sync::SyncServicePhase;
+  auto phaseStr=[](P p)noexcept->const char*{
+   switch(p){
+   case P::idle:return "idle";
+   case P::starting:return "starting";
+   case P::listening:return "listening";
+   case P::connecting:return "connecting";
+   case P::authenticating:return "authenticating";
+   case P::online:return "online";
+   case P::backoff:return "backoff";
+   case P::stopping:return "stopping";
+   case P::stopped:return "stopped";
+   case P::denied:return "denied";
+   case P::failed:return "failed";
+   }
+   return "unknown";
+  };
+  auto faultStr=[](dk::sync::SyncFault f)noexcept->const char*{
+   using F=dk::sync::SyncFault;
+   switch(f){
+   case F::none:return "none";
+   case F::bindFailed:return "bindFailed";
+   case F::addressMissing:return "addressMissing";
+   case F::portBusy:return "portBusy";
+   case F::transport:return "transport";
+   case F::handshake:return "handshake";
+   case F::trust:return "trust";
+   case F::configuration:return "configuration";
+   case F::certificate:return "certificate";
+   case F::profile:return "profile";
+   case F::capture:return "capture";
+   case F::storage:return "storage";
+   }
+   return "unknown";
+  };
+  auto issueStr=[](dk::sync::SyncIssue is)noexcept->const char*{
+   using I=dk::sync::SyncIssue;
+   switch(is){
+   case I::none:return "none";
+   case I::sourceChanged:return "sourceChanged";
+   case I::queueRejected:return "queueRejected";
+   case I::unsupportedFormat:return "unsupportedFormat";
+   case I::quarantined:return "quarantined";
+   case I::storageError:return "storageError";
+   case I::transport:return "transport";
+   }
+   return "unknown";
+  };
+  auto chanStr=[](dk::sync::SyncChannelKind c)noexcept->const char*{
+   using C=dk::sync::SyncChannelKind;
+   switch(c){
+   case C::none:return "none";
+   case C::direct:return "direct";
+   case C::relay:return "relay";
+   }
+   return "unknown";
+  };
+  auto routeStr=[](dk::sync::SyncRouteState r)noexcept->const char*{
+   using R=dk::sync::SyncRouteState;
+   switch(r){
+   case R::unconfigured:return "unconfigured";
+   case R::connecting:return "connecting";
+   case R::waiting:return "waiting";
+   case R::unavailable:return "unavailable";
+   case R::authenticationFailed:return "authenticationFailed";
+   case R::addressMissing:return "addressMissing";
+   case R::portBusy:return "portBusy";
+   case R::standby:return "standby";
+   case R::peerAuthenticationFailed:return "peerAuthenticationFailed";
+   }
+   return "unknown";
+  };
+  auto stateStr=[](dk::sync::SyncState s)noexcept->const char*{
+   using S=dk::sync::SyncState;
+   switch(s){
+   case S::off:return "off";
+   case S::starting:return "starting";
+   case S::listening:return "listening";
+   case S::connecting:return "connecting";
+   case S::authenticating:return "authenticating";
+   case S::unreachable:return "unreachable";
+   case S::bindFailed:return "bindFailed";
+   case S::addressMissing:return "addressMissing";
+   case S::portBusy:return "portBusy";
+   case S::handshake:return "handshake";
+   case S::trust:return "trust";
+   case S::configuration:return "configuration";
+   case S::certificate:return "certificate";
+   case S::profile:return "profile";
+   case S::captureUnavailable:return "captureUnavailable";
+   case S::storage:return "storage";
+   case S::stopped:return "stopped";
+   case S::connectedOnly:return "connectedOnly";
+   case S::queueOnly:return "queueOnly";
+   case S::capturePaused:return "capturePaused";
+   case S::waitingForCopy:return "waitingForCopy";
+   case S::filtered:return "filtered";
+   case S::pending:return "pending";
+   case S::sourceChanged:return "sourceChanged";
+   case S::queueRejected:return "queueRejected";
+   case S::unsupported:return "unsupported";
+   case S::quarantined:return "quarantined";
+   case S::transferred:return "transferred";
+   case S::firstSent:return "firstSent";
+   case S::firstReceived:return "firstReceived";
+   case S::firstBoth:return "firstBoth";
+   case S::saveFailed:return "saveFailed";
+   case S::inviteExpired:return "inviteExpired";
+   case S::inviteFailed:return "inviteFailed";
+   }
+   return "unknown";
+  };
+  auto wToUtf8=[](std::wstring_view ws)->std::string{
+   if(ws.empty())return {};
+   const int n=WideCharToMultiByte(CP_UTF8,0,ws.data(),static_cast<int>(ws.size()),nullptr,0,nullptr,nullptr);
+   if(n<=0)return {};
+   std::string out(static_cast<std::size_t>(n),'\0');
+   if(WideCharToMultiByte(CP_UTF8,0,ws.data(),static_cast<int>(ws.size()),out.data(),n,nullptr,nullptr)<=0)return {};
+   return out;
+  };
+  std::vector<dk::win32::McpSyncPeerSnapshot> peerSnaps;
+  peerSnaps.reserve(dk_native::liveSync.workers().size());
   for(const auto& worker:dk_native::liveSync.workers()){
    const auto phase=worker->phase();
    ++stats.workers;
@@ -331,7 +477,29 @@ public:
    if(phase!=P::idle&&phase!=P::stopping&&phase!=P::stopped&&phase!=P::denied&&phase!=P::failed)stats.enabled=true;
    if(phase==P::denied||phase==P::failed||worker->fault()!=dk::sync::SyncFault::none||
       worker->issue()!=dk::sync::SyncIssue::none)stats.fault=true;
+   const auto& req=worker->request();
+   dk::win32::McpSyncPeerSnapshot snap;
+   snap.peerId=req.peer.id;
+   snap.peerPin=req.peer.pin;
+   snap.role=req.role==dk::sync::PeerConnectionRole::listen?"listen":"connect";
+   snap.address=wToUtf8(req.address);
+   snap.port=req.port;
+   snap.boundPort=worker->boundPort();
+   snap.phase=phaseStr(phase);
+   snap.fault=faultStr(worker->fault());
+   snap.issue=issueStr(worker->issue());
+   snap.channel=chanStr(worker->channel());
+   snap.directState=routeStr(worker->directState());
+   snap.relayState=routeStr(worker->relayState());
+   snap.sent=worker->sent();
+   snap.received=worker->received();
+   snap.skipped=worker->skipped();
+   snap.pending=worker->pending();
+   snap.heartbeats=worker->heartbeats();
+   snap.automaticTextTransfer=req.automaticTextTransfer;
+   peerSnaps.push_back(std::move(snap));
   }
+  syncSnapshotCache_.update(std::move(peerSnaps),stateStr(dk_native::lastSyncFailure));
   return stats;
  }
  void notifySyncStatus(const wchar_t* title,const wchar_t* text)noexcept override{
@@ -346,14 +514,14 @@ public:
   try{
    if(!persistentSync_||!backend_)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"重置应用白名单、黑名单及内容排除规则为默认值？":L"Reset application allowlist, exclusion list, and content exclusions to defaults?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"重置应用白名单、黑名单及内容排除规则为默认值？":L"Reset application allowlist, exclusion list, and content exclusions to defaults?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    dk::sync::win::HistoryFile file(dk::win32::standalonePath());
    const dk::sync::AutoCapturePolicy defaults{L"*",{},true};
    if(!dk::win32::saveStandaloneNamedConsent(file,defaults,true)||!dk::win32::saveStandalonePolicy(file,defaults))return false;
    if(auto* book=backend_->applicationRules()){
     for(std::size_t i=0;i<dk::rules::slots;++i)book->replace(dk::rules::List::exclusions,i,u"");
    }
-   MessageBoxW(hwnd,chinese?L"过滤规则已重置。应用列表更改将在重启 Daste 后生效。":L"Filters reset. Application allowlist changes apply on next Daste restart.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,chinese?L"过滤规则已重置。应用列表更改将在重启 Daste 后生效。":L"Filters reset. Application allowlist changes apply on next Daste restart.",L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -441,7 +609,7 @@ public:
    if(!persistentSync_)return false;
    dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   auto choose=MessageBoxW(hwnd,chinese?L"是否启用所有普通应用的本地多格式捕获？\n是：所有普通应用；否：设置指定应用列表；取消：保持不变。\n同步授权不变。":L"Enable all ordinary apps for local rich-format history?\nYes: all apps; No: choose an application allowlist; Cancel: no change.\nSync authorization is unchanged.",L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   auto choose=dk_native::prompt(hwnd,chinese?L"是否启用所有普通应用的本地多格式捕获？\n是：所有普通应用；否：设置指定应用列表；取消：保持不变。\n同步授权不变。":L"Enable all ordinary apps for local rich-format history?\nYes: all apps; No: choose an application allowlist; Cancel: no change.\nSync authorization is unchanged.",L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
    if(choose==IDCANCEL)return false;
    auto policy=*saved;
    if(choose==IDYES)policy.allowed=L"*";
@@ -453,7 +621,7 @@ public:
    policy.excluded=excludes;policy.images=true;
    if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return false;
    if(!dk::win32::saveStandaloneNamedConsent(file,policy,true)||!dk::win32::saveStandalonePolicy(file,policy))return false;
-   MessageBoxW(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -474,19 +642,19 @@ public:
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    auto path=dk::win32::standalonePath();
    auto question=path+(chinese?L"\n\n是：备份数据库快照；否：按当前已启用的清理规则清理；取消：返回。":L"\n\nYes: create a database snapshot backup; No: run enabled retention rules; Cancel: return.");
-   const int answer=action==1?IDYES:action==2?IDNO:MessageBoxW(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   const int answer=action==1?IDYES:action==2?IDNO:dk_native::prompt(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
    if(answer==IDNO){
-    if(MessageBoxW(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
-    const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK);return true;
+    if(dk_native::prompt(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+    const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);dk_native::prompt(hwnd,result.c_str(),L"Daste",MB_OK);return true;
    }
    if(answer!=IDYES)return false;
    wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.lpstrTitle=chinese?L"备份 Daste 数据库":L"Daste backup database";ofn.Flags=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!runLocalFilePicker(ofn,true))return false;
    auto created=CreateFileW(destination,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-   if(created==INVALID_HANDLE_VALUE){MessageBoxW(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
+   if(created==INVALID_HANDLE_VALUE){dk_native::prompt(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    CloseHandle(created);
    auto name=dk::sync::host::hostUtf8(destination);const bool ok=name&&backend_->engineCompatibility().backupNativeHistory(*name);
-   MessageBoxW(hwnd,ok?(chinese?L"数据库快照已保存。通过“合并历史/恢复备份”可恢复条目，不覆盖当前数据库。":L"Snapshot saved. Use Merge history / restore backup to recover entries without replacing current history."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
+   dk_native::prompt(hwnd,ok?(chinese?L"数据库快照已保存。通过“合并历史/恢复备份”可恢复条目，不覆盖当前数据库。":L"Snapshot saved. Use Merge history / restore backup to recover entries without replacing current history."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
   }catch(...){return false;}
  }
  bool importLocalPreferences(HWND hwnd)noexcept{
@@ -494,15 +662,15 @@ public:
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    // Explicitly choose the installed configuration or a portable file.
-   const auto sourceChoice=MessageBoxW(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   const auto sourceChoice=dk_native::prompt(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(sourceChoice!=IDYES&&sourceChoice!=IDNO)return false;
    struct RegistryHandle{HKEY key=nullptr;~RegistryHandle(){if(key)RegCloseKey(key);}} registry;
    wchar_t path[32768]{};
    if(sourceChoice==IDYES){
-    const auto installed=MessageBoxW(hwnd,chinese?L"选择已安装的旧版。\n是：Daste；否：Ditto；取消：返回。":L"Choose installed legacy version.\nYes: Daste; No: Ditto; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+    const auto installed=dk_native::prompt(hwnd,chinese?L"选择已安装的旧版。\n是：Daste；否：Ditto；取消：返回。":L"Choose installed legacy version.\nYes: Daste; No: Ditto; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
     if(installed!=IDYES&&installed!=IDNO)return false;
     if(RegOpenKeyExW(HKEY_CURRENT_USER,installed==IDYES?L"Software\\Daste":L"Software\\Ditto",0,KEY_QUERY_VALUE,&registry.key)!=ERROR_SUCCESS){
-     MessageBoxW(hwnd,chinese?L"未找到所选版本的注册表设置。":L"Selected legacy registry settings were not found.",L"Daste",MB_OK|MB_ICONINFORMATION);return false;
+     dk_native::prompt(hwnd,chinese?L"未找到所选版本的注册表设置。":L"Selected legacy registry settings were not found.",L"Daste",MB_OK|MB_ICONINFORMATION);return false;
     }
    }else{
    OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
@@ -514,7 +682,7 @@ public:
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
    }
-   const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。\n旧内容过滤规则和按应用设置的按键不会导入，请在启用捕获前重新配置。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.\nRecreate content exclusions and per-app keys before enabling capture. They are not imported.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   const auto choice=dk_native::prompt(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。\n旧内容过滤规则和按应用设置的按键不会导入，请在启用捕获前重新配置。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.\nRecreate content exclusions and per-app keys before enabling capture. They are not imported.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(choice!=IDYES&&choice!=IDNO)return false;
    dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
    dk::NativeSettingsStore prefs(target.path());dk::NativeSettingsStore::PreferencesReport report;
@@ -532,9 +700,9 @@ public:
    }
    report=prefs.importLegacyPreferences(values,choice==IDYES);
    }
-   if(!report.committed){MessageBoxW(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
+   if(!report.committed){dk_native::prompt(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    auto result=(chinese?std::wstring(L"已导入："):std::wstring(L"Imported: "))+std::to_wstring(report.imported)+(chinese?L"\n保留已有：":L"\nExisting kept: ")+std::to_wstring(report.existing)+(chinese?L"\n无效值：":L"\nInvalid values: ")+std::to_wstring(report.rejected)+(chinese?L"\n配置内快捷键冲突：":L"\nShortcut conflicts in profile: ")+std::to_wstring(report.shortcutConflicts)+(chinese?L"\n请重启 Daste，并在全局快捷键页面检查实际注册状态。":L"\nRestart Daste and check actual registration in Global hotkeys.");
-   MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
+   dk_native::prompt(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
   }catch(...){return false;}
  }
  bool openLocalImport(HWND hwnd)noexcept override{
@@ -543,7 +711,7 @@ public:
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=chinese?L"恢复 Daste 历史":L"Daste restore history";ofn.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!runLocalFilePicker(ofn,false))return false;
-   if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto destination=dk::win32::standalonePath();const std::wstring source=path;
    resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
    if(!SetTimer(owner_,importTimer,100,nullptr)){backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
@@ -578,11 +746,11 @@ public:
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"永久删除全部未收藏且未置顶的历史条目？收藏、置顶及看板分组将保留。":L"Permanently delete all non-favorite, unpinned clipboard entries? Favorites, pinned clips, and pinboards are retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"永久删除全部未收藏且未置顶的历史条目？收藏、置顶及看板分组将保留。":L"Permanently delete all non-favorite, unpinned clipboard entries? Favorites, pinned clips, and pinboards are retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto removed=backend_->engineCompatibility().deleteUnprotectedNativeHistory();
    dk::historyCommitted();
    const auto msg=(chinese?std::wstring(L"已删除未保护条目："):std::wstring(L"Unprotected entries removed: "))+std::to_wstring(removed);
-   MessageBoxW(hwnd,msg.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,msg.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -672,7 +840,7 @@ public:
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
-   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
+   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))dk_native::prompt(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
    else if(cmd==14)actionResult(dk_native::createNewClipDialog(owner_));
    else if(cmd==15)actionResult(dk_native::importClipFileDialog(owner_));
    else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
@@ -689,11 +857,11 @@ public:
     const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
     auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n%LOCALAPPDATA%\\Daste\\Diagnostics\n\n";
     about+=zh?L"打开本地诊断目录？\n分享前请检查文件。崩溃转储可能包含敏感信息。":L"Open the local diagnostics folder?\nReview files before sharing. Crash dumps may contain sensitive data.";
-    if(MessageBoxW(owner_,about.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)==IDYES){
+    if(dk_native::prompt(owner_,about.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)==IDYES){
      const auto dir=std::filesystem::path(dk::diagnostics::dumpPath).parent_path();
      if(dk::diagnostics::logFile==INVALID_HANDLE_VALUE||!dk::diagnostics::ordinaryDirectory(dir.parent_path())||
         !dk::diagnostics::ordinaryDirectory(dir)||reinterpret_cast<INT_PTR>(ShellExecuteW(owner_,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
-      MessageBoxW(owner_,zh?L"无法打开本地诊断目录。":L"Could not open the local diagnostics folder.",L"Daste",MB_OK|MB_ICONWARNING);
+      dk_native::prompt(owner_,zh?L"无法打开本地诊断目录。":L"Could not open the local diagnostics folder.",L"Daste",MB_OK|MB_ICONWARNING);
     }
    }
  }
@@ -729,7 +897,7 @@ public:
    if(!shown){dk::NativeMenu::recordSystemFallback();cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);}
    DestroyMenu(popup);PostMessageW(owner_,WM_NULL,0,0);
    dispatchTrayCommand(cmd);
-  }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
+  }catch(...){dk_native::prompt(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
   if(netChangeHandle_){CancelMibChangeNotify2(netChangeHandle_);netChangeHandle_=nullptr;}
@@ -893,12 +1061,13 @@ int showIPhoneDdiInstall(std::wstring_view endpointW={}){
  }
  return 1;
 }
-int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::AutoCapturePolicy& iphoneApps={L"*",{},false},const std::string& iphoneEndpoint={}){
+int launchStandalone(const std::wstring& path,dk::sync::AutoCapturePolicy raw,bool explicitPolicy,bool namedCapture=false,bool skipConsentPrompt=false,dk::app::McpLaunch diagnosticsMode=dk::app::McpLaunch::restricted,bool iphoneSync=false,const dk::sync::AutoCapturePolicy& iphoneApps={L"*",{},false},const std::string& iphoneEndpoint={},bool autoStartMcpHttp=false){
  if(path.empty())return warning(L"Native local profile location unavailable.");
  dk::win32::WindowsIPhoneClipboard iphone;
  std::atomic_bool iphoneIncludePrivacy{true};
  dk::ILocalTextSyncSink* sink=&iphone;
  auto run=[&](NativePanelFrontend& ui,dk::app::Win32NativeAppHost& host){
+  ui.setAutoStartMcpHttp(autoStartMcpHttp);
   if(!ui.startPersistedIPhoneSync(iphoneSync,iphoneApps,iphoneEndpoint)&&iphoneSync)
    return warning(L"iPhone 原生无线同步无法启动：请先完成 USB 配对（设置 > iPhone 同步），并检查是否指定了有效地址。");
   ui.activate(false);
@@ -1267,7 +1436,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    return warning(L"--no-consent-prompt requires an explicit --profile-dir.");
   if(dk::win32::nativeHostPresent()||(!isolatedPeer&&dk::win32::otherClipboardHostRunning()))return rejectCompetingLaunch();
   if(dk::win32::customProfileDirectory().empty())cleanupResolvedUpdates();
-  bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true,exposeDiagnostics=false;
+  bool reviewRequested=false,freshRequested=false,explicitPolicy=false,namedCapture=true,exposeDiagnostics=false,startMcpHttp=false;
   if(argc==2&&std::wstring_view(argv[1])==L"--import-dialog"){
    const auto source=chooseSource();if(source.empty())return 0;
    return migrateStandalone(source,{L"*",{},true});
@@ -1286,8 +1455,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    else if(arg==L"--import"&&i+1<argc){if(!importSource.empty())return warning(L"Choose one import source.");importSource=argv[++i];if(importSource.empty())return warning(L"Import source is empty.");}
    else if(arg==L"--fresh"){freshRequested=true;}
    else if(arg==L"--mcp-diagnostics"){
-    if(exposeDiagnostics)return warning(L"Specify --mcp-diagnostics only once.");
+    if(exposeDiagnostics&&!startMcpHttp)return warning(L"Specify --mcp-diagnostics only once.");
     exposeDiagnostics=true;
+   }
+   else if(arg==L"--mcp-http"){
+    exposeDiagnostics=true;
+    startMcpHttp=true;
    }
    else if(arg==L"--allow"&&i+1<argc){standalone.allowed=argv[++i];explicitPolicy=true;}
    else if(arg==L"--images"){standalone.images=true;explicitPolicy=true;}
@@ -1328,7 +1501,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   if(!reviewRequested&&!restored){
    const auto mode=isolatedPeer||noConsentPrompt?dk::app::McpLaunch::restricted:
     exposeDiagnostics?dk::app::McpLaunch::commandLine:dk::app::McpLaunch::off;
-   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode,iphoneSync,iphoneApps,iphoneEndpoint);
+   return launchStandalone(dk::win32::standalonePath(),standalone,explicitPolicy,namedCapture,noConsentPrompt,mode,iphoneSync,iphoneApps,iphoneEndpoint,startMcpHttp);
   }
   if(!restored){
    launch.allowed=L"notepad.exe;explorer.exe";

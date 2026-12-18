@@ -21,14 +21,17 @@ const wchar_t* settingName(int i){
  {L"Text editor path",L"Image editor path",L"RTF editor path",L"Compare application",L"Copy sound file",L"UTF-8 comparison files",L"File debug logging",L"Back to more settings"},
  {L"Move pasted position clips",L"Use selected group for positions",L"First history position",L"Default cut keys",L"Double shortcut timeout (ms)",L"Window activation delay (ms)",L"Send paste on selection",L"Back to advanced settings"},
  {L"Hide on activation shortcut",L"Send paste on selection",L"Confirm deletion",L"Update order on paste",L"Clipboard capture",L"Always show tray icon",L"Startup tooltip",L"Back to advanced settings"},
- {L"Add device",L"Local device name",L"Manage sync devices",L"Automatic sending",L"Apply received clips to clipboard",L"Sync status and queue",L"Advanced sync settings",L"Back to basic settings"},
+ {L"Add device",L"Local device name",L"Manage sync devices",L"Automatic sending",L"Apply received clips to clipboard",L"Sync status and queue",L"Advanced sync settings",L"iPhone wireless sync"},
  {L"Manage sync devices",L"Add device draft",L"Verify and trust device",L"Rename device draft",L"Revoke trusted device",L"Clear device drafts",L"Device transfer",L"Back to secure sync"},
  {L"Default sync port",L"New device sync formats",L"Notify on received clip",L"Append sender device name",L"Log sync errors",L"Automatic sync allowed apps",L"Automatic sync excluded apps",L"Back to secure sync"},
  {L"Active display",L"Advanced color support",L"Advanced color state",L"Display color space",L"Display bit depth",L"SDR reference white",L"HDR mode and output",L"HDR surface details"},
  {L"MCP over HTTP",L"Client setup",L"Listen address",L"Local port",L"Access token",L"Connection status",L"Local STDIO",L"Share one item"},
- {L"iPhone wireless sync",L"Setup wizard / pair iPhone",L"Send to iPhone",L"Receive from iPhone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect / prepare developer service",L"Diagnostics & forget iPhone"}};
+ {L"iPhone wireless sync",L"Setup wizard / pair iPhone",L"Send to iPhone",L"Receive from iPhone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect / prepare developer service",L"Back to secure sync"}};
  static_assert(std::size(names)==std::size(settingsTabs));
  if(settingsPage==mcpPage&&i==0&&mcpHttpActive())return L"HTTP + STDIO";
+ if(settingsPage==iphoneSyncPage&&i==6)return language?L"重连、DDI 与诊断":L"Reconnect, DDI & diagnostics";
+ if(settingsPage==iphoneSyncPage&&i==7)return language?L"返回设备同步":L"Back to device sync";
+ if(settingsPage==enginePage&&i==1)return language?L"隐私保护（拦截密码与隐私剪贴板）":L"Privacy protection (block password/private clips)";
  if(settingsPage==enginePage&&i==2)return language?L"捕获期间持续监听剪贴板":L"Listen while capture is enabled";
  if(settingsPage==enginePage&&i==3)return language?L"覆盖编辑后更新条目描述":L"Update description on overwrite";
  if(settingsPage==enginePage&&i==5)return language?L"捕获与复制延迟（毫秒）":L"Capture & copy delays (ms)";
@@ -558,6 +561,7 @@ void advancedSetting(HWND hwnd,int choice){
  }
  if(settingsPage==enginePage){
   if(choice==0)key=L"DasteNativeCaptureAllFormats";
+  if(choice==1)key=L"DasteNativePrivacyProtection";
   if(choice==3)key=L"DasteNativeUpdateDescription";
   if(choice==4)key=L"DasteNativeUpdateOrderOnCopy";
   if(choice==5){editCaptureDelaysMenu(hwnd);return;}
@@ -604,7 +608,7 @@ bool advancedToggle(int i,bool& on){
   }
  }
  if(settingsPage==capturePage){if(i==1)key=L"DasteNativeAllowDuplicates";if(i==2)key=L"DasteNativeAllowConsecutiveDuplicates";}
- if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){on=true;return true;}if(i==3){key=L"DasteNativeUpdateDescription";fallback=1;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";if(i==6)key=L"DasteNativeDragExport";}
+ if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){key=L"DasteNativePrivacyProtection";fallback=0;}if(i==3){key=L"DasteNativeUpdateDescription";fallback=1;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";if(i==6)key=L"DasteNativeDragExport";}
  if(key){on=dk::panel::PanelProfile::GetProfileLong(key,fallback)!=0;return true;}
  if(settingsPage==capturePage||settingsPage==filtersPage||settingsPage==enginePage||settingsPage==pastePage)return false;
  return false;
@@ -645,7 +649,7 @@ std::wstring advancedValue(int i){
          std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeClipboardSaveDelayMs",0))+L" / "+
          std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCopySaveDelay",0));
  }
- if(settingsPage==enginePage&&(i==1||i==2))return language?L"始终开启":L"Always on";
+ if(settingsPage==enginePage&&i==2)return language?L"始终开启":L"Always on";
  if(settingsPage==enginePage&&i==7)return tr(L"Open more settings");
  if(settingsPage==enginePage){bool on=false;if(advancedToggle(i,on))return tr(on?L"On":L"Off");}
  if(settingsPage==filtersPage){

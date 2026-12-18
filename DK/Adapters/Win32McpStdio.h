@@ -50,7 +50,8 @@ inline int runMcpStdio() noexcept {
 // broker invocation as a normal app start, migration or settings operation.
 inline int tryMcpStdio(int argc,wchar_t* const* argv) noexcept {
  for(int i=1;i<argc;++i) {
-  if(_wcsnicmp(argv[i],L"--mcp",5)!=0||std::wstring_view(argv[i])==L"--mcp-diagnostics")continue;
+  const std::wstring_view a(argv[i]);
+  if(_wcsnicmp(argv[i],L"--mcp",5)!=0||a==L"--mcp-diagnostics"||a==L"--mcp-http")continue;
   if(argc!=2||std::wstring_view(argv[1])!=L"--mcp-stdio")return 64;
   return runMcpStdio();
  }

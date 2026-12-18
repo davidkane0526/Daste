@@ -46,17 +46,12 @@ struct IPhoneEndpoint {
     int addrLen = 0;
     std::uint16_t port = 0;
     bool isIpv4 = false;
+    // True for endpoints found by ARP/subnet probing rather than authenticated
+    // mDNS. PairVerify against a foreign Apple device fails for these and the
+    // caller must move on to the next candidate instead of treating it as an
+    // identity mismatch of the paired phone.
+    bool speculative = false;
     std::string display;
-};
-
-struct IPhoneDiscoveryDiagnostics {
-    int lanInterfaceCount = 0;
-    int dnsServiceBrowseStarted = 0;
-    int rawMdnsQueriesSent = 0;
-    int sawRemotePairingServices = 0;
-    int authTagMismatches = 0;
-    int matchedEndpoints = 0;
-    bool matchedViaRawMdns = false;
 };
 
 struct MdnsParsedService {
@@ -67,6 +62,21 @@ struct MdnsParsedService {
     std::string authTagB64;
     std::vector<in_addr> ipv4s;
     std::vector<in6_addr> ipv6s;
+    bool authTagMatched = false;
+};
+
+struct IPhoneDiscoveryDiagnostics {
+    int lanInterfaceCount = 0;
+    int dnsServiceBrowseStarted = 0;
+    int rawMdnsQueriesSent = 0;
+    int multicastPort5353Sockets = 0;
+    int sawRemotePairingServices = 0;
+    int authTagMismatches = 0;
+    int matchedEndpoints = 0;
+    bool matchedViaRawMdns = false;
+    std::uint64_t rxMulticastDelta = 0;
+    bool multicastBlockedSuspected = false;
+    std::vector<MdnsParsedService> observedServices;
 };
 
 enum class IPhoneWifiVerifyResult {
@@ -111,9 +121,52 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
     int timeoutMs = 5000, const std::atomic_bool* cancel = nullptr,
     IPhoneDiscoveryDiagnostics* outDiag = nullptr) noexcept;
 
+struct IPhoneSubnetScanStats {
+    int arpNeighbors = 0;
+    int probedHosts = 0;
+    int openHosts = 0;
+    bool sweptSubnet = false;
+};
+
+// mDNS-free fallback for networks that drop multicast (e.g. enterprise WLAN).
+// Probes TCP `port` on IPv4 ARP neighbours inside each active LAN interface's
+// on-link prefix, and when `allowSweep` is set and no neighbour answers, on the
+// /24 around each local address.
+// Returned endpoints are `speculative`: only PairVerify proves the identity.
+std::vector<IPhoneEndpoint> findIPhoneEndpointsBySubnetProbe(
+    std::uint16_t port = 49152, bool allowSweep = false, int connectTimeoutMs = 400,
+    const std::atomic_bool* cancel = nullptr,
+    IPhoneSubnetScanStats* outStats = nullptr) noexcept;
+
+std::unique_ptr<sync::apple::IByteStream> connectWinsockStreamEx(
+    const IPhoneEndpoint& endpoint, int timeoutMs = 4000,
+    int* outWsaError = nullptr,
+    const std::atomic_bool* cancel = nullptr) noexcept;
+
 std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
     const IPhoneEndpoint& endpoint, int timeoutMs = 4000,
     const std::atomic_bool* cancel = nullptr) noexcept;
+
+struct IPhoneProbeStep {
+    std::string stage;
+    bool ok = false;
+    int errorCode = 0;
+    int elapsedMs = 0;
+    std::string detail;
+};
+
+struct IPhoneWifiProbeTrace {
+    bool ok = false;
+    std::string finalResult;
+    std::string resolvedEndpoint;
+    IPhoneDiscoveryDiagnostics discovery;
+    std::vector<IPhoneProbeStep> steps;
+    std::vector<std::string> rsdServices;
+};
+
+IPhoneWifiProbeTrace probeIPhoneOverWifiDetailed(
+    std::string_view explicitEndpoint = {},
+    int discoveryTimeoutMs = 3000) noexcept;
 
 IPhoneWifiVerifyResult verifyIPhoneOverWifi(
     std::string_view explicitEndpoint = {},

@@ -700,6 +700,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        }
        if(highContrast)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),palette.line,uiStyle.cardStroke/10.f);
        
+       const auto slot=layout.slotOf(i,w);
+       const bool hasSlot=(pinned||!motion.active())&&slot<9;
+       const bool showPartial=row.partial&&!recessed;
+       const float footerRight=showPartial?(hasSlot?right-54.f:right-30.f):(hasSlot?right-36.f:right-14.f);
        if(recessed&&!highContrast){/* Rear cards keep header and number, without distracting clipped body text. */}
        else if(k==2){
          auto area=D2D1::RectF(x+6,cardTop+59,right-6,cardBottom-31);
@@ -717,7 +721,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
            renderer.rounded(area,9,palette.toolbar);
            renderer.centered(tr(L"Preview unavailable"),area,palette.cardMuted);
          }
-         renderer.label(row.preview.width?std::to_wstring(row.preview.originalWidth)+L" \u00d7 "+std::to_wstring(row.preview.originalHeight)+L" px":std::wstring(tr(L"Dimensions unknown")),D2D1::RectF(x+12,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
+         renderer.label(row.preview.width?std::to_wstring(row.preview.originalWidth)+L" \u00d7 "+std::to_wstring(row.preview.originalHeight)+L" px":std::wstring(tr(L"Dimensions unknown")),D2D1::RectF(x+12,cardBottom-29,footerRight,cardBottom-7),palette.cardMuted);
        }else{
          auto body=D2D1::RectF(x+14,cardTop+69,right-14,cardBottom-40);
           if(k==6){renderer.rounded(D2D1::RectF(x+9,cardTop+65,right-9,cardBottom-36),8,highContrast?palette.card:darkAppearance?0x252a33:0xf0f3f7);if(highContrast||darkAppearance)renderer.cardBodyText(row.summary,body,palette.ink);else renderer.code(row.summary,body,0x263248);}
@@ -727,17 +731,21 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
           }
           else if(k==4){renderer.rounded(D2D1::RectF(x+14,cardTop+69,x+48,cardTop+110),7,palette.toolbar);renderer.glyph(10,x+19,cardTop+78,24,palette.cardMuted);renderer.cardBodyText(row.summary,D2D1::RectF(x+56,cardTop+69,right-14,cardBottom-54),palette.ink);}
           else renderer.cardBodyText(row.summary.empty()?tr(L"(No text summary)"):row.summary,body,palette.ink);
-         renderer.label(std::to_wstring(row.summaryChars)+tr(L" characters")+L"  \u00b7  "+dk::sizeLabel(row.bytes),D2D1::RectF(x+14,cardBottom-29,right-36,cardBottom-7),palette.cardMuted);
+         renderer.label(std::to_wstring(row.summaryChars)+tr(L" characters")+L"  \u00b7  "+dk::sizeLabel(row.bytes),D2D1::RectF(x+14,cardBottom-29,footerRight,cardBottom-7),palette.cardMuted);
        }
-       if(row.partial&&!recessed)renderer.label(L"\u26a0",D2D1::RectF(right-57,cardTop+32,right-39,cardTop+51),palette.cardMuted);
+       if(showPartial){
+         constexpr float iconSize=13.f;
+         const float iconX=hasSlot?(right-49.f):(right-25.f);
+         const float iconY=cardBottom-17.5f-iconSize*.5f;
+         renderer.warningGlyph(iconX,iconY,iconSize,palette.cardMuted);
+       }
        if(selection.contains(i)){
          const float progress=highContrast||i!=visualSelection?1.f:focusReveal;
          renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),i==layout.selected?dk::blendRgb(palette.line,palette.selection,.72f+.28f*progress):palette.selection,i==layout.selected?uiStyle.selectionStroke/10.f*(.72f+.28f*progress):uiStyle.selectionStroke/10.f*.72f);
        }
        else if(i==reorderTarget){float edge=reorderBefore?x-5:right+3;renderer.rounded(D2D1::RectF(edge,cardTop,edge+4,cardBottom),2,palette.selection);}
        else if(hoverWeight>.004f)renderer.insetOutline(rect,static_cast<float>(uiStyle.cardRadius),dk::blendRgb(palette.line,hoverHighlight(),highContrast?1.f:hoverWeight*.65f),1.f);
-       const auto slot=layout.slotOf(i,w);
-       if((pinned||!motion.active())&&slot<9){
+       if(hasSlot){
          renderer.rounded(D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),6,palette.toolbar);
          renderer.centered(std::to_wstring(slot+1),D2D1::RectF(right-31,cardBottom-28,right-9,cardBottom-7),palette.muted);
        }

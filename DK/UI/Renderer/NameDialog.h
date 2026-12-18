@@ -53,8 +53,6 @@ struct NameDialog {
      auto px=[&](int v){return MulDiv(v,dpi,96);};
      self->font=dialogChrome::font(dpi);
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(dialogChrome::editTone(self->theme));
-     // Text fields need an opaque surface for native IME and antialiasing.
-     if(self->outlined)self->materialMode=0;
      dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      const int header=px(dialogChrome::headerHeight(self->high));
@@ -83,6 +81,7 @@ struct NameDialog {
      if(!label||!input||!hint||!ok||!cancel){EndDialog(hwnd,IDCANCEL);return TRUE;}
      if(!dialogChrome::header(hwnd,self->theme,self->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
      dialogChrome::styleButtons(hwnd);
+     dialogChrome::styleLabels(hwnd,self->theme,self->high);
      // Native text entry stays immediately available, with no auto-selected
      // value, no client edge, and the shared subtle focus-only surface.
      if(self->outlined&&!self->high){
@@ -97,7 +96,8 @@ struct NameDialog {
    case WM_DWMCOMPOSITIONCHANGED:case WM_SETTINGCHANGE:case WM_THEMECHANGED:dialogChrome::refresh(hwnd,self->dark,self->high,self->materialMode);return FALSE;
    case WM_ERASEBKGND:
     if(self->outlined&&!self->high){
-     HDC dc=reinterpret_cast<HDC>(wp);RECT client{};GetClientRect(hwnd,&client);FillRect(dc,&client,self->bg);
+     HDC dc=reinterpret_cast<HDC>(wp);RECT client{};GetClientRect(hwnd,&client);
+     if(!dialogChrome::erase(hwnd,dc))FillRect(dc,&client,self->bg);
      auto input=GetDlgItem(hwnd,inputId);RECT r{};
      if(input&&GetWindowRect(input,&r)){
       MapWindowPoints(HWND_DESKTOP,hwnd,reinterpret_cast<POINT*>(&r),2);

@@ -23,6 +23,7 @@ public:
  virtual void activate(bool menu)noexcept=0;
  virtual void captureReady()noexcept{}
  virtual void bindMcpSession(IMcpSession*)noexcept{}
+ virtual mcp::KernelInvoke buildMcpKernel(IApplicationBackend&,IMcpSession&,std::uint64_t)noexcept{return {};}
  virtual DiagnosticSyncStats diagnosticSync()const noexcept{return {};}
  virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void historyShortcut(HistoryShortcut)noexcept{}
@@ -177,6 +178,7 @@ public:
   const auto mode=source_||review_||win32::isolatedHostScope()?McpLaunch::restricted:diagnosticsMode;
   NativeMcpSession sharing(bridge,sample,mode);
   McpHttpServer http{sharing};sharing.bindHttp(&http);
+  sharing.bindKernel(ui_.buildMcpKernel(runtime_->backend(),sharing,started));
   ui_.bindMcpSession(&sharing);
   if(mode==McpLaunch::commandLine&&sharing.state()!=McpSharing::live)diagnostics::line("mcp_bridge_unavailable");
   MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;

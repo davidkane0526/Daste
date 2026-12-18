@@ -810,6 +810,15 @@ void WindowsIPhoneClipboard::setPhase(IPhoneSyncPhase phase) noexcept {
     phase_ = phase;
 }
 
+void WindowsIPhoneClipboard::setFailureDetail(std::string_view stage, int code) noexcept {
+    try {
+        std::lock_guard lock(diagMutex_);
+        diagLastFailureStage_.assign(stage);
+        diagLastErrorCode_ = code;
+    } catch (...) {
+    }
+}
+
 void WindowsIPhoneClipboard::appendDiag(std::string_view tag, long long code) noexcept {
     try {
         auto line = sanitizeDiagnosticEvent(tag, code);
@@ -825,15 +834,23 @@ void WindowsIPhoneClipboard::appendDiag(std::string_view tag, long long code) no
 
 IPhoneSyncSnapshot WindowsIPhoneClipboard::snapshot() const {
     IPhoneSyncSnapshot out;
+    {
+        std::lock_guard plock(policyMutex_);
+        out.explicitEndpoint = explicitEndpoint_;
+    }
     std::lock_guard lock(diagMutex_);
     out.phase = phase_;
     out.deviceName = diagDeviceName_;
     out.deviceModel = diagDeviceModel_;
     out.lastEndpoint = diagLastEndpoint_;
+    out.lastFailureStage = diagLastFailureStage_;
+    out.lastErrorCode = diagLastErrorCode_;
+    out.consecutiveMissCount = diagConsecutiveMissCount_;
     out.sendEnabled = sendEnabled_.load(std::memory_order_acquire);
     out.receiveEnabled = receiveEnabled_.load(std::memory_order_acquire);
     out.pushedCount = pushedCount_;
     out.pulledCount = pulledCount_;
+    out.lastDiscovery = diagLastDiscovery_;
     out.recentDiagnostics.assign(recentDiagnostics_.begin(), recentDiagnostics_.end());
     return out;
 }
@@ -930,8 +947,14 @@ void WindowsIPhoneClipboard::runCoordinator() {
 
         backoffMs = decision.nextBackoffMs;
         missCount = decision.nextMissCount;
+        {
+            std::lock_guard dlock(diagMutex_);
+            diagConsecutiveMissCount_ = missCount;
+        }
         if (decision.phase == IPhoneSyncPhase::phoneAway) {
             appendDiag("coord_phone_away_wait_ms", decision.nextWaitMs);
+        } else if (decision.phase == IPhoneSyncPhase::endpointUnreachable && missCount >= 6) {
+            appendDiag("coord_endpoint_unreachable_wait_ms", decision.nextWaitMs);
         }
 
         std::unique_lock lock(coordMutex_);
@@ -988,8 +1011,14 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
         apple::IPhonePairingRecord rec;
         const auto path = apple::defaultPairingRecordPath();
         const auto loadSt = apple::loadPairingRecord(path, rec);
-        if (loadSt == apple::PairingLoadStatus::notFound) return Outcome::notPaired;
-        if (loadSt != apple::PairingLoadStatus::ok) return Outcome::legacyPairingNeedsRepair;
+        if (loadSt == apple::PairingLoadStatus::notFound) {
+            setFailureDetail("load_pairing_record", static_cast<int>(loadSt));
+            return Outcome::notPaired;
+        }
+        if (loadSt != apple::PairingLoadStatus::ok) {
+            setFailureDetail("load_pairing_record", static_cast<int>(loadSt));
+            return Outcome::legacyPairingNeedsRepair;
+        }
 
         {
             std::lock_guard dlock(diagMutex_);
@@ -1000,19 +1029,49 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
 
         setPhase(IPhoneSyncPhase::discovering);
         std::vector<IPhoneEndpoint> candidates;
+        IPhoneDiscoveryDiagnostics discDiag;
         if (!explicitEndpoint.empty()) {
             if (auto ep = parseIPhoneEndpoint(explicitEndpoint, 49152)) {
                 candidates.push_back(std::move(*ep));
             }
         } else {
-            candidates = findPairedIPhoneEndpoints(4000, &stopRequested_);
+            candidates = findPairedIPhoneEndpoints(4000, &stopRequested_, &discDiag);
+            {
+                std::lock_guard dlock(diagMutex_);
+                diagLastDiscovery_ = discDiag;
+            }
             if (candidates.empty() && !rec.lastEndpoint.empty()) {
                 if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
                     candidates.push_back(std::move(*cached));
                 }
             }
+            // mDNS found nothing (multicast filtered, e.g. NTUSECURE, or DHCP
+            // gave the phone a new IP): probe port 49152 on ARP neighbours, and
+            // at most every 5 minutes sweep the local /24 when multicast looks
+            // blocked. Only PairVerify against the pinned key accepts a host.
+            if (discDiag.matchedEndpoints == 0 && !stopRequested_.load(std::memory_order_acquire)) {
+                const auto now = std::chrono::steady_clock::now();
+                const bool allowSweep = discDiag.multicastBlockedSuspected &&
+                    (lastSubnetSweepAt_ == std::chrono::steady_clock::time_point{} ||
+                     now - lastSubnetSweepAt_ >= std::chrono::minutes(5));
+                IPhoneSubnetScanStats scan;
+                auto scanned = findIPhoneEndpointsBySubnetProbe(49152, allowSweep, 400, &stopRequested_, &scan);
+                if (scan.sweptSubnet) lastSubnetSweepAt_ = now;
+                appendDiag(scan.sweptSubnet ? "disc_subnet_sweep_open" : "disc_arp_probe_open", scan.openHosts);
+                for (auto& ep : scanned) {
+                    const bool dup = std::any_of(candidates.begin(), candidates.end(),
+                                                 [&](const IPhoneEndpoint& c) { return c.display == ep.display; });
+                    if (!dup) candidates.push_back(std::move(ep));
+                }
+            }
         }
-        if (candidates.empty()) return Outcome::noEndpoint;
+        if (candidates.empty()) {
+            setFailureDetail(discDiag.multicastBlockedSuspected ? "mdns_multicast_blocked" : "mdns_no_endpoint",
+                             discDiag.sawRemotePairingServices);
+            appendDiag(discDiag.multicastBlockedSuspected ? "disc_multicast_blocked" : "disc_no_endpoint",
+                       discDiag.rawMdnsQueriesSent);
+            return Outcome::noEndpoint;
+        }
 
         bool sawDdiMissing = false;
         bool sawPasteboardUnavailable = false;
@@ -1023,26 +1082,37 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
             if (stopRequested_.load(std::memory_order_acquire)) return Outcome::connectedEnded;
 
             setPhase(IPhoneSyncPhase::connecting);
-            auto controlStream = connectWinsockStream(ep, 4000, &stopRequested_);
-            if (!controlStream) continue;
+            int tcpErr = 0;
+            auto controlStream = connectWinsockStreamEx(ep, 4000, &tcpErr, &stopRequested_);
+            if (!controlStream) {
+                setFailureDetail("tcp_connect_control", tcpErr);
+                appendDiag("tcp_connect_control_failed", tcpErr);
+                continue;
+            }
 
             apple::JsonRpPairingTransport rpTx(*controlStream);
             apple::AppleRemotePairingClient rpClient;
             const auto verifySt = rpClient.pairVerify(rpTx, rec, 6000);
-            if (verifySt == apple::PairVerifyStatus::deviceIdentityMismatch ||
-                verifySt == apple::PairVerifyStatus::deviceRejected) {
+            if (!ep.speculative &&
+                (verifySt == apple::PairVerifyStatus::deviceIdentityMismatch ||
+                 verifySt == apple::PairVerifyStatus::deviceRejected)) {
                 controlStream->close();
-                appendDiag("pair_verify_identity_mismatch");
+                setFailureDetail("pair_verify", static_cast<int>(verifySt));
+                appendDiag("pair_verify_identity_mismatch", static_cast<long long>(verifySt));
                 return Outcome::deviceIdentityMismatch;
             }
             if (verifySt != apple::PairVerifyStatus::ok) {
                 controlStream->close();
+                setFailureDetail("pair_verify", static_cast<int>(verifySt));
+                appendDiag("pair_verify_failed", static_cast<long long>(verifySt));
                 continue;
             }
 
             const auto tunnelPort = rpClient.createTcpListener(rpTx, GetCurrentProcessId(), 5000);
             if (!tunnelPort) {
                 controlStream->close();
+                setFailureDetail("create_tcp_listener", -1);
+                appendDiag("create_tcp_listener_failed");
                 continue;
             }
 
@@ -1054,9 +1124,12 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                 reinterpret_cast<sockaddr_in6*>(&dataEp.addr)->sin6_port = htons(*tunnelPort);
             }
 
-            auto dataStream = connectWinsockStream(dataEp, 4000, &stopRequested_);
+            int dataErr = 0;
+            auto dataStream = connectWinsockStreamEx(dataEp, 4000, &dataErr, &stopRequested_);
             if (!dataStream) {
                 controlStream->close();
+                setFailureDetail("tcp_connect_data", dataErr);
+                appendDiag("tcp_connect_data_failed", dataErr);
                 continue;
             }
 
@@ -1064,6 +1137,8 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
             if (!tunnel->connect(rpClient.encryptionKey(), 8000)) {
                 tunnel->close();
                 controlStream->close();
+                setFailureDetail("tls_psk_handshake", -1);
+                appendDiag("tls_psk_handshake_failed");
                 continue;
             }
 
@@ -1074,6 +1149,8 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
             if (!stack->valid()) {
                 tunnel->close();
                 controlStream->close();
+                setFailureDetail("userspace_tcp_init", -1);
+                appendDiag("userspace_tcp_init_failed");
                 continue;
             }
 
@@ -1082,6 +1159,8 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                 stack->stop();
                 tunnel->close();
                 controlStream->close();
+                setFailureDetail("rsd_connect", -1);
+                appendDiag("rsd_connect_failed");
                 continue;
             }
             const auto rsd = apple::performRsdHandshake(
@@ -1091,6 +1170,8 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                 stack->stop();
                 tunnel->close();
                 controlStream->close();
+                setFailureDetail("rsd_handshake", -1);
+                appendDiag("rsd_handshake_failed");
                 continue;
             }
 
@@ -1171,6 +1252,7 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                 return Outcome::endpointUnreachable;
             }
             syncTrace("session.active");
+            setFailureDetail({}, 0);
             appendDiag("session_active");
             setPhase(IPhoneSyncPhase::connected);
 
@@ -1529,7 +1611,9 @@ IPhoneReconnectDecision computeIPhoneReconnectDecision(
         decision.stopCoordinator = false;
         decision.nextMissCount = consecutiveNoEndpointCount + 1;
         if (decision.nextMissCount >= 6) {
-            decision.phase = Phase::phoneAway;
+            decision.phase = (outcome == Outcome::endpointUnreachable)
+                ? Phase::endpointUnreachable
+                : Phase::phoneAway;
             decision.nextWaitMs = 30000;
             decision.nextBackoffMs = 4000;
         } else {

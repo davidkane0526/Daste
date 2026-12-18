@@ -40,6 +40,7 @@ Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同
 - `Daste.exe --iphone-probe`：诊断本机 Apple 服务、USB 信任状态及 CoreDevice/DDI 可用性。
 - `Daste.exe --iphone-pair-usb`：通过 USB 完成 v2 配对并固定设备 Ed25519 公钥。
 - `Daste.exe --iphone-discover`：基于 `altIRK` 进行同局域网 mDNS `_remotepairing._tcp.local.` 发现。
+  - 无 mDNS 回退（同步协调器与 `daste_iphone_probe`）：mDNS 未匹配时依次尝试 DPAPI 记录中的 `lastEndpoint`（每次会话成功后更新）、物理 Wi-Fi/以太网卡真实链路前缀内的 ARP 邻居（最多 256 个）的 TCP 49152；仅当判定 `multicastBlockedSuspected` 时，才额外扫描本机所在 /24，且同步协调器每 5 分钟最多一次。扫描得到的候选标记为 `speculative`，只有通过固定公钥的 PairVerify 才会被接受；PairVerify 被拒时跳到下一个候选，不判为身份不匹配。
 - `Daste.exe --iphone-wifi-verify [<ip[:port]>]`：验证无线 Pair-Verify、TLS-PSK 隧道、RSD 与剪贴板服务。
 - `Daste.exe --iphone-install-ddi [<ip[:port]>]`：经确认后下载/校验 Cryptex1 DDI、向 Apple TSS 签名并安装到 iPhone。
 - `Daste.exe --iphone-sync [<ip[:port]>] [--iphone-allow <exe;exe|*>]`：启动面板并强制启用 iPhone 无线同步。

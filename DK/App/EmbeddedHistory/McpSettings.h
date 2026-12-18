@@ -7,6 +7,7 @@ namespace dk::app { class IMcpSession; }
 namespace dk_native {
 dk::app::IMcpSession* currentMcp() noexcept;
 bool mcpHttpActive();
+bool mcpStartSavedHttp(dk::app::IMcpSession* session,unsigned port) noexcept;
 std::wstring mcpSettingValue(int i);
 void mcpSetting(HWND hwnd,int choice);
 bool handleMcpClipboardTimer(HWND hwnd,UINT_PTR timer) noexcept;

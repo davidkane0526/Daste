@@ -13,6 +13,7 @@
 #include "../Services/SyncServiceFleet.h"
 #include "../Services/ShortcutRegistry.h"
 namespace dk { class NativeMenu; }
+namespace dk::app { class IMcpSession; }
 namespace dk_native {
 enum SettingsPage { appearancePage, layoutPage, historyPage, systemPage, capturePage, pastePage, shortcutsPage, statsPage, enginePage, filtersPage, toolsPage, hotkeyDetailsPage, behaviorPage, syncPage, syncDevicesPage, syncDetailsPage, displayPage, mcpPage, iphoneSyncPage };
 extern HWND panel;
@@ -42,6 +43,7 @@ void parkPanel(HWND hwnd);
 bool executeHistoryShortcut(HWND hwnd,const dk::HistoryShortcut& action);
 void closeSettings(HWND hwnd);
 void requestPage(HWND hwnd);
+int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags);
 bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
 void toggleCapture(HWND hwnd);
 bool createNewClipDialog(HWND hwnd);
@@ -57,4 +59,5 @@ bool advancedToggle(int i,bool& on);
 std::size_t panelRowCount() noexcept;
 std::size_t panelPinnedCount() noexcept;
 int settingsPageCount() noexcept;
+bool mcpStartSavedHttp(dk::app::IMcpSession* session,unsigned port=38473) noexcept;
 }
