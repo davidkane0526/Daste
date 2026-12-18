@@ -55,19 +55,6 @@ UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
  struct ModalGuard{ModalGuard(){++modalDepth;}~ModalGuard(){--modalDepth;}} guard;
- if(!panel){
-  const bool zh=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1;
-  const int appearance=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));
-  const bool dark=appearance==2||(appearance==0&&dk::panel::services().darkSystem());
-  HIGHCONTRASTW hc{sizeof(hc)};
-  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
-  auto theme=dark?uiStyle.dark:uiStyle.light;
-  const int accent=(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5);
-  theme.selection=accentColors[accent];
-  const int mat=dk::popupMaterialMode(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial)));
-  loadPersistentGlassParameters(dark);
-  return dk::nativePrompt(hwnd,message,title,flags,zh?L"是":L"Yes",zh?L"否":L"No",zh?L"确定":L"OK",zh?L"取消":L"Cancel",theme,dark,high,mat,false);
- }
  return dk::nativePrompt(hwnd,message,title,flags,tr(L"Yes"),tr(L"No"),tr(L"OK"),tr(L"Cancel"),palette,darkAppearance,highContrast,dk::popupMaterialMode(materialPreference,materialMode),renderer.hdrRequested());
 }
 std::string utf8(std::wstring_view s) {
