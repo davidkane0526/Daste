@@ -888,7 +888,15 @@ int main(int argc,char** argv) {
      auto excluded=all;excluded.excluded=L"chrome.exe";
      assert(!sync::sourceAllowed(sync::windowsStandaloneCapturePolicy(excluded),sync::windowsCaptureSource(L"chrome.exe")));
      std::atomic_bool enabled{true};
-     NativeCaptureSession listener(liveStore,localPolicy,nullptr,nullptr,nullptr,{},true,&enabled);
+     // Privacy protection is a user setting (default off since Alpha 208).
+     // This replay enables it and verifies private/password clips stay out.
+     struct PrivacyOnSettings final:ISettingsStore{
+      std::int32_t integer(std::u16string_view key,std::int32_t fallback)override{return key==u"DasteNativePrivacyProtection"?1:fallback;}
+      bool setInteger(std::u16string_view,std::int32_t)override{return false;}
+      std::u16string text(std::u16string_view,std::u16string_view fallback)override{return std::u16string(fallback);}
+      bool setText(std::u16string_view,std::u16string_view)override{return false;}
+     } privacyOn;
+     NativeCaptureSession listener(liveStore,localPolicy,nullptr,nullptr,nullptr,{},true,&enabled,nullptr,nullptr,&privacyOn);
      struct CaptureSink final:ILocalClipboardStore{
       NativeHistoryStore connection;
       LiveStore& observed;

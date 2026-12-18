@@ -21,9 +21,8 @@ class NativeCaptureAdmission final:public ICaptureAdmission{
  std::mutex namesLock_;
  ISettingsStore* settings_=nullptr;
  bool privacyProtectionEnabled()const noexcept{
-  // Default on (the pre-208 always-on behaviour); fail closed.
-  if(!settings_)return true;
-  try{return settings_->integer(u"DasteNativePrivacyProtection",1)!=0;}catch(...){return true;}
+  if(!settings_)return false;
+  try{return settings_->integer(u"DasteNativePrivacyProtection",0)!=0;}catch(...){return false;}
  }
  HWND sourceWindow(const ClipboardCaptureToken& token){
   const auto owner=reinterpret_cast<HWND>(static_cast<std::uintptr_t>(token.owner));

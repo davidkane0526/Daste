@@ -12,8 +12,8 @@
    - 新增 `daste_kernel_overview`、`daste_sync_peers`、`daste_sync_logs`、`daste_iphone_status`、`daste_mdns_discover`、`daste_network_firewall`、`daste_tls_pairing`、`daste_iphone_probe`、`daste_settings_dump`、`daste_clipboard_recent` 等诊断工具；`daste_iphone_probe` 返回分阶段耗时与错误码。
 4. **设置页调整**
    - iPhone 设置中的诊断复制与遗忘设备合并到重连菜单，iPhone 区域的入口改为跳转到设备同步页。
-5. **隐私保护改为可关闭的设置项（默认开启）**
-   - 引擎设置新增“隐私保护（拦截密码与隐私剪贴板）”。默认开启，与此前“始终开启”的行为一致：密码管理器和标记为隐私的复制内容不进入历史、不参与同步；用户可手动关闭。
+5. **隐私保护改为可选设置项**
+   - 引擎设置新增“隐私保护（拦截密码与隐私剪贴板）”，默认关闭；开启后，密码管理器及标记为隐私的复制内容不进入历史、不参与同步。此前版本为始终开启。
 
 ## 验证范围说明
 

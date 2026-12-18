@@ -571,7 +571,7 @@ void advancedSetting(HWND hwnd,int choice){
   }
   if(choice==7){goSettingsPage(hwnd,capturePage);return;}
  }
- if(key){const long fallback=settingsPage==enginePage&&(choice==0||choice==1||choice==3)?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
+ if(key){const long fallback=settingsPage==enginePage&&(choice==0||choice==3)?1:0;dk::panel::PanelProfile::SetProfileLong(key,!dk::panel::PanelProfile::GetProfileLong(key,fallback));return;}
  if(settingsPage>=enginePage)return;
  if(choice==7){goSettingsPage(hwnd,systemPage);return;}
  if(settingsPage==shortcutsPage){
@@ -608,7 +608,7 @@ bool advancedToggle(int i,bool& on){
   }
  }
  if(settingsPage==capturePage){if(i==1)key=L"DasteNativeAllowDuplicates";if(i==2)key=L"DasteNativeAllowConsecutiveDuplicates";}
- if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){key=L"DasteNativePrivacyProtection";fallback=1;}if(i==3){key=L"DasteNativeUpdateDescription";fallback=1;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";if(i==6)key=L"DasteNativeDragExport";}
+ if(settingsPage==enginePage){if(i==0){key=L"DasteNativeCaptureAllFormats";fallback=1;}if(i==1){key=L"DasteNativePrivacyProtection";fallback=0;}if(i==3){key=L"DasteNativeUpdateDescription";fallback=1;}if(i==4)key=L"DasteNativeUpdateOrderOnCopy";if(i==6)key=L"DasteNativeDragExport";}
  if(key){on=dk::panel::PanelProfile::GetProfileLong(key,fallback)!=0;return true;}
  if(settingsPage==capturePage||settingsPage==filtersPage||settingsPage==enginePage||settingsPage==pastePage)return false;
  return false;
