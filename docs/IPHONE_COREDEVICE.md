@@ -1,8 +1,8 @@
 # iPhone CoreDevice 无线同步架构与验证状态
 
 Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同一局域网双向纯文本剪贴板同步（Daste 原生 Win32 / Direct2D 面板与四步配对向导直接管理，亦支持命令行工具）：
-- **USB 一次性建信**：复用同目录的 `idevice_ffi.dll`（`idevice` 项目，MIT 许可证；仅用于 `lockdownd` 开启 `EnableWifiConnections` 与 `core_device_proxy` 隧道转发）。其上由 Daste 原生 C++20 `UserspaceTcpStack` + `RemoteXpcSession` + `AppleRemotePairingClient` 完成 Pair-Setup M6 签名验证与设备公钥固定。
-- **无线重连、Cryptex1 DDI 准备与剪贴板服务**：完全使用**纯 C++20 + Windows 原生 API（`bcrypt.dll`、`crypt32.dll`、`ws2_32.dll`、`dnsapi.dll`、`iphlpapi.dll`、`winhttp.dll`）**，不依赖 OpenSSL、Python、Qt、Electron 或 WebView2。
+- **USB 一次性建信与探测**：完全内置基于 Winsock2 + Windows 原生 CNG/Schannel (`crypt32.dll`、`ncrypt.dll`、`secur32.dll`) 的 `AppleUsbCoreDevice` 客户端（实现 `usbmuxd`、`lockdownd` TLS 互认与 `CoreDeviceProxy` CDTunnel），并由原生 C++20 `UserspaceTcpStack` + `RemoteXpcSession` + `AppleRemotePairingClient` 完成 Pair-Setup M6 签名验证与设备公钥固定，**无需任何第三方 `idevice_ffi.dll` 文件**。
+- **无线重连、Cryptex1 DDI 准备与剪贴板服务**：完全使用**纯 C++20 + Windows 原生 API（`bcrypt.dll`、`crypt32.dll`、`ncrypt.dll`、`secur32.dll`、`ws2_32.dll`、`dnsapi.dll`、`iphlpapi.dll`、`winhttp.dll`）**，不依赖 OpenSSL、Python、Qt、Electron 或 WebView2。
 
 ---
 
@@ -11,7 +11,7 @@ Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同
 - **设置页面（设置 > `iPhone 同步`）**：
   - 总开关与实时连接状态展示（开机或正常启动独立版 Daste 时，如已配置并完成 v2 配对，将在后台自动连接）。
   - **四步设置向导**：
-    1. **环境检查**：非侵入式检测同目录 `idevice_ffi.dll`、Apple Mobile Device Service 运行状态、本地 `27015` 端口监听及已保存的 DPAPI 配对元数据；提供微软商店 Apple Devices 入口及管理员启动服务入口。
+    1. **环境检查**：非侵入式检测内置原生 USB CoreDevice 协议栈、Apple Mobile Device Service 运行状态、本地 `27015` 端口监听及已保存的 DPAPI 配对元数据；提供微软商店 Apple Devices 入口及管理员启动服务入口。
     2. **USB 信任与配对**：引导插线、解锁、信任、开启开发者模式（需 iOS 17.4+），完成 Pair-Setup 并固定设备 Ed25519 公钥。
     3. **开发者服务（Cryptex1 DDI）**：检测 RSD 是否公布 `com.apple.coredevice.*`。首次下载前会明确征得用户同意：从 GitHub 镜像下载固定版本（`doronz88/DeveloperDiskImage@dcec53989fa57695c2b3d3e11c2585f4735b2fef`）5 个文件并通过内置 SHA-256 严格校验，缓存在 `%LOCALAPPDATA%\Daste\iPhoneDdi\cryptex-dcec5398\`，再向 Apple 签名服务器（`gs.apple.com`）申请个性化票据并通过 `cryptexd` 安装。支持开启「手机重启后自动恢复 DDI」。
     4. **拔线无线验证**：验证无线隧道、RSD 握手及 `pasteboardservice` 可用性，通过后自动开启后台无线同步。

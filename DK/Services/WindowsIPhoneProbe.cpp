@@ -13,6 +13,7 @@
 #include "../Sync/AppleRemoteXpc.h"
 #include "../Sync/AppleTlsPskTunnel.h"
 #include "../Sync/AppleUserspaceTcp.h"
+#include "../Sync/AppleUsbCoreDevice.h"
 #include "../Sync/WindowsIdentity.h"
 #include <algorithm>
 #include <array>
@@ -29,19 +30,8 @@
 #include <set>
 #include <unordered_map>
 
-// Opaque C ABI types from idevice 0.1.68, commit 49e95846aede47a819177fcd51fcfbf92f1087a1.
-// WLAN discovery, Pair-Verify, TLS-PSK CDTunnel, and RemoteXPC run in pure C++20
-// without idevice_ffi.dll. The DLL is only used for local USB probing and USB pairing.
-struct IdeviceFfiError;
-struct UsbmuxdConnectionHandle;
-struct UsbmuxdAddrHandle;
-struct UsbmuxdDeviceHandle;
-struct IdeviceProviderHandle;
-struct IdevicePairingFile;
-struct AdapterHandle;
-struct RsdHandshakeHandle;
-struct CoreDeviceProxyHandle;
-struct LockdowndClientHandle;
+// All iPhone USB (usbmuxd, lockdownd TLS, CoreDeviceProxy CDTunnel) and WLAN paths
+// run purely in C++20 using Windows Winsock2/Schannel/CNG without idevice_ffi.dll.
 
 namespace dk::win32 {
 namespace {
@@ -125,154 +115,6 @@ private:
     const std::atomic_bool* cancel_ = nullptr;
 };
 
-struct UsbSdk {
-    void (*idevice_set_global_timeout)(std::uint64_t) = nullptr;
-    IdeviceFfiError* (*idevice_usbmuxd_new_tcp_connection)(
-        const sockaddr*, int, std::uint32_t, UsbmuxdConnectionHandle**) = nullptr;
-    void (*idevice_usbmuxd_connection_free)(UsbmuxdConnectionHandle*) = nullptr;
-    IdeviceFfiError* (*idevice_usbmuxd_get_devices)(
-        UsbmuxdConnectionHandle*, UsbmuxdDeviceHandle***, int*) = nullptr;
-    void (*idevice_usbmuxd_device_list_free)(UsbmuxdDeviceHandle**, int) = nullptr;
-    std::uint8_t (*idevice_usbmuxd_device_get_connection_type)(const UsbmuxdDeviceHandle*) = nullptr;
-    char* (*idevice_usbmuxd_device_get_udid)(const UsbmuxdDeviceHandle*) = nullptr;
-    std::uint32_t (*idevice_usbmuxd_device_get_device_id)(const UsbmuxdDeviceHandle*) = nullptr;
-    IdeviceFfiError* (*idevice_usbmuxd_get_pair_record)(
-        UsbmuxdConnectionHandle*, const char*, IdevicePairingFile**) = nullptr;
-    void (*idevice_pairing_file_free)(IdevicePairingFile*) = nullptr;
-    IdeviceFfiError* (*idevice_usbmuxd_tcp_addr_new)(
-        const sockaddr*, int, UsbmuxdAddrHandle**) = nullptr;
-    void (*idevice_usbmuxd_addr_free)(UsbmuxdAddrHandle*) = nullptr;
-    IdeviceFfiError* (*usbmuxd_provider_new)(
-        UsbmuxdAddrHandle*, std::uint32_t, const char*, std::uint32_t,
-        const char*, IdeviceProviderHandle**) = nullptr;
-    void (*idevice_provider_free)(IdeviceProviderHandle*) = nullptr;
-    IdeviceFfiError* (*tunnel_create_usb)(
-        IdeviceProviderHandle*, AdapterHandle**, RsdHandshakeHandle**) = nullptr;
-    IdeviceFfiError* (*rsd_service_available)(RsdHandshakeHandle*, const char*, bool*) = nullptr;
-    void (*rsd_handshake_free)(RsdHandshakeHandle*) = nullptr;
-    void (*adapter_free)(AdapterHandle*) = nullptr;
-    void (*idevice_string_free)(char*) = nullptr;
-    void (*idevice_error_free)(IdeviceFfiError*) = nullptr;
-
-    // Symbols used for pure-C++20 USB Remote Pairing with CoreDeviceProxy.
-    IdeviceFfiError* (*core_device_proxy_connect)(
-        IdeviceProviderHandle*, CoreDeviceProxyHandle**) = nullptr;
-    void (*core_device_proxy_free)(CoreDeviceProxyHandle*) = nullptr;
-    IdeviceFfiError* (*core_device_proxy_send)(
-        CoreDeviceProxyHandle*, const std::uint8_t*, std::size_t) = nullptr;
-    IdeviceFfiError* (*core_device_proxy_recv)(
-        CoreDeviceProxyHandle*, std::uint8_t*, std::size_t*, std::size_t) = nullptr;
-    IdeviceFfiError* (*core_device_proxy_get_client_parameters)(
-        CoreDeviceProxyHandle*, std::uint16_t*, char**, char**) = nullptr;
-    IdeviceFfiError* (*core_device_proxy_get_server_address)(
-        CoreDeviceProxyHandle*, char**) = nullptr;
-    IdeviceFfiError* (*core_device_proxy_get_server_rsd_port)(
-        CoreDeviceProxyHandle*, std::uint16_t*) = nullptr;
-
-    // Optional lockdownd helpers to enable EnableWifiConnections during USB pairing.
-    IdeviceFfiError* (*lockdownd_connect)(IdeviceProviderHandle*, LockdowndClientHandle**) = nullptr;
-    IdeviceFfiError* (*lockdownd_start_session)(LockdowndClientHandle*, IdevicePairingFile*) = nullptr;
-    IdeviceFfiError* (*lockdownd_set_value)(
-        LockdowndClientHandle*, const char*, void*, const char*) = nullptr;
-    void (*lockdownd_client_free)(LockdowndClientHandle*) = nullptr;
-    void* (*plist_new_bool)(std::uint8_t) = nullptr;
-    void (*plist_free)(void*) = nullptr;
-
-    template <class Fn>
-    static bool resolve(HMODULE module, const char* name, Fn& target) {
-        target = reinterpret_cast<Fn>(GetProcAddress(module, name));
-        return target != nullptr;
-    }
-
-    bool load(bool pair) {
-        std::wstring executable(32768, L'\0');
-        const auto length = GetModuleFileNameW(
-            nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (!length || length >= executable.size()) return false;
-        executable.resize(length);
-        const auto dll = std::filesystem::path(executable).parent_path() / L"idevice_ffi.dll";
-        const auto module = LoadLibraryExW(
-            dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!module) return false;
-
-#define DASTE_IOS_SYMBOL(name) resolve(module, #name, name)
-        const bool baseOk =
-            DASTE_IOS_SYMBOL(idevice_set_global_timeout) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_new_tcp_connection) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_connection_free) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_get_devices) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_device_list_free) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_device_get_connection_type) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_device_get_udid) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_device_get_device_id) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_get_pair_record) &&
-            DASTE_IOS_SYMBOL(idevice_pairing_file_free) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_tcp_addr_new) &&
-            DASTE_IOS_SYMBOL(idevice_usbmuxd_addr_free) &&
-            DASTE_IOS_SYMBOL(usbmuxd_provider_new) &&
-            DASTE_IOS_SYMBOL(idevice_provider_free) &&
-            DASTE_IOS_SYMBOL(idevice_string_free) &&
-            DASTE_IOS_SYMBOL(idevice_error_free);
-        if (!baseOk) return false;
-
-        if (!pair) {
-            return DASTE_IOS_SYMBOL(tunnel_create_usb) &&
-                   DASTE_IOS_SYMBOL(rsd_service_available) &&
-                   DASTE_IOS_SYMBOL(rsd_handshake_free) &&
-                   DASTE_IOS_SYMBOL(adapter_free);
-        }
-
-        // Best-effort optional symbols for EnableWifiConnections.
-        DASTE_IOS_SYMBOL(lockdownd_connect);
-        DASTE_IOS_SYMBOL(lockdownd_start_session);
-        DASTE_IOS_SYMBOL(lockdownd_set_value);
-        DASTE_IOS_SYMBOL(lockdownd_client_free);
-        DASTE_IOS_SYMBOL(plist_new_bool);
-        DASTE_IOS_SYMBOL(plist_free);
-
-        return DASTE_IOS_SYMBOL(core_device_proxy_connect) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_free) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_send) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_recv) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_get_client_parameters) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_get_server_address) &&
-               DASTE_IOS_SYMBOL(core_device_proxy_get_server_rsd_port);
-#undef DASTE_IOS_SYMBOL
-    }
-
-    bool ok(IdeviceFfiError* error) const noexcept {
-        if (!error) return true;
-        idevice_error_free(error);
-        return false;
-    }
-};
-
-class UsbProxyCarrier final : public sync::apple::IIpv6PacketCarrier {
-public:
-    UsbProxyCarrier(const UsbSdk& sdk, CoreDeviceProxyHandle* proxy) noexcept
-        : sdk_(sdk), proxy_(proxy) {}
-
-    bool sendPacket(std::span<const std::uint8_t> packet, int) override {
-        return sdk_.ok(sdk_.core_device_proxy_send(proxy_, packet.data(), packet.size()));
-    }
-
-    bool recvPacket(sync::apple::Bytes& outPacket, int, bool& timedOut) override {
-        timedOut = false;
-        outPacket.resize(65536);
-        std::size_t received = 0;
-        if (!sdk_.ok(sdk_.core_device_proxy_recv(proxy_, outPacket.data(), &received, outPacket.size()))) {
-            outPacket.clear();
-            return false;
-        }
-        outPacket.resize(received);
-        return received > 0;
-    }
-
-private:
-    const UsbSdk& sdk_;
-    CoreDeviceProxyHandle* proxy_;
-};
-
 class TlsCarrier final : public sync::apple::IIpv6PacketCarrier {
 public:
     explicit TlsCarrier(sync::apple::AppleTlsPskTunnel& tunnel) noexcept : tunnel_(tunnel) {}
@@ -307,27 +149,22 @@ public:
     PairingLock& operator=(const PairingLock&) = delete;
 };
 
-void tryEnableWifiConnections(
-    const UsbSdk& sdk, IdeviceProviderHandle* provider, IdevicePairingFile* pairRecord) noexcept {
-    if (!sdk.lockdownd_connect || !sdk.lockdownd_start_session ||
-        !sdk.lockdownd_set_value || !sdk.lockdownd_client_free ||
-        !sdk.plist_new_bool || !sdk.plist_free || !pairRecord) {
-        return;
+IPhoneProbeResult mapUsbOpenStatus(sync::apple::UsbCoreDeviceStatus st) noexcept {
+    using S = sync::apple::UsbCoreDeviceStatus;
+    using R = IPhoneProbeResult;
+    switch (st) {
+    case S::serviceUnavailable: return R::appleServiceUnavailable;
+    case S::noUsbDevice: return R::noUsbDevice;
+    case S::multipleUsbDevices: return R::multipleUsbDevices;
+    case S::missingTrust: return R::missingTrust;
+    default: return R::usbTunnelUnavailable;
     }
-    LockdowndClientHandle* rawClient = nullptr;
-    if (!sdk.ok(sdk.lockdownd_connect(provider, &rawClient)) || !rawClient) return;
-    const std::unique_ptr<LockdowndClientHandle, decltype(sdk.lockdownd_client_free)> client(
-        rawClient, sdk.lockdownd_client_free);
-    if (!sdk.ok(sdk.lockdownd_start_session(client.get(), pairRecord))) return;
-    void* boolVal = sdk.plist_new_bool(1);
-    if (!boolVal) return;
-    sdk.ok(sdk.lockdownd_set_value(
-        client.get(), "EnableWifiConnections", boolVal, "com.apple.mobile.wireless_lockdown"));
-    sdk.plist_free(boolVal);
 }
 
 IPhoneProbeResult enrollOverUsb(
-    const UsbSdk& sdk, IdeviceProviderHandle* provider, const std::filesystem::path& path) {
+    sync::apple::UsbCoreDeviceProxy& proxy,
+    std::string_view udid,
+    const std::filesystem::path& path) {
     using Result = IPhoneProbeResult;
     const PairingLock lock(path.parent_path());
     if (!lock) return Result::remotePairingSaveFailed;
@@ -337,36 +174,12 @@ IPhoneProbeResult enrollOverUsb(
     if (!id) return Result::remotePairingFailed;
     const auto hostName = "Daste Clipboard " + id->substr(0, 12);
 
-    CoreDeviceProxyHandle* rawProxy = nullptr;
-    if (!sdk.ok(sdk.core_device_proxy_connect(provider, &rawProxy)) || !rawProxy) {
-        return Result::remotePairingFailed;
-    }
-    const std::unique_ptr<CoreDeviceProxyHandle, decltype(sdk.core_device_proxy_free)> proxy(
-        rawProxy, sdk.core_device_proxy_free);
-
-    std::uint16_t mtu = 0;
-    char* rawClientAddr = nullptr;
-    char* rawNetmask = nullptr;
-    char* rawServerAddr = nullptr;
-    std::uint16_t rsdPort = 0;
-    if (!sdk.ok(sdk.core_device_proxy_get_client_parameters(proxy.get(), &mtu, &rawClientAddr, &rawNetmask)) ||
-        !sdk.ok(sdk.core_device_proxy_get_server_address(proxy.get(), &rawServerAddr)) ||
-        !sdk.ok(sdk.core_device_proxy_get_server_rsd_port(proxy.get(), &rsdPort))) {
-        if (rawClientAddr) sdk.idevice_string_free(rawClientAddr);
-        if (rawNetmask) sdk.idevice_string_free(rawNetmask);
-        if (rawServerAddr) sdk.idevice_string_free(rawServerAddr);
-        return Result::remotePairingFailed;
-    }
-    const std::unique_ptr<char, decltype(sdk.idevice_string_free)> clientAddr(rawClientAddr, sdk.idevice_string_free);
-    const std::unique_ptr<char, decltype(sdk.idevice_string_free)> netmask(rawNetmask, sdk.idevice_string_free);
-    const std::unique_ptr<char, decltype(sdk.idevice_string_free)> serverAddr(rawServerAddr, sdk.idevice_string_free);
-    if (!clientAddr || !serverAddr || rsdPort == 0) return Result::remotePairingFailed;
-
-    UsbProxyCarrier carrier(sdk, proxy.get());
-    sync::apple::UserspaceTcpStack stack(carrier, clientAddr.get(), serverAddr.get(), mtu, false);
+    const auto& info = proxy.info();
+    sync::apple::UserspaceTcpStack stack(
+        proxy, info.clientAddress, info.serverAddress, info.mtu, false);
     if (!stack.valid()) return Result::remotePairingFailed;
 
-    auto rsdStream = stack.connect(rsdPort, 8000);
+    auto rsdStream = stack.connect(info.serverRsdPort, 8000);
     if (!rsdStream) return Result::remotePairingFailed;
     const auto rsd = sync::apple::performRsdHandshake(
         *rsdStream, sync::apple::defaultRsdHostUuid(), 8000);
@@ -391,109 +204,149 @@ IPhoneProbeResult enrollOverUsb(
     if (status != sync::apple::PairSetupStatus::ok) {
         return Result::remotePairingFailed;
     }
+    if (newRecord.deviceUdid.empty() && !udid.empty()) {
+        newRecord.deviceUdid = std::string(udid);
+    }
     if (!sync::apple::savePairingRecord(path, newRecord)) {
         return Result::remotePairingSaveFailed;
     }
     return Result::remotePairingSaved;
 }
 
+IPhoneProbeResult inspectCoreDeviceRsdServices(const sync::apple::RsdHandshakeResult& rsd) noexcept {
+    if (rsd.services.find("com.apple.coredevice.pasteboardservice") != rsd.services.end()) {
+        return IPhoneProbeResult::pasteboardAvailable;
+    }
+    for (const char* probeSvc : {
+             "com.apple.coredevice.deviceinfo",
+             "com.apple.coredevice.appservice",
+             "com.apple.coredevice.diagnosticsservice"}) {
+        if (rsd.services.find(probeSvc) != rsd.services.end()) {
+            return IPhoneProbeResult::pasteboardUnavailable;
+        }
+    }
+    return IPhoneProbeResult::ddiRequired;
+}
+
 IPhoneProbeResult runUsb(bool pair) noexcept {
     using Result = IPhoneProbeResult;
     try {
-        UsbSdk sdk;
-        if (!sdk.load(pair)) return Result::sdkUnavailable;
         std::filesystem::path path;
         if (pair) {
             path = sync::apple::defaultPairingRecordPath();
             if (path.empty()) return Result::remotePairingSaveFailed;
             if (std::filesystem::exists(path)) return Result::remotePairingAlreadySaved;
         }
-        sdk.idevice_set_global_timeout(pair ? 15 : 5);
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(27015);
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        const auto* endpoint = reinterpret_cast<const sockaddr*>(&address);
-        constexpr std::uint32_t tag = 1;
-        UsbmuxdConnectionHandle* connection = nullptr;
-        if (!sdk.ok(sdk.idevice_usbmuxd_new_tcp_connection(endpoint, sizeof(address), tag, &connection))) {
-            return Result::appleServiceUnavailable;
-        }
-        const std::unique_ptr<UsbmuxdConnectionHandle, decltype(sdk.idevice_usbmuxd_connection_free)> mux(
-            connection, sdk.idevice_usbmuxd_connection_free);
 
-        struct DeviceList {
-            UsbmuxdDeviceHandle** items = nullptr;
-            int count = 0;
-            const UsbSdk& sdk;
-            ~DeviceList() { sdk.idevice_usbmuxd_device_list_free(items, count); }
-        } devices{nullptr, 0, sdk};
-        if (!sdk.ok(sdk.idevice_usbmuxd_get_devices(mux.get(), &devices.items, &devices.count))) {
-            return Result::appleServiceUnavailable;
+        sync::apple::UsbOpenOptions opts;
+        opts.enableWifiConnections = pair;
+        opts.timeoutMs = pair ? 12000 : 8000;
+        auto opened = sync::apple::openUsbCoreDeviceProxy(opts);
+        if (opened.status != sync::apple::UsbCoreDeviceStatus::ok || !opened.proxy) {
+            return mapUsbOpenStatus(opened.status);
         }
-        UsbmuxdDeviceHandle* selected = nullptr;
-        for (int i = 0; i < devices.count; ++i) {
-            constexpr std::uint8_t usb = 1;
-            if (sdk.idevice_usbmuxd_device_get_connection_type(devices.items[i]) != usb) continue;
-            if (selected) return Result::multipleUsbDevices;
-            selected = devices.items[i];
-        }
-        if (!selected) return Result::noUsbDevice;
-
-        const auto deviceId = sdk.idevice_usbmuxd_device_get_device_id(selected);
-        const std::unique_ptr<char, decltype(sdk.idevice_string_free)> udid(
-            sdk.idevice_usbmuxd_device_get_udid(selected), sdk.idevice_string_free);
-        IdevicePairingFile* rawRecord = nullptr;
-        if (!udid || !sdk.ok(sdk.idevice_usbmuxd_get_pair_record(mux.get(), udid.get(), &rawRecord))) {
-            return Result::missingTrust;
-        }
-        const std::unique_ptr<IdevicePairingFile, decltype(sdk.idevice_pairing_file_free)> usbTrustRecord(
-            rawRecord, sdk.idevice_pairing_file_free);
-
-        UsbmuxdAddrHandle* usbAddress = nullptr;
-        if (!sdk.ok(sdk.idevice_usbmuxd_tcp_addr_new(endpoint, sizeof(address), &usbAddress))) {
-            return Result::appleServiceUnavailable;
-        }
-        IdeviceProviderHandle* provider = nullptr;
-        if (!sdk.ok(sdk.usbmuxd_provider_new(usbAddress, tag, udid.get(), deviceId, "Daste", &provider))) {
-            sdk.idevice_usbmuxd_addr_free(usbAddress);
-            return Result::usbTunnelUnavailable;
-        }
-        const std::unique_ptr<IdeviceProviderHandle, decltype(sdk.idevice_provider_free)> transport(
-            provider, sdk.idevice_provider_free);
 
         if (pair) {
-            tryEnableWifiConnections(sdk, transport.get(), usbTrustRecord.get());
-            return enrollOverUsb(sdk, transport.get(), path);
+            return enrollOverUsb(*opened.proxy, opened.udid, path);
         }
 
-        AdapterHandle* adapter = nullptr;
-        RsdHandshakeHandle* rsd = nullptr;
-        if (!sdk.ok(sdk.tunnel_create_usb(transport.get(), &adapter, &rsd))) {
+        const auto& info = opened.proxy->info();
+        sync::apple::UserspaceTcpStack outerStack(
+            *opened.proxy, info.clientAddress, info.serverAddress, info.mtu, true);
+        if (!outerStack.valid()) return Result::usbTunnelUnavailable;
+
+        auto outerRsdStream = outerStack.connect(info.serverRsdPort, 8000);
+        if (!outerRsdStream) {
+            outerStack.stop();
             return Result::usbTunnelUnavailable;
         }
-        const std::unique_ptr<AdapterHandle, decltype(sdk.adapter_free)> scopedAdapter(
-            adapter, sdk.adapter_free);
-        const std::unique_ptr<RsdHandshakeHandle, decltype(sdk.rsd_handshake_free)> scopedRsd(
-            rsd, sdk.rsd_handshake_free);
-        bool available = false;
-        if (!sdk.ok(sdk.rsd_service_available(
-                scopedRsd.get(), "com.apple.coredevice.pasteboardservice", &available))) {
+        const auto outerRsd = sync::apple::performRsdHandshake(
+            *outerRsdStream, sync::apple::defaultRsdHostUuid(), 8000);
+        outerRsdStream->close();
+        if (!outerRsd) {
+            outerStack.stop();
             return Result::usbTunnelUnavailable;
         }
-        if (available) return Result::pasteboardAvailable;
-        bool hasAnyCoreDevice = false;
-        for (const char* probeSvc : {
-                 "com.apple.coredevice.deviceinfo",
-                 "com.apple.coredevice.appservice",
-                 "com.apple.coredevice.diagnosticsservice"}) {
-            bool svcOk = false;
-            if (sdk.ok(sdk.rsd_service_available(scopedRsd.get(), probeSvc, &svcOk)) && svcOk) {
-                hasAnyCoreDevice = true;
-                break;
-            }
+
+        if (outerRsd->services.find("com.apple.coredevice.pasteboardservice") != outerRsd->services.end()) {
+            outerStack.stop();
+            return Result::pasteboardAvailable;
         }
-        return hasAnyCoreDevice ? Result::pasteboardUnavailable : Result::ddiRequired;
+
+        sync::apple::IPhonePairingRecord rec;
+        const auto recStatus = sync::apple::loadPairingRecord(sync::apple::defaultPairingRecordPath(), rec);
+        const auto tsIt = outerRsd->services.find("com.apple.internal.dt.coredevice.untrusted.tunnelservice");
+        if (recStatus != sync::apple::PairingLoadStatus::ok || tsIt == outerRsd->services.end()) {
+            outerStack.stop();
+            return inspectCoreDeviceRsdServices(*outerRsd);
+        }
+
+        auto tsStream = outerStack.connect(tsIt->second.port, 8000);
+        if (!tsStream) {
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+        sync::apple::RemoteXpcSession tsXpc(*tsStream);
+        if (!tsXpc.init(8000) || !tsXpc.recvRoot(8000)) {
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+
+        sync::apple::XpcRpPairingTransport rpTx(tsXpc);
+        sync::apple::AppleRemotePairingClient rpClient;
+        if (rpClient.pairVerify(rpTx, rec, 6000) != sync::apple::PairVerifyStatus::ok) {
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+        const auto tunnelPort = rpClient.createTcpListener(rpTx, GetCurrentProcessId(), 5000);
+        if (!tunnelPort) {
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+
+        auto dataStream = outerStack.connect(*tunnelPort, 6000);
+        if (!dataStream) {
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+
+        sync::apple::AppleTlsPskTunnel tlsTunnel(*dataStream);
+        if (!tlsTunnel.connect(rpClient.encryptionKey(), 8000)) {
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+
+        TlsCarrier tlsCarrier(tlsTunnel);
+        sync::apple::UserspaceTcpStack innerStack(
+            tlsCarrier, tlsTunnel.info().clientAddress, tlsTunnel.info().serverAddress,
+            tlsTunnel.info().mtu, true);
+        if (!innerStack.valid()) {
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return Result::usbTunnelUnavailable;
+        }
+
+        auto authRsdStream = innerStack.connect(tlsTunnel.info().serverRsdPort, 6000);
+        std::optional<sync::apple::RsdHandshakeResult> authRsd;
+        if (authRsdStream) {
+            authRsd = sync::apple::performRsdHandshake(
+                *authRsdStream, sync::apple::defaultRsdHostUuid(), 6000);
+            authRsdStream->close();
+        }
+        innerStack.stop();
+        tlsTunnel.close();
+        tsStream->close();
+        outerStack.stop();
+
+        if (!authRsd) return Result::usbTunnelUnavailable;
+        return inspectCoreDeviceRsdServices(*authRsd);
     } catch (...) {
         return Result::usbTunnelUnavailable;
     }
@@ -1223,23 +1076,8 @@ bool hasCoreDeviceServices(const sync::apple::RsdHandshakeResult& rsd) noexcept 
 IPhoneEnvironmentCheck probeIPhoneEnvironment() noexcept {
     IPhoneEnvironmentCheck out;
     try {
-        // 1. Check idevice_ffi.dll next to executable (without calling USB functions).
-        std::wstring executable(32768, L'\0');
-        const auto length = GetModuleFileNameW(
-            nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (length > 0 && length < executable.size()) {
-            executable.resize(length);
-            const auto dll = std::filesystem::path(executable).parent_path() / L"idevice_ffi.dll";
-            if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                HMODULE mod = LoadLibraryExW(
-                    dll.c_str(), nullptr,
-                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-                if (mod) {
-                    out.ideviceFfiLoadable = GetProcAddress(mod, "tunnel_create_usb") != nullptr;
-                    FreeLibrary(mod);
-                }
-            }
-        }
+        // 1. Native C++20 USB CoreDevice stack (usbmuxd + Schannel/CNG + CDTunnel) is built-in.
+        out.ideviceFfiLoadable = true;
 
         // 2. Check Apple Mobile Device Service (AMDS) status via SCM.
         if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {

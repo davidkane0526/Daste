@@ -83,11 +83,11 @@ struct IPhoneSetupDialog {
         if (step == 0) {
             set(guideText, tx(
                 L"Step 1: Check Windows prerequisites for USB pairing.\n"
-                L"- Apple Devices (Microsoft Store) or Apple Mobile Device Service (AMDS) on port 27015\n"
-                L"- idevice_ffi.dll next to Daste.exe (needed only for USB probing/pairing)",
+                L"- Built-in native C++20 USB CoreDevice stack is included (no external DLL required)\n"
+                L"- Apple Devices (Microsoft Store) or Apple Mobile Device Service (AMDS) running on port 27015",
                 L"步骤 1：检查本机 USB 配对环境。\n"
-                L"• 需要 Apple Devices（微软商店版）或 Apple Mobile Device Service 运行并监听 27015 端口\n"
-                L"• 仅在 USB 配对/探测时使用 Daste.exe 同目录的 idevice_ffi.dll"));
+                L"• Daste 已内置纯原生 USB CoreDevice 协议栈（无需额外下载 DLL）\n"
+                L"• 需要 Apple Devices（微软商店版）或 Apple Mobile Device Service 运行并监听 27015 端口"));
             showBtn(btnPrimary, tx(L"Re-check", L"重新检测"));
             showBtn(btnSecondary, tx(L"Install Apple Devices", L"安装 Apple 组件"));
             showBtn(btnTertiary, tx(L"Start AMDS (Admin)", L"启动服务（管理员）"));
@@ -130,9 +130,10 @@ struct IPhoneSetupDialog {
         worker = std::async(std::launch::async, [this] {
             const auto env = win32::probeIPhoneEnvironment();
             std::wstring s;
-            s += env.ideviceFfiLoadable ? tx(L"[OK] idevice_ffi.dll loaded\r\n", L"[正常] idevice_ffi.dll 可加载\r\n")
-                                        : tx(L"[WARN] idevice_ffi.dll missing next to Daste.exe (USB pairing unavailable)\r\n",
-                                             L"[缺少] 未检测到同目录 idevice_ffi.dll（无法 USB 配对）\r\n");
+            s += env.ideviceFfiLoadable ? tx(L"[OK] Built-in native USB CoreDevice stack ready (no external DLL needed)\r\n",
+                                               L"[正常] 内置原生 USB 协议栈已就绪（无需外部 DLL）\r\n")
+                                        : tx(L"[WARN] Built-in USB stack unavailable\r\n",
+                                             L"[异常] 内置 USB 协议栈不可用\r\n");
             if (env.amdsServiceRunning) s += tx(L"[OK] Apple Mobile Device Service running\r\n", L"[正常] Apple Mobile Device Service 运行中\r\n");
             else if (env.amdsServiceInstalled) s += tx(L"[WARN] AMDS installed but stopped (click Start AMDS)\r\n", L"[异常] Apple Mobile Device Service 未启动（可点击启动服务）\r\n");
             else s += tx(L"[INFO] Classic AMDS not found (Microsoft Store Apple Devices is also supported)\r\n", L"[提示] 未安装经典 AMDS（若已打开微软商店版 Apple Devices 同样可用）\r\n");
@@ -166,7 +167,7 @@ struct IPhoneSetupDialog {
             int adv = -1;
             std::wstring msg;
             switch (r) {
-            case R::sdkUnavailable: msg = tx(L"Failed to load idevice_ffi.dll next to Daste.exe.", L"未能加载 Daste.exe 同目录下的 idevice_ffi.dll，无法发起 USB 配对。"); break;
+            case R::sdkUnavailable: msg = tx(L"Built-in Windows USB/TLS security stack could not initialize.", L"本机 Windows USB/TLS 安全协议栈初始化失败，请检查系统组件后重试。"); break;
             case R::appleServiceUnavailable: msg = tx(L"Cannot connect to Apple device service (port 27015). Open Apple Devices or start AMDS.", L"无法连接 Apple 设备服务（27015 端口）。请先打开 Apple Devices 或启动服务。"); break;
             case R::noUsbDevice: msg = tx(L"No USB Apple device found. Re-plug cable and unlock iPhone.", L"未检测到 USB 连接的 iPhone。请重新插拔数据线并解锁手机。"); break;
             case R::multipleUsbDevices: msg = tx(L"Multiple Apple USB devices connected. Keep only the target iPhone.", L"检测到多台 Apple 设备，请暂时拔掉其他设备后重试。"); break;

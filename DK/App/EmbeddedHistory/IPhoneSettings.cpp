@@ -422,7 +422,7 @@ void iphoneSetting(HWND hwnd, int choice) {
             report += L"phase=" + phaseLabel(snap) +
                       L" pushed=" + std::to_wstring(snap.pushedCount) +
                       L" pulled=" + std::to_wstring(snap.pulledCount) + L"\r\n";
-            report += L"env: ffi=" + std::wstring(env.ideviceFfiLoadable ? L"1" : L"0") +
+            report += L"env: usbStack=native"
                       L" amds=" + std::wstring(env.amdsServiceRunning ? L"1" : L"0") +
                       L" port27015=" + std::wstring(env.usbmuxdPortListening ? L"1" : L"0") +
                       L" pairing=" + std::to_wstring(static_cast<int>(env.pairingStatus)) +

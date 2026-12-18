@@ -94,6 +94,19 @@ if(BUILD_TESTING)
   target_link_libraries(apple_userspace_tcp_test PRIVATE ws2_32 bcrypt crypt32 Threads::Threads)
   target_compile_options(apple_userspace_tcp_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME apple_userspace_tcp COMMAND apple_userspace_tcp_test)
+  add_executable(apple_usb_coredevice_test
+    tests/unit/AppleUsbCoreDeviceTest.cpp
+    DK/Sync/AppleUsbCoreDevice.cpp
+    DK/Sync/AppleCryptexDdi.cpp
+    DK/Sync/AppleCrypto.cpp
+    DK/Sync/AppleRemoteXpc.cpp
+    DK/Sync/AppleUserspaceTcp.cpp)
+  target_include_directories(apple_usb_coredevice_test PRIVATE DK/Sync DK/Core)
+  target_compile_features(apple_usb_coredevice_test PRIVATE cxx_std_20)
+  target_compile_definitions(apple_usb_coredevice_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(apple_usb_coredevice_test PRIVATE ws2_32 bcrypt crypt32 ncrypt secur32 winhttp Threads::Threads)
+  target_compile_options(apple_usb_coredevice_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+  add_test(NAME apple_usb_coredevice COMMAND apple_usb_coredevice_test)
   add_executable(apple_iphone_clipboard_test
     tests/unit/AppleIPhoneClipboardTest.cpp
     DK/Services/WindowsIPhoneClipboard.cpp
@@ -103,11 +116,12 @@ if(BUILD_TESTING)
     DK/Sync/AppleRemoteXpc.cpp
     DK/Sync/AppleRemotePairing.cpp
     DK/Sync/AppleTlsPskTunnel.cpp
-    DK/Sync/AppleUserspaceTcp.cpp)
+    DK/Sync/AppleUserspaceTcp.cpp
+    DK/Sync/AppleUsbCoreDevice.cpp)
   target_include_directories(apple_iphone_clipboard_test PRIVATE DK/Services DK/Sync DK/Core)
   target_compile_features(apple_iphone_clipboard_test PRIVATE cxx_std_20)
   target_compile_definitions(apple_iphone_clipboard_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-  target_link_libraries(apple_iphone_clipboard_test PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 winhttp Threads::Threads)
+  target_link_libraries(apple_iphone_clipboard_test PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 ncrypt secur32 winhttp Threads::Threads)
   target_compile_options(apple_iphone_clipboard_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME apple_iphone_clipboard COMMAND apple_iphone_clipboard_test)
   add_executable(apple_cryptex_ddi_test

@@ -791,7 +791,7 @@ int showIPhoneProbe(bool pair=false){
  if(pair&&MessageBoxW(nullptr,L"通过 USB 授权这台 iPhone 给 Daste？请解锁手机并确认你发起的配对提示。",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return 0;
  const auto result=std::async(std::launch::async,pair?dk::win32::pairIPhoneOverUsb:dk::win32::probeIPhoneOverUsb).get();
  switch(result){
- case IPhoneProbeResult::sdkUnavailable:return warning(L"未能加载 Daste.exe 同目录下的 idevice_ffi.dll。请检查 iPhone USB 诊断指南。");
+ case IPhoneProbeResult::sdkUnavailable:return warning(L"本机 USB/TLS 安全协议栈初始化失败。请检查系统环境后重试。");
  case IPhoneProbeResult::appleServiceUnavailable:return warning(L"无法连接本机 Apple 设备连接服务。请检查 Apple Devices 和 USB 驱动。");
  case IPhoneProbeResult::noUsbDevice:return warning(L"未发现 USB 连接的 Apple 移动设备。请连接数据线并解锁手机。");
  case IPhoneProbeResult::multipleUsbDevices:return warning(L"检测到多台 USB Apple 移动设备。请只保留要诊断的设备。");
