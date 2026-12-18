@@ -24,6 +24,15 @@
 
 using namespace dk;
 using namespace dk::win32;
+// Privacy protection (DasteNativePrivacyProtection) is a user setting that
+// defaults to off since Alpha 208. Fixtures that prove private, password
+// manager and Daste MCP credential copies are excluded run with it enabled.
+struct PrivacyOnSettings final:ISettingsStore{
+ std::int32_t integer(std::u16string_view key,std::int32_t fallback)override{return key==u"DasteNativePrivacyProtection"?1:fallback;}
+ bool setInteger(std::u16string_view,std::int32_t)override{return false;}
+ std::u16string text(std::u16string_view,std::u16string_view fallback)override{return std::u16string(fallback);}
+ bool setText(std::u16string_view,std::u16string_view)override{return false;}
+};
 
 namespace {
 class Port final : public IClipboardCapturePort {
@@ -410,7 +419,7 @@ int main(int argc,char** argv) {
      if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,32)||wcscmp(ci,L"true")||
         !GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",ci,32)||wcscmp(ci,L"github-hosted")||
         !GetEnvironmentVariableW(L"DASTE_CI_BINARY_PARITY",ci,32)||wcscmp(ci,L"1"))return 90;
-     Win32ClipboardCapturePort port;NativeCaptureAdmission admission;
+     Win32ClipboardCapturePort port;PrivacyOnSettings privacyOn;NativeCaptureAdmission admission(&privacyOn);
      auto observed=port.observe();wchar_t cls[64]{};
      const auto owner=GetClipboardOwner();
      if(!observed.ready()||!observed.token.owner||!owner||!GetClassNameW(owner,cls,64)||
@@ -888,14 +897,8 @@ int main(int argc,char** argv) {
      auto excluded=all;excluded.excluded=L"chrome.exe";
      assert(!sync::sourceAllowed(sync::windowsStandaloneCapturePolicy(excluded),sync::windowsCaptureSource(L"chrome.exe")));
      std::atomic_bool enabled{true};
-     // Privacy protection is a user setting (default off since Alpha 208).
-     // This replay enables it and verifies private/password clips stay out.
-     struct PrivacyOnSettings final:ISettingsStore{
-      std::int32_t integer(std::u16string_view key,std::int32_t fallback)override{return key==u"DasteNativePrivacyProtection"?1:fallback;}
-      bool setInteger(std::u16string_view,std::int32_t)override{return false;}
-      std::u16string text(std::u16string_view,std::u16string_view fallback)override{return std::u16string(fallback);}
-      bool setText(std::u16string_view,std::u16string_view)override{return false;}
-     } privacyOn;
+     // Privacy protection is opt-in since Alpha 208; this replay turns it on.
+     PrivacyOnSettings privacyOn;
      NativeCaptureSession listener(liveStore,localPolicy,nullptr,nullptr,nullptr,{},true,&enabled,nullptr,nullptr,&privacyOn);
      struct CaptureSink final:ILocalClipboardStore{
       NativeHistoryStore connection;
