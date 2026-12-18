@@ -296,7 +296,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,6,7,13,16,12,8,17,9,10,3)
+ $order=@(1,2,4,5,11,14,15,6,7,13,16,12,8,17,18,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -751,7 +751,7 @@ function Acknowledge-Dialog([string]$contains){
  if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
 }
-$aboutVersion='Daste Alpha 203'
+$aboutVersion='Daste Alpha 204'
 function Decline-About {
  $h=Wait-For {
   $d=[DasteTrayFixture]::FindDialog($pidUnderTest,'Daste',7,$aboutVersion)

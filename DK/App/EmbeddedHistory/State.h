@@ -83,7 +83,7 @@ int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 // SettingsPage is declared in EmbeddedPanelApi.h.
 const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync"};
-constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage,iphoneSyncPage};
+constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,iphoneSyncPage,displayPage,mcpPage};
 constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));
 int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
 dk::core::SyncSetup syncSetup;
