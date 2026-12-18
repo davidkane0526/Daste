@@ -40,9 +40,9 @@ constexpr std::array<DdiPinnedAsset, 5> kPinnedAssets{{
 }};
 
 constexpr std::array<const wchar_t*, 3> kMirrorBases{{
-    L"https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/dcec53989fa57695c2b3d3e11c2585f4735b2fef/Restore/",
-    L"https://ghfast.top/https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/dcec53989fa57695c2b3d3e11c2585f4735b2fef/Restore/",
-    L"https://fastly.jsdelivr.net/gh/doronz88/DeveloperDiskImage@dcec53989fa57695c2b3d3e11c2585f4735b2fef/Restore/",
+    L"https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/dcec53989fa57695c2b3d3e11c2585f4735b2fef/PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
+    L"https://fastly.jsdelivr.net/gh/doronz88/DeveloperDiskImage@dcec53989fa57695c2b3d3e11c2585f4735b2fef/PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
+    L"https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@dcec53989fa57695c2b3d3e11c2585f4735b2fef/PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
 }};
 
 void notifyProgress(const DdiProgressCallback& cb, std::string_view key, int pct) noexcept {
@@ -526,6 +526,8 @@ DdiInstallStatus downloadOneUrlToFile(
     if (!req) return DdiInstallStatus::downloadFailed;
 
     WinHttpSetTimeouts(req.h, 15000, 15000, 30000, 60000);
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
     if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req.h, nullptr)) {
         return DdiInstallStatus::downloadFailed;
@@ -743,6 +745,10 @@ std::span<const DdiPinnedAsset> pinnedCryptexDdiAssets() noexcept {
     return kPinnedAssets;
 }
 
+std::span<const wchar_t* const> pinnedCryptexDdiMirrorBases() noexcept {
+    return kMirrorBases;
+}
+
 std::filesystem::path defaultCryptexDdiCacheDir() {
     wchar_t* appData = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) && appData) {
@@ -947,9 +953,15 @@ DdiInstallStatus ensureCryptexDdiCached(
     std::filesystem::create_directories(dir, ec);
     if (ec) return DdiInstallStatus::downloadFailed;
 
-    WinHttpHandle session(WinHttpOpen(
+    HINTERNET rawSession = WinHttpOpen(
         L"Daste/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!rawSession) {
+        rawSession = WinHttpOpen(
+            L"Daste/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    }
+    WinHttpHandle session(rawSession);
     if (!session) return DdiInstallStatus::downloadFailed;
 
     const std::size_t totalCount = kPinnedAssets.size();

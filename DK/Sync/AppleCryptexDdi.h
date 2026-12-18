@@ -69,6 +69,7 @@ struct PlistNode {
 
 // Pure offline helpers (unit-tested in apple_cryptex_ddi_test).
 std::span<const DdiPinnedAsset> pinnedCryptexDdiAssets() noexcept;
+std::span<const wchar_t* const> pinnedCryptexDdiMirrorBases() noexcept;
 std::filesystem::path defaultCryptexDdiCacheDir();
 bool isCryptexDdiCacheValid(const std::filesystem::path& dir) noexcept;
 

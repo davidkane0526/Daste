@@ -37,7 +37,7 @@ class NativeMenu {
  // 1 SDR, 2 FP16. Root and descendant reports are independent.
  inline static int lastRootOutput_=0,lastChildOutput_=0;
  HFONT font_=nullptr;HBRUSH background_=nullptr;HMENU menu_=nullptr;
- UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=6,highlightRadius_=4;
+ UINT dpi_=96;int maxWidth_=320;PanelTheme theme_{};int rowHeight_=32,fontSize_=13,radius_=8,highlightRadius_=4;
  HWND popup_=nullptr,owner_=nullptr;int hover_=-1,pressed_=-1,popupWidth_=0,popupHeight_=0;bool finished_=false;UINT chosen_=0;
  std::vector<RECT> rows_;
  AcrylicLayer acrylic_;bool wantsMaterial_=false,dark_=false;int materialMode_=3;unsigned overlayAlpha_=196;
@@ -137,9 +137,21 @@ class NativeMenu {
  void startMaterial(bool allowHdr=true){
    acrylic_.reset();if(!wantsMaterial_||!popup_)return;
    acrylic_.nativeParameters(theme_.bg,12,65);
+   acrylic_.configureMenuSurface(static_cast<float>(radius_));
    auto white=hdrRequested_&&allowHdr?display::calibratedWhite(display::query(MonitorFromWindow(popup_,MONITOR_DEFAULTTONEAREST)).capability):0u;
    if(white&&acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_,true,false,white))return;
    acrylic_.start(popup_,popupWidth_,popupHeight_,static_cast<float>(dpi_),dark_,materialMode_);
+ }
+ void applySolidCorner(HWND hwnd)const noexcept{
+   if(!hwnd)return;
+   SetWindowRgn(hwnd,nullptr,FALSE);
+   DWMNCRENDERINGPOLICY policy=DWMNCRP_USEWINDOWSTYLE;
+   DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+   DWORD corner=2;
+   if(FAILED(DwmSetWindowAttribute(hwnd,33,&corner,sizeof(corner)))){
+     HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));
+     if(region&&!SetWindowRgn(hwnd,region,FALSE))DeleteObject(region);
+   }
  }
  NativeMenu& root(){return parent_?parent_->root():*this;}
  NativeMenu* deepest(){return child_?child_->deepest():this;}
@@ -281,16 +293,29 @@ class NativeMenu {
    auto previous=SelectObject(dc,bitmap);if(!previous||previous==HGDI_ERROR){DeleteObject(bitmap);DeleteDC(dc);return false;}
    gdiLabels_=!labelFormat();paintPopup(hwnd,dc);GdiFlush();
    auto* pixels=static_cast<unsigned char*>(raw);const auto count=static_cast<size_t>(popupWidth_)*popupHeight_;
-   // Only the menu surface tint is translucent; text and glyphs remain opaque.
-   for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];unsigned a=rgb==theme_.card?overlayAlpha_:255u;for(int j=0;j<3;++j)px[j]=static_cast<unsigned char>((unsigned(px[j])*a+127)/255);px[3]=static_cast<unsigned char>(a);}
+   // Only icons and separators remain in the DIB; the rounded card tint and
+   // border are drawn natively by Direct2D so corners stay single-layer and AA.
+   for(size_t i=0;i<count;++i){auto* px=pixels+4*i;auto rgb=(UINT32(px[2])<<16)|(UINT32(px[1])<<8)|px[0];if(rgb==theme_.card){px[0]=px[1]=px[2]=px[3]=0;}else{px[3]=255u;}}
    Microsoft::WRL::ComPtr<ID2D1Bitmap> image;
    auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi_),static_cast<float>(dpi_));
    auto hr=static_cast<ID2D1RenderTarget*>(target)->CreateBitmap(D2D1::SizeU(popupWidth_,popupHeight_),raw,popupWidth_*4,properties,image.GetAddressOf());
    SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
    if(FAILED(hr))return false;
    target->BeginDraw();target->Clear(D2D1::ColorF(0,0.f));
-   auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+   target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+   auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;
+   const float corner=(std::min)({static_cast<float>(radius_),size.width*.5f,size.height*.5f});
+   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush;
+   if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(theme_.card,(static_cast<float>(overlayAlpha_)/255.f)*opacity),bgBrush.GetAddressOf()))){
+    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.f,0.f,size.width,size.height),corner,corner),bgBrush.Get());
+   }
+   static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
    if(!gdiLabels_)drawOverlay(target,opacity);
+   if(bgBrush&&corner>0.f){
+    bgBrush->SetColor(D2D1::ColorF(dark_?0xffffffu:0x000000u,(dark_?.12f:.10f)*opacity));
+    const float strokeR=(std::max)(0.f,corner-.5f);
+    target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,size.width-.5f,size.height-.5f),strokeR,strokeR),bgBrush.Get(),1.f);
+   }
    gdiLabels_=true;
    if(FAILED(target->EndDraw())||FAILED(acrylic_.present()))return false;
    return true;
@@ -304,7 +329,7 @@ class NativeMenu {
      if(GetPropW(hwnd,L"Daste.LensAlphaEnabled")){RECT r{};GetClientRect(hwnd,&r);PatBlt(reinterpret_cast<HDC>(wp),0,0,r.right,r.bottom,BLACKNESS);}
      return 1;
    case WM_PAINT:{
-     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);const bool wasHdr=self->acrylic_.hdrActive();bool material=self->paintMaterial(hwnd,dc);if(!material&&wasHdr){self->startMaterial(false);material=self->paintMaterial(hwnd,dc);}if(!material){self->acrylic_.reset();self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));const int actualOutput=material&&self->acrylic_.hdrActive()?2:1;
+     PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);const bool wasHdr=self->acrylic_.hdrActive();bool material=self->paintMaterial(hwnd,dc);if(!material&&wasHdr){self->startMaterial(false);material=self->paintMaterial(hwnd,dc);}if(!material){self->acrylic_.reset();self->applySolidCorner(hwnd);self->paintPopup(hwnd,dc);}SetPropW(hwnd,L"Daste.MenuMaterial",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(material?2:1)));const int actualOutput=material&&self->acrylic_.hdrActive()?2:1;
      SetPropW(hwnd,L"Daste.MenuHdrOutput",reinterpret_cast<HANDLE>(INT_PTR(actualOutput)));
      if(self->parent_)lastChildOutput_=actualOutput;else lastRootOutput_=actualOutput;if(material)SetPropW(hwnd,L"Daste.MenuBackdrop",reinterpret_cast<HANDLE>(INT_PTR(self->materialMode_)));else RemovePropW(hwnd,L"Daste.MenuBackdrop");
      EndPaint(hwnd,&ps);if(self->owner_)SetPropW(self->owner_,L"Daste.MenuPainted",reinterpret_cast<HANDLE>(1));return 0;
@@ -348,7 +373,7 @@ class NativeMenu {
    int avail=int(mi.rcWork.bottom-mi.rcWork.top);scrollable_=popupHeight_>avail;
    if(avail<px(rowHeight_+(scrollable_?40:12))||popupWidth_>mi.rcWork.right-mi.rcWork.left)return fallback(4);
    popupHeight_=(std::min)(popupHeight_,avail);first_=0;layoutRows();
-   WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DROPSHADOW;
+   WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=popupProc;cls.lpszClassName=L"DasteModernMenu";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=0;
    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return fallback(5);
    if(parent_){RECT parentBounds{};GetWindowRect(parent_->popup_,&parentBounds);
      x=parentBounds.right-1;if(x+popupWidth_>mi.rcWork.right)x=parentBounds.left-popupWidth_+1;
@@ -358,10 +383,8 @@ class NativeMenu {
    owner_=owner;popup_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|(parent_?WS_EX_NOACTIVATE:0),cls.lpszClassName,L"Daste menu",WS_POPUP,x,y,popupWidth_,popupHeight_,parent_?parent_->popup_:owner,nullptr,cls.hInstance,this);
    if(!popup_)return fallback(6);
    SetPropW(popup_,L"Daste.MenuRowCount",reinterpret_cast<HANDLE>(INT_PTR(entries_.size())));
-   // A single window region matches the actual outer edge; no child white corner.
-   HRGN region=CreateRoundRectRgn(0,0,popupWidth_+1,popupHeight_+1,px(2*radius_),px(2*radius_));if(region&&!SetWindowRgn(popup_,region,FALSE))DeleteObject(region);
-   DWORD corner=2;DwmSetWindowAttribute(popup_,33,&corner,sizeof(corner));
    startMaterial();
+   if(!acrylic_.refracting())applySolidCorner(popup_);
    reveal_.reset();
    if(entrance_&&wantsMaterial_&&dk::motion::systemAnimationsEnabled()){reveal_.begin(dk::motion::nowMs(),true,parent_?90:120,dk::motion::decelerate);revealClock_.bind(popup_,revealMessage_,revealTimer_);if(!revealClock_.arm())reveal_.reset();}
    finished_=false;chosen_=0;pressed_=hover_=-1;
@@ -379,7 +402,7 @@ public:
  void entranceMotion(bool on)noexcept{entrance_=on;}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=6,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=8,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
    original_=original;hdrRequested_=hdrRequested;
    materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity,dark);
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;

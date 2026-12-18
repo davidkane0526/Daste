@@ -2,6 +2,7 @@
 // Licensed under GNU GPL v3.0.
 #pragma once
 #include "DialogChrome.h"
+#include "NativePrompt.h"
 #include "../../Services/WindowsIPhoneClipboard.h"
 #include "../../Services/WindowsIPhoneProbe.h"
 #include "../../Sync/AppleCryptexDdi.h"
@@ -24,6 +25,7 @@ struct IPhoneSetupDialog {
     bool zh = true;
     bool dark = false;
     bool high = false;
+    int materialMode = 0;
     PanelTheme theme{};
     std::string explicitEndpoint;
     std::function<void(bool granted)> onDdiConsent;
@@ -119,7 +121,7 @@ struct IPhoneSetupDialog {
             showBtn(btnTertiary, nullptr);
             showBtn(btnNext, nullptr);
         }
-        InvalidateRect(h, nullptr, TRUE);
+        RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     void runEnvProbeAsync(HWND h) {
@@ -202,10 +204,14 @@ struct IPhoneSetupDialog {
         if (busy.exchange(true)) return;
         const bool cached = sync::apple::isCryptexDdiCacheValid(sync::apple::defaultCryptexDdiCacheDir());
         if (!cached) {
-            const int ans = MessageBoxW(h, tx(
+            const wchar_t* consentMsg = tx(
                 L"Download fixed Cryptex1 DDI files from GitHub (doronz88/DeveloperDiskImage), verify pinned SHA-256 hashes, and contact Apple TSS (gs.apple.com) to sign & install?\n\nOnce consented, Daste can also auto-restore DDI after iPhone reboots.",
-                L"即将从 GitHub（doronz88/DeveloperDiskImage）下载固定版本的 Cryptex1 开发者镜像并做内置 SHA-256 校验，然后连接 Apple 签名服务器（gs.apple.com）签名安装到 iPhone。\n\n同意后，手机重启导致 DDI 卸载时 Daste 也可自动恢复。是否继续？"),
-                L"Daste", MB_YESNO | MB_ICONQUESTION);
+                L"即将从 GitHub（doronz88/DeveloperDiskImage）下载固定版本的 Cryptex1 开发者镜像并做内置 SHA-256 校验，然后连接 Apple 签名服务器（gs.apple.com）签名安装到 iPhone。\n\n同意后，手机重启导致 DDI 卸载时 Daste 也可自动恢复。是否继续？");
+            const int ans = dk::nativePrompt(
+                h, consentMsg, L"Daste", MB_YESNO | MB_ICONQUESTION,
+                tx(L"Continue", L"继续"), tx(L"Cancel", L"取消"),
+                tx(L"OK", L"确定"), tx(L"Cancel", L"取消"),
+                theme, dark, high, materialMode, false);
             if (ans != IDYES) {
                 busy.store(false, std::memory_order_release);
                 return;
@@ -324,7 +330,7 @@ struct IPhoneSetupDialog {
         font = dialogChrome::font(dpi ? dpi : 96);
         bg = CreateSolidBrush(dialogChrome::rgb(theme.bg));
         if (!font || !bg) return false;
-        dialogChrome::frame(h, dark, high, 0);
+        dialogChrome::frame(h, dark, high, materialMode);
         const int top = dialogChrome::headerHeight(high);
 
         HWND owner = GetWindow(h, GW_OWNER);
@@ -369,6 +375,7 @@ struct IPhoneSetupDialog {
 
         if (!valid || !dialogChrome::header(h, theme, high)) return false;
         dialogChrome::styleButtons(h);
+        dialogChrome::styleLabels(h, theme, high);
         refreshControls(h);
         if (!SetTimer(h, 1, 300, nullptr)) return false;
         SendMessageW(h, DM_SETDEFID, IDCANCEL, 0);
@@ -399,13 +406,22 @@ struct IPhoneSetupDialog {
             case WM_TIMER:
                 if (wp == 1) { self->poll(h); return TRUE; }
                 break;
+            case WM_DWMCOMPOSITIONCHANGED:
+            case WM_SETTINGCHANGE:
+            case WM_THEMECHANGED:
+                dialogChrome::refresh(h, self->dark, self->high, self->materialMode);
+                return FALSE;
+            case WM_ERASEBKGND:
+                if (dialogChrome::erase(h, reinterpret_cast<HDC>(wp))) return TRUE;
+                break;
             case WM_CTLCOLORDLG:
-                return reinterpret_cast<INT_PTR>(self->bg);
+                return reinterpret_cast<INT_PTR>(dialogChrome::background(h, self->bg));
             case WM_CTLCOLORSTATIC: {
                 HDC dc = reinterpret_cast<HDC>(wp);
                 SetTextColor(dc, dialogChrome::rgb(self->theme.foreground));
                 SetBkColor(dc, dialogChrome::rgb(self->theme.bg));
-                return reinterpret_cast<INT_PTR>(self->bg);
+                return reinterpret_cast<INT_PTR>(
+                    dialogChrome::labelBackground(h, reinterpret_cast<HWND>(lp), dc, self->bg));
             }
             case WM_DRAWITEM: {
                 auto* d = reinterpret_cast<DRAWITEMSTRUCT*>(lp);

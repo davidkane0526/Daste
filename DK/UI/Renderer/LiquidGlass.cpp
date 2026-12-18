@@ -16,6 +16,8 @@ struct LiquidGlass::Scene {
     bool persistent = false;
     bool popup = false;
     bool mainPanel = false;
+    bool menuSurface = false;
+    float customCornerDip = 0.f;
     dk::material::MaterialSession session;
 
     inline static thread_local PersistentGlassParameters parameters{};
@@ -23,28 +25,35 @@ struct LiquidGlass::Scene {
     Scene* next = nullptr;
     bool linked = false;
 
-    explicit Scene(HWND window, float blur, UINT32 rgb, int tint, bool isPopup, bool isMainPanel)
+    explicit Scene(HWND window, float blur, UINT32 rgb, int tint, bool isPopup, bool isMainPanel,
+                   float cornerDip = 0.f, bool isMenuSurface = false)
         : hwnd(window),
           tintRgb(rgb),
           tintPercent((std::max)(0, (std::min)(100, tint))),
           persistent(blur > 0.f),
           popup(isPopup),
-          mainPanel(isMainPanel) {}
+          mainPanel(isMainPanel),
+          menuSurface(isMenuSurface),
+          customCornerDip(cornerDip) {}
 
     dk::material::GlassParamsV1 makeParams() const noexcept {
         dk::material::GlassParamsV1 gp{};
         gp.rgb = tintRgb;
         gp.blur = static_cast<float>(parameters.blur);
         gp.tint = static_cast<float>(parameters.tint);
-        gp.overlay = static_cast<float>(parameters.overlay);
+        gp.overlay = menuSurface ? 0.f : static_cast<float>(parameters.overlay);
         gp.saturation = static_cast<float>(parameters.saturation);
         gp.brightness = static_cast<float>(parameters.brightness);
         if (parameters.color >= 0) {
             gp.rgb = static_cast<std::uint32_t>(parameters.color);
         }
-        gp.cornerRadiusDip = mainPanel ? static_cast<float>(mainPanelCornerDip) : (popup ? 16.f : 14.f);
+        gp.cornerRadiusDip = (customCornerDip > 0.f)
+            ? customCornerDip
+            : (mainPanel ? static_cast<float>(mainPanelCornerDip) : (popup ? 16.f : 14.f));
         gp.shadowStrength = 0.f;
-        gp.blendPolicy = dk::material::BlendPolicy::DasteMultiLayer;
+        gp.blendPolicy = menuSurface
+            ? dk::material::BlendPolicy::SingleLayerHost
+            : dk::material::BlendPolicy::DasteMultiLayer;
         gp.flags = persistent ? dk::material::kGlassFlagPersistent : dk::material::kGlassFlagNone;
         return gp;
     }
@@ -59,7 +68,8 @@ struct LiquidGlass::Scene {
         }
         if (persistent && popup) {
             RECT wr{};
-            float radius = std::floor(16.f * scale + 0.5f);
+            const float radiusDip = customCornerDip > 0.f ? customCornerDip : 16.f;
+            float radius = std::floor(radiusDip * scale + 0.5f);
             if (GetWindowRect(hwnd, &wr)) {
                 const float w = static_cast<float>((std::max)(1L, wr.right - wr.left));
                 const float h = static_cast<float>((std::max)(1L, wr.bottom - wr.top));
@@ -113,7 +123,8 @@ struct LiquidGlass::Scene {
     bool build() {
         const auto role = mainPanel
             ? dk::material::SurfaceRole::MainPanel
-            : (popup ? dk::material::SurfaceRole::Dialog : dk::material::SurfaceRole::Other);
+            : (menuSurface ? dk::material::SurfaceRole::Menu
+                           : (popup ? dk::material::SurfaceRole::Dialog : dk::material::SurfaceRole::Other));
         const auto kind = persistent
             ? dk::material::MaterialKind::PersistentAcrylic
             : dk::material::MaterialKind::LiquidGlass;
@@ -186,10 +197,11 @@ PersistentGlassParameters LiquidGlass::persistentParameters() noexcept {
     return Scene::parameters;
 }
 
-void LiquidGlass::attach(HWND hwnd, float blur, UINT32 rgb, int tint, bool popup, bool mainPanel) noexcept {
+void LiquidGlass::attach(HWND hwnd, float blur, UINT32 rgb, int tint, bool popup, bool mainPanel,
+                         float cornerRadiusDip, bool menuSurface) noexcept {
     if (scene_) return;
     try {
-        auto scene = std::make_unique<Scene>(hwnd, blur, rgb, tint, popup, mainPanel);
+        auto scene = std::make_unique<Scene>(hwnd, blur, rgb, tint, popup, mainPanel, cornerRadiusDip, menuSurface);
         if (!scene->build()) {
             return;
         }

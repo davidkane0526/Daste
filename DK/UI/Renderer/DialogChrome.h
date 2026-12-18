@@ -7,7 +7,13 @@
 #include <cmath>
 #include <objidl.h> // COM interfaces required by GDI+ with WIN32_LEAN_AND_MEAN.
 #include <gdiplus.h>
+#include <d2d1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl/client.h>
 #pragma comment(lib,"gdiplus.lib")
+#pragma comment(lib,"d2d1.lib")
+#pragma comment(lib,"dwrite.lib")
 #include "LiquidGlass.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
@@ -33,12 +39,80 @@ inline void rounded(HDC dc,RECT r,int radius,COLORREF color){
  SetDCBrushColor(dc,color);auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
  RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);SelectObject(dc,pen);SelectObject(dc,brush);
 }
+inline bool ensureGdiplus() noexcept {
+ struct State {
+  ULONG_PTR token=0;
+  bool ok=false;
+  State() noexcept {
+   Gdiplus::GdiplusStartupInput input{};
+   ok=Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok;
+  }
+ };
+ static State state;
+ return state.ok;
+}
+inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float dipSize,DWRITE_FONT_WEIGHT weight,COLORREF color,UINT dpi,DWORD dtFlags) noexcept {
+ if(!dc||!text||r.right<=r.left||r.bottom<=r.top)return false;
+ if(len<0)len=lstrlenW(text);
+ if(len<=0)return true;
+ const float actualDpi=float(dpi?dpi:96u);
+ struct Cache {
+  Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
+  Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
+  Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
+  bool ensure(){
+   if(!d2d&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf())))return false;
+   if(!target){
+    const auto props=D2D1::RenderTargetProperties(
+     D2D1_RENDER_TARGET_TYPE_DEFAULT,
+     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),
+     0.f,0.f,D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,D2D1_FEATURE_LEVEL_DEFAULT);
+    if(FAILED(d2d->CreateDCRenderTarget(&props,target.GetAddressOf())))return false;
+   }
+   if(!dwrite&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))return false;
+   return true;
+  }
+ };
+ thread_local Cache cache;
+ if(!cache.ensure())return false;
+ const wchar_t* family=L"Microsoft YaHei";
+ Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+ if(SUCCEEDED(cache.dwrite->GetSystemFontCollection(fonts.GetAddressOf()))){
+  UINT32 index=0;BOOL exists=FALSE;
+  if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";
+ }
+ Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
+ if(FAILED(cache.dwrite->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,dipSize,L"zh-CN",fmt.GetAddressOf())))return false;
+ fmt->SetWordWrapping((dtFlags&DT_WORDBREAK)&&!(dtFlags&DT_SINGLELINE)?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
+ fmt->SetTextAlignment((dtFlags&DT_CENTER)?DWRITE_TEXT_ALIGNMENT_CENTER:(dtFlags&DT_RIGHT)?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+ fmt->SetParagraphAlignment((dtFlags&DT_VCENTER)?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:(dtFlags&DT_BOTTOM)?DWRITE_PARAGRAPH_ALIGNMENT_FAR:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+ if(dtFlags&DT_END_ELLIPSIS){
+  DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+  Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
+  if(SUCCEEDED(cache.dwrite->CreateEllipsisTrimmingSign(fmt.Get(),sign.GetAddressOf())))fmt->SetTrimming(&trim,sign.Get());
+ }
+ if(FAILED(cache.target->BindDC(dc,&r)))return false;
+ cache.target->SetDpi(actualDpi,actualDpi);
+ cache.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+ const UINT32 rgbValue=(UINT32(GetRValue(color))<<16)|(UINT32(GetGValue(color))<<8)|UINT32(GetBValue(color));
+ Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+ if(FAILED(cache.target->CreateSolidColorBrush(D2D1::ColorF(rgbValue,1.f),brush.GetAddressOf())))return false;
+ const float wDip=float(r.right-r.left)*96.f/actualDpi;
+ const float hDip=float(r.bottom-r.top)*96.f/actualDpi;
+ cache.target->BeginDraw();
+ cache.target->DrawText(text,static_cast<UINT32>(len),fmt.Get(),D2D1::RectF(0.f,0.f,wDip,hDip),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+ const HRESULT hr=cache.target->EndDraw();
+ if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
+ return SUCCEEDED(hr);
+}
 // Solid windows can antialias directly against their known background.
 inline void roundedAA(HDC dc,RECT r,int diameter,COLORREF color){
  const float w=float(r.right-r.left),h=float(r.bottom-r.top);if(w<=0||h<=0)return;
  const float d=(std::min)({float(diameter),w,h});
+ if(!ensureGdiplus()){rounded(dc,r,diameter,color);return;}
  Gdiplus::Graphics g(dc);if(g.GetLastStatus()!=Gdiplus::Ok){rounded(dc,r,diameter,color);return;}
  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+ g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
  Gdiplus::SolidBrush brush(Gdiplus::Color(255,GetRValue(color),GetGValue(color),GetBValue(color)));
  if(d<=0){g.FillRectangle(&brush,float(r.left),float(r.top),w,h);return;}
  Gdiplus::GraphicsPath path;const float x=float(r.left),y=float(r.top);
@@ -182,8 +256,10 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
  RECT body=r;InflateRect(&body,-1,-1);
  roundedControl(d->hwndItem,dc,body,corner,surface,high);
  wchar_t label[256]{};GetWindowTextW(d->hwndItem,label,256);
- if(font)SelectObject(dc,font);
- SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+ if(high||!drawTextDW(dc,r,label,-1,13.f,DWRITE_FONT_WEIGHT_NORMAL,ink,dpi?dpi:96u,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS)){
+  if(font)SelectObject(dc,font);
+  SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+ }
  if((d->itemState&ODS_FOCUS)&&!(d->itemState&ODS_NOFOCUSRECT)){
   InflateRect(&r,-3,-3);auto pen=CreatePen(PS_SOLID,1,high?GetSysColor(COLOR_WINDOWTEXT):rgb(primary?0x59401b:t.selection));
   if(pen){auto p=SelectObject(dc,pen);auto b=SelectObject(dc,GetStockObject(NULL_BRUSH));RoundRect(dc,r.left,r.top,r.right,r.bottom,corner,corner);SelectObject(dc,b);SelectObject(dc,p);DeleteObject(pen);}
@@ -221,12 +297,27 @@ struct HeaderState{
     RECT body=r;const int inset=px(hwnd,2);InflateRect(&body,-inset,-inset);
     roundedControl(d->hwndItem,dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar),false);
     const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
-    // Native standalone dialogs do not require GDI+ initialization.
-    if(auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground))){
-     auto old=SelectObject(dc,pen);
-     MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);
-     MoveToEx(dc,x+s,y-s,nullptr);LineTo(dc,x-s-1,y+s+1);
-     SelectObject(dc,old);DeleteObject(pen);
+    bool paintedClose=false;
+    if(ensureGdiplus()){
+     Gdiplus::Graphics g(dc);
+     if(g.GetLastStatus()==Gdiplus::Ok){
+      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+      const COLORREF ink=rgb(self->theme.foreground);
+      Gdiplus::Pen pen(Gdiplus::Color(255,GetRValue(ink),GetGValue(ink),GetBValue(ink)),float((std::max)(1,px(hwnd,1))));
+      pen.SetStartCap(Gdiplus::LineCapRound);pen.SetEndCap(Gdiplus::LineCapRound);
+      g.DrawLine(&pen,float(x-s),float(y-s),float(x+s),float(y+s));
+      g.DrawLine(&pen,float(x+s),float(y-s),float(x-s),float(y+s));
+      paintedClose=true;
+     }
+    }
+    if(!paintedClose){
+     if(auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground))){
+      auto old=SelectObject(dc,pen);
+      MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);
+      MoveToEx(dc,x+s,y-s,nullptr);LineTo(dc,x-s-1,y+s+1);
+      SelectObject(dc,old);DeleteObject(pen);
+     }
     }
     if(saved)RestoreDC(dc,saved);return TRUE;
    }
@@ -241,6 +332,82 @@ struct HeaderState{
   return DefSubclassProc(hwnd,msg,wp,lp);
  }
 };
+inline constexpr UINT_PTR labelSubclassId=0xD4586;
+struct LabelState {
+ float dipSize=13.f;
+ DWRITE_FONT_WEIGHT weight=DWRITE_FONT_WEIGHT_NORMAL;
+ UINT32 inkRgb=0,bgRgb=0;
+ HBRUSH bgBrush=nullptr;
+ ~LabelState(){if(bgBrush)DeleteObject(bgBrush);}
+ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+  auto* self=reinterpret_cast<LabelState*>(ref);
+  if(msg==WM_NCDESTROY){
+   RemoveWindowSubclass(hwnd,proc,id);RemovePropW(hwnd,L"Daste.DWLabel");delete self;
+   return DefSubclassProc(hwnd,msg,wp,lp);
+  }
+  if(!self)return DefSubclassProc(hwnd,msg,wp,lp);
+  if(msg==WM_ERASEBKGND)return 1;
+  if(msg==WM_SETTEXT){
+   const LRESULT res=DefSubclassProc(hwnd,msg,wp,lp);
+   InvalidateRect(hwnd,nullptr,TRUE);
+   return res;
+  }
+  if(msg==WM_PAINT){
+   PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
+   if(dc){
+    RECT r{};GetClientRect(hwnd,&r);
+    auto* glass=keyed(GetParent(hwnd));
+    FillRect(dc,&r,glass&&glass->keyBrush?glass->keyBrush:self->bgBrush);
+    const int len=GetWindowTextLengthW(hwnd);
+    if(len>0){
+     std::wstring text(static_cast<std::size_t>(len)+1,L'\0');
+     const int actual=GetWindowTextW(hwnd,text.data(),len+1);
+     if(actual>0){
+      const auto st=GetWindowLongPtrW(hwnd,GWL_STYLE);
+      const auto typ=st&SS_TYPEMASK;
+      DWORD dtFlags=(st&SS_CENTERIMAGE)?(DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS):DT_WORDBREAK;
+      if(typ==SS_CENTER)dtFlags|=DT_CENTER;
+      else if(typ==SS_RIGHT)dtFlags|=DT_RIGHT;
+      if(st&SS_NOPREFIX)dtFlags|=DT_NOPREFIX;
+      const UINT dpi=GetDpiForWindow(hwnd);
+      const COLORREF ink=rgb(self->inkRgb);
+      if(!drawTextDW(dc,r,text.c_str(),actual,self->dipSize,self->weight,ink,dpi?dpi:96u,dtFlags)){
+       const int saved=SaveDC(dc);
+       if(auto f=reinterpret_cast<HFONT>(SendMessageW(hwnd,WM_GETFONT,0,0)))SelectObject(dc,f);
+       SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
+       DrawTextW(dc,text.c_str(),actual,&r,dtFlags);
+       if(saved)RestoreDC(dc,saved);
+      }
+     }
+    }
+    EndPaint(hwnd,&ps);
+   }
+   return 0;
+  }
+  return DefSubclassProc(hwnd,msg,wp,lp);
+ }
+};
+inline bool styleLabel(HWND child,float dipSize,DWRITE_FONT_WEIGHT weight,UINT32 inkRgb,UINT32 bgRgb){
+ if(!child||GetPropW(child,L"Daste.DWLabel"))return false;
+ const auto typ=GetWindowLongPtrW(child,GWL_STYLE)&SS_TYPEMASK;
+ if(typ!=SS_LEFT&&typ!=SS_CENTER&&typ!=SS_RIGHT&&typ!=SS_SIMPLE&&typ!=SS_LEFTNOWORDWRAP)return false;
+ auto state=std::make_unique<LabelState>();
+ state->dipSize=dipSize;state->weight=weight;state->inkRgb=inkRgb;state->bgRgb=bgRgb;
+ state->bgBrush=CreateSolidBrush(rgb(bgRgb));
+ if(!state->bgBrush)return false;
+ if(!SetWindowSubclass(child,LabelState::proc,labelSubclassId,reinterpret_cast<DWORD_PTR>(state.get())))return false;
+ SetPropW(child,L"Daste.DWLabel",reinterpret_cast<HANDLE>(INT_PTR(1)));
+ state.release();
+ InvalidateRect(child,nullptr,TRUE);
+ return true;
+}
+inline void styleLabels(HWND hwnd,const PanelTheme& t,bool high,float dipSize=13.f,DWRITE_FONT_WEIGHT weight=DWRITE_FONT_WEIGHT_NORMAL){
+ if(high)return;
+ for(HWND c=GetWindow(hwnd,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT)){
+  wchar_t cls[32]{};GetClassNameW(c,cls,32);
+  if(lstrcmpiW(cls,L"Static")==0)styleLabel(c,dipSize,weight,t.foreground,t.bg);
+ }
+}
 inline bool header(HWND hwnd,const PanelTheme& t,bool high){
  // Keep the native caption and controls in accessibility fallback mode.
  if(high)return true;
@@ -252,6 +419,7 @@ inline bool header(HWND hwnd,const PanelTheme& t,bool high){
  auto close=CreateWindowExW(0,L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,r.right-px(hwnd,35),px(hwnd,5),px(hwnd,30),px(hwnd,30),hwnd,reinterpret_cast<HMENU>(INT_PTR(closeId)),GetModuleHandleW(nullptr),nullptr);
  if(!label||!close){if(label)DestroyWindow(label);if(close)DestroyWindow(close);return false;}
  SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(state->titleFont),FALSE);
+ styleLabel(label,14.f,DWRITE_FONT_WEIGHT_SEMI_BOLD,t.foreground,t.bg);
  SetWindowSubclass(close,hoverButton,0xD4584,0);
  if(!SetWindowSubclass(hwnd,HeaderState::proc,0xD4585,reinterpret_cast<DWORD_PTR>(state.get()))){DestroyWindow(label);DestroyWindow(close);return false;}
  SetPropW(hwnd,L"Daste.DialogCustomHeader",reinterpret_cast<HANDLE>(INT_PTR(1)));

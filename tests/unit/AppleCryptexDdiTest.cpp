@@ -24,6 +24,17 @@ void testPinnedAssetTableAndCacheCheck() {
         }
     }
 
+    const auto mirrors = pinnedCryptexDdiMirrorBases();
+    assert(!mirrors.empty());
+    for (const wchar_t* base : mirrors) {
+        assert(base != nullptr);
+        const std::wstring_view sv(base);
+        assert(sv.starts_with(L"https://"));
+        assert(sv.find(L"dcec53989fa57695c2b3d3e11c2585f4735b2fef") != std::wstring_view::npos);
+        assert(sv.ends_with(L"/PersonalizedImages/Xcode_iOS_DDI_Cryptex/"));
+        assert(sv.find(L"/Restore/") == std::wstring_view::npos);
+    }
+
     const auto tmpDir = std::filesystem::temp_directory_path() / L"daste_cryptex_ddi_test";
     std::error_code ec;
     std::filesystem::remove_all(tmpDir, ec);

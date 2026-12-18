@@ -105,6 +105,7 @@ void launchWizard(HWND hwnd, int initialStep) {
     dlg.zh = language != 0;
     dlg.dark = darkAppearance;
     dlg.high = highContrast;
+    dlg.materialMode = dk::popupMaterialMode(materialPreference, materialMode);
     dlg.theme = palette;
     dlg.step = initialStep;
     const auto epW = dk::panel::PanelProfile::GetProfileString(L"DasteIPhoneSyncEndpoint", L"");

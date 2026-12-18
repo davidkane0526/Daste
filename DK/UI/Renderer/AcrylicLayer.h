@@ -53,8 +53,8 @@ class AcrylicLayer {
   gp.tint=static_cast<float>(nativeTint_);
   gp.systemLuminosity=static_cast<float>(nativeLuminosity_);
   gp.overlay=0.f;
-  gp.cornerRadiusDip=mainPanel_?static_cast<float>(dk::mainPanelCornerDip):8.f;
-  gp.blendPolicy=dk::material::BlendPolicy::DasteMultiLayer;
+  gp.cornerRadiusDip=mainPanel_?static_cast<float>(dk::mainPanelCornerDip):(customCornerDip_>0.f?customCornerDip_:8.f);
+  gp.blendPolicy=menuSurface_?dk::material::BlendPolicy::SingleLayerHost:dk::material::BlendPolicy::DasteMultiLayer;
   gp.flags=dark?dk::material::kGlassFlagDark:dk::material::kGlassFlagNone;
   return gp;
  }
@@ -78,6 +78,7 @@ class AcrylicLayer {
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
  bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;
  HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;bool mainPanel_=false;
+ float customCornerDip_=0.f;bool menuSurface_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
@@ -135,6 +136,9 @@ public:
   const bool ok=nativeSession_.update(makeNativeSessionParams(nativeDark_));
   if(ok)writeSessionDiagnostics(nativeRequestedMode_,nativeSession_.queryResult());
   return ok;
+ }
+ void configureMenuSurface(float cornerRadiusDip)noexcept{
+  customCornerDip_=cornerRadiusDip;menuSurface_=true;
  }
  void visible(bool value){lens_.visible(value);if(compositionAcrylicActive())nativeSession_.setVisible(value);}
  void reset(){
@@ -211,7 +215,7 @@ public:
     dk::material::EngineOptions opts{};
     opts.acrylicStrategy=dk::material::DesktopAcrylicStrategy::CalibratedComposition;
     opts.manageDwmFrame=true;
-    const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:dk::material::SurfaceRole::Other;
+    const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:(menuSurface_?dk::material::SurfaceRole::Menu:dk::material::SurfaceRole::Other);
     const bool ok=nativeSession_.attach(reinterpret_cast<std::uintptr_t>(hwnd_),role,materialKindFor(mode),makeNativeSessionParams(dark),opts);
     const auto res=nativeSession_.queryResult();
     nativeComposing_=ok&&(res.actual==dk::material::Backend::CompositionGlass);
@@ -231,7 +235,7 @@ public:
    dk::material::EngineOptions opts{};
    opts.acrylicStrategy=dk::material::DesktopAcrylicStrategy::DwmTransient;
    opts.manageDwmFrame=true;
-   const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:dk::material::SurfaceRole::Other;
+   const auto role=mainPanel_?dk::material::SurfaceRole::MainPanel:(menuSurface_?dk::material::SurfaceRole::Menu:dk::material::SurfaceRole::Other);
    const bool ok=nativeSession_.attach(reinterpret_cast<std::uintptr_t>(hwnd_),role,materialKindFor(mode),makeNativeSessionParams(dark),opts);
    nativeComposing_=false;
    const auto res=nativeSession_.queryResult();
@@ -260,9 +264,9 @@ public:
     // This is the same persistent scene in foreground and background.
     // No external SDK backdrop controller or Accent policy participates.
     lens_.reset();
-    lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10,false,mainPanel_);
+    lens_.attach(hwnd_,26.f,nativeRgb_,dark?12:10,false,mainPanel_,customCornerDip_,menuSurface_);
     if(!lens_.refracting()||!GetPropW(hwnd_,L"Daste.LiveBlurValue"))return false;
-   }else lens_.attach(hwnd_,0.f,0,0,false,mainPanel_);
+   }else lens_.attach(hwnd_,0.f,0,0,false,mainPanel_,customCornerDip_,menuSurface_);
    if(!lens_.refracting())return false;
    SetPropW(hwnd_,L"Daste.MaterialRequestedMode",reinterpret_cast<HANDLE>(INT_PTR(mode)));
    SetPropW(hwnd_,L"Daste.MaterialBackend",reinterpret_cast<HANDLE>(INT_PTR(static_cast<int>(mode==8?dk::material::Backend::CompositionGlass:dk::material::Backend::OpticalGlass))));
