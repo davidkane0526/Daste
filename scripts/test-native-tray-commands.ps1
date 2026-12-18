@@ -168,10 +168,14 @@ public static class DasteTrayFixture {
  // MB_OK is not guaranteed to expose IDOK as the control identifier.
  // Require exactly one visible button in a text-matched result dialog;
  // never use this rule for multi-choice or destructive confirmations.
+ // The custom dialog chrome (dialogChrome::closeId) adds a title-bar Close
+ // button that maps to the dialog's cancel/close result. It is window
+ // chrome, not one of the prompt's answer buttons.
+ public static bool ChromeClose(IntPtr h){return GetDlgCtrlID(h)==2389;}
  public static IntPtr SingleAcknowledgeButton(IntPtr dialog){
   IntPtr found=IntPtr.Zero;int count=0;
   EnumChildWindows(dialog,(h,l)=>{
-   if(Class(h)=="Button"&&IsWindowVisible(h)){++count;found=h;}
+   if(Class(h)=="Button"&&IsWindowVisible(h)&&!ChromeClose(h)){++count;found=h;}
    return true;
   },IntPtr.Zero);
   if(count!=1||!IsWindowEnabled(found))return IntPtr.Zero;
@@ -186,7 +190,7 @@ public static class DasteTrayFixture {
  // the two enabled buttons and confirm IDNO is the default (DM_GETDEFID).
  public static bool AboutChoices(IntPtr dialog){
   int count=0;
-  EnumChildWindows(dialog,(h,l)=>{if(Class(h)=="Button"&&IsWindowVisible(h))++count;return true;},IntPtr.Zero);
+  EnumChildWindows(dialog,(h,l)=>{if(Class(h)=="Button"&&IsWindowVisible(h)&&!ChromeClose(h))++count;return true;},IntPtr.Zero);
   if(count!=2||Button(dialog,6)==IntPtr.Zero||Button(dialog,7)==IntPtr.Zero)return false;
   return SendMessage(dialog,0x0400,IntPtr.Zero,(string)null).ToInt64()==0x534b0007; // DC_HASDEFID | IDNO
  }

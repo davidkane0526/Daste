@@ -132,7 +132,7 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
   dk_native::busy=false;if(backend_)backend_->shortcuts().refreshHistory();dk::historyCommitted();
   auto message=report.committed?L"Imported "+std::to_wstring(report.records)+L" records / "+std::to_wstring(report.formats)+L" formats. Original database retained.":std::wstring(L"Import rejected or failed. Existing history was not replaced. A previously imported source cannot be imported twice.");
   if(report.pendingDeleteFormats)message+=L"\nFormats pending deletion in Ditto (excluded): "+std::to_wstring(report.pendingDeleteFormats);
-  MessageBoxW(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
+  dk_native::prompt(IsWindow(importOwner_)?importOwner_:owner_,message.c_str(),L"Daste",MB_OK|(report.committed?MB_ICONINFORMATION:MB_ICONWARNING));importOwner_=nullptr;
  }
  void finishBufferRestore(bool warn=false)noexcept{
   if(owner_){KillTimer(owner_,restoreTimer);KillTimer(owner_,copyTimer);}bufferCopy_=BufferCopyPhase::idle;copyRestore_=false;copySaveOnly_=false;if(copyGroup_&&bufferCapture_)bufferCapture_->disarmGroupCapture();copyGroup_=0;groupSequence_=0;if(bufferWriter_)bufferWriter_->cancelPublication();bufferClipboard_.clear();restoreAt_=restoreDeadline_=0;if(warn)MessageBeep(MB_ICONWARNING);
@@ -514,14 +514,14 @@ public:
   try{
    if(!persistentSync_||!backend_)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"重置应用白名单、黑名单及内容排除规则为默认值？":L"Reset application allowlist, exclusion list, and content exclusions to defaults?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"重置应用白名单、黑名单及内容排除规则为默认值？":L"Reset application allowlist, exclusion list, and content exclusions to defaults?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    dk::sync::win::HistoryFile file(dk::win32::standalonePath());
    const dk::sync::AutoCapturePolicy defaults{L"*",{},true};
    if(!dk::win32::saveStandaloneNamedConsent(file,defaults,true)||!dk::win32::saveStandalonePolicy(file,defaults))return false;
    if(auto* book=backend_->applicationRules()){
     for(std::size_t i=0;i<dk::rules::slots;++i)book->replace(dk::rules::List::exclusions,i,u"");
    }
-   MessageBoxW(hwnd,chinese?L"过滤规则已重置。应用列表更改将在重启 Daste 后生效。":L"Filters reset. Application allowlist changes apply on next Daste restart.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,chinese?L"过滤规则已重置。应用列表更改将在重启 Daste 后生效。":L"Filters reset. Application allowlist changes apply on next Daste restart.",L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -609,7 +609,7 @@ public:
    if(!persistentSync_)return false;
    dk::sync::win::HistoryFile file(dk::win32::standalonePath());auto saved=dk::win32::loadStandalonePolicy(file);if(!saved)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   auto choose=MessageBoxW(hwnd,chinese?L"是否启用所有普通应用的本地多格式捕获？\n是：所有普通应用；否：设置指定应用列表；取消：保持不变。\n同步授权不变。":L"Enable all ordinary apps for local rich-format history?\nYes: all apps; No: choose an application allowlist; Cancel: no change.\nSync authorization is unchanged.",L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   auto choose=dk_native::prompt(hwnd,chinese?L"是否启用所有普通应用的本地多格式捕获？\n是：所有普通应用；否：设置指定应用列表；取消：保持不变。\n同步授权不变。":L"Enable all ordinary apps for local rich-format history?\nYes: all apps; No: choose an application allowlist; Cancel: no change.\nSync authorization is unchanged.",L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
    if(choose==IDCANCEL)return false;
    auto policy=*saved;
    if(choose==IDYES)policy.allowed=L"*";
@@ -621,7 +621,7 @@ public:
    policy.excluded=excludes;policy.images=true;
    if(!dk::sync::standalonePolicyValid(policy)||!dk::sync::localPolicyHasSources(dk::sync::windowsStandaloneCapturePolicy(policy)))return false;
    if(!dk::win32::saveStandaloneNamedConsent(file,policy,true)||!dk::win32::saveStandalonePolicy(file,policy))return false;
-   MessageBoxW(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,chinese?L"本地捕获规则已保存。请退出并重新启动 Daste 使其生效。":L"Local capture rules saved. Exit and restart Daste to apply them.",L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -642,19 +642,19 @@ public:
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    auto path=dk::win32::standalonePath();
    auto question=path+(chinese?L"\n\n是：备份数据库快照；否：按当前已启用的清理规则清理；取消：返回。":L"\n\nYes: create a database snapshot backup; No: run enabled retention rules; Cancel: return.");
-   const int answer=action==1?IDYES:action==2?IDNO:MessageBoxW(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
+   const int answer=action==1?IDYES:action==2?IDNO:dk_native::prompt(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
    if(answer==IDNO){
-    if(MessageBoxW(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
-    const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK);return true;
+    if(dk_native::prompt(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+    const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);dk_native::prompt(hwnd,result.c_str(),L"Daste",MB_OK);return true;
    }
    if(answer!=IDYES)return false;
    wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.lpstrTitle=chinese?L"备份 Daste 数据库":L"Daste backup database";ofn.Flags=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!runLocalFilePicker(ofn,true))return false;
    auto created=CreateFileW(destination,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-   if(created==INVALID_HANDLE_VALUE){MessageBoxW(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
+   if(created==INVALID_HANDLE_VALUE){dk_native::prompt(hwnd,L"Backup requires a new file. Existing files were not replaced.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    CloseHandle(created);
    auto name=dk::sync::host::hostUtf8(destination);const bool ok=name&&backend_->engineCompatibility().backupNativeHistory(*name);
-   MessageBoxW(hwnd,ok?(chinese?L"数据库快照已保存。通过“合并历史/恢复备份”可恢复条目，不覆盖当前数据库。":L"Snapshot saved. Use Merge history / restore backup to recover entries without replacing current history."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
+   dk_native::prompt(hwnd,ok?(chinese?L"数据库快照已保存。通过“合并历史/恢复备份”可恢复条目，不覆盖当前数据库。":L"Snapshot saved. Use Merge history / restore backup to recover entries without replacing current history."):(chinese?L"备份失败，原数据库未修改。":L"Backup failed; source unchanged."),L"Daste",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONWARNING));return ok;
   }catch(...){return false;}
  }
  bool importLocalPreferences(HWND hwnd)noexcept{
@@ -662,15 +662,15 @@ public:
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    // Explicitly choose the installed configuration or a portable file.
-   const auto sourceChoice=MessageBoxW(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   const auto sourceChoice=dk_native::prompt(hwnd,chinese?L"选择旧版设置来源。\n是：已安装版本（注册表）；否：便携版设置文件；取消：返回。":L"Choose legacy preferences source.\nYes: installed version (registry); No: portable settings file; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(sourceChoice!=IDYES&&sourceChoice!=IDNO)return false;
    struct RegistryHandle{HKEY key=nullptr;~RegistryHandle(){if(key)RegCloseKey(key);}} registry;
    wchar_t path[32768]{};
    if(sourceChoice==IDYES){
-    const auto installed=MessageBoxW(hwnd,chinese?L"选择已安装的旧版。\n是：Daste；否：Ditto；取消：返回。":L"Choose installed legacy version.\nYes: Daste; No: Ditto; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+    const auto installed=dk_native::prompt(hwnd,chinese?L"选择已安装的旧版。\n是：Daste；否：Ditto；取消：返回。":L"Choose installed legacy version.\nYes: Daste; No: Ditto; Cancel: return.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
     if(installed!=IDYES&&installed!=IDNO)return false;
     if(RegOpenKeyExW(HKEY_CURRENT_USER,installed==IDYES?L"Software\\Daste":L"Software\\Ditto",0,KEY_QUERY_VALUE,&registry.key)!=ERROR_SUCCESS){
-     MessageBoxW(hwnd,chinese?L"未找到所选版本的注册表设置。":L"Selected legacy registry settings were not found.",L"Daste",MB_OK|MB_ICONINFORMATION);return false;
+     dk_native::prompt(hwnd,chinese?L"未找到所选版本的注册表设置。":L"Selected legacy registry settings were not found.",L"Daste",MB_OK|MB_ICONINFORMATION);return false;
     }
    }else{
    OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=hwnd;
@@ -682,7 +682,7 @@ public:
    if(attr==INVALID_FILE_ATTRIBUTES||(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
    WIN32_FILE_ATTRIBUTE_DATA file{};if(!GetFileAttributesExW(path,GetFileExInfoStandard,&file)||file.nFileSizeHigh||file.nFileSizeLow>2u*1024u*1024u)return false;
    }
-   const auto choice=MessageBoxW(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。\n旧内容过滤规则和按应用设置的按键不会导入，请在启用捕获前重新配置。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.\nRecreate content exclusions and per-app keys before enabling capture. They are not imported.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
+   const auto choice=dk_native::prompt(hwnd,chinese?L"导入缺失的外观、粘贴偏好及快捷键？\n是：包含快捷键（重启后注册）；否：仅外观和粘贴；取消：不导入。\n已有设置不覆盖，不迁移授权、数据库路径、密码、同步及自动清理设置。源文件不修改。\n旧内容过滤规则和按应用设置的按键不会导入，请在启用捕获前重新配置。":L"Import missing appearance, paste preferences and hotkeys?\nYes: include hotkeys (registered on restart); No: appearance and paste only; Cancel: no import.\nExisting values are preserved. Consent, paths, credentials, sync and automatic retention are excluded. Source file stays unchanged.\nRecreate content exclusions and per-app keys before enabling capture. They are not imported.",L"Daste",MB_YESNOCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION);
    if(choice!=IDYES&&choice!=IDNO)return false;
    dk::sync::win::HistoryFile target(dk::win32::standalonePath());if(!dk::win32::standaloneIdentity(target))return false;
    dk::NativeSettingsStore prefs(target.path());dk::NativeSettingsStore::PreferencesReport report;
@@ -700,9 +700,9 @@ public:
    }
    report=prefs.importLegacyPreferences(values,choice==IDYES);
    }
-   if(!report.committed){MessageBoxW(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
+   if(!report.committed){dk_native::prompt(hwnd,chinese?L"配置导入失败，未写入任何设置。":L"Preferences import failed; no settings written.",L"Daste",MB_OK|MB_ICONWARNING);return false;}
    auto result=(chinese?std::wstring(L"已导入："):std::wstring(L"Imported: "))+std::to_wstring(report.imported)+(chinese?L"\n保留已有：":L"\nExisting kept: ")+std::to_wstring(report.existing)+(chinese?L"\n无效值：":L"\nInvalid values: ")+std::to_wstring(report.rejected)+(chinese?L"\n配置内快捷键冲突：":L"\nShortcut conflicts in profile: ")+std::to_wstring(report.shortcutConflicts)+(chinese?L"\n请重启 Daste，并在全局快捷键页面检查实际注册状态。":L"\nRestart Daste and check actual registration in Global hotkeys.");
-   MessageBoxW(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
+   dk_native::prompt(hwnd,result.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);return true;
   }catch(...){return false;}
  }
  bool openLocalImport(HWND hwnd)noexcept override{
@@ -711,7 +711,7 @@ public:
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
    wchar_t path[32768]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=path;ofn.nMaxFile=32768;ofn.lpstrFilter=L"Clipboard history or native backup (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=chinese?L"恢复 Daste 历史":L"Daste restore history";ofn.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!runLocalFilePicker(ofn,false))return false;
-   if(MessageBoxW(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"合并旧版历史或原生备份到当前数据库？源文件只读，现有条目不会被覆盖。不会恢复同步授权或旧设置。保留条目快捷键，已有冲突会显示在全局快捷键页面。可能保留重复条目。":L"Merge legacy history or native backup into the active profile? Source is read-only; existing entries are not overwritten. Sync authorization and old settings are not restored. Record shortcuts are retained; conflicts appear in Global hotkeys. Duplicate content may be retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto destination=dk::win32::standalonePath();const std::wstring source=path;
    resumeCapture_=backend_->captureControl().requested();backend_->captureControl().setRequested(false);dk_native::busy=true;importOwner_=hwnd;
    if(!SetTimer(owner_,importTimer,100,nullptr)){backend_->captureControl().setRequested(resumeCapture_);dk_native::busy=false;return false;}
@@ -746,11 +746,11 @@ public:
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   if(MessageBoxW(hwnd,chinese?L"永久删除全部未收藏且未置顶的历史条目？收藏、置顶及看板分组将保留。":L"Permanently delete all non-favorite, unpinned clipboard entries? Favorites, pinned clips, and pinboards are retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
+   if(dk_native::prompt(hwnd,chinese?L"永久删除全部未收藏且未置顶的历史条目？收藏、置顶及看板分组将保留。":L"Permanently delete all non-favorite, unpinned clipboard entries? Favorites, pinned clips, and pinboards are retained.",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
    const auto removed=backend_->engineCompatibility().deleteUnprotectedNativeHistory();
    dk::historyCommitted();
    const auto msg=(chinese?std::wstring(L"已删除未保护条目："):std::wstring(L"Unprotected entries removed: "))+std::to_wstring(removed);
-   MessageBoxW(hwnd,msg.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
+   dk_native::prompt(hwnd,msg.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
    return true;
   }catch(...){return false;}
  }
@@ -840,7 +840,7 @@ public:
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
    else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
    else if(cmd==5)dk_native::toggleCapture(owner_);
-   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))MessageBoxW(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
+   else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))dk_native::prompt(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
    else if(cmd==14)actionResult(dk_native::createNewClipDialog(owner_));
    else if(cmd==15)actionResult(dk_native::importClipFileDialog(owner_));
    else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
@@ -857,11 +857,11 @@ public:
     const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
     auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n%LOCALAPPDATA%\\Daste\\Diagnostics\n\n";
     about+=zh?L"打开本地诊断目录？\n分享前请检查文件。崩溃转储可能包含敏感信息。":L"Open the local diagnostics folder?\nReview files before sharing. Crash dumps may contain sensitive data.";
-    if(MessageBoxW(owner_,about.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)==IDYES){
+    if(dk_native::prompt(owner_,about.c_str(),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)==IDYES){
      const auto dir=std::filesystem::path(dk::diagnostics::dumpPath).parent_path();
      if(dk::diagnostics::logFile==INVALID_HANDLE_VALUE||!dk::diagnostics::ordinaryDirectory(dir.parent_path())||
         !dk::diagnostics::ordinaryDirectory(dir)||reinterpret_cast<INT_PTR>(ShellExecuteW(owner_,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
-      MessageBoxW(owner_,zh?L"无法打开本地诊断目录。":L"Could not open the local diagnostics folder.",L"Daste",MB_OK|MB_ICONWARNING);
+      dk_native::prompt(owner_,zh?L"无法打开本地诊断目录。":L"Could not open the local diagnostics folder.",L"Daste",MB_OK|MB_ICONWARNING);
     }
    }
  }
@@ -897,7 +897,7 @@ public:
    if(!shown){dk::NativeMenu::recordSystemFallback();cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);}
    DestroyMenu(popup);PostMessageW(owner_,WM_NULL,0,0);
    dispatchTrayCommand(cmd);
-  }catch(...){MessageBoxW(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
+  }catch(...){dk_native::prompt(owner_,L"Native panel operation failed.",L"Daste",MB_OK|MB_ICONWARNING);}
  }
  void close()noexcept override{
   if(netChangeHandle_){CancelMibChangeNotify2(netChangeHandle_);netChangeHandle_=nullptr;}
