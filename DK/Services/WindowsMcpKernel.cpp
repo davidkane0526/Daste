@@ -431,7 +431,7 @@ std::string buildKernelOverview(const McpKernelContext& ctx) {
     std::string explicitEp;
     if (ctx.backend) {
         auto& st = ctx.backend->settings();
-        privacyProtection = st.integer(u"DasteNativePrivacyProtection", 0) != 0;
+        privacyProtection = st.integer(u"DasteNativePrivacyProtection", 1) != 0;
         iphoneEnabled = st.integer(u"DasteIPhoneSyncEnabled", 0) != 0;
         explicitEp = u16ToUtf8(st.text(u"DasteIPhoneSyncEndpoint", u""));
         captureRequested = ctx.backend->captureControl().requested();
@@ -1070,7 +1070,7 @@ std::string buildSettingsDump(const McpKernelContext& ctx) {
     const auto histDb = activeHistoryDbUtf8(ctx);
     bool privacy = false;
     if (ctx.backend) {
-        privacy = ctx.backend->settings().integer(u"DasteNativePrivacyProtection", 0) != 0;
+        privacy = ctx.backend->settings().integer(u"DasteNativePrivacyProtection", 1) != 0;
     }
     std::ostringstream oss;
     oss << "{\"schemaVersion\":1"
