@@ -357,6 +357,193 @@ IPhoneProbeResult runUsb(bool pair) noexcept {
 struct LanInterface {
     ULONG ipv4Index = 0;
     ULONG ipv6Index = 0;
+    std::vector<in_addr> ipv4Addrs;
+    std::vector<in6_addr> ipv6LinkLocals;
+};
+
+bool matchesBase64DiscoveryTag(
+    const sync::apple::DiscoveryKey& key,
+    std::string_view identifier,
+    std::string_view tokenB64) noexcept {
+    sync::apple::DiscoveryTag tag{};
+    DWORD length = static_cast<DWORD>(tag.size());
+    if (tokenB64.size() != 8 ||
+        !CryptStringToBinaryA(tokenB64.data(), 8, CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT,
+                              tag.data(), &length, nullptr, nullptr) ||
+        length != tag.size()) {
+        return false;
+    }
+    return sync::apple::matchesDiscoveryTag(key, identifier, tag);
+}
+
+void appendValidIpv4Endpoint(
+    in_addr v4, std::uint16_t port, std::vector<IPhoneEndpoint>& out) {
+    const std::uint32_t hostOrder = ntohl(v4.s_addr);
+    const std::uint8_t top = static_cast<std::uint8_t>(hostOrder >> 24);
+    const bool isLinkLocal = ((hostOrder >> 16) == 0xa9feu);
+    if (top == 0 || top == 127 || top >= 224 || isLinkLocal) return;
+    IPhoneEndpoint ep;
+    auto* sin = reinterpret_cast<sockaddr_in*>(&ep.addr);
+    sin->sin_family = AF_INET;
+    sin->sin_addr = v4;
+    sin->sin_port = htons(port);
+    ep.addrLen = sizeof(sockaddr_in);
+    ep.port = port;
+    ep.isIpv4 = true;
+    char ipBuf[INET_ADDRSTRLEN]{};
+    if (InetNtopA(AF_INET, &v4, ipBuf, sizeof(ipBuf))) {
+        ep.display = std::string(ipBuf) + ":" + std::to_string(port);
+        out.push_back(std::move(ep));
+    }
+}
+
+void appendValidIpv6Endpoint(
+    const in6_addr& v6, std::uint16_t port, ULONG ipv6Index, std::vector<IPhoneEndpoint>& out) {
+    const bool isUnspecified = IN6_IS_ADDR_UNSPECIFIED(&v6);
+    const bool isLoopback = IN6_IS_ADDR_LOOPBACK(&v6);
+    const bool isMulticast = IN6_IS_ADDR_MULTICAST(&v6);
+    const bool isV4Mapped = IN6_IS_ADDR_V4MAPPED(&v6);
+    const bool isLinkLocal = IN6_IS_ADDR_LINKLOCAL(&v6);
+    if (isUnspecified || isLoopback || isMulticast || isV4Mapped || (isLinkLocal && ipv6Index == 0)) {
+        return;
+    }
+    IPhoneEndpoint ep;
+    auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ep.addr);
+    sin6->sin6_family = AF_INET6;
+    sin6->sin6_addr = v6;
+    sin6->sin6_port = htons(port);
+    sin6->sin6_scope_id = isLinkLocal ? ipv6Index : 0;
+    ep.addrLen = sizeof(sockaddr_in6);
+    ep.port = port;
+    ep.isIpv4 = false;
+    char ipBuf[INET6_ADDRSTRLEN]{};
+    if (InetNtopA(AF_INET6, &v6, ipBuf, sizeof(ipBuf))) {
+        ep.display = "[" + std::string(ipBuf) + "]:" + std::to_string(port);
+        out.push_back(std::move(ep));
+    }
+}
+
+std::string asciiLowerTrimDot(std::string_view s) {
+    while (!s.empty() && s.back() == '.') s.remove_suffix(1);
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c >= 'A' && c <= 'Z') out.push_back(static_cast<char>(c - 'A' + 'a'));
+        else out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+bool parseDnsName(std::span<const std::uint8_t> pkt, std::size_t& ioOff, std::string& outName) {
+    outName.clear();
+    std::size_t cur = ioOff;
+    bool jumped = false;
+    std::size_t nextOff = 0;
+    int jumps = 0;
+    while (cur < pkt.size()) {
+        const std::uint8_t len = pkt[cur];
+        if (len == 0) {
+            if (!jumped) nextOff = cur + 1;
+            ioOff = nextOff;
+            return true;
+        }
+        if ((len & 0xC0u) == 0xC0u) {
+            if (cur + 1 >= pkt.size() || ++jumps > 16) return false;
+            const std::size_t ptr = (static_cast<std::size_t>(len & 0x3Fu) << 8) | pkt[cur + 1];
+            if (ptr >= pkt.size()) return false;
+            if (!jumped) nextOff = cur + 2;
+            cur = ptr;
+            jumped = true;
+            continue;
+        }
+        if ((len & 0xC0u) != 0) return false;
+        ++cur;
+        if (cur + len > pkt.size()) return false;
+        if (!outName.empty()) {
+            if (outName.size() >= 255) return false;
+            outName.push_back('.');
+        }
+        if (outName.size() + len > 255) return false;
+        for (std::uint8_t i = 0; i < len; ++i) {
+            outName.push_back(static_cast<char>(pkt[cur + i]));
+        }
+        cur += len;
+    }
+    return false;
+}
+
+sync::apple::Bytes buildMdnsDnsQuery(
+    std::string_view qname, std::uint16_t qtype, bool unicastResponse) {
+    while (!qname.empty() && qname.front() == '.') qname.remove_prefix(1);
+    while (!qname.empty() && qname.back() == '.') qname.remove_suffix(1);
+    if (qname.empty() || qname.size() > 253) return {};
+
+    sync::apple::Bytes pkt(12, 0);
+    pkt[4] = 0;
+    pkt[5] = 1; // QDCOUNT = 1
+
+    std::size_t pos = 0;
+    while (pos < qname.size()) {
+        const std::size_t dot = qname.find('.', pos);
+        const std::size_t end = (dot == std::string_view::npos) ? qname.size() : dot;
+        const std::size_t labelLen = end - pos;
+        if (labelLen == 0 || labelLen > 63) return {};
+        pkt.push_back(static_cast<std::uint8_t>(labelLen));
+        for (std::size_t i = pos; i < end; ++i) {
+            pkt.push_back(static_cast<std::uint8_t>(qname[i]));
+        }
+        pos = (dot == std::string_view::npos) ? qname.size() : (dot + 1);
+    }
+    pkt.push_back(0);
+
+    const std::uint16_t qclass = unicastResponse ? 0x8001u : 0x0001u;
+    pkt.push_back(static_cast<std::uint8_t>((qtype >> 8) & 0xFFu));
+    pkt.push_back(static_cast<std::uint8_t>(qtype & 0xFFu));
+    pkt.push_back(static_cast<std::uint8_t>((qclass >> 8) & 0xFFu));
+    pkt.push_back(static_cast<std::uint8_t>(qclass & 0xFFu));
+    return pkt;
+}
+
+struct RawMdnsSocket {
+    SOCKET sock = INVALID_SOCKET;
+    LanInterface iface;
+    bool isIpv6 = false;
+    std::set<std::string> probedInstances;
+
+    RawMdnsSocket() = default;
+    RawMdnsSocket(const RawMdnsSocket&) = delete;
+    RawMdnsSocket& operator=(const RawMdnsSocket&) = delete;
+    RawMdnsSocket(RawMdnsSocket&& other) noexcept
+        : sock(other.sock), iface(std::move(other.iface)),
+          isIpv6(other.isIpv6), probedInstances(std::move(other.probedInstances)) {
+        other.sock = INVALID_SOCKET;
+    }
+    ~RawMdnsSocket() {
+        if (sock != INVALID_SOCKET) ::closesocket(sock);
+    }
+
+    bool sendMdnsQuery(std::span<const std::uint8_t> pkt) const noexcept {
+        if (sock == INVALID_SOCKET || pkt.empty()) return false;
+        if (!isIpv6) {
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_port = htons(5353);
+            dst.sin_addr.s_addr = htonl(0xE00000FBu); // 224.0.0.251
+            return ::sendto(sock, reinterpret_cast<const char*>(pkt.data()),
+                            static_cast<int>(pkt.size()), 0,
+                            reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) != SOCKET_ERROR;
+        }
+        sockaddr_in6 dst6{};
+        dst6.sin6_family = AF_INET6;
+        dst6.sin6_port = htons(5353);
+        dst6.sin6_addr.u.Byte[0] = 0xFF;
+        dst6.sin6_addr.u.Byte[1] = 0x02;
+        dst6.sin6_addr.u.Byte[15] = 0xFB; // ff02::fb
+        dst6.sin6_scope_id = iface.ipv6Index;
+        return ::sendto(sock, reinterpret_cast<const char*>(pkt.data()),
+                        static_cast<int>(pkt.size()), 0,
+                        reinterpret_cast<const sockaddr*>(&dst6), sizeof(dst6)) != SOCKET_ERROR;
+    }
 };
 
 struct DnsRequest;
@@ -367,6 +554,9 @@ struct PairingDiscovery {
     std::vector<IPhoneEndpoint> matches;
     std::set<std::string> seenEndpoints;
     std::set<std::string> startedResolves;
+    std::set<std::string> seenInstances;
+    std::set<std::string> mismatchedInstances;
+    bool matchedViaRaw = false;
     std::vector<std::unique_ptr<DnsRequest>> resolvers;
     ~PairingDiscovery() { SecureZeroMemory(key.data(), key.size()); }
 };
@@ -443,73 +633,34 @@ void WINAPI resolveCompleted(DWORD status, void* context, PDNS_SERVICE_INSTANCE 
                 }
                 if (!valid) break;
             }
-            sync::apple::DiscoveryTag tag{};
-            DWORD length = static_cast<DWORD>(tag.size());
-            if (valid && token.size() == 8 &&
-                CryptStringToBinaryA(token.data(), 8, CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT,
-                                     tag.data(), &length, nullptr, nullptr) &&
-                length == tag.size() &&
-                sync::apple::matchesDiscoveryTag(state->key, identifier, tag)) {
-                const std::uint16_t port = instance->wPort;
-                std::vector<IPhoneEndpoint> found;
+            if (valid && !identifier.empty() && token.size() == 8) {
+                if (matchesBase64DiscoveryTag(state->key, identifier, token)) {
+                    const std::uint16_t port = instance->wPort;
+                    std::vector<IPhoneEndpoint> found;
 
-                if (instance->ip4Address) {
-                    in_addr v4{};
-                    std::memcpy(&v4.s_addr, instance->ip4Address, 4);
-                    const std::uint32_t hostOrder = ntohl(v4.s_addr);
-                    const std::uint8_t top = static_cast<std::uint8_t>(hostOrder >> 24);
-                    const bool isLinkLocal = ((hostOrder >> 16) == 0xa9feu);
-                    if (top != 0 && top != 127 && top < 224 && !isLinkLocal) {
-                        IPhoneEndpoint ep;
-                        auto* sin = reinterpret_cast<sockaddr_in*>(&ep.addr);
-                        sin->sin_family = AF_INET;
-                        sin->sin_addr = v4;
-                        sin->sin_port = htons(port);
-                        ep.addrLen = sizeof(sockaddr_in);
-                        ep.port = port;
-                        ep.isIpv4 = true;
-                        char ipBuf[INET_ADDRSTRLEN]{};
-                        if (InetNtopA(AF_INET, &v4, ipBuf, sizeof(ipBuf))) {
-                            ep.display = std::string(ipBuf) + ":" + std::to_string(port);
-                            found.push_back(std::move(ep));
-                        }
+                    if (instance->ip4Address) {
+                        in_addr v4{};
+                        std::memcpy(&v4.s_addr, instance->ip4Address, 4);
+                        appendValidIpv4Endpoint(v4, port, found);
                     }
-                }
-                if (instance->ip6Address) {
-                    in6_addr v6{};
-                    std::memcpy(&v6.u.Byte, instance->ip6Address, 16);
-                    const bool isUnspecified = IN6_IS_ADDR_UNSPECIFIED(&v6);
-                    const bool isLoopback = IN6_IS_ADDR_LOOPBACK(&v6);
-                    const bool isMulticast = IN6_IS_ADDR_MULTICAST(&v6);
-                    const bool isV4Mapped = IN6_IS_ADDR_V4MAPPED(&v6);
-                    const bool isLinkLocal = IN6_IS_ADDR_LINKLOCAL(&v6);
-                    if (!isUnspecified && !isLoopback && !isMulticast && !isV4Mapped &&
-                        (!isLinkLocal || iface.ipv6Index != 0)) {
-                        IPhoneEndpoint ep;
-                        auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ep.addr);
-                        sin6->sin6_family = AF_INET6;
-                        sin6->sin6_addr = v6;
-                        sin6->sin6_port = htons(port);
-                        sin6->sin6_scope_id = isLinkLocal ? iface.ipv6Index : 0;
-                        ep.addrLen = sizeof(sockaddr_in6);
-                        ep.port = port;
-                        ep.isIpv4 = false;
-                        char ipBuf[INET6_ADDRSTRLEN]{};
-                        if (InetNtopA(AF_INET6, &v6, ipBuf, sizeof(ipBuf))) {
-                            ep.display = "[" + std::string(ipBuf) + "]:" + std::to_string(port);
-                            found.push_back(std::move(ep));
-                        }
+                    if (instance->ip6Address) {
+                        in6_addr v6{};
+                        std::memcpy(&v6.u.Byte, instance->ip6Address, 16);
+                        appendValidIpv6Endpoint(v6, port, iface.ipv6Index, found);
                     }
-                }
 
-                if (!found.empty()) {
+                    if (!found.empty()) {
+                        std::lock_guard lock(state->mutex);
+                        for (auto& ep : found) {
+                            if (state->seenEndpoints.insert(ep.display).second) {
+                                state->matches.push_back(std::move(ep));
+                            }
+                        }
+                        state->changed.notify_all();
+                    }
+                } else {
                     std::lock_guard lock(state->mutex);
-                    for (auto& ep : found) {
-                        if (state->seenEndpoints.insert(ep.display).second) {
-                            state->matches.push_back(std::move(ep));
-                        }
-                    }
-                    state->changed.notify_all();
+                    state->mismatchedInstances.insert(std::to_string(iface.ipv4Index) + "|" + identifier);
                 }
             }
         }
@@ -527,10 +678,13 @@ void WINAPI browseCompleted(DWORD status, void* context, PDNS_RECORD records) no
                 const auto* wname = record->Data.PTR.pNameHost;
                 const auto wlen = wcsnlen_s(wname, 256);
                 if (!wlen || wlen == 256) continue;
-                std::string key = std::to_string(iface.ipv4Index) + "|";
+                std::string instLower;
+                instLower.reserve(wlen);
                 for (std::size_t i = 0; i < wlen; ++i) {
-                    key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(wname[i]))));
+                    instLower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(wname[i]))));
                 }
+                state->seenInstances.insert(asciiLowerTrimDot(instLower));
+                std::string key = std::to_string(iface.ipv4Index) + "|" + instLower;
                 if (!state->startedResolves.insert(key).second) continue;
 
                 auto req = std::make_unique<DnsRequest>(std::wstring(wname, wlen), iface, state, false);
@@ -571,7 +725,31 @@ std::vector<LanInterface> activeLanInterfaces() {
         }
         const ULONG idx = adapter->IfIndex != 0 ? adapter->IfIndex : adapter->Ipv6IfIndex;
         if (idx == 0) continue;
-        result.push_back({idx, adapter->Ipv6IfIndex});
+        LanInterface lan;
+        lan.ipv4Index = idx;
+        lan.ipv6Index = adapter->Ipv6IfIndex;
+        for (auto* ua = adapter->FirstUnicastAddress; ua; ua = ua->Next) {
+            if (!ua->Address.lpSockaddr) continue;
+            if (ua->Address.lpSockaddr->sa_family == AF_INET) {
+                const in_addr v4 = reinterpret_cast<const sockaddr_in*>(ua->Address.lpSockaddr)->sin_addr;
+                const std::uint32_t hostOrder = ntohl(v4.s_addr);
+                const std::uint8_t top = static_cast<std::uint8_t>(hostOrder >> 24);
+                const bool isLinkLocal = ((hostOrder >> 16) == 0xa9feu);
+                if (top == 0 || top == 127 || top >= 224 || isLinkLocal) continue;
+                const bool dup = std::any_of(lan.ipv4Addrs.begin(), lan.ipv4Addrs.end(),
+                                             [&](const in_addr& a) { return a.s_addr == v4.s_addr; });
+                if (!dup) lan.ipv4Addrs.push_back(v4);
+            } else if (ua->Address.lpSockaddr->sa_family == AF_INET6 && lan.ipv6Index != 0) {
+                const in6_addr& v6 = reinterpret_cast<const sockaddr_in6*>(ua->Address.lpSockaddr)->sin6_addr;
+                if (!IN6_IS_ADDR_LINKLOCAL(&v6)) continue;
+                const bool dup = std::any_of(lan.ipv6LinkLocals.begin(), lan.ipv6LinkLocals.end(),
+                                             [&](const in6_addr& a) {
+                                                 return std::memcmp(&a, &v6, sizeof(in6_addr)) == 0;
+                                             });
+                if (!dup) lan.ipv6LinkLocals.push_back(v6);
+            }
+        }
+        result.push_back(std::move(lan));
     }
     return result;
 }
@@ -673,15 +851,188 @@ std::optional<IPhoneEndpoint> parseIPhoneEndpoint(
     }
 }
 
+sync::apple::Bytes buildMdnsPtrQuery(std::string_view qname, bool unicastResponse) {
+    return buildMdnsDnsQuery(qname, 12, unicastResponse);
+}
+
+std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint8_t> pkt) {
+    if (pkt.size() < 12) return {};
+    auto readU16 = [&](std::size_t off) -> std::uint16_t {
+        return static_cast<std::uint16_t>((static_cast<std::uint16_t>(pkt[off]) << 8) | pkt[off + 1]);
+    };
+    auto readU32 = [&](std::size_t off) -> std::uint32_t {
+        return (static_cast<std::uint32_t>(pkt[off]) << 24) |
+               (static_cast<std::uint32_t>(pkt[off + 1]) << 16) |
+               (static_cast<std::uint32_t>(pkt[off + 2]) << 8) |
+               static_cast<std::uint32_t>(pkt[off + 3]);
+    };
+
+    const std::uint16_t flags = readU16(2);
+    if ((flags & 0x8000u) == 0) return {}; // Responses only
+
+    const std::uint16_t qd = readU16(4);
+    const std::uint16_t an = readU16(6);
+    const std::uint16_t ns = readU16(8);
+    const std::uint16_t ar = readU16(10);
+    if (static_cast<std::uint32_t>(qd) + an + ns + ar > 128u) return {};
+
+    std::size_t off = 12;
+    std::string tmpName;
+    for (std::uint16_t i = 0; i < qd; ++i) {
+        if (!parseDnsName(pkt, off, tmpName) || off + 4 > pkt.size()) return {};
+        off += 4;
+    }
+
+    struct SrvEntry {
+        std::string instanceName;
+        std::string targetHost;
+        std::uint16_t port = 0;
+    };
+    struct TxtEntry {
+        std::string identifier;
+        std::string authTagB64;
+    };
+
+    std::vector<std::string> ptrTargets;
+    std::vector<std::string> instanceOrder;
+    std::set<std::string> seenInstanceKeys;
+    std::unordered_map<std::string, SrvEntry> srvMap;
+    std::unordered_map<std::string, TxtEntry> txtMap;
+    std::unordered_map<std::string, std::vector<in_addr>> aMap;
+    std::unordered_map<std::string, std::vector<in6_addr>> aaaaMap;
+
+    auto registerInstance = [&](std::string_view key, std::string_view display) {
+        if (!key.empty() && seenInstanceKeys.emplace(key).second) {
+            instanceOrder.emplace_back(display);
+        }
+    };
+
+    const std::uint32_t rrTotal = static_cast<std::uint32_t>(an) + ns + ar;
+    for (std::uint32_t i = 0; i < rrTotal; ++i) {
+        std::string rrName;
+        if (!parseDnsName(pkt, off, rrName) || off + 10 > pkt.size()) break;
+        const std::uint16_t rtype = readU16(off);
+        const std::uint32_t ttl = readU32(off + 4);
+        const std::uint16_t rdlen = readU16(off + 8);
+        off += 10;
+        if (off + rdlen > pkt.size()) break;
+        const std::size_t rdataOff = off;
+        off += rdlen;
+
+        if (ttl == 0) continue;
+        const std::string nameKey = asciiLowerTrimDot(rrName);
+
+        if (rtype == 12) { // PTR
+            std::size_t targetOff = rdataOff;
+            std::string ptrTarget;
+            if (parseDnsName(pkt.subspan(0, off), targetOff, ptrTarget) &&
+                nameKey == "_remotepairing._tcp.local") {
+                const std::string instKey = asciiLowerTrimDot(ptrTarget);
+                ptrTargets.push_back(ptrTarget);
+                registerInstance(instKey, ptrTarget);
+            }
+        } else if (rtype == 33 && rdlen >= 6) { // SRV
+            const std::uint16_t port = readU16(rdataOff + 4);
+            std::size_t targetOff = rdataOff + 6;
+            std::string targetHost;
+            if (port != 0 && parseDnsName(pkt.subspan(0, off), targetOff, targetHost)) {
+                srvMap[nameKey] = SrvEntry{rrName, targetHost, port};
+                if (nameKey.ends_with("._remotepairing._tcp.local")) {
+                    registerInstance(nameKey, rrName);
+                }
+            }
+        } else if (rtype == 16) { // TXT
+            TxtEntry txt;
+            bool ok = true;
+            std::size_t p = 0;
+            while (p < rdlen) {
+                const std::uint8_t itemLen = pkt[rdataOff + p];
+                ++p;
+                if (p + itemLen > rdlen) { ok = false; break; }
+                const std::string_view entry(
+                    reinterpret_cast<const char*>(pkt.data() + rdataOff + p), itemLen);
+                p += itemLen;
+                const std::size_t eq = entry.find('=');
+                if (eq == std::string_view::npos || eq == 0) continue;
+                const std::string keyLower = asciiLowerTrimDot(entry.substr(0, eq));
+                const std::string_view val = entry.substr(eq + 1);
+                std::string* target = nullptr;
+                if (keyLower == "identifier") target = &txt.identifier;
+                else if (keyLower == "authtag") target = &txt.authTagB64;
+                if (!target) continue;
+                if (!target->empty() || val.empty() || val.size() > 255) { ok = false; break; }
+                for (unsigned char ch : val) {
+                    if (ch < 33 || ch > 126) { ok = false; break; }
+                }
+                if (!ok) break;
+                *target = std::string(val);
+            }
+            if (ok && (!txt.identifier.empty() || !txt.authTagB64.empty())) {
+                txtMap[nameKey] = std::move(txt);
+                if (nameKey.ends_with("._remotepairing._tcp.local")) {
+                    registerInstance(nameKey, rrName);
+                }
+            }
+        } else if (rtype == 1 && rdlen == 4) { // A
+            in_addr v4{};
+            std::memcpy(&v4.s_addr, pkt.data() + rdataOff, 4);
+            aMap[nameKey].push_back(v4);
+        } else if (rtype == 28 && rdlen == 16) { // AAAA
+            in6_addr v6{};
+            std::memcpy(&v6.u.Byte, pkt.data() + rdataOff, 16);
+            aaaaMap[nameKey].push_back(v6);
+        }
+    }
+
+    (void)ptrTargets;
+    std::vector<MdnsParsedService> out;
+    out.reserve(instanceOrder.size());
+    for (const auto& instName : instanceOrder) {
+        const std::string instKey = asciiLowerTrimDot(instName);
+        MdnsParsedService svc;
+        svc.instanceName = instName;
+        if (const auto srvIt = srvMap.find(instKey); srvIt != srvMap.end()) {
+            svc.targetHost = srvIt->second.targetHost;
+            svc.port = srvIt->second.port;
+        }
+        if (const auto txtIt = txtMap.find(instKey); txtIt != txtMap.end()) {
+            svc.identifier = txtIt->second.identifier;
+            svc.authTagB64 = txtIt->second.authTagB64;
+        }
+        if (!svc.targetHost.empty()) {
+            const std::string hostKey = asciiLowerTrimDot(svc.targetHost);
+            if (const auto aIt = aMap.find(hostKey); aIt != aMap.end()) {
+                svc.ipv4s = aIt->second;
+            }
+            if (const auto aaaaIt = aaaaMap.find(hostKey); aaaaIt != aaaaMap.end()) {
+                svc.ipv6s = aaaaIt->second;
+            }
+        }
+        out.push_back(std::move(svc));
+    }
+    return out;
+}
+
 std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
-    int timeoutMs, const std::atomic_bool* cancel) noexcept {
+    int timeoutMs, const std::atomic_bool* cancel, IPhoneDiscoveryDiagnostics* outDiag) noexcept {
+    IPhoneDiscoveryDiagnostics diag;
+    auto writeDiag = [&] {
+        if (outDiag) *outDiag = diag;
+    };
     try {
         ensureWinsock();
         auto state = std::make_shared<PairingDiscovery>();
-        if (!loadAnyDiscoveryKey(state->key)) return {};
+        if (!loadAnyDiscoveryKey(state->key)) {
+            writeDiag();
+            return {};
+        }
 
         const auto ifaces = activeLanInterfaces();
-        if (ifaces.empty()) return {};
+        diag.lanInterfaceCount = static_cast<int>(ifaces.size());
+        if (ifaces.empty()) {
+            writeDiag();
+            return {};
+        }
 
         std::vector<std::unique_ptr<DnsRequest>> browsers;
         for (const auto& iface : ifaces) {
@@ -695,14 +1046,165 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
             req->pending = DnsServiceBrowse(&browse, &req->cancellation) == DNS_REQUEST_PENDING;
             if (req->pending) browsers.push_back(std::move(req));
         }
-        if (browsers.empty()) return {};
+        diag.dnsServiceBrowseStarted = static_cast<int>(browsers.size());
 
-        const auto hardDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        // Concurrently run ephemeral-port UDP 5353 mDNS QU queries directly on every active NIC
+        // in case Windows Dnscache/DnsServiceBrowse drops responses on Public/multi-NIC profiles.
+        std::vector<RawMdnsSocket> rawSockets;
+        const auto ptrQuery = buildMdnsPtrQuery("_remotepairing._tcp.local", true);
+        for (const auto& iface : ifaces) {
+            for (const in_addr v4 : iface.ipv4Addrs) {
+                SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                if (s == INVALID_SOCKET) continue;
+                BOOL reuse = TRUE;
+                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                sockaddr_in bindAddr{};
+                bindAddr.sin_family = AF_INET;
+                bindAddr.sin_addr = v4;
+                bindAddr.sin_port = 0;
+                in_addr mif = v4;
+                DWORD ttl = 255;
+                u_long nb = 1;
+                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&mif), sizeof(mif)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl)) == 0 &&
+                    ::ioctlsocket(s, FIONBIO, &nb) == 0) {
+                    RawMdnsSocket rs;
+                    rs.sock = s;
+                    rs.iface = iface;
+                    rs.isIpv6 = false;
+                    if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
+                    rawSockets.push_back(std::move(rs));
+                } else {
+                    ::closesocket(s);
+                }
+            }
+            for (const in6_addr& v6 : iface.ipv6LinkLocals) {
+                SOCKET s = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+                if (s == INVALID_SOCKET) continue;
+                BOOL reuse = TRUE;
+                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                sockaddr_in6 bindAddr{};
+                bindAddr.sin6_family = AF_INET6;
+                bindAddr.sin6_addr = v6;
+                bindAddr.sin6_scope_id = iface.ipv6Index;
+                DWORD ifIdx = iface.ipv6Index;
+                DWORD hops = 255;
+                u_long nb = 1;
+                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_IF, reinterpret_cast<const char*>(&ifIdx), sizeof(ifIdx)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, reinterpret_cast<const char*>(&hops), sizeof(hops)) == 0 &&
+                    ::ioctlsocket(s, FIONBIO, &nb) == 0) {
+                    RawMdnsSocket rs;
+                    rs.sock = s;
+                    rs.iface = iface;
+                    rs.isIpv6 = true;
+                    if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
+                    rawSockets.push_back(std::move(rs));
+                } else {
+                    ::closesocket(s);
+                }
+            }
+        }
+
+        if (browsers.empty() && rawSockets.empty()) {
+            writeDiag();
+            return {};
+        }
+
+        const auto startAt = std::chrono::steady_clock::now();
+        const auto hardDeadline = startAt + std::chrono::milliseconds(timeoutMs);
         auto waitUntil = hardDeadline;
         bool sawFirst = false;
+        bool retriedRaw = false;
+
+        auto pollRawSockets = [&] {
+            std::array<std::uint8_t, 4096> pktBuf{};
+            for (auto& rs : rawSockets) {
+                for (int reads = 0; reads < 32; ++reads) {
+                    if (cancel && cancel->load()) return;
+                    sockaddr_storage from{};
+                    int fromLen = sizeof(from);
+                    const int n = ::recvfrom(
+                        rs.sock, reinterpret_cast<char*>(pktBuf.data()),
+                        static_cast<int>(pktBuf.size()), 0,
+                        reinterpret_cast<sockaddr*>(&from), &fromLen);
+                    if (n <= 0) break;
+
+                    const auto parsed = parseMdnsResponsePacket(
+                        std::span<const std::uint8_t>(pktBuf.data(), static_cast<std::size_t>(n)));
+                    for (const auto& svc : parsed) {
+                        const std::string instKey = asciiLowerTrimDot(svc.instanceName);
+                        {
+                            std::lock_guard slock(state->mutex);
+                            if (!instKey.empty()) state->seenInstances.insert(instKey);
+                        }
+                        if ((svc.port == 0 || svc.identifier.empty() || svc.authTagB64.empty()) &&
+                            !instKey.empty() && rs.probedInstances.insert(instKey).second) {
+                            const auto anyQ = buildMdnsDnsQuery(svc.instanceName, 255, true);
+                            if (rs.sendMdnsQuery(anyQ)) ++diag.rawMdnsQueriesSent;
+                            continue;
+                        }
+                        if (svc.port == 0 || svc.identifier.empty() || svc.authTagB64.size() != 8) continue;
+
+                        if (!matchesBase64DiscoveryTag(state->key, svc.identifier, svc.authTagB64)) {
+                            std::lock_guard slock(state->mutex);
+                            state->mismatchedInstances.insert(
+                                std::to_string(rs.iface.ipv4Index) + "|" + svc.identifier);
+                            continue;
+                        }
+
+                        std::vector<IPhoneEndpoint> found;
+                        for (const in_addr v4 : svc.ipv4s) {
+                            appendValidIpv4Endpoint(v4, svc.port, found);
+                        }
+                        for (const in6_addr& v6 : svc.ipv6s) {
+                            appendValidIpv6Endpoint(v6, svc.port, rs.iface.ipv6Index, found);
+                        }
+                        if (found.empty()) {
+                            if (from.ss_family == AF_INET) {
+                                appendValidIpv4Endpoint(
+                                    reinterpret_cast<const sockaddr_in*>(&from)->sin_addr, svc.port, found);
+                            } else if (from.ss_family == AF_INET6) {
+                                appendValidIpv6Endpoint(
+                                    reinterpret_cast<const sockaddr_in6*>(&from)->sin6_addr,
+                                    svc.port, rs.iface.ipv6Index, found);
+                            }
+                        }
+                        if (!found.empty()) {
+                            std::lock_guard slock(state->mutex);
+                            state->matchedViaRaw = true;
+                            for (auto& ep : found) {
+                                if (state->seenEndpoints.insert(ep.display).second) {
+                                    state->matches.push_back(std::move(ep));
+                                }
+                            }
+                            state->changed.notify_all();
+                        }
+                    }
+                }
+            }
+        };
 
         std::unique_lock lock(state->mutex);
         while (std::chrono::steady_clock::now() < waitUntil && !(cancel && cancel->load())) {
+            lock.unlock();
+            pollRawSockets();
+            if (!retriedRaw &&
+                std::chrono::steady_clock::now() - startAt >= std::chrono::milliseconds(1200)) {
+                retriedRaw = true;
+                bool emptyNow = false;
+                {
+                    std::lock_guard qlock(state->mutex);
+                    emptyNow = state->matches.empty();
+                }
+                if (emptyNow) {
+                    for (const auto& rs : rawSockets) {
+                        if (rs.sendMdnsQuery(ptrQuery)) ++diag.rawMdnsQueriesSent;
+                    }
+                }
+            }
+            lock.lock();
             const bool hasV4 = std::any_of(state->matches.begin(), state->matches.end(),
                                            [](const IPhoneEndpoint& ep) { return ep.isIpv4; });
             if (hasV4) break;
@@ -711,11 +1213,15 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
                 waitUntil = std::min(hardDeadline,
                                      std::chrono::steady_clock::now() + std::chrono::milliseconds(750));
             }
-            state->changed.wait_for(lock, std::chrono::milliseconds(100));
+            state->changed.wait_for(lock, std::chrono::milliseconds(80));
         }
 
         auto result = state->matches;
+        diag.sawRemotePairingServices = static_cast<int>(state->seenInstances.size());
+        diag.authTagMismatches = static_cast<int>(state->mismatchedInstances.size());
+        diag.matchedViaRawMdns = state->matchedViaRaw;
         lock.unlock();
+        rawSockets.clear();
         browsers.clear();
         {
             std::lock_guard rlock(state->mutex);
@@ -725,8 +1231,11 @@ std::vector<IPhoneEndpoint> findPairedIPhoneEndpoints(
                          [](const IPhoneEndpoint& a, const IPhoneEndpoint& b) {
                              return a.isIpv4 && !b.isIpv4;
                          });
+        diag.matchedEndpoints = static_cast<int>(result.size());
+        writeDiag();
         return result;
     } catch (...) {
+        writeDiag();
         return {};
     }
 }
@@ -804,7 +1313,8 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
     }
 }
 
-IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) noexcept {
+IPhoneWifiVerifyResult verifyIPhoneOverWifi(
+    std::string_view explicitEndpoint, IPhoneDiscoveryDiagnostics* outDiag) noexcept {
     using Result = IPhoneWifiVerifyResult;
     try {
         const auto path = sync::apple::defaultPairingRecordPath();
@@ -819,7 +1329,7 @@ IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) n
             if (!parsed) return Result::noEndpoint;
             candidates.push_back(std::move(*parsed));
         } else {
-            candidates = findPairedIPhoneEndpoints(5000);
+            candidates = findPairedIPhoneEndpoints(5000, nullptr, outDiag);
             if (candidates.empty() && !rec.lastEndpoint.empty()) {
                 if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
                     candidates.push_back(std::move(*cached));
@@ -922,11 +1432,170 @@ IPhoneWifiVerifyResult verifyIPhoneOverWifi(std::string_view explicitEndpoint) n
     }
 }
 
+std::optional<IPhoneDdiInstallResult> installCryptexDdiOverUsb(
+    const sync::apple::IPhonePairingRecord& rec,
+    const std::filesystem::path& cacheDir,
+    const sync::apple::DdiProgressCallback& progress,
+    const std::atomic_bool* cancel) noexcept {
+    using Result = IPhoneDdiInstallResult;
+    using DdiSt = sync::apple::DdiInstallStatus;
+    try {
+        if (cancel && cancel->load(std::memory_order_acquire)) return Result::cancelled;
+
+        sync::apple::UsbOpenOptions opts;
+        opts.enableWifiConnections = true;
+        opts.timeoutMs = 4000;
+        auto opened = sync::apple::openUsbCoreDeviceProxy(opts);
+        if (opened.status != sync::apple::UsbCoreDeviceStatus::ok || !opened.proxy) {
+            return std::nullopt;
+        }
+
+        const auto& info = opened.proxy->info();
+        sync::apple::UserspaceTcpStack outerStack(
+            *opened.proxy, info.clientAddress, info.serverAddress, info.mtu, true);
+        if (!outerStack.valid()) return std::nullopt;
+
+        auto outerRsdStream = outerStack.connect(info.serverRsdPort, 6000);
+        if (!outerRsdStream) {
+            outerStack.stop();
+            return std::nullopt;
+        }
+        const auto outerRsd = sync::apple::performRsdHandshake(
+            *outerRsdStream, sync::apple::defaultRsdHostUuid(), 6000);
+        outerRsdStream->close();
+        if (!outerRsd) {
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        if (hasCoreDeviceServices(*outerRsd)) {
+            outerStack.stop();
+            return Result::alreadyInstalled;
+        }
+
+        const auto tsIt = outerRsd->services.find("com.apple.internal.dt.coredevice.untrusted.tunnelservice");
+        if (tsIt == outerRsd->services.end()) {
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        auto tsStream = outerStack.connect(tsIt->second.port, 6000);
+        if (!tsStream) {
+            outerStack.stop();
+            return std::nullopt;
+        }
+        sync::apple::RemoteXpcSession tsXpc(*tsStream);
+        if (!tsXpc.init(6000) || !tsXpc.recvRoot(6000)) {
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        sync::apple::XpcRpPairingTransport rpTx(tsXpc);
+        sync::apple::AppleRemotePairingClient rpClient;
+        const auto verifySt = rpClient.pairVerify(rpTx, rec, 6000);
+        if (verifySt == sync::apple::PairVerifyStatus::deviceIdentityMismatch ||
+            verifySt == sync::apple::PairVerifyStatus::deviceRejected) {
+            tsStream->close();
+            outerStack.stop();
+            return Result::deviceIdentityMismatch;
+        }
+        if (verifySt != sync::apple::PairVerifyStatus::ok) {
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        const auto tunnelPort = rpClient.createTcpListener(rpTx, GetCurrentProcessId(), 5000);
+        if (!tunnelPort) {
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        auto dataStream = outerStack.connect(*tunnelPort, 6000);
+        if (!dataStream) {
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        sync::apple::AppleTlsPskTunnel tlsTunnel(*dataStream);
+        if (!tlsTunnel.connect(rpClient.encryptionKey(), 8000)) {
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        TlsCarrier tlsCarrier(tlsTunnel);
+        sync::apple::UserspaceTcpStack innerStack(
+            tlsCarrier, tlsTunnel.info().clientAddress, tlsTunnel.info().serverAddress,
+            tlsTunnel.info().mtu, true);
+        if (!innerStack.valid()) {
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        auto authRsdStream = innerStack.connect(tlsTunnel.info().serverRsdPort, 6000);
+        if (!authRsdStream) {
+            innerStack.stop();
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+        const auto authRsd = sync::apple::performRsdHandshake(
+            *authRsdStream, sync::apple::defaultRsdHostUuid(), 6000);
+        authRsdStream->close();
+        if (!authRsd) {
+            innerStack.stop();
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return std::nullopt;
+        }
+
+        if (hasCoreDeviceServices(*authRsd)) {
+            innerStack.stop();
+            tlsTunnel.close();
+            tsStream->close();
+            outerStack.stop();
+            return Result::alreadyInstalled;
+        }
+
+        if (progress) {
+            try { progress("ddi_usb_connected", 48); } catch (...) {}
+        }
+        const auto ddiSt = sync::apple::installCryptexDdiOverRsd(
+            innerStack, *authRsd, cacheDir, progress, cancel);
+        innerStack.stop();
+        tlsTunnel.close();
+        tsStream->close();
+        outerStack.stop();
+
+        switch (ddiSt) {
+        case DdiSt::ok: return Result::installed;
+        case DdiSt::cancelled: return Result::cancelled;
+        case DdiSt::badManifest: return Result::badManifest;
+        case DdiSt::tssNetworkFailed: return Result::tssNetworkFailed;
+        case DdiSt::tssRejected: return Result::tssRejected;
+        case DdiSt::cryptexdUnavailable: return Result::cryptexdUnavailable;
+        default: return Result::installFailed;
+        }
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 IPhoneDdiInstallResult installIPhoneDdiOverWifi(
     std::string_view explicitEndpoint,
     bool allowDownload,
     const sync::apple::DdiProgressCallback& progress,
-    const std::atomic_bool* cancel) noexcept {
+    const std::atomic_bool* cancel,
+    IPhoneDiscoveryDiagnostics* outDiag) noexcept {
     using Result = IPhoneDdiInstallResult;
     using DdiSt = sync::apple::DdiInstallStatus;
     try {
@@ -946,13 +1615,21 @@ IPhoneDdiInstallResult installIPhoneDdiOverWifi(
         default: return Result::downloadFailed;
         }
 
+        // Prefer direct USB CoreDevice tunnel when connected so campus/enterprise AP isolation
+        // or mDNS filtering cannot block Step 3 DDI installation.
+        if (explicitEndpoint.empty()) {
+            if (const auto usbRes = installCryptexDdiOverUsb(rec, cacheDir, progress, cancel)) {
+                return *usbRes;
+            }
+        }
+
         std::vector<IPhoneEndpoint> candidates;
         if (!explicitEndpoint.empty()) {
             auto parsed = parseIPhoneEndpoint(explicitEndpoint, 49152);
             if (!parsed) return Result::noEndpoint;
             candidates.push_back(std::move(*parsed));
         } else {
-            candidates = findPairedIPhoneEndpoints(5000, cancel);
+            candidates = findPairedIPhoneEndpoints(5000, cancel, outDiag);
             if (candidates.empty() && !rec.lastEndpoint.empty()) {
                 if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
                     candidates.push_back(std::move(*cached));

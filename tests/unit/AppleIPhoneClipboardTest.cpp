@@ -1,6 +1,9 @@
 #include "WindowsIPhoneClipboard.h"
 #include "WindowsIPhoneProbe.h"
+#include "ApplePairingDiscoveryTag.h"
 #include "AppleRemoteXpc.h"
+#include <windows.h>
+#include <wincrypt.h>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -286,6 +289,141 @@ void testPhase1HelpersAndState() {
     (void)probeIPhoneEnvironment();
 }
 
+void pushDnsName(Bytes& out, std::string_view name) {
+    std::size_t pos = 0;
+    while (pos < name.size()) {
+        const std::size_t dot = name.find('.', pos);
+        const std::size_t end = (dot == std::string_view::npos) ? name.size() : dot;
+        out.push_back(static_cast<std::uint8_t>(end - pos));
+        for (std::size_t i = pos; i < end; ++i) {
+            out.push_back(static_cast<std::uint8_t>(name[i]));
+        }
+        pos = (dot == std::string_view::npos) ? name.size() : (dot + 1);
+    }
+    out.push_back(0);
+}
+
+void pushBe16(Bytes& out, std::uint16_t v) {
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+}
+
+void pushBe32(Bytes& out, std::uint32_t v) {
+    out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+}
+
+std::string base64Encode6(const DiscoveryTag& tag) {
+    char buf[16]{};
+    DWORD len = static_cast<DWORD>(sizeof(buf));
+    const BOOL ok = CryptBinaryToStringA(
+        tag.data(), static_cast<DWORD>(tag.size()),
+        CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, buf, &len);
+    assert(ok);
+    return std::string(buf, len);
+}
+
+void testMdnsQueryAndResponseParsing() {
+    // 1. Verify PTR query wire format (QU vs QM).
+    const auto qQu = buildMdnsPtrQuery("_remotepairing._tcp.local", true);
+    assert(qQu.size() > 12 + 4);
+    assert(qQu[4] == 0 && qQu[5] == 1);
+    assert(qQu[qQu.size() - 4] == 0 && qQu[qQu.size() - 3] == 12);
+    assert(qQu[qQu.size() - 2] == 0x80 && qQu[qQu.size() - 1] == 0x01);
+
+    const auto qQm = buildMdnsPtrQuery("_remotepairing._tcp.local", false);
+    assert(qQm[qQm.size() - 2] == 0x00 && qQm[qQm.size() - 1] == 0x01);
+
+    // 2. Construct an RFC 6762 mDNS response with PTR, compressed SRV, TXT, A, and AAAA.
+    const DiscoveryKey key{0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                           0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
+    const std::string ident = "test-device-id-01";
+    const auto tag = discoveryTag(key, ident);
+    const std::string authB64 = base64Encode6(tag);
+    assert(authB64.size() == 8);
+
+    Bytes pkt(12, 0);
+    pkt[2] = 0x84; // Response + AA
+    pkt[7] = 1;    // ANCOUNT = 1 (PTR)
+    pkt[11] = 4;   // ARCOUNT = 4 (SRV, TXT, A, AAAA)
+
+    // PTR: _remotepairing._tcp.local -> inst1._remotepairing._tcp.local
+    const std::uint16_t svcOff = static_cast<std::uint16_t>(pkt.size()); // offset of _remotepairing._tcp.local
+    pushDnsName(pkt, "_remotepairing._tcp.local");
+    pushBe16(pkt, 12);
+    pushBe16(pkt, 0x0001);
+    pushBe32(pkt, 4500);
+    const std::uint16_t instOff = static_cast<std::uint16_t>(pkt.size() + 2);
+    const std::string instLabel = "inst1";
+    const std::uint16_t ptrRdlen = static_cast<std::uint16_t>(1 + instLabel.size() + 2);
+    pushBe16(pkt, ptrRdlen);
+    pkt.push_back(static_cast<std::uint8_t>(instLabel.size()));
+    pkt.insert(pkt.end(), instLabel.begin(), instLabel.end());
+    pushBe16(pkt, static_cast<std::uint16_t>(0xC000u | svcOff)); // pointer to _remotepairing._tcp.local
+
+    // SRV: <ptr to instOff> -> My-iPhone.local:52142
+    pushBe16(pkt, static_cast<std::uint16_t>(0xC000u | instOff));
+    pushBe16(pkt, 33);
+    pushBe16(pkt, 0x8001);
+    pushBe32(pkt, 120);
+    const std::string hostName = "My-iPhone.local";
+    const std::uint16_t hostRdlen = static_cast<std::uint16_t>(6 + 1 + 9 + 1 + 5 + 1);
+    pushBe16(pkt, hostRdlen);
+    pushBe16(pkt, 0);
+    pushBe16(pkt, 0);
+    pushBe16(pkt, 52142);
+    const std::uint16_t hostOff = static_cast<std::uint16_t>(pkt.size());
+    pushDnsName(pkt, hostName);
+
+    // TXT: <ptr to instOff> -> identifier=... authTag=...
+    pushBe16(pkt, static_cast<std::uint16_t>(0xC000u | instOff));
+    pushBe16(pkt, 16);
+    pushBe16(pkt, 0x8001);
+    pushBe32(pkt, 4500);
+    const std::string t1 = "identifier=" + ident;
+    const std::string t2 = "authTag=" + authB64;
+    pushBe16(pkt, static_cast<std::uint16_t>(2 + t1.size() + t2.size()));
+    pkt.push_back(static_cast<std::uint8_t>(t1.size()));
+    pkt.insert(pkt.end(), t1.begin(), t1.end());
+    pkt.push_back(static_cast<std::uint8_t>(t2.size()));
+    pkt.insert(pkt.end(), t2.begin(), t2.end());
+
+    // A: <ptr to hostOff> -> 192.168.10.55
+    pushBe16(pkt, static_cast<std::uint16_t>(0xC000u | hostOff));
+    pushBe16(pkt, 1);
+    pushBe16(pkt, 0x8001);
+    pushBe32(pkt, 120);
+    pushBe16(pkt, 4);
+    pkt.insert(pkt.end(), {192, 168, 10, 55});
+
+    // AAAA: <ptr to hostOff> -> fe80::1234
+    pushBe16(pkt, static_cast<std::uint16_t>(0xC000u | hostOff));
+    pushBe16(pkt, 28);
+    pushBe16(pkt, 0x8001);
+    pushBe32(pkt, 120);
+    pushBe16(pkt, 16);
+    pkt.insert(pkt.end(), {0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x12, 0x34});
+
+    const auto svcs = parseMdnsResponsePacket(pkt);
+    assert(svcs.size() == 1);
+    assert(svcs[0].instanceName == "inst1._remotepairing._tcp.local");
+    assert(svcs[0].targetHost == "My-iPhone.local");
+    assert(svcs[0].port == 52142);
+    assert(svcs[0].identifier == ident);
+    assert(svcs[0].authTagB64 == authB64);
+    assert(svcs[0].ipv4s.size() == 1);
+    assert(ntohl(svcs[0].ipv4s[0].s_addr) == 0xC0A80A37u);
+    assert(svcs[0].ipv6s.size() == 1);
+    assert(svcs[0].ipv6s[0].u.Byte[0] == 0xFE && svcs[0].ipv6s[0].u.Byte[15] == 0x34);
+
+    // 3. Reject malformed packets and compression pointer loops safely.
+    assert(parseMdnsResponsePacket({}).empty());
+    Bytes loopPkt{0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xC0, 0x0C, 0, 12, 0, 1, 0, 0, 0, 10, 0, 0};
+    assert(parseMdnsResponsePacket(loopPkt).empty());
+}
+
 } // namespace
 
 int main() {
@@ -294,6 +432,7 @@ int main() {
     testPullReplyParsing();
     testSetRequestRoundTrip();
     testPhase1HelpersAndState();
+    testMdnsQueryAndResponseParsing();
     std::cout << "apple_iphone_clipboard_test PASSED\n";
     return 0;
 }

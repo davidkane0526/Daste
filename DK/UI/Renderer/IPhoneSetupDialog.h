@@ -105,9 +105,9 @@ struct IPhoneSetupDialog {
         } else if (step == 2) {
             set(guideText, tx(
                 L"Step 3: Prepare iOS Developer Disk Image (Cryptex1 DDI).\n"
-                L"Note: iPhone unloads DDI on every reboot. Downloads come from GitHub (doronz88/DeveloperDiskImage), verified by pinned SHA-256, and signed by Apple TSS (gs.apple.com).",
+                L"Note: Plugged-in USB cable is used first (unaffected by campus/router isolation); otherwise Wi-Fi is used. Downloaded from GitHub (SHA-256 verified) and signed by Apple TSS.",
                 L"步骤 3：准备 iOS 开发者服务镜像（Cryptex1 DDI）。\n"
-                L"说明：每次重启手机都会卸载 DDI。将从 GitHub（doronz88/DeveloperDiskImage）下载并经固定 SHA-256 校验，再通过 Apple TSS（gs.apple.com）签名安装。"));
+                L"说明：插着 USB 数据线时将优先通过 USB 直接安装（不受校园网/路由器隔离影响）；拔线后也可通过同一 Wi-Fi 安装。镜像从 GitHub 下载并经固定 SHA-256 校验，再通过 Apple TSS 签名。"));
             showBtn(btnPrimary, tx(L"Prepare & Install DDI", L"准备并安装开发者服务"));
             showBtn(btnSecondary, nullptr);
             showBtn(btnTertiary, nullptr);
@@ -200,6 +200,34 @@ struct IPhoneSetupDialog {
         });
     }
 
+    std::wstring formatNoEndpointDiagnostic(
+        const win32::IPhoneDiscoveryDiagnostics& diag, bool forDdiStep) const {
+        if (diag.sawRemotePairingServices > 0 && diag.authTagMismatches > 0) {
+            return tx(
+                L"Saw an iPhone on Wi-Fi, but its pairing discovery tag did not match this PC's pairing record. Return to Step 2 and re-pair via USB.",
+                L"已在当前 Wi-Fi 中收到 iPhone 的广播，但配对发现密钥（authTag）与本机配对记录不一致。请回到步骤 2 重新执行 USB 配对。");
+        }
+        if (diag.lanInterfaceCount == 0) {
+            return tx(
+                L"No active LAN interface detected. Connect Wi-Fi or plug in the USB cable and retry.",
+                L"未检测到可用的局域网网卡。请连接同一 Wi-Fi"
+                L"，或直接插上 USB 数据线重试。");
+        }
+        const std::wstring nicCount = std::to_wstring(diag.lanInterfaceCount);
+        if (forDdiStep) {
+            return zh
+                ? (L"未检测到 USB 数据线连接，且在 " + nicCount +
+                   L" 个活动网卡上均未收到手机的 mDNS 广播（常见原因：实验室/校园网开启 AP 隔离拦截组播、手机未亮屏解锁、或电脑与手机未处于同一网段）。建议直接插上 USB 数据线完成本步骤，或临时连手机热点重试。")
+                : (L"No USB-connected iPhone and 0 Wi-Fi CoreDevice broadcasts received across " + nicCount +
+                   L" adapter(s). Likely campus/office AP isolation blocking mDNS, different subnet, or locked screen. Plug in the USB cable to install DDI directly, or try an iPhone hotspot.");
+        }
+        return zh
+            ? (L"在当前 " + nicCount +
+               L" 个活动网卡上均未收到 iPhone 的 mDNS 广播。请保持 iPhone 解锁并确认与电脑在同一 Wi-Fi（建议将该 Wi-Fi 设为「专用网络」）；若在实验室/校园网环境下，可能是路由拦截了组播或开启了 AP 隔离，可切换手机热点排查。")
+            : (L"0 iPhone CoreDevice broadcasts received across " + nicCount +
+               L" adapter(s). Unlock your iPhone on the same Wi-Fi, set this Wi-Fi to Private, and check for campus/router AP isolation (try an iPhone hotspot to isolate).");
+    }
+
     void runDdiInstallAsync(HWND h) {
         if (busy.exchange(true)) return;
         const bool cached = sync::apple::isCryptexDdiCacheValid(sync::apple::defaultCryptexDdiCacheDir());
@@ -226,6 +254,7 @@ struct IPhoneSetupDialog {
                 std::wstring line;
                 if (stage == "ddi_cache_hit") line = tx(L"Cached DDI verified (SHA-256 OK)", L"本地 DDI 缓存 SHA-256 校验通过");
                 else if (stage == "ddi_downloading") line = tx(L"Downloading pinned DDI from GitHub mirror...", L"正在从镜像下载并校验 Cryptex1 DDI…");
+                else if (stage == "ddi_usb_connected") line = tx(L"Connected to iPhone over USB, preparing DDI mount...", L"已通过 USB 连接 iPhone，正在准备挂载开发者服务…");
                 else if (stage == "ddi_loading_assets") line = tx(L"Loading verified assets...", L"正在加载本地镜像资源…");
                 else if (stage == "ddi_reading_device_ids") line = tx(L"Reading device personalization IDs over Wi-Fi...", L"正在无线读取设备个性化参数…");
                 else if (stage == "ddi_signing_tss") line = tx(L"Requesting Cryptex1 signature from Apple TSS...", L"正在向 Apple TSS 服务器请求签名…");
@@ -235,14 +264,15 @@ struct IPhoneSetupDialog {
                 line += L" (" + std::to_wstring(pct) + L"%)";
                 setAsyncStatus(std::move(line));
             };
-            const auto r = win32::installIPhoneDdiOverWifi(explicitEndpoint, true, progressCb, &cancel);
+            win32::IPhoneDiscoveryDiagnostics diag{};
+            const auto r = win32::installIPhoneDdiOverWifi(explicitEndpoint, true, progressCb, &cancel, &diag);
             using R = win32::IPhoneDdiInstallResult;
             int adv = -1;
             std::wstring msg;
             switch (r) {
             case R::missingPairing: msg = tx(L"No pairing record. Complete Step 2 (USB Pair) first.", L"尚未配对，请先回到步骤 2 完成 USB 配对。"); break;
             case R::legacyPairingNeedsRepair: msg = tx(L"Legacy pairing record needs repair. Re-pair via USB.", L"旧版配对记录无法验证身份，请遗忘后重新 USB 配对。"); break;
-            case R::noEndpoint: msg = tx(L"Could not locate iPhone on Wi-Fi. Keep both on the same LAN and unlock iPhone.", L"未在当前 Wi-Fi 中找到这台 iPhone。请确认处于同一局域网并解锁手机。"); break;
+            case R::noEndpoint: msg = formatNoEndpointDiagnostic(diag, true); break;
             case R::tcpConnectFailed: msg = tx(L"Found iPhone but TCP connection failed (possible AP/client isolation or VPN TUN).", L"已发现 iPhone 但连接被拒（常见于校园网/公司网客户端隔离或 VPN TUN）。请尝试手机热点。"); break;
             case R::deviceIdentityMismatch: msg = tx(L"Peer identity mismatch! Refused connection for security.", L"无线对端身份签名不一致，已拒绝连接。请重新执行 USB 配对。"); break;
             case R::tunnelFailed:
@@ -276,13 +306,14 @@ struct IPhoneSetupDialog {
         refreshControls(h);
         if (worker.valid()) { try { worker.get(); } catch (...) {} }
         worker = std::async(std::launch::async, [this] {
-            const auto r = win32::verifyIPhoneOverWifi(explicitEndpoint);
+            win32::IPhoneDiscoveryDiagnostics diag{};
+            const auto r = win32::verifyIPhoneOverWifi(explicitEndpoint, &diag);
             using R = win32::IPhoneWifiVerifyResult;
             std::wstring msg;
             switch (r) {
             case R::missingPairing: msg = tx(L"No pairing record. Complete Step 2 first.", L"找不到配对记录，请先完成步骤 2（USB 配对）。"); break;
             case R::legacyPairingNeedsRepair: msg = tx(L"Legacy pairing record needs repair.", L"检测到旧版配对记录，请先遗忘后重新 USB 配对。"); break;
-            case R::noEndpoint: msg = tx(L"iPhone not found on current Wi-Fi. Confirm same LAN and unlock phone.", L"当前 Wi-Fi 中未发现这台 iPhone。请确认手机和电脑在同一局域网并解锁。"); break;
+            case R::noEndpoint: msg = formatNoEndpointDiagnostic(diag, false); break;
             case R::tcpConnectFailed: msg = tx(L"Found iPhone but TCP connection failed (AP isolation / VPN TUN). Try hotspot.", L"发现了 iPhone 但无法建立 TCP 连接（可能开启了 AP 隔离或电脑启用了 VPN TUN）。建议改用热点测试。"); break;
             case R::deviceIdentityMismatch: msg = tx(L"Peer identity mismatch! Connection refused.", L"无线身份校验失败：对端签名与配对记录不一致，已拒绝连接。"); break;
             case R::tunnelFailed: msg = tx(L"TLS-PSK tunnel setup failed.", L"身份通过但 TLS-PSK 加密隧道建立失败，请重试。"); break;
