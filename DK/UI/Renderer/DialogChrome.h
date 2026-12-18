@@ -5,13 +5,10 @@
 #include <memory>
 #include <algorithm>
 #include <cmath>
-#include <objidl.h> // COM interfaces required by GDI+ with WIN32_LEAN_AND_MEAN.
-#include <gdiplus.h>
 #include <d2d1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl/client.h>
-#pragma comment(lib,"gdiplus.lib")
 #pragma comment(lib,"d2d1.lib")
 #pragma comment(lib,"dwrite.lib")
 #include "LiquidGlass.h"
@@ -39,50 +36,53 @@ inline void rounded(HDC dc,RECT r,int radius,COLORREF color){
  SetDCBrushColor(dc,color);auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
  RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);SelectObject(dc,pen);SelectObject(dc,brush);
 }
-inline bool ensureGdiplus() noexcept {
- struct State {
-  ULONG_PTR token=0;
-  bool ok=false;
-  State() noexcept {
-   Gdiplus::GdiplusStartupInput input{};
-   ok=Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok;
+struct DwCache {
+ Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
+ Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
+ Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
+ Microsoft::WRL::ComPtr<ID2D1StrokeStyle> roundCap;
+ const wchar_t* family=nullptr;
+ bool ensure() noexcept {
+  if(!d2d&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf())))return false;
+  if(!target){
+   const auto props=D2D1::RenderTargetProperties(
+    D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),
+    0.f,0.f,D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,D2D1_FEATURE_LEVEL_DEFAULT);
+   if(FAILED(d2d->CreateDCRenderTarget(&props,target.GetAddressOf())))return false;
   }
- };
- static State state;
- return state.ok;
+  if(!dwrite&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))return false;
+  if(!roundCap){
+   const auto sp=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
+   d2d->CreateStrokeStyle(&sp,nullptr,0,roundCap.GetAddressOf());
+  }
+  if(!family){
+   family=L"Microsoft YaHei";
+   Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+   if(SUCCEEDED(dwrite->GetSystemFontCollection(fonts.GetAddressOf()))){
+    UINT32 index=0;BOOL exists=FALSE;
+    if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";
+   }
+  }
+  return true;
+ }
+};
+inline DwCache& dwCache() noexcept {
+ thread_local DwCache cache;
+ return cache;
+}
+inline UINT32 colorrefToRgb(COLORREF color) noexcept {
+ return (UINT32(GetRValue(color))<<16)|(UINT32(GetGValue(color))<<8)|UINT32(GetBValue(color));
 }
 inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float dipSize,DWRITE_FONT_WEIGHT weight,COLORREF color,UINT dpi,DWORD dtFlags) noexcept {
  if(!dc||!text||r.right<=r.left||r.bottom<=r.top)return false;
  if(len<0)len=lstrlenW(text);
  if(len<=0)return true;
- const float actualDpi=float(dpi?dpi:96u);
- struct Cache {
-  Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
-  Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
-  Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
-  bool ensure(){
-   if(!d2d&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf())))return false;
-   if(!target){
-    const auto props=D2D1::RenderTargetProperties(
-     D2D1_RENDER_TARGET_TYPE_DEFAULT,
-     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),
-     0.f,0.f,D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,D2D1_FEATURE_LEVEL_DEFAULT);
-    if(FAILED(d2d->CreateDCRenderTarget(&props,target.GetAddressOf())))return false;
-   }
-   if(!dwrite&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))return false;
-   return true;
-  }
- };
- thread_local Cache cache;
+ auto& cache=dwCache();
  if(!cache.ensure())return false;
- const wchar_t* family=L"Microsoft YaHei";
- Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
- if(SUCCEEDED(cache.dwrite->GetSystemFontCollection(fonts.GetAddressOf()))){
-  UINT32 index=0;BOOL exists=FALSE;
-  if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";
- }
+ const float actualDpi=float(dpi?dpi:96u);
  Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
- if(FAILED(cache.dwrite->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,dipSize,L"zh-CN",fmt.GetAddressOf())))return false;
+ if(FAILED(cache.dwrite->CreateTextFormat(cache.family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,dipSize,L"zh-CN",fmt.GetAddressOf())))return false;
  fmt->SetWordWrapping((dtFlags&DT_WORDBREAK)&&!(dtFlags&DT_SINGLELINE)?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
  fmt->SetTextAlignment((dtFlags&DT_CENTER)?DWRITE_TEXT_ALIGNMENT_CENTER:(dtFlags&DT_RIGHT)?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
  fmt->SetParagraphAlignment((dtFlags&DT_VCENTER)?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:(dtFlags&DT_BOTTOM)?DWRITE_PARAGRAPH_ALIGNMENT_FAR:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -94,9 +94,8 @@ inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float di
  if(FAILED(cache.target->BindDC(dc,&r)))return false;
  cache.target->SetDpi(actualDpi,actualDpi);
  cache.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
- const UINT32 rgbValue=(UINT32(GetRValue(color))<<16)|(UINT32(GetGValue(color))<<8)|UINT32(GetBValue(color));
  Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
- if(FAILED(cache.target->CreateSolidColorBrush(D2D1::ColorF(rgbValue,1.f),brush.GetAddressOf())))return false;
+ if(FAILED(cache.target->CreateSolidColorBrush(D2D1::ColorF(colorrefToRgb(color),1.f),brush.GetAddressOf())))return false;
  const float wDip=float(r.right-r.left)*96.f/actualDpi;
  const float hDip=float(r.bottom-r.top)*96.f/actualDpi;
  cache.target->BeginDraw();
@@ -105,20 +104,44 @@ inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float di
  if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
  return SUCCEEDED(hr);
 }
+inline bool roundedD2D(HDC dc,const RECT& r,int diameter,COLORREF color) noexcept {
+ if(!dc||r.right<=r.left||r.bottom<=r.top)return false;
+ auto& cache=dwCache();
+ if(!cache.ensure())return false;
+ if(FAILED(cache.target->BindDC(dc,&r)))return false;
+ cache.target->SetDpi(96.f,96.f);
+ cache.target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+ Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+ if(FAILED(cache.target->CreateSolidColorBrush(D2D1::ColorF(colorrefToRgb(color),1.f),brush.GetAddressOf())))return false;
+ const float w=float(r.right-r.left),h=float(r.bottom-r.top);
+ const float radius=(std::min)({float(diameter)*.5f,w*.5f,h*.5f});
+ cache.target->BeginDraw();
+ if(radius>0.f)cache.target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.f,0.f,w,h),radius,radius),brush.Get());
+ else cache.target->FillRectangle(D2D1::RectF(0.f,0.f,w,h),brush.Get());
+ const HRESULT hr=cache.target->EndDraw();
+ if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
+ return SUCCEEDED(hr);
+}
+inline bool drawCloseD2D(HDC dc,const RECT& r,int s,float strokeWidth,COLORREF ink) noexcept {
+ if(!dc||r.right<=r.left||r.bottom<=r.top||s<=0)return false;
+ auto& cache=dwCache();
+ if(!cache.ensure())return false;
+ if(FAILED(cache.target->BindDC(dc,&r)))return false;
+ cache.target->SetDpi(96.f,96.f);
+ cache.target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+ Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+ if(FAILED(cache.target->CreateSolidColorBrush(D2D1::ColorF(colorrefToRgb(ink),1.f),brush.GetAddressOf())))return false;
+ const float cx=float(r.right-r.left)*.5f,cy=float(r.bottom-r.top)*.5f,fs=float(s);
+ cache.target->BeginDraw();
+ cache.target->DrawLine(D2D1::Point2F(cx-fs,cy-fs),D2D1::Point2F(cx+fs,cy+fs),brush.Get(),strokeWidth,cache.roundCap.Get());
+ cache.target->DrawLine(D2D1::Point2F(cx+fs,cy-fs),D2D1::Point2F(cx-fs,cy+fs),brush.Get(),strokeWidth,cache.roundCap.Get());
+ const HRESULT hr=cache.target->EndDraw();
+ if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
+ return SUCCEEDED(hr);
+}
 // Solid windows can antialias directly against their known background.
 inline void roundedAA(HDC dc,RECT r,int diameter,COLORREF color){
- const float w=float(r.right-r.left),h=float(r.bottom-r.top);if(w<=0||h<=0)return;
- const float d=(std::min)({float(diameter),w,h});
- if(!ensureGdiplus()){rounded(dc,r,diameter,color);return;}
- Gdiplus::Graphics g(dc);if(g.GetLastStatus()!=Gdiplus::Ok){rounded(dc,r,diameter,color);return;}
- g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
- g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
- Gdiplus::SolidBrush brush(Gdiplus::Color(255,GetRValue(color),GetGValue(color),GetBValue(color)));
- if(d<=0){g.FillRectangle(&brush,float(r.left),float(r.top),w,h);return;}
- Gdiplus::GraphicsPath path;const float x=float(r.left),y=float(r.top);
- path.AddArc(x,y,d,d,180.f,90.f);path.AddArc(x+w-d,y,d,d,270.f,90.f);
- path.AddArc(x+w-d,y+h-d,d,d,0.f,90.f);path.AddArc(x,y+h-d,d,d,90.f,90.f);path.CloseFigure();
- g.FillPath(&brush,&path);
+ if(!roundedD2D(dc,r,diameter,color))rounded(dc,r,diameter,color);
 }
 inline constexpr UINT_PTR popupGlassId=0xD4581;
 struct KeyedGlass {
@@ -297,21 +320,7 @@ struct HeaderState{
     RECT body=r;const int inset=px(hwnd,2);InflateRect(&body,-inset,-inset);
     roundedControl(d->hwndItem,dc,body,px(hwnd,10),rgb(hot?self->theme.active:self->theme.toolbar),false);
     const int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2,s=px(hwnd,5);
-    bool paintedClose=false;
-    if(ensureGdiplus()){
-     Gdiplus::Graphics g(dc);
-     if(g.GetLastStatus()==Gdiplus::Ok){
-      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-      const COLORREF ink=rgb(self->theme.foreground);
-      Gdiplus::Pen pen(Gdiplus::Color(255,GetRValue(ink),GetGValue(ink),GetBValue(ink)),float((std::max)(1,px(hwnd,1))));
-      pen.SetStartCap(Gdiplus::LineCapRound);pen.SetEndCap(Gdiplus::LineCapRound);
-      g.DrawLine(&pen,float(x-s),float(y-s),float(x+s),float(y+s));
-      g.DrawLine(&pen,float(x+s),float(y-s),float(x-s),float(y+s));
-      paintedClose=true;
-     }
-    }
-    if(!paintedClose){
+    if(!drawCloseD2D(dc,r,s,float((std::max)(1,px(hwnd,1))),rgb(self->theme.foreground))){
      if(auto pen=CreatePen(PS_SOLID,(std::max)(1,px(hwnd,1)),rgb(self->theme.foreground))){
       auto old=SelectObject(dc,pen);
       MoveToEx(dc,x-s,y-s,nullptr);LineTo(dc,x+s+1,y+s+1);

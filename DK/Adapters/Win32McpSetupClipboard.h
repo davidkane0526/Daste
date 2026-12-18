@@ -94,7 +94,13 @@ public:
    if(!next.format||BCryptGenRandom(nullptr,next.stamp.data(),static_cast<ULONG>(next.stamp.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||
       !stamp.fill(next.stamp.data(),next.stamp.size())||!digest(text.data(),next.bytes,next.digest))return false;
   }
-  if(!data.fill(text.data(),next.bytes,sizeof(wchar_t))||!OpenClipboard(owner))return false;
+  if(!data.fill(text.data(),next.bytes,sizeof(wchar_t)))return false;
+  bool opened=false;
+  for(int attempt=0;attempt<5;++attempt){
+   if(OpenClipboard(owner)){opened=true;break;}
+   Sleep(10);
+  }
+  if(!opened)return false;
   struct Close{
    bool open=true;
    bool finish()noexcept{if(!CloseClipboard())return false;open=false;return true;}
