@@ -1054,6 +1054,8 @@ void WindowsIPhoneClipboard::publish(
             allowed = sync::sourceAllowed(policy_, checkSource);
         }
         if (!allowed) { syncTrace("publish.sourceRejected"); return; }
+        // Never send a clip that came from the phone back to it.
+        if (std::string_view(source.id).starts_with("iphone:")) { syncTrace("publish.fromPhone"); return; }
 
         const auto now = std::chrono::steady_clock::now();
         const auto projected = sync::projectAutoPayload(payload, false);
@@ -2014,29 +2016,43 @@ bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToCl
     }
     syncTrace(written ? "pull.wroteWindowsClipboard" : "pull.windowsClipboardWriteFailed",
               static_cast<long long>(text ? 1 : image ? 2 : 3));
-    if (!written) return true;
-    {
-        std::lock_guard lock(stateMutex_);
-        lastPullHash_ = clipboardHash;
-        lastPullAt_ = std::chrono::steady_clock::now();
-        hasLastPull_ = true;
+    // The clipboard and the history are separate results: a busy clipboard
+    // does not lose the clip from history.
+    if (written) {
+        {
+            std::lock_guard lock(stateMutex_);
+            lastPullHash_ = clipboardHash;
+            lastPullAt_ = std::chrono::steady_clock::now();
+            hasLastPull_ = true;
+        }
+        std::lock_guard dlock(diagMutex_);
+        ++pulledCount_;
     }
     std::string deviceName;
     {
         std::lock_guard dlock(diagMutex_);
-        ++pulledCount_;
         deviceName = diagDeviceName_;
     }
-    appendDiag(text ? "pull_applied" : image ? "pull_applied_image" : "pull_applied_file");
+    appendDiag(!written ? "pull_clipboard_write_failed"
+               : text ? "pull_applied" : image ? "pull_applied_image" : "pull_applied_file");
 
-    if (recordHistory_.load(std::memory_order_acquire)) {
+    // The clipboard write above carries "ignore" markers, so Daste's own capture
+    // skips it. Save the decoded content explicitly instead, as an iPhone clip.
+    if (!recordHistory_.load(std::memory_order_acquire)) {
+        appendDiag("history_skipped_disabled");
+    } else {
         const std::vector<std::uint8_t>* png =
             image && image->png.size() <= ClipboardPayload::maxBytes ? &image->png : nullptr;
         if (auto payload = iphoneHistoryPayload(text ? &*text : nullptr, png, file ? &*file : nullptr)) {
             const auto ms = static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count());
-            iphoneClipInbox.push({std::move(*payload), iphoneHistorySource(deviceName), ms});
+            iphoneClipInbox.push({std::move(*payload), iphoneHistorySource(deviceName), ms, listing.changeId});
+            syncTrace("pull.historyQueued");
+            appendDiag("history_queued");
+        } else {
+            syncTrace("pull.historySkipped");
+            appendDiag(image ? "history_skipped_image_too_large" : "history_skipped_payload");
         }
     }
     return true;

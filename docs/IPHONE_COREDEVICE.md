@@ -99,7 +99,7 @@ Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同
 
 ### 历史与来源筛选
 
-- 从 iPhone 收到的文本、图片（PNG ≤ 16 MB）、文件经 `iphoneClipInbox` 交给捕获工作线程写入本地历史，来源记为 `iphone:` + 百分号编码的设备名，卡片显示“iPhone · 设备名”。不进入多电脑同步，避免手机在电脑之间中转。暂停捕获、仅文本策略时不记录。
+- 以前收到的内容只写 Windows 剪贴板（带 `Clipboard Viewer Ignore`、`ExcludeClipboardContentFromMonitorProcessing`，Daste 捕获会跳过），所以从不进历史。现在写剪贴板后显式入库：从 iPhone 收到的文本、图片（PNG ≤ 16 MB）、文件经 `iphoneClipInbox` 交给捕获工作线程，先过 `prepareLocal`（大小上限、内容排除规则、所选格式）再 `saveLocal`（去重），同一手机变化（nonce + changeCount）重复送达只存一次。剪贴板和历史分开记诊断：`pull_applied` / `pull_clipboard_write_failed`，`history_queued` / `history_skipped_*`，`iphone_history_inserted` / `_duplicate` / `_skipped_rules` / `_skipped_paused` / `_failed`。来源为 `iphone:` 的条目不会再发回手机。写入本地历史，来源记为 `iphone:` + 百分号编码的设备名，卡片显示“iPhone · 设备名”。不进入多电脑同步，避免手机在电脑之间中转。暂停捕获、仅文本策略时不记录。
 - 高级搜索新增 `from:local`、`from:iphone`、`from:sync`、`from:sync:<设备 ID 前缀>`；筛选菜单有“同步来源”子菜单，列出本机、iPhone、所有其他电脑和每台已配对电脑。其他电脑的条目按 `sync:` 来源或接收回执识别（关闭“附加发送方”时也能识别）。旧版 Ditto 历史不支持来源筛选，返回空。
 
 ### 验证状态

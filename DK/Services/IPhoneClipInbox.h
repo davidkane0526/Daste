@@ -14,6 +14,9 @@ struct IPhoneInboxItem {
     ClipboardPayload payload;
     std::string source;
     std::uint64_t capturedAtMs = 0;
+    // The phone's pasteboard change (nonce and change count). A retried
+    // delivery of the same change is saved once.
+    std::string remoteEvent;
 };
 
 class IPhoneClipInbox {
@@ -43,9 +46,26 @@ public:
         return items_.empty();
     }
 
+    // Consumer side (capture worker): true the first time an event is seen.
+    bool firstDelivery(const std::string& event) noexcept {
+        if (event.empty()) return true;
+        try {
+            std::lock_guard lock(mutex_);
+            for (const auto& e : seen_) {
+                if (e == event) return false;
+            }
+            if (seen_.size() >= 64) seen_.pop_front();
+            seen_.push_back(event);
+            return true;
+        } catch (...) {
+            return true;
+        }
+    }
+
 private:
     mutable std::mutex mutex_;
     std::deque<IPhoneInboxItem> items_;
+    std::deque<std::string> seen_;
 };
 
 inline IPhoneClipInbox iphoneClipInbox;

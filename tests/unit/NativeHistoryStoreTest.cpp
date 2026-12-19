@@ -4,6 +4,7 @@
 #include "../../DK/Storage/NativeSettingsStore.h"
 #include "../../DK/Storage/NativeTrialJournal.h"
 #include "../../DK/Services/AutoCapturePolicy.h"
+#include "../../DK/Services/IPhoneClipInbox.h"
 #include "ArchiveImageFixtures.h"
 #include <algorithm>
 #include <cassert>
@@ -234,10 +235,34 @@ static void syncSourceFilter(const std::string& file){
   for(const auto& r:repo.queryLayers("? from:iphone",0,20,0).second.rows)assert(r.ownerExe=="iPhone \u00b7 Dave");
 }
 
+// A clip received from the iPhone is saved the way the capture worker does it:
+// prepareLocal (limits, rules, formats), then saveLocal (dedupe); a retried
+// delivery of the same phone change is dropped before it reaches the store.
+static void iphoneInboxSave(const std::string& file){
+  std::filesystem::remove(file);
+  NativeHistoryStore store(file);
+  ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{'D',0,'-',0,'4',0,0,0})==ClipboardPayloadStatus::ok);
+  IPhoneClipInbox inbox;
+  inbox.push({p,"iphone:%44%61%76%65",1000,"s:n:7"});
+  inbox.push({p,"iphone:%44%61%76%65",1001,"s:n:7"});
+  std::vector<LocalSaveStatus> results;
+  for(auto& item:inbox.drain()){
+   if(!inbox.firstDelivery(item.remoteEvent))continue;
+   LocalClipboardRecord record{std::move(item.payload),std::move(item.source),item.capturedAtMs};
+   assert(store.prepareLocal(record));
+   results.push_back(store.saveLocal(record).status);
+  }
+  assert(results.size()==1&&results[0]==LocalSaveStatus::inserted&&inbox.empty());
+  NativeHistoryRepository repo(file,true);
+  const auto rows=repo.queryLayers("? from:iphone",0,10,0).second.rows;
+  assert(rows.size()==1&&rows[0].summary=="D-4");
+}
+
 int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
  approvedTextOnly(base+"-one-card.db");
  syncSourceFilter(base+"-sources.db");
+ iphoneInboxSave(base+"-iphone.db");
  mixedCardClassification(base+"-mixed-card.db");
  archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);
