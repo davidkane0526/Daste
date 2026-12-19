@@ -111,6 +111,8 @@ if(BUILD_TESTING)
     tests/unit/AppleIPhoneClipboardTest.cpp
     DK/Services/WindowsIPhoneClipboard.cpp
     DK/Services/WindowsIPhoneProbe.cpp
+    DK/Services/IPhonePasteboardContent.cpp
+    DK/Services/WindowsImageTranscode.cpp
     DK/Sync/AppleCryptexDdi.cpp
     DK/Sync/AppleCrypto.cpp
     DK/Sync/AppleRemoteXpc.cpp
@@ -121,7 +123,7 @@ if(BUILD_TESTING)
   target_include_directories(apple_iphone_clipboard_test PRIVATE DK/Services DK/Sync DK/Core)
   target_compile_features(apple_iphone_clipboard_test PRIVATE cxx_std_20)
   target_compile_definitions(apple_iphone_clipboard_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-  target_link_libraries(apple_iphone_clipboard_test PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 ncrypt secur32 winhttp Threads::Threads)
+  target_link_libraries(apple_iphone_clipboard_test PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 ncrypt secur32 winhttp windowscodecs ole32 shell32 Threads::Threads)
   target_compile_options(apple_iphone_clipboard_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME apple_iphone_clipboard COMMAND apple_iphone_clipboard_test)
   add_executable(apple_cryptex_ddi_test

@@ -29,6 +29,8 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stdexcept>
+#include <thread>
 #include <unordered_map>
 
 // All iPhone USB (usbmuxd, lockdownd TLS, CoreDeviceProxy CDTunnel) and WLAN paths
@@ -1514,6 +1516,364 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStreamEx(
 std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
     const IPhoneEndpoint& endpoint, int timeoutMs, const std::atomic_bool* cancel) noexcept {
     return connectWinsockStreamEx(endpoint, timeoutMs, nullptr, cancel);
+}
+
+
+// ---------------- Staggered Wi-Fi dialing ----------------
+
+struct StaggeredTcpDialer::Pending {
+    SOCKET sock = INVALID_SOCKET;
+    IPhoneEndpoint endpoint;
+    std::chrono::steady_clock::time_point started{};
+    ~Pending() {
+        if (sock != INVALID_SOCKET) ::closesocket(sock);
+    }
+};
+
+StaggeredTcpDialer::StaggeredTcpDialer(const std::atomic_bool* cancel) noexcept
+    : StaggeredTcpDialer(cancel, Options{}) {}
+
+StaggeredTcpDialer::StaggeredTcpDialer(const std::atomic_bool* cancel, Options options) noexcept
+    : cancel_(cancel), options_(options) {
+    if (options_.staggerMs < 0) options_.staggerMs = 0;
+    if (options_.perEndpointMs < 100) options_.perEndpointMs = 100;
+    if (options_.totalMs < options_.perEndpointMs) options_.totalMs = options_.perEndpointMs;
+    if (options_.maxInFlight == 0) options_.maxInFlight = 1;
+    // select() is bounded by FD_SETSIZE (64 on Windows).
+    if (options_.maxInFlight > 48) options_.maxInFlight = 48;
+    ensureWinsock();
+}
+
+StaggeredTcpDialer::~StaggeredTcpDialer() = default;
+
+void StaggeredTcpDialer::add(const IPhoneEndpoint& endpoint) noexcept {
+    try {
+        if (endpoint.addrLen <= 0 || endpoint.display.empty()) return;
+        std::lock_guard lock(mutex_);
+        if (finished_) return;
+        incoming_.push_back(endpoint);
+    } catch (...) {
+    }
+}
+
+void StaggeredTcpDialer::finishAdding() noexcept {
+    std::lock_guard lock(mutex_);
+    finished_ = true;
+}
+
+StaggeredTcpDialer::Stats StaggeredTcpDialer::stats() const noexcept {
+    std::lock_guard lock(mutex_);
+    return stats_;
+}
+
+void StaggeredTcpDialer::drainIncoming() {
+    std::vector<IPhoneEndpoint> batch;
+    {
+        std::lock_guard lock(mutex_);
+        batch.swap(incoming_);
+    }
+    for (auto& ep : batch) {
+        if (addresses_.size() >= options_.maxAddresses) break;
+        auto known = std::find_if(addresses_.begin(), addresses_.end(),
+                                  [&](const IPhoneEndpoint& e) { return e.display == ep.display; });
+        if (known != addresses_.end()) {
+            // mDNS confirmed an address that was only cached: it is no longer a guess.
+            if (!ep.speculative && known->speculative) {
+                known->speculative = false;
+                for (auto& p : pending_) {
+                    if (p->endpoint.display == ep.display) p->endpoint.speculative = false;
+                }
+                for (auto& c : ready_) {
+                    if (c.endpoint.display == ep.display) c.endpoint.speculative = false;
+                }
+            }
+            continue;
+        }
+        if (!deadlineArmed_) {
+            deadlineArmed_ = true;
+            deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.totalMs);
+        }
+        addresses_.push_back(std::move(ep));
+        std::lock_guard lock(mutex_);
+        ++stats_.added;
+    }
+}
+
+void StaggeredTcpDialer::launchDue(std::chrono::steady_clock::time_point now) {
+    // Never start a new dial while a connected backup is already waiting.
+    while (nextIndex_ < addresses_.size() && ready_.empty() &&
+           pending_.size() < options_.maxInFlight &&
+           (pending_.empty() || now >= nextLaunch_)) {
+        const IPhoneEndpoint& ep = addresses_[nextIndex_++];
+        auto p = std::make_unique<Pending>();
+        p->endpoint = ep;
+        p->started = now;
+        nextLaunch_ = now + std::chrono::milliseconds(options_.staggerMs);
+        {
+            std::lock_guard lock(mutex_);
+            ++stats_.dialed;
+        }
+        p->sock = ::socket(ep.addr.ss_family, SOCK_STREAM, IPPROTO_TCP);
+        if (p->sock == INVALID_SOCKET) {
+            std::lock_guard lock(mutex_);
+            stats_.lastError = WSAGetLastError();
+            continue;
+        }
+        u_long nonBlocking = 1;
+        BOOL noDelay = TRUE;
+        ::setsockopt(p->sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
+        if (ioctlsocket(p->sock, FIONBIO, &nonBlocking) != 0) {
+            std::lock_guard lock(mutex_);
+            stats_.lastError = WSAGetLastError();
+            continue;
+        }
+        if (::connect(p->sock, reinterpret_cast<const sockaddr*>(&ep.addr), ep.addrLen) == 0) {
+            Connected c;
+            c.endpoint = ep;
+            c.stream = std::make_unique<WinsockByteStream>(p->sock, cancel_);
+            p->sock = INVALID_SOCKET;
+            ready_.push_back(std::move(c));
+            std::lock_guard lock(mutex_);
+            ++stats_.connected;
+            continue;
+        }
+        const int err = WSAGetLastError();
+        if (err != WSAEWOULDBLOCK) {
+            std::lock_guard lock(mutex_);
+            stats_.lastError = err;
+            if (err == WSAECONNREFUSED) ++stats_.refused;
+            continue;
+        }
+        pending_.push_back(std::move(p));
+        // Only stagger after a dial that is actually in flight.
+        if (pending_.size() == 1) nextLaunch_ = now + std::chrono::milliseconds(options_.staggerMs);
+    }
+}
+
+void StaggeredTcpDialer::reapPending(std::chrono::steady_clock::time_point now) {
+    if (pending_.empty()) return;
+    fd_set writable, errors;
+    FD_ZERO(&writable);
+    FD_ZERO(&errors);
+    for (const auto& p : pending_) {
+        FD_SET(p->sock, &writable);
+        FD_SET(p->sock, &errors);
+    }
+    timeval tv{0, 0};
+    const int n = ::select(0, nullptr, &writable, &errors, &tv);
+    std::vector<std::unique_ptr<Pending>> still;
+    still.reserve(pending_.size());
+    for (auto& p : pending_) {
+        bool done = false;
+        if (n > 0 && (FD_ISSET(p->sock, &writable) || FD_ISSET(p->sock, &errors))) {
+            int soError = 0;
+            int optLen = sizeof(soError);
+            const bool optOk = ::getsockopt(p->sock, SOL_SOCKET, SO_ERROR,
+                                            reinterpret_cast<char*>(&soError), &optLen) == 0;
+            if (optOk && soError == 0 && FD_ISSET(p->sock, &writable) && !FD_ISSET(p->sock, &errors)) {
+                Connected c;
+                c.endpoint = p->endpoint;
+                c.dialMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - p->started).count());
+                c.stream = std::make_unique<WinsockByteStream>(p->sock, cancel_);
+                p->sock = INVALID_SOCKET;
+                ready_.push_back(std::move(c));
+                std::lock_guard lock(mutex_);
+                ++stats_.connected;
+            } else {
+                std::lock_guard lock(mutex_);
+                stats_.lastError = soError ? soError : WSAECONNREFUSED;
+                if (stats_.lastError == WSAECONNREFUSED) ++stats_.refused;
+            }
+            done = true;
+        } else if (now - p->started >= std::chrono::milliseconds(options_.perEndpointMs) ||
+                   (deadlineArmed_ && now >= deadline_)) {
+            std::lock_guard lock(mutex_);
+            stats_.lastError = WSAETIMEDOUT;
+            ++stats_.timedOut;
+            done = true;
+        }
+        if (!done) still.push_back(std::move(p));
+    }
+    pending_.swap(still);
+}
+
+std::optional<StaggeredTcpDialer::Connected> StaggeredTcpDialer::next() noexcept {
+    try {
+        for (;;) {
+            if (cancel_ && cancel_->load(std::memory_order_acquire)) return std::nullopt;
+            drainIncoming();
+            const auto now = std::chrono::steady_clock::now();
+            if (deadlineArmed_ && now >= deadline_) {
+                pending_.clear();
+                // A socket that connected just before the deadline is still usable.
+                if (ready_.empty()) return std::nullopt;
+            }
+            if (!(deadlineArmed_ && now >= deadline_)) {
+                reapPending(now);
+                launchDue(now);
+            }
+            if (!ready_.empty()) {
+                Connected c = std::move(ready_.front());
+                ready_.erase(ready_.begin());
+                return c;
+            }
+            bool finished = false;
+            bool incoming = false;
+            {
+                std::lock_guard lock(mutex_);
+                finished = finished_;
+                incoming = !incoming_.empty();
+            }
+            if (finished && !incoming && pending_.empty() && nextIndex_ >= addresses_.size()) {
+                return std::nullopt;
+            }
+            // Wait for a dial to complete, the next stagger slot or new
+            // addresses from discovery, in slices short enough to see both.
+            int waitMs = 50;
+            if (!pending_.empty()) {
+                fd_set writable, errors;
+                FD_ZERO(&writable);
+                FD_ZERO(&errors);
+                for (const auto& p : pending_) {
+                    FD_SET(p->sock, &writable);
+                    FD_SET(p->sock, &errors);
+                }
+                if (nextIndex_ < addresses_.size()) {
+                    const auto untilLaunch = std::chrono::duration_cast<std::chrono::milliseconds>(nextLaunch_ - now).count();
+                    if (untilLaunch < waitMs) waitMs = static_cast<int>(untilLaunch < 1 ? 1 : untilLaunch);
+                }
+                timeval tv{0, waitMs * 1000};
+                ::select(0, nullptr, &writable, &errors, &tv);
+            } else {
+                Sleep(static_cast<DWORD>(waitMs > 20 ? 20 : waitMs));
+            }
+        }
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+// ---------------- mDNS announcement watcher ----------------
+
+bool IPhoneAnnouncementWatcher::start(std::function<void()> onSeen) noexcept {
+    try {
+        if (thread_.joinable() || !onSeen || !ensureWinsock()) return false;
+        sync::apple::DiscoveryKey probeKey{};
+        if (!loadAnyDiscoveryKey(probeKey)) return false;
+        SecureZeroMemory(probeKey.data(), probeKey.size());
+        std::vector<std::uintptr_t> sockets;
+        for (const auto& iface : activeLanInterfaces()) {
+            for (const in_addr v4 : iface.ipv4Addrs) {
+                SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                if (s == INVALID_SOCKET) continue;
+                BOOL reuse = TRUE;
+                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                sockaddr_in bindAddr{};
+                bindAddr.sin_family = AF_INET;
+                bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+                bindAddr.sin_port = htons(5353);
+                ip_mreq mreq{};
+                mreq.imr_multiaddr.s_addr = htonl(0xE00000FBu);
+                mreq.imr_interface = v4;
+                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&mreq), sizeof(mreq)) == 0) {
+                    sockets.push_back(static_cast<std::uintptr_t>(s));
+                } else {
+                    ::closesocket(s);
+                }
+            }
+            if (iface.ipv6Index != 0 && !iface.ipv6LinkLocals.empty()) {
+                SOCKET s = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+                if (s == INVALID_SOCKET) continue;
+                BOOL reuse = TRUE;
+                ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+                sockaddr_in6 bindAddr{};
+                bindAddr.sin6_family = AF_INET6;
+                bindAddr.sin6_port = htons(5353);
+                ipv6_mreq mreq6{};
+                mreq6.ipv6mr_multiaddr.u.Byte[0] = 0xFF;
+                mreq6.ipv6mr_multiaddr.u.Byte[1] = 0x02;
+                mreq6.ipv6mr_multiaddr.u.Byte[15] = 0xFB;
+                mreq6.ipv6mr_interface = iface.ipv6Index;
+                if (::bind(s, reinterpret_cast<const sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0 &&
+                    ::setsockopt(s, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&mreq6), sizeof(mreq6)) == 0) {
+                    sockets.push_back(static_cast<std::uintptr_t>(s));
+                } else {
+                    ::closesocket(s);
+                }
+            }
+            if (sockets.size() >= 24) break;
+        }
+        if (sockets.empty()) return false;
+        HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!stopEvent) {
+            for (auto s : sockets) ::closesocket(static_cast<SOCKET>(s));
+            return false;
+        }
+        stopEvent_ = stopEvent;
+        thread_ = std::thread([this, sockets = std::move(sockets), onSeen = std::move(onSeen)]() mutable {
+            run(std::move(sockets), std::move(onSeen));
+        });
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void IPhoneAnnouncementWatcher::stop() noexcept {
+    if (stopEvent_) SetEvent(static_cast<HANDLE>(stopEvent_));
+    if (thread_.joinable()) thread_.join();
+    if (stopEvent_) {
+        CloseHandle(static_cast<HANDLE>(stopEvent_));
+        stopEvent_ = nullptr;
+    }
+}
+
+void IPhoneAnnouncementWatcher::run(std::vector<std::uintptr_t> sockets, std::function<void()> onSeen) {
+    std::vector<WSAEVENT> events;
+    try {
+        sync::apple::DiscoveryKey key{};
+        if (!loadAnyDiscoveryKey(key)) throw std::runtime_error("key");
+        std::vector<HANDLE> handles;
+        handles.push_back(static_cast<HANDLE>(stopEvent_));
+        for (auto s : sockets) {
+            WSAEVENT ev = WSACreateEvent();
+            if (ev == WSA_INVALID_EVENT) continue;
+            if (WSAEventSelect(static_cast<SOCKET>(s), ev, FD_READ) != 0) {
+                WSACloseEvent(ev);
+                continue;
+            }
+            events.push_back(ev);
+            handles.push_back(ev);
+            if (handles.size() >= MAXIMUM_WAIT_OBJECTS) break;
+        }
+        std::array<std::uint8_t, 9000> buf{};
+        for (;;) {
+            const DWORD w = WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), FALSE, INFINITE);
+            if (w == WAIT_OBJECT_0 || w == WAIT_FAILED) break;
+            bool seen = false;
+            for (std::size_t i = 0; i < events.size(); ++i) {
+                WSAResetEvent(events[i]);
+                for (int reads = 0; reads < 32; ++reads) {
+                    const int n = ::recv(static_cast<SOCKET>(sockets[i]), reinterpret_cast<char*>(buf.data()),
+                                         static_cast<int>(buf.size()), 0);
+                    if (n <= 0) break;
+                    for (const auto& svc : parseMdnsResponsePacket(
+                             std::span<const std::uint8_t>(buf.data(), static_cast<std::size_t>(n)))) {
+                        if (svc.port != 0 && !svc.identifier.empty() && svc.authTagB64.size() == 8 &&
+                            matchesBase64DiscoveryTag(key, svc.identifier, svc.authTagB64)) {
+                            seen = true;
+                        }
+                    }
+                }
+            }
+            if (seen) onSeen();
+        }
+        SecureZeroMemory(key.data(), key.size());
+    } catch (...) {
+    }
+    for (auto ev : events) WSACloseEvent(ev);
+    for (auto s : sockets) ::closesocket(static_cast<SOCKET>(s));
 }
 
 namespace {

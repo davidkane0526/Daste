@@ -1,5 +1,6 @@
 #include "WindowsIPhoneClipboard.h"
 #include "WindowsIPhoneProbe.h"
+#include "WindowsImageTranscode.h"
 #include "../Core/TextModel.h"
 #include "../Sync/AppleCryptexDdi.h"
 #include "../Sync/AppleCrypto.h"
@@ -8,6 +9,7 @@
 #include "../Sync/AppleTlsPskTunnel.h"
 #include "../Sync/AppleUserspaceTcp.h"
 #include <windows.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -563,6 +565,166 @@ std::optional<std::string> extractInlineEntryText(const apple::XpcValue& entry) 
     return raw;
 }
 
+std::wstring utf8ToWide(std::string_view utf8) {
+    if (utf8.empty() || utf8.size() > 32767) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+HGLOBAL globalCopy(const void* data, std::size_t size) noexcept {
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, size ? size : 1);
+    if (!mem) return nullptr;
+    void* p = GlobalLock(mem);
+    if (!p) {
+        GlobalFree(mem);
+        return nullptr;
+    }
+    if (size) std::memcpy(p, data, size);
+    GlobalUnlock(mem);
+    return mem;
+}
+
+// Opens the clipboard for a short-lived message-only owner window, empties it
+// and marks the new content as already synced (Daste's own capture and
+// Windows clipboard history skip it), then lets `fill` add the formats.
+template <class Fill>
+bool writeWindowsClipboard(Fill&& fill) noexcept {
+    HWND owner = CreateWindowExW(
+        0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!owner) return false;
+    bool opened = false;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        if (OpenClipboard(owner)) {
+            opened = true;
+            break;
+        }
+        Sleep(15);
+    }
+    if (!opened) {
+        DestroyWindow(owner);
+        return false;
+    }
+    bool ok = false;
+    if (EmptyClipboard()) {
+        static const UINT cfIgnore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+        static const UINT cfExclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+        static const UINT cfCloud = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+        ok = setClipboardDwordFormat(cfIgnore, 1) && setClipboardDwordFormat(cfExclude, 1) &&
+             setClipboardDwordFormat(cfCloud, 0) && fill();
+    }
+    CloseClipboard();
+    DestroyWindow(owner);
+    return ok;
+}
+
+bool setClipboardBytes(UINT format, std::span<const std::uint8_t> bytes) noexcept {
+    if (!format) return false;
+    HGLOBAL mem = globalCopy(bytes.data(), bytes.size());
+    if (!mem) return false;
+    if (!SetClipboardData(format, mem)) {
+        GlobalFree(mem);
+        return false;
+    }
+    return true;
+}
+
+bool writeWindowsClipboardImage(const TranscodedImage& image) noexcept {
+    static const UINT cfPng = RegisterClipboardFormatW(L"PNG");
+    return writeWindowsClipboard([&] {
+        // CF_DIB for every Win32 program; "PNG" keeps transparency for those that read it.
+        const bool dib = setClipboardBytes(CF_DIB, image.dib);
+        const bool png = setClipboardBytes(cfPng, image.png);
+        return dib || png;
+    });
+}
+
+std::vector<std::uint8_t> dropFilesBytes(const std::wstring& path) {
+    std::vector<std::uint8_t> out(sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t), 0);
+    DROPFILES df{};
+    df.pFiles = sizeof(DROPFILES);
+    df.fWide = TRUE;
+    std::memcpy(out.data(), &df, sizeof(df));
+    std::memcpy(out.data() + sizeof(DROPFILES), path.data(), path.size() * sizeof(wchar_t));
+    return out;
+}
+
+bool writeWindowsClipboardFile(const std::wstring& path) noexcept {
+    static const UINT cfDropEffect = RegisterClipboardFormatW(L"Preferred DropEffect");
+    const auto drop = dropFilesBytes(path);
+    return writeWindowsClipboard([&] {
+        const bool files = setClipboardBytes(CF_HDROP, drop);
+        if (files) setClipboardDwordFormat(cfDropEffect, 1 /* DROPEFFECT_COPY */);
+        return files;
+    });
+}
+
+std::wstring receivedFilesDirectory() {
+    PWSTR base = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &base)) && base) {
+        dir = base;
+        CoTaskMemFree(base);
+    }
+    if (dir.empty()) return {};
+    for (const wchar_t* part : {L"\\Daste", L"\\iPhone", L"\\Received"}) {
+        dir += part;
+        if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    }
+    const DWORD attr = GetFileAttributesW(dir.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        return {};
+    }
+    return dir;
+}
+
+// Writes a file the phone sent under a fresh name ("name (2).ext" when taken).
+// CREATE_NEW never replaces an existing file.
+std::optional<std::wstring> saveReceivedFile(std::string_view safeUtf8Name, std::span<const std::uint8_t> bytes) {
+    const auto dir = receivedFilesDirectory();
+    const auto name = utf8ToWide(safeUtf8Name);
+    if (dir.empty() || name.empty()) return std::nullopt;
+    const auto dot = name.rfind(L'.');
+    const std::wstring stem = dot == std::wstring::npos ? name : name.substr(0, dot);
+    const std::wstring ext = dot == std::wstring::npos ? std::wstring{} : name.substr(dot);
+    for (int n = 1; n <= 200; ++n) {
+        const std::wstring path = dir + L"\\" + (n == 1 ? name : stem + L" (" + std::to_wstring(n) + L")" + ext);
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) continue;
+            return std::nullopt;
+        }
+        bool ok = true;
+        std::size_t done = 0;
+        while (ok && done < bytes.size()) {
+            DWORD wrote = 0;
+            const DWORD chunk = static_cast<DWORD>((std::min)(bytes.size() - done, std::size_t(1) << 20));
+            ok = WriteFile(h, bytes.data() + done, chunk, &wrote, nullptr) && wrote == chunk;
+            done += wrote;
+        }
+        ok = ok && FlushFileBuffers(h);
+        CloseHandle(h);
+        if (!ok) {
+            DeleteFileW(path.c_str());
+            return std::nullopt;
+        }
+        return path;
+    }
+    return std::nullopt;
+}
+
+bool differentChange(const PasteboardListing& a, const PasteboardListing& b) noexcept {
+    return !a.changeId.empty() && !b.changeId.empty() && a.changeId != b.changeId;
+}
+
+int transferTimeoutMs(std::uint64_t bytes) noexcept {
+    // At least 1 MiB/s on top of a fixed 30 s, as CopiaGo allows for slow links.
+    const std::uint64_t ms = 30000 + (bytes / (1024 * 1024) + 1) * 1000;
+    return static_cast<int>((std::min<std::uint64_t>)(ms, 600000));
+}
+
 } // namespace
 
 std::string_view PlistStringMap::find(std::string_view key) const noexcept {
@@ -634,6 +796,12 @@ PullReplyInfo parsePasteboardPullReply(const apple::XpcValue& reply) {
                 info.textUtf8 = std::move(*text);
                 info.status = PullReplyStatus::ok;
                 return info;
+            }
+            if (!entry->find("data") && !info.textSizeHint) {
+                if (const auto* size = entry->find("size")) {
+                    if (auto u = size->asUnsigned()) info.textSizeHint = *u;
+                    else if (auto si = size->asSigned(); si && *si > 0) info.textSizeHint = static_cast<std::uint64_t>(*si);
+                }
             }
         }
     }
@@ -744,7 +912,7 @@ void WindowsIPhoneClipboard::stop() noexcept {
 
     {
         std::lock_guard lock(pushMutex_);
-        pendingPushUtf8_.reset();
+        pendingPush_.reset();
     }
     pushCv_.notify_all();
     {
@@ -763,7 +931,7 @@ void WindowsIPhoneClipboard::setSendEnabled(bool enabled) noexcept {
     sendEnabled_.store(enabled, std::memory_order_release);
     if (!enabled) {
         std::lock_guard lock(pushMutex_);
-        pendingPushUtf8_.reset();
+        pendingPush_.reset();
     }
     appendDiag("toggle_send", enabled ? 1 : 0);
 }
@@ -855,6 +1023,18 @@ IPhoneSyncSnapshot WindowsIPhoneClipboard::snapshot() const {
     return out;
 }
 
+void WindowsIPhoneClipboard::queuePush(IPhonePushItem item) noexcept {
+    try {
+        {
+            std::lock_guard lock(pushMutex_);
+            pendingPush_ = std::move(item);
+            pushGeneration_.fetch_add(1, std::memory_order_acq_rel);
+        }
+        pushCv_.notify_all();
+    } catch (...) {
+    }
+}
+
 void WindowsIPhoneClipboard::publish(
     const sync::CaptureSource& source, const ClipboardPayload& payload) noexcept {
     try {
@@ -875,8 +1055,40 @@ void WindowsIPhoneClipboard::publish(
         }
         if (!allowed) { syncTrace("publish.sourceRejected"); return; }
 
+        const auto now = std::chrono::steady_clock::now();
         const auto projected = sync::projectAutoPayload(payload, false);
-        if (!projected) { syncTrace("publish.notText"); return; }
+        if (!projected) {
+            // No text: an image copied on the PC goes to the phone as PNG.
+            // Images never come from privacy-marked sources (the pipeline only
+            // forwards those as text), so no extra privacy check is needed here.
+            if (source.privacyExcluded) { syncTrace("publish.notText"); return; }
+            IPhonePushItem item;
+            item.kind = IPhonePushItem::Kind::png;
+            item.uti = "public.png";
+            if (const auto* p = payload.find(ClipboardFormatId::png);
+                p && sniffImageContainer(p->bytes) == ImageContainer::png) {
+                item.bytes = p->bytes;
+            } else if (const auto* d = payload.find(ClipboardFormatId::dibV5)) {
+                item.dib = d->bytes;
+            } else if (const auto* d2 = payload.find(ClipboardFormatId::dib)) {
+                item.dib = d2->bytes;
+            }
+            if ((item.bytes.empty() && item.dib.empty()) || item.bytes.size() > kMaxPushedFileBytes) {
+                syncTrace("publish.notText");
+                return;
+            }
+            if (!item.bytes.empty()) {
+                const auto hash = apple::crypto::sha256(item.bytes);
+                std::lock_guard lock(stateMutex_);
+                if (hash && hasLastPull_ && *hash == lastPullHash_ && (now - lastPullAt_) < echoSuppressionWindow) {
+                    syncTrace("publish.echoSuppressed");
+                    return;
+                }
+            }
+            syncTrace("publish.queued.image.bytes", static_cast<long long>(item.bytes.size() + item.dib.size()));
+            queuePush(std::move(item));
+            return;
+        }
         const auto& bytes = projected->formats().front().bytes;
         std::span<const std::uint8_t> text;
         for (std::size_t offset = 0; offset + 1 < bytes.size(); offset += 2) {
@@ -894,7 +1106,6 @@ void WindowsIPhoneClipboard::publish(
             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(utf8->data()), utf8->size()));
         if (!hash) return;
 
-        const auto now = std::chrono::steady_clock::now();
         {
             std::lock_guard lock(stateMutex_);
             if (hasLastPull_ && *hash == lastPullHash_ &&
@@ -905,13 +1116,63 @@ void WindowsIPhoneClipboard::publish(
         }
 
         syncTrace("publish.queued.bytes", static_cast<long long>(utf8->size()));
-        {
-            std::lock_guard lock(pushMutex_);
-            pendingPushUtf8_ = std::move(*utf8);
-            pushGeneration_.fetch_add(1, std::memory_order_acq_rel);
-        }
-        pushCv_.notify_all();
+        IPhonePushItem item;
+        item.kind = IPhonePushItem::Kind::text;
+        item.textUtf8 = std::move(*utf8);
+        queuePush(std::move(item));
     } catch (...) {
+    }
+}
+
+bool WindowsIPhoneClipboard::sendFile(const std::wstring& path) noexcept {
+    try {
+        if (!running_.load(std::memory_order_acquire) || stopRequested_.load(std::memory_order_acquire) ||
+            path.empty() || path.size() > 32767) {
+            return false;
+        }
+        const DWORD attr = GetFileAttributesW(path.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT |
+                                                        FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_OFFLINE))) {
+            return false;
+        }
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER size{};
+        std::vector<std::uint8_t> bytes;
+        bool ok = GetFileSizeEx(h, &size) && size.QuadPart > 0 &&
+                  static_cast<std::uint64_t>(size.QuadPart) <= kMaxPushedFileBytes;
+        if (ok) {
+            bytes.resize(static_cast<std::size_t>(size.QuadPart));
+            std::size_t done = 0;
+            while (ok && done < bytes.size()) {
+                DWORD got = 0;
+                const DWORD want = static_cast<DWORD>((std::min)(bytes.size() - done, std::size_t(1) << 20));
+                ok = ReadFile(h, bytes.data() + done, want, &got, nullptr) && got > 0;
+                done += got;
+            }
+        }
+        CloseHandle(h);
+        if (!ok) return false;
+        const auto slash = path.find_last_of(L"\\/");
+        const std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+        const auto dot = name.rfind(L'.');
+        std::string ext;
+        if (dot != std::wstring::npos) {
+            for (wchar_t c : name.substr(dot + 1)) {
+                if (c > 127) { ext.clear(); break; }
+                ext.push_back(static_cast<char>(c));
+            }
+        }
+        IPhonePushItem item;
+        item.kind = IPhonePushItem::Kind::file;
+        item.uti = std::string(utiForFileExtension(ext));
+        item.bytes = std::move(bytes);
+        appendDiag("file_send_queued", static_cast<long long>(item.bytes.size()));
+        queuePush(std::move(item));
+        return true;
+    } catch (...) {
+        return false;
     }
 }
 
@@ -957,33 +1218,54 @@ void WindowsIPhoneClipboard::runCoordinator() {
             appendDiag("coord_endpoint_unreachable_wait_ms", decision.nextWaitMs);
         }
 
+        // While waiting, listen for the phone's own mDNS announcement (it
+        // sends one when it joins or rejoins the network) and connect at once.
+        // Nothing is sent; at most one announcement wake per 8 s, so a phone
+        // that is visible but unreachable cannot drive a tight retry loop.
+        IPhoneAnnouncementWatcher watcher;
+        const auto now = std::chrono::steady_clock::now();
+        if (explicitEndpoint_.empty() && decision.nextWaitMs >= 1000 &&
+            (lastAnnounceWakeAt_ == std::chrono::steady_clock::time_point{} ||
+             now - lastAnnounceWakeAt_ >= std::chrono::seconds(8))) {
+            watcher.start([this] {
+                announceWoke_.store(true, std::memory_order_release);
+                wakeCoordinator("wake_phone_announced");
+            });
+        }
+        {
+            std::unique_lock lock(coordMutex_);
+            coordCv_.wait_for(lock, std::chrono::milliseconds(decision.nextWaitMs), [this] {
+                return stopRequested_.load(std::memory_order_acquire) || wakeRequested_;
+            });
+        }
+        watcher.stop();
         std::unique_lock lock(coordMutex_);
-        coordCv_.wait_for(lock, std::chrono::milliseconds(decision.nextWaitMs), [this] {
-            return stopRequested_.load(std::memory_order_acquire) || wakeRequested_;
-        });
         if (wakeRequested_) {
             wakeRequested_ = false;
             backoffMs = 1000;
             missCount = 0;
+            if (announceWoke_.exchange(false, std::memory_order_acq_rel)) {
+                lastAnnounceWakeAt_ = std::chrono::steady_clock::now();
+            }
         }
     }
 }
 
 void WindowsIPhoneClipboard::runPusher() {
     while (!stopRequested_.load(std::memory_order_acquire)) {
-        std::string textUtf8;
+        IPhonePushItem item;
         std::shared_ptr<ActiveSession> sess;
         {
             std::unique_lock lock(pushMutex_);
             pushCv_.wait(lock, [this] {
                 if (stopRequested_.load(std::memory_order_acquire)) return true;
-                if (!pendingPushUtf8_.has_value()) return false;
+                if (!pendingPush_.has_value()) return false;
                 std::lock_guard sl(sessionMutex_);
                 return activeSession_ != nullptr && !activeSession_->broken.load(std::memory_order_acquire);
             });
             if (stopRequested_.load(std::memory_order_acquire)) break;
-            textUtf8 = std::move(*pendingPushUtf8_);
-            pendingPushUtf8_.reset();
+            item = std::move(*pendingPush_);
+            pendingPush_.reset();
         }
         {
             std::lock_guard sl(sessionMutex_);
@@ -991,16 +1273,26 @@ void WindowsIPhoneClipboard::runPusher() {
         }
         if (!sess || sess->broken.load(std::memory_order_acquire)) {
             std::lock_guard lock(pushMutex_);
-            if (!pendingPushUtf8_.has_value()) pendingPushUtf8_ = std::move(textUtf8);
+            if (!pendingPush_.has_value()) pendingPush_ = std::move(item);
             continue;
         }
-        syncTrace("push.begin.bytes", static_cast<long long>(textUtf8.size()));
-        if (!pushPendingToPhone(*sess, textUtf8)) {
+        if (item.kind == IPhonePushItem::Kind::png && item.bytes.empty() && !item.dib.empty()) {
+            auto png = pngFromDib(item.dib);
+            item.dib.clear();
+            if (!png || png->empty() || png->size() > kMaxPushedFileBytes) {
+                appendDiag("push_image_encode_failed");
+                continue;
+            }
+            item.bytes = std::move(*png);
+        }
+        syncTrace("push.begin.bytes", static_cast<long long>(
+            item.kind == IPhonePushItem::Kind::text ? item.textUtf8.size() : item.bytes.size()));
+        if (!pushPendingToPhone(*sess, item)) {
             syncTrace("push.failed.sessionClosed");
             appendDiag("push_failed_session_closed");
             closeActiveSession(sess);
             std::lock_guard lock(pushMutex_);
-            if (!pendingPushUtf8_.has_value()) pendingPushUtf8_ = std::move(textUtf8);
+            if (!pendingPush_.has_value()) pendingPush_ = std::move(item);
         }
     }
 }
@@ -1028,78 +1320,131 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
         }
 
         setPhase(IPhoneSyncPhase::discovering);
-        std::vector<IPhoneEndpoint> candidates;
+        // One Wi-Fi attempt (after CopiaGo 1.4.1 wifi_connect.rs): discovery and
+        // TCP dialing overlap. The last good address is dialed at once while
+        // mDNS runs; every address that turns up is dialed 250 ms after the
+        // previous one, 4 s each, 10 s in all. Connected sockets go to
+        // PairVerify one at a time, so the pairing record is never shared.
+        StaggeredTcpDialer dialer(&stopRequested_);
         IPhoneDiscoveryDiagnostics discDiag;
+        std::atomic_bool discCancel{false};
+        std::mutex authenticatedMutex;
+        std::vector<std::string> authenticatedDisplays; // addresses mDNS matched to the pinned tag
+        std::vector<std::string> speculativeMismatches;  // PairVerify said "not this phone"
+        std::thread discovery;
+        auto stopDiscovery = [&]() noexcept {
+            discCancel.store(true, std::memory_order_release);
+            if (discovery.joinable()) discovery.join();
+        };
+        struct DiscoveryGuard {
+            decltype(stopDiscovery)& stop;
+            ~DiscoveryGuard() { stop(); }
+        } discoveryGuard{stopDiscovery};
+
         if (!explicitEndpoint.empty()) {
-            if (auto ep = parseIPhoneEndpoint(explicitEndpoint, 49152)) {
-                candidates.push_back(std::move(*ep));
-            }
+            if (auto ep = parseIPhoneEndpoint(explicitEndpoint, 49152)) dialer.add(*ep);
+            dialer.finishAdding();
         } else {
-            candidates = findPairedIPhoneEndpoints(4000, &stopRequested_, &discDiag);
+            if (!rec.lastEndpoint.empty()) {
+                if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
+                    // DHCP may have handed this address to another Apple device:
+                    // a PairVerify failure here moves on instead of being fatal.
+                    cached->speculative = true;
+                    dialer.add(*cached);
+                }
+            }
+            discovery = std::thread([this, &dialer, &discDiag, &discCancel, &authenticatedMutex, &authenticatedDisplays] {
+                try {
+                    auto found = findPairedIPhoneEndpoints(4000, &discCancel, &discDiag);
+                    {
+                        std::lock_guard lock(authenticatedMutex);
+                        for (const auto& ep : found) authenticatedDisplays.push_back(ep.display);
+                    }
+                    for (const auto& ep : found) dialer.add(ep);
+                    // mDNS found nothing (multicast filtered, e.g. NTUSECURE, or DHCP
+                    // gave the phone a new IP): probe port 49152 on ARP neighbours, and
+                    // at most every 5 minutes sweep the local /24 when multicast looks
+                    // blocked. Only PairVerify against the pinned key accepts a host.
+                    if (discDiag.matchedEndpoints == 0 && !discCancel.load(std::memory_order_acquire)) {
+                        const auto now = std::chrono::steady_clock::now();
+                        const bool allowSweep = discDiag.multicastBlockedSuspected &&
+                            (lastSubnetSweepAt_ == std::chrono::steady_clock::time_point{} ||
+                             now - lastSubnetSweepAt_ >= std::chrono::minutes(5));
+                        IPhoneSubnetScanStats scan;
+                        auto scanned = findIPhoneEndpointsBySubnetProbe(49152, allowSweep, 400, &discCancel, &scan);
+                        if (scan.sweptSubnet) lastSubnetSweepAt_ = now;
+                        appendDiag(scan.sweptSubnet ? "disc_subnet_sweep_open" : "disc_arp_probe_open", scan.openHosts);
+                        for (const auto& ep : scanned) dialer.add(ep);
+                    }
+                } catch (...) {
+                }
+                dialer.finishAdding();
+            });
+        }
+
+        auto reportNoEndpoint = [&]() {
+            stopDiscovery();
             {
                 std::lock_guard dlock(diagMutex_);
                 diagLastDiscovery_ = discDiag;
             }
-            if (candidates.empty() && !rec.lastEndpoint.empty()) {
-                if (auto cached = parseIPhoneEndpoint(rec.lastEndpoint, 49152)) {
-                    candidates.push_back(std::move(*cached));
-                }
-            }
-            // mDNS found nothing (multicast filtered, e.g. NTUSECURE, or DHCP
-            // gave the phone a new IP): probe port 49152 on ARP neighbours, and
-            // at most every 5 minutes sweep the local /24 when multicast looks
-            // blocked. Only PairVerify against the pinned key accepts a host.
-            if (discDiag.matchedEndpoints == 0 && !stopRequested_.load(std::memory_order_acquire)) {
-                const auto now = std::chrono::steady_clock::now();
-                const bool allowSweep = discDiag.multicastBlockedSuspected &&
-                    (lastSubnetSweepAt_ == std::chrono::steady_clock::time_point{} ||
-                     now - lastSubnetSweepAt_ >= std::chrono::minutes(5));
-                IPhoneSubnetScanStats scan;
-                auto scanned = findIPhoneEndpointsBySubnetProbe(49152, allowSweep, 400, &stopRequested_, &scan);
-                if (scan.sweptSubnet) lastSubnetSweepAt_ = now;
-                appendDiag(scan.sweptSubnet ? "disc_subnet_sweep_open" : "disc_arp_probe_open", scan.openHosts);
-                for (auto& ep : scanned) {
-                    const bool dup = std::any_of(candidates.begin(), candidates.end(),
-                                                 [&](const IPhoneEndpoint& c) { return c.display == ep.display; });
-                    if (!dup) candidates.push_back(std::move(ep));
-                }
-            }
-        }
-        if (candidates.empty()) {
             setFailureDetail(discDiag.multicastBlockedSuspected ? "mdns_multicast_blocked" : "mdns_no_endpoint",
                              discDiag.sawRemotePairingServices);
             appendDiag(discDiag.multicastBlockedSuspected ? "disc_multicast_blocked" : "disc_no_endpoint",
                        discDiag.rawMdnsQueriesSent);
-            return Outcome::noEndpoint;
-        }
+        };
 
         bool sawDdiMissing = false;
         bool sawPasteboardUnavailable = false;
-        for (std::size_t candIdx = 0; candIdx < candidates.size(); ++candIdx) {
-            const auto& ep = candidates[candIdx];
-            bool retriedAfterDdi = false;
-            retryEndpointAfterDdi:
+        bool retriedAfterDdi = false;
+        std::optional<IPhoneEndpoint> retryEndpoint;
+        const auto attemptStarted = std::chrono::steady_clock::now();
+        for (;;) {
             if (stopRequested_.load(std::memory_order_acquire)) return Outcome::connectedEnded;
 
-            setPhase(IPhoneSyncPhase::connecting);
-            int tcpErr = 0;
-            auto controlStream = connectWinsockStreamEx(ep, 4000, &tcpErr, &stopRequested_);
-            if (!controlStream) {
-                setFailureDetail("tcp_connect_control", tcpErr);
-                appendDiag("tcp_connect_control_failed", tcpErr);
-                continue;
+            std::unique_ptr<apple::IByteStream> controlStream;
+            IPhoneEndpoint ep;
+            if (retryEndpoint) {
+                ep = std::move(*retryEndpoint);
+                retryEndpoint.reset();
+                int tcpErr = 0;
+                controlStream = connectWinsockStreamEx(ep, 4000, &tcpErr, &stopRequested_);
+                if (!controlStream) {
+                    setFailureDetail("tcp_connect_control", tcpErr);
+                    appendDiag("tcp_connect_control_failed", tcpErr);
+                    continue;
+                }
+            } else {
+                auto next = dialer.next();
+                if (!next) {
+                    const auto st = dialer.stats();
+                    if (st.dialed > 0 && st.connected == 0) {
+                        setFailureDetail("tcp_connect_control", st.lastError);
+                        appendDiag("tcp_connect_control_failed", st.lastError);
+                    }
+                    break;
+                }
+                ep = std::move(next->endpoint);
+                controlStream = std::move(next->stream);
+                syncTrace("wifi.tcpConnected.ms", next->dialMs);
             }
-
+            setPhase(IPhoneSyncPhase::connecting);
+            const bool speculativeEndpoint = ep.speculative;
             apple::JsonRpPairingTransport rpTx(*controlStream);
             apple::AppleRemotePairingClient rpClient;
             const auto verifySt = rpClient.pairVerify(rpTx, rec, 6000);
-            if (!ep.speculative &&
+            if (!speculativeEndpoint &&
                 (verifySt == apple::PairVerifyStatus::deviceIdentityMismatch ||
                  verifySt == apple::PairVerifyStatus::deviceRejected)) {
                 controlStream->close();
                 setFailureDetail("pair_verify", static_cast<int>(verifySt));
                 appendDiag("pair_verify_identity_mismatch", static_cast<long long>(verifySt));
                 return Outcome::deviceIdentityMismatch;
+            }
+            if (speculativeEndpoint &&
+                (verifySt == apple::PairVerifyStatus::deviceIdentityMismatch ||
+                 verifySt == apple::PairVerifyStatus::deviceRejected)) {
+                speculativeMismatches.push_back(ep.display);
             }
             if (verifySt != apple::PairVerifyStatus::ok) {
                 controlStream->close();
@@ -1193,7 +1538,8 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                         coordCv_.wait_for(waitLock, std::chrono::milliseconds(500), [this] {
                             return stopRequested_.load(std::memory_order_acquire);
                         });
-                        goto retryEndpointAfterDdi;
+                        retryEndpoint = ep;
+                        continue;
                     }
                     appendDiag("ddi_auto_failed", static_cast<long long>(ddiSt));
                 } else {
@@ -1226,6 +1572,15 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
                 controlStream->close();
                 continue;
             }
+
+            stopDiscovery();
+            {
+                std::lock_guard dlock(diagMutex_);
+                diagLastDiscovery_ = discDiag;
+            }
+            appendDiag("wifi_connected_ms", static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - attemptStarted).count()));
 
             if (rec.lastEndpoint != ep.display) {
                 rec.lastEndpoint = ep.display;
@@ -1356,8 +1711,38 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
             closeActiveSession(session);
             return Outcome::connectedEnded;
         }
+        stopDiscovery();
+        {
+            // The cached address was dialed before mDNS confirmed it. If mDNS
+            // then matched that same address to the pinned tag, its failed
+            // PairVerify is the paired phone's: an identity mismatch, which
+            // stops sync instead of retrying (never a silent downgrade).
+            std::lock_guard lock(authenticatedMutex);
+            for (const auto& bad : speculativeMismatches) {
+                if (std::find(authenticatedDisplays.begin(), authenticatedDisplays.end(), bad) != authenticatedDisplays.end()) {
+                    setFailureDetail("pair_verify", static_cast<int>(apple::PairVerifyStatus::deviceIdentityMismatch));
+                    appendDiag("pair_verify_identity_mismatch_confirmed");
+                    return Outcome::deviceIdentityMismatch;
+                }
+            }
+        }
         if (sawDdiMissing) return Outcome::ddiMissing;
         if (sawPasteboardUnavailable) return Outcome::pasteboardUnavailable;
+        if (dialer.stats().added == 0) {
+            reportNoEndpoint();
+            return Outcome::noEndpoint;
+        }
+        stopDiscovery();
+        {
+            std::lock_guard dlock(diagMutex_);
+            diagLastDiscovery_ = discDiag;
+        }
+        // Only the stale cached address answered (or nothing did): the phone
+        // was not found on this network rather than found but unreachable.
+        if (discDiag.matchedEndpoints == 0 && dialer.stats().connected == 0 && explicitEndpoint.empty()) {
+            reportNoEndpoint();
+            return Outcome::noEndpoint;
+        }
         return Outcome::endpointUnreachable;
     } catch (...) {
         return Outcome::endpointUnreachable;
@@ -1395,78 +1780,210 @@ WindowsIPhoneClipboard::MetadataPollResult WindowsIPhoneClipboard::pullMetadataC
     return result;
 }
 
+std::optional<apple::XpcValue> WindowsIPhoneClipboard::pasteboardRpc(
+    ActiveSession& session, const apple::XpcValue& request, int timeoutMs) {
+    if (session.broken.load(std::memory_order_acquire) || !session.stack) return std::nullopt;
+    auto stream = session.stack->connect(session.pasteboardPort, 5000);
+    if (!stream) { syncTrace("rpc.connectFailed"); return std::nullopt; }
+    apple::RemoteXpcSession xpc(*stream);
+    if (!xpc.init(6000)) {
+        syncTrace("rpc.xpcInitFailed");
+        stream->close();
+        return std::nullopt;
+    }
+    if (!xpc.sendObject(request, true, (std::max)(6000, timeoutMs))) {
+        syncTrace("rpc.sendFailed");
+        stream->close();
+        return std::nullopt;
+    }
+    auto reply = xpc.recvReply(timeoutMs);
+    stream->close();
+    if (!reply) syncTrace("rpc.noReply");
+    return reply;
+}
+
 bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToClipboard) {
     std::lock_guard rpcLock(pullRpcMutex_);
     if (session.broken.load(std::memory_order_acquire) || !session.stack) return false;
 
     const std::uint64_t pushGenAtStart = pushGeneration_.load(std::memory_order_acquire);
-
-    auto stream = session.stack->connect(session.pasteboardPort, 5000);
-    if (!stream) { syncTrace("pull.connectFailed"); return false; }
-
-    apple::RemoteXpcSession xpc(*stream);
-    if (!xpc.init(6000)) {
-        syncTrace("pull.xpcInitFailed");
-        stream->close();
-        return false;
-    }
-
-    if (!xpc.sendObject(buildPasteboardPullRequest(!applyToClipboard), true, 6000)) {
-        syncTrace("pull.sendFailed");
-        stream->close();
-        return false;
-    }
-
-    const auto reply = xpc.recvReply(6000);
-    stream->close();
-    if (!reply) { syncTrace("pull.noReply"); return false; }
-
-    const auto parsed = parsePasteboardPullReply(*reply);
-    syncTrace(applyToClipboard ? "pull.apply.status" : "pull.baseline.status", static_cast<long long>(parsed.status));
-    if (parsed.status == PullReplyStatus::universalClipboardSkipped ||
-        parsed.status == PullReplyStatus::error) {
-        if (!parsed.changeId.empty()) {
-            std::lock_guard lock(stateMutex_);
-            lastChangeId_ = parsed.changeId;
-            hasLastChange_ = true;
-        }
-        return true;
-    }
-
-    if (parsed.status == PullReplyStatus::emptyOrUnsupported) {
-        if (!parsed.changeId.empty()) {
-            std::lock_guard lock(stateMutex_);
-            lastChangeId_ = parsed.changeId;
-            hasLastChange_ = true;
-        }
-        return true;
-    }
-
-    if (!applyToClipboard) {
+    auto remember = [&](const std::string& id) {
+        if (id.empty()) return;
         std::lock_guard lock(stateMutex_);
-        if (!parsed.changeId.empty()) {
-            lastChangeId_ = parsed.changeId;
-            hasLastChange_ = true;
-        }
+        lastChangeId_ = id;
+        hasLastChange_ = true;
+    };
+
+    // 1. Listing only: types, sizes and the change ID, no content.
+    const auto listingReply = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::allPromised), 6000);
+    if (!listingReply) return false;
+    const auto listing = parsePasteboardListing(*listingReply);
+    if (listing.remote) { syncTrace("pull.universalClipboardSkipped"); return true; }
+    if (!listing.ok) { syncTrace("pull.unexpectedReply"); return true; }
+    if (!applyToClipboard) {
+        remember(listing.changeId);
+        syncTrace("pull.baseline.types", static_cast<long long>(listing.typeCount()));
         return true;
     }
-
-    const auto hash = apple::crypto::sha256(
-        std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(parsed.textUtf8.data()), parsed.textUtf8.size()));
-    if (!hash) return true;
-
-    const auto now = std::chrono::steady_clock::now();
     {
         std::lock_guard lock(stateMutex_);
-        if (!parsed.changeId.empty() && hasLastChange_ && parsed.changeId == lastChangeId_) {
+        if (!listing.changeId.empty() && hasLastChange_ && listing.changeId == lastChangeId_) return true;
+    }
+    // Remember the change before reading it: a copy that cannot be read is
+    // not retried on every poll.
+    remember(listing.changeId);
+
+    const auto kind = classifyPasteboard(listing);
+    syncTrace("pull.kind", static_cast<long long>(kind));
+    if (kind == PasteboardContentKind::empty || kind == PasteboardContentKind::unsupported) {
+        if (kind == PasteboardContentKind::unsupported) appendDiag("pull_unsupported_types", static_cast<long long>(listing.typeCount()));
+        return true;
+    }
+
+    std::optional<std::string> text;
+    std::optional<TranscodedImage> image;
+    std::optional<std::wstring> file;
+    std::array<std::uint8_t, 32> receivedHash{};
+    bool transportOk = true;
+
+    // Text (Safari, Shortcuts and Notes included): the plain representation
+    // may come after web formats, so ask for every representation up to a
+    // threshold and pick the plain text; fetch a larger one by its own size.
+    auto readText = [&](const PasteboardListing* already) -> std::optional<std::string> {
+        PasteboardText t;
+        std::optional<apple::XpcValue> reply;
+        if (already) {
+            t = takePasteboardText(*already);
+        } else {
+            reply = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::threshold, kInitialTextThresholdBytes), 15000);
+            if (!reply) { transportOk = false; return std::nullopt; }
+            const auto l = parsePasteboardListing(*reply);
+            if (l.remote || differentChange(listing, l)) { syncTrace("pull.textSuperseded"); return std::nullopt; }
+            t = takePasteboardText(l);
+        }
+        if (t.utf8.empty() && t.pendingSize) {
+            syncTrace("pull.textRetry.bytes", static_cast<long long>(*t.pendingSize));
+            auto again = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::threshold,
+                                                                    static_cast<std::int64_t>(*t.pendingSize) + 1),
+                                       transferTimeoutMs(*t.pendingSize));
+            if (!again) { transportOk = false; return std::nullopt; }
+            const auto l2 = parsePasteboardListing(*again);
+            if (l2.remote || differentChange(listing, l2)) { syncTrace("pull.textSuperseded"); return std::nullopt; }
+            t = takePasteboardText(l2);
+        }
+        if (t.utf8.empty()) {
+            appendDiag("pull_text_unavailable");
+            return std::nullopt;
+        }
+        return std::move(t.utf8);
+    };
+
+    if (kind == PasteboardContentKind::text) {
+        text = readText(nullptr);
+    } else if (kind == PasteboardContentKind::image) {
+        // Each item's first representation comes inline; a photo's is
+        // usually HEIC, which Windows decodes only with the HEIF extension,
+        // so ask the phone for its JPEG or PNG rendition instead.
+        auto reply = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::promiseSecondary), 30000);
+        if (!reply) return false;
+        auto current = parsePasteboardListing(*reply);
+        if (current.remote || differentChange(listing, current)) { syncTrace("pull.imageSuperseded"); return true; }
+        auto picked = takePasteboardImage(current);
+        std::optional<apple::XpcValue> resolvedReply;
+        PasteboardListing resolved;
+        if (!picked && current.declaresImage()) {
+            // Some apps list the raster as a secondary type.
+            resolvedReply = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::allResolved), 60000);
+            if (!resolvedReply) return false;
+            resolved = parsePasteboardListing(*resolvedReply);
+            if (resolved.remote || differentChange(listing, resolved)) { syncTrace("pull.imageSuperseded"); return true; }
+            picked = takePasteboardImage(resolved);
+        }
+        if (picked) {
+            std::vector<std::uint8_t> bytes(picked->bytes.begin(), picked->bytes.end());
+            if (sniffImageContainer(bytes) == ImageContainer::heif) {
+                const auto* item = current.items.size() > picked->itemIndex ? &current.items[picked->itemIndex] : nullptr;
+                for (const std::string_view alt : {std::string_view("public.jpeg"), std::string_view("public.png")}) {
+                    if (!item || !item->declares(alt)) continue;
+                    auto r = pasteboardRpc(session, buildPasteboardResolve(picked->itemIndex, alt), 20000);
+                    if (!r) { transportOk = false; break; }
+                    const auto data = resolveReplyData(*r);
+                    const auto container = data ? sniffImageContainer(*data) : ImageContainer::unknown;
+                    if (data && ((alt == "public.jpeg" && container == ImageContainer::jpeg) ||
+                                 (alt == "public.png" && container == ImageContainer::png))) {
+                        bytes.assign(data->begin(), data->end());
+                        syncTrace("pull.heicAlternate");
+                        break;
+                    }
+                }
+                if (!transportOk) return false;
+                // A RESOLVE reply carries no change ID: confirm the copy is unchanged.
+                auto check = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::allPromised), 6000);
+                if (!check) return false;
+                const auto checked = parsePasteboardListing(*check);
+                if (checked.remote || differentChange(listing, checked)) { syncTrace("pull.imageSuperseded"); return true; }
+            }
+            if (const auto h = apple::crypto::sha256(bytes)) receivedHash = *h;
+            image = transcodeImageForClipboard(bytes);
+            if (!image) appendDiag("pull_image_decode_failed", static_cast<long long>(sniffImageContainer(bytes)));
+        } else {
+            appendDiag("pull_image_unavailable");
+        }
+        if (!image && current.declaresText()) text = readText(&current);
+    } else if (kind == PasteboardContentKind::file) {
+        const auto uti = pasteboardFileUti(listing);
+        if (!uti) return true;
+        std::optional<std::uint64_t> size;
+        for (const auto& item : listing.items) {
+            if (const auto* e = item.entry(*uti); e && e->size) size = e->size;
+        }
+        if (size && *size > kMaxPulledFileBytes) {
+            appendDiag("pull_file_too_large", static_cast<long long>(*size / (1024 * 1024)));
             return true;
         }
-        if (!parsed.changeId.empty()) {
-            lastChangeId_ = parsed.changeId;
-            hasLastChange_ = true;
+        const std::uint64_t threshold = size ? *size + 1 : kMaxPulledFileBytes + 1;
+        auto reply = pasteboardRpc(session, buildPasteboardPull(PasteboardPullPolicy::threshold,
+                                                                static_cast<std::int64_t>(threshold)),
+                                   transferTimeoutMs(size ? *size : kMaxPulledFileBytes));
+        if (!reply) return false;
+        const auto described = parsePasteboardListing(*reply);
+        if (described.remote || differentChange(listing, described)) { syncTrace("pull.fileSuperseded"); return true; }
+        std::span<const std::uint8_t> data;
+        for (const auto& item : described.items) {
+            if (const auto* e = item.entry(*uti); e && e->hasData) {
+                data = e->data();
+                break;
+            }
         }
-        if (hasLastPush_ && *hash == lastPushHash_ && (now - lastPushAt_) < echoSuppressionWindow) {
+        if (data.empty() || data.size() > kMaxPulledFileBytes || (size && data.size() != *size)) {
+            appendDiag("pull_file_unavailable");
+            return true;
+        }
+        const auto ext = fileExtensionForUti(*uti);
+        const auto name = safeWindowsFileName(pasteboardFileName(described, *uti).value_or(std::string{}), ext);
+        if (const auto h = apple::crypto::sha256(data)) receivedHash = *h;
+        {
+            std::lock_guard lock(stateMutex_);
+            if (hasLastPush_ && receivedHash == lastPushHash_ && (std::chrono::steady_clock::now() - lastPushAt_) < echoSuppressionWindow) {
+                return true;
+            }
+        }
+        file = saveReceivedFile(name, data);
+        if (!file) appendDiag("pull_file_save_failed");
+    }
+    if (!transportOk) return false;
+    if (!text && !image && !file) return true;
+
+    if (text) {
+        if (const auto h = apple::crypto::sha256(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(text->data()), text->size()))) {
+            receivedHash = *h;
+        }
+    }
+    {
+        std::lock_guard lock(stateMutex_);
+        if ((text || image) && hasLastPush_ && receivedHash == lastPushHash_ &&
+            (std::chrono::steady_clock::now() - lastPushAt_) < echoSuppressionWindow) {
             return true;
         }
     }
@@ -1474,7 +1991,7 @@ bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToCl
     bool hasPending = false;
     {
         std::lock_guard plock(pushMutex_);
-        hasPending = pendingPushUtf8_.has_value();
+        hasPending = pendingPush_.has_value();
     }
     const std::uint64_t currentGen = pushGeneration_.load(std::memory_order_acquire);
     if (!shouldApplyPullResult(pushGenAtStart, currentGen, hasPending)) {
@@ -1483,34 +2000,56 @@ bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToCl
         return true;
     }
 
-    const auto wide = utf8ToStrictWide(parsed.textUtf8);
-    if (!wide) return true;
-    const bool written = writeWindowsClipboardText(*wide);
-    syncTrace(written ? "pull.wroteWindowsClipboard.bytes" : "pull.windowsClipboardWriteFailed",
-              static_cast<long long>(parsed.textUtf8.size()));
-    if (written) {
-        {
-            std::lock_guard lock(stateMutex_);
-            lastPullHash_ = *hash;
-            lastPullAt_ = std::chrono::steady_clock::now();
-            hasLastPull_ = true;
+    bool written = false;
+    std::array<std::uint8_t, 32> clipboardHash = receivedHash;
+    if (text) {
+        const auto wide = utf8ToStrictWide(*text);
+        written = wide && writeWindowsClipboardText(*wide);
+    } else if (image) {
+        written = writeWindowsClipboardImage(*image);
+        // publish() compares the PNG it would send back with this hash.
+        if (const auto h = apple::crypto::sha256(image->png)) clipboardHash = *h;
+    } else if (file) {
+        written = writeWindowsClipboardFile(*file);
+    }
+    syncTrace(written ? "pull.wroteWindowsClipboard" : "pull.windowsClipboardWriteFailed",
+              static_cast<long long>(text ? 1 : image ? 2 : 3));
+    if (!written) return true;
+    {
+        std::lock_guard lock(stateMutex_);
+        lastPullHash_ = clipboardHash;
+        lastPullAt_ = std::chrono::steady_clock::now();
+        hasLastPull_ = true;
+    }
+    std::string deviceName;
+    {
+        std::lock_guard dlock(diagMutex_);
+        ++pulledCount_;
+        deviceName = diagDeviceName_;
+    }
+    appendDiag(text ? "pull_applied" : image ? "pull_applied_image" : "pull_applied_file");
+
+    if (recordHistory_.load(std::memory_order_acquire)) {
+        const std::vector<std::uint8_t>* png =
+            image && image->png.size() <= ClipboardPayload::maxBytes ? &image->png : nullptr;
+        if (auto payload = iphoneHistoryPayload(text ? &*text : nullptr, png, file ? &*file : nullptr)) {
+            const auto ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+            iphoneClipInbox.push({std::move(*payload), iphoneHistorySource(deviceName), ms});
         }
-        {
-            std::lock_guard dlock(diagMutex_);
-            ++pulledCount_;
-        }
-        appendDiag("pull_applied");
     }
     return true;
 }
 
-bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const std::string& textUtf8) {
+bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const IPhonePushItem& item) {
     std::lock_guard rpcLock(pushRpcMutex_);
     if (session.broken.load(std::memory_order_acquire) || !session.stack) return false;
 
-    const auto hash = apple::crypto::sha256(
-        std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(textUtf8.data()), textUtf8.size()));
+    const std::span<const std::uint8_t> content = item.kind == IPhonePushItem::Kind::text
+        ? std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(item.textUtf8.data()), item.textUtf8.size())
+        : std::span<const std::uint8_t>(item.bytes);
+    const auto hash = apple::crypto::sha256(content);
     if (!hash) return true;
 
     {
@@ -1520,24 +2059,11 @@ bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const st
         hasLastPush_ = true;
     }
 
-    auto stream = session.stack->connect(session.pasteboardPort, 5000);
-    if (!stream) { syncTrace("push.connectFailed"); return false; }
-
-    apple::RemoteXpcSession xpc(*stream);
-    if (!xpc.init(6000)) {
-        syncTrace("push.xpcInitFailed");
-        stream->close();
-        return false;
-    }
-
-    if (!xpc.sendObject(buildPasteboardSetRequest(textUtf8), true, 6000)) {
-        syncTrace("push.sendFailed");
-        stream->close();
-        return false;
-    }
-
-    const auto reply = xpc.recvReply(6000);
-    stream->close();
+    const apple::XpcValue request = item.kind == IPhonePushItem::Kind::text ? buildPasteboardSetRequest(item.textUtf8)
+        : item.kind == IPhonePushItem::Kind::png ? buildPasteboardSetPng(item.bytes)
+        : buildPasteboardSetFile(item.bytes, item.uti);
+    const auto reply = pasteboardRpc(session, request, item.kind == IPhonePushItem::Kind::text
+                                                          ? 6000 : transferTimeoutMs(content.size()));
     if (!reply) { syncTrace("push.noReply"); return false; }
 
     const auto* cmdVal = reply->find("command");
@@ -1545,14 +2071,16 @@ bool WindowsIPhoneClipboard::pushPendingToPhone(ActiveSession& session, const st
     if (!cmd || *cmd != "SET_REPLY") {
         syncTrace(reply->find("error") ? "push.replyError" : "push.unexpectedReply");
         appendDiag("push_reply_error");
-        return false;
+        // A refused SET (for instance an unsupported type) is not a broken tunnel.
+        return reply->find("error") != nullptr;
     }
     syncTrace("push.ok");
     {
         std::lock_guard dlock(diagMutex_);
         ++pushedCount_;
     }
-    appendDiag("push_ok");
+    appendDiag(item.kind == IPhonePushItem::Kind::text ? "push_ok"
+               : item.kind == IPhonePushItem::Kind::png ? "push_ok_image" : "push_ok_file");
 
     const auto cid = extractChangeId(*reply);
     if (!cid.empty()) {
@@ -1600,10 +2128,12 @@ IPhoneReconnectDecision computeIPhoneReconnectDecision(
         decision.nextMissCount = consecutiveNoEndpointCount;
         return decision;
     case Outcome::connectedEnded:
+        // CopiaGo 1.4.1 connection.rs: retry a dropped session after about
+        // 1 s, then every 4 s; a phone announcement wakes the wait early.
         decision.phase = Phase::backoff;
         decision.stopCoordinator = false;
         decision.nextWaitMs = safeBackoff;
-        decision.nextBackoffMs = (std::min)(safeBackoff * 2, 4000);
+        decision.nextBackoffMs = 4000;
         decision.nextMissCount = 0;
         return decision;
     case Outcome::noEndpoint:
@@ -1621,7 +2151,7 @@ IPhoneReconnectDecision computeIPhoneReconnectDecision(
                 ? Phase::endpointUnreachable
                 : Phase::backoff;
             decision.nextWaitMs = safeBackoff;
-            decision.nextBackoffMs = (std::min)(safeBackoff * 2, 4000);
+            decision.nextBackoffMs = 4000;
         }
         return decision;
     }
@@ -1661,6 +2191,55 @@ std::string sanitizeDiagnosticEvent(std::string_view tag, long long code) {
         out += std::to_string(code);
     }
     return out;
+}
+
+std::string iphoneHistorySource(std::string_view deviceName) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string name(deviceName.substr(0, 64));
+    if (name.empty()) name = "iPhone";
+    // Same encoding as "win32:%xx..." sources: every byte as %xx, so the id
+    // never holds a space, colon or control character.
+    std::string out = "iphone:";
+    for (unsigned char c : name) {
+        out.push_back('%');
+        out.push_back(hex[c >> 4]);
+        out.push_back(hex[c & 15]);
+    }
+    return out;
+}
+
+std::optional<ClipboardPayload> iphoneHistoryPayload(
+    const std::string* textUtf8, const std::vector<std::uint8_t>* png, const std::wstring* filePath) {
+    try {
+        ClipboardPayload payload;
+        if (textUtf8) {
+            const auto wide = utf8ToStrictWide(*textUtf8);
+            if (!wide) return std::nullopt;
+            std::vector<std::uint8_t> bytes;
+            bytes.reserve((wide->size() + 1) * 2);
+            for (wchar_t c : *wide) {
+                bytes.push_back(static_cast<std::uint8_t>(c & 0xFF));
+                bytes.push_back(static_cast<std::uint8_t>((c >> 8) & 0xFF));
+            }
+            bytes.push_back(0);
+            bytes.push_back(0);
+            if (payload.add(ClipboardFormatId::unicodeText, std::move(bytes)) != ClipboardPayloadStatus::ok) return std::nullopt;
+        } else if (png) {
+            if (png->empty() || payload.add(ClipboardFormatId::png, std::vector<std::uint8_t>(*png)) != ClipboardPayloadStatus::ok) {
+                return std::nullopt;
+            }
+        } else if (filePath) {
+            if (filePath->empty() || payload.add(ClipboardFormatId::fileDrop, dropFilesBytes(*filePath)) != ClipboardPayloadStatus::ok) {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+        if (!payload.valid()) return std::nullopt;
+        return payload;
+    } catch (...) {
+        return std::nullopt;
+    }
 }
 
 } // namespace dk::win32

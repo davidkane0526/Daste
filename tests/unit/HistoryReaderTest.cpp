@@ -10,6 +10,13 @@ int main(int argc,char** argv) {
     assert(dk::visualSearchQuery(visual,2,{},visual));
     auto built=dk::parseAdvancedSearch(visual);assert(built.favorite&&built.pinned&&built.terms.size()==1&&built.terms[0]=="Meeting notes");
     assert(dk::visualSearchQuery(visual,3,"notepad.exe",visual)&&dk::parseAdvancedSearch(visual).app=="notepad.exe");
+    assert(dk::visualSearchQuery(visual,6,"iphone",visual)&&dk::parseAdvancedSearch(visual).from=="iphone");
+    assert(dk::visualSearchQuery(visual,6,"sync:abcd1234",visual)&&dk::parseAdvancedSearch(visual).from=="sync:abcd1234");
+    assert(!dk::visualSearchQuery(visual,6,"elsewhere",visual)&&!dk::visualSearchQuery(visual,6,"sync:ab cd",visual));
+    assert(dk::visualSearchQuery(visual,7,{},visual)&&dk::parseAdvancedSearch(visual).from.empty());
+    assert(dk::parseAdvancedSearch("? from:LOCAL").from=="local"&&!dk::parseAdvancedSearch("? from:local from:iphone").valid);
+    assert(!dk::parseAdvancedSearch("? from:").valid&&!dk::parseAdvancedSearch("? from:sync:").valid);
+    assert(dk::visualSearchQuery(visual,6,"local",visual)&&dk::visualSearchQuery(visual,5,{},visual)&&dk::parseAdvancedSearch(visual).from.empty());
     assert(dk::visualSearchQuery(visual,5,{},visual)&&visual=="? \"Meeting notes\"");
     assert(!dk::visualSearchQuery("literal \"quote\"",1,{},visual));
     assert(!dk::visualSearchQuery("? type:invalid",1,{},visual));

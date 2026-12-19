@@ -4,6 +4,7 @@
 #include "../Storage/NativeSettingsStore.h"
 #include "../Adapters/Win32NativeCaptureSession.h"
 #include "../Adapters/Win32ClipboardPayloadWriter.h"
+#include "../Services/IPhoneClipInbox.h"
 #include <atomic>
 #include <future>
 #include <thread>
@@ -74,6 +75,19 @@ public:
        }
        const auto request=saveRequested_.exchange(0);
        if(request){const int requested=static_cast<int>(request&255)-2;auto result=session.saveCurrent(request>>8);if(requested>=0&&(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&store.assignCopyBuffer(static_cast<unsigned>(requested),result.id)){if(notify_)notify_(context_,result.id);}}
+       // Clips received from the iPhone are saved here, on the connection that owns
+       // local history, with an "iphone:" source so history can be filtered by it.
+       // They never enter multi-PC sync (no commit port), so the phone cannot relay
+       // between computers. Paused capture and text-only policy are respected.
+       if(!iphoneClipInbox.empty())for(auto& item:iphoneClipInbox.drain()){
+        if(enabled_&&!enabled_->load())continue;
+        const bool image=item.payload.contains(ClipboardFormatId::png)||item.payload.contains(ClipboardFormatId::dib);
+        const bool file=item.payload.contains(ClipboardFormatId::fileDrop);
+        if((image||file)&&!policy_.images)continue;
+        LocalClipboardRecord record{std::move(item.payload),std::move(item.source),item.capturedAtMs};
+        const auto result=store.saveLocal(record);
+        if((result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate)&&notify_)notify_(context_,result.id);
+       }
        if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED){diagnostics::line("capture_wait_failed",GetLastError());break;}
       }
       if(!session.stop()){lostListener_=false;diagnostics::line("capture_drain_failed");}

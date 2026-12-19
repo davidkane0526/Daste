@@ -167,7 +167,7 @@ public:
         const auto advanced=parseAdvancedSearch(text);
         const bool hasOwner=hasOwnerTable();
         PanelPage p;if(includeBoards)p.boards=boards();
-        if(advanced.active&&(!advanced.valid||(!advanced.app.empty()&&!hasOwner)))return p;
+        if(advanced.active&&(!advanced.valid||(!advanced.app.empty()&&!hasOwner)||!advanced.from.empty()))return p; // Legacy histories record no sync source.
         std::string sql=R"SQL(WITH clips AS (
 SELECT m.lID,m.mText,m.lDate,coalesce(m.CRC,0) AS crc,coalesce(m.lDontAutoDelete,0)>0 AS favorite,
  CASE WHEN ?5=0 THEN coalesce(m.clipOrder,0) ELSE coalesce(m.clipGroupOrder,0) END AS ord,

@@ -113,6 +113,10 @@ public:
    const bool allowPrivacyText=!mobileIncludePrivacy_||mobileIncludePrivacy_->load(std::memory_order_acquire);
    const bool mobilePrivacyAllows=!source.uncertainOwner&&((!source.privacyExcluded&&admission_.syncAllowed(observed.token))||allowPrivacyText);
    const bool textSinkEligible=mobilePrivacyAllows&&record.payload.contains(ClipboardFormatId::unicodeText);
+   // Images go to the phone too, but only from ordinary sources: never from a
+   // privacy-marked owner (password manager) or an owner that is not certain.
+   const bool imageSinkEligible=!source.uncertainOwner&&!source.privacyExcluded&&admission_.syncAllowed(observed.token)&&
+    (record.payload.contains(ClipboardFormatId::png)||record.payload.contains(ClipboardFormatId::dib)||record.payload.contains(ClipboardFormatId::dibV5));
    // Privacy and data must agree at the end of the snapshot. Later clipboard
    // changes do not invalidate bytes already copied into our own memory.
    if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed||(cancel&&cancel->load()))return {S::rejected};
@@ -123,7 +127,7 @@ public:
    try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed){record.sourceIcon=admission_.icon(observed.token);record.sourceName=admission_.displayName(observed.token);}}catch(...){}
    if(cancel&&cancel->load())return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
-   const bool mobilePermitted=mobile_&&!manual&&textSinkEligible;
+   const bool mobilePermitted=mobile_&&!manual&&(textSinkEligible||imageSinkEligible);
    if(mobile_){
     if(const char* t=std::getenv("DASTE_CI_CAPTURE_TRACE");t&&t[0]=='1'&&!t[1])
      std::fprintf(stderr,"Mobile admission: permitted=%d manual=%d privacyAllows=%d hasText=%d localOnly=%d partial=%d named=%zu\n",

@@ -48,6 +48,21 @@ struct Query {
   if(advanced.pinned)predicate+=board?" AND group_pin<>-2147483647":" AND pin<>-2147483647";
   if(advanced.kind)predicate+=" AND kind="+std::to_string(advanced.kind);
   if(!advanced.app.empty())predicate+=" AND instr(lower(dk_owner(source)),lower("+parameter(advanced.app)+"))>0";
+  if(!advanced.from.empty()){
+   // Clips from other PCs carry a receipt (and, by default, a "sync:" source);
+   // clips from the iPhone an "iphone:" source; everything else was copied here.
+   const bool receipts=[&]{try{auto q=prepare(db,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_receipts'");return sqlite3_step(q.get())==SQLITE_ROW;}catch(...){return false;}}();
+   const std::string received=receipts?"EXISTS(SELECT 1 FROM native_receipts r WHERE r.clip_id=clips.id)":"0";
+   if(advanced.from=="iphone")predicate+=" AND substr(source,1,7)='iphone:'";
+   else if(advanced.from=="local")predicate+=" AND substr(source,1,7)<>'iphone:' AND substr(source,1,5)<>'sync:' AND NOT "+received;
+   else if(advanced.from=="sync")predicate+=" AND (substr(source,1,5)='sync:' OR "+received+")";
+   else{
+    const auto device=parameter(advanced.from.substr(5));
+    predicate+=" AND (lower(source)='sync:'||"+device;
+    if(receipts)predicate+=" OR EXISTS(SELECT 1 FROM native_receipts r WHERE r.clip_id=clips.id AND lower(substr(r.origin,1,length("+device+")))="+device+")";
+    predicate+=")";
+   }
+  }
  }
  void bind(sqlite3_stmt* statement)const{
   for(std::size_t i=0;i<values.size();++i)

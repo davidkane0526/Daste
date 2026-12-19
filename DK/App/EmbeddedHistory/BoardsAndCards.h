@@ -170,6 +170,27 @@ void pinnedOrderMenu(HWND hwnd,POINT pt,std::size_t source=static_cast<std::size
  busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=5000&&choice<5000+2*page.pinned)insertCard(hwnd,moving,(choice-5000)/2,(choice-5000)%2==0);
 }
+// One file from a file card goes to the iPhone pasteboard; the user pastes it
+// in Files (or saves it with a shortcut). Several files or folders are refused.
+void sendCardFileToIPhone(HWND hwnd,std::int64_t clipId){
+ if(busy||!sameDatabase()||clipId<=0)return;
+ std::wstring file;
+ try{
+  dk::NativeHistoryStore store(path,false,true);
+  auto data=store.readPayload(clipId);
+  const auto* drop=data.status==dk::ClipboardLoadStatus::loaded?data.payload.find(dk::ClipboardFormatId::fileDrop):nullptr;
+  if(drop){auto list=dk::dropFiles(drop->bytes.data(),drop->bytes.size());if(list.names.size()==1&&!list.truncated)file.assign(list.names.front().begin(),list.names.front().end());}
+ }catch(...){}
+ const auto attr=file.empty()?INVALID_FILE_ATTRIBUTES:GetFileAttributesW(file.c_str());
+ if(attr==INVALID_FILE_ATTRIBUTES||(attr&FILE_ATTRIBUTE_DIRECTORY)){
+  busy=true;prompt(hwnd,language?L"\u53ea\u80fd\u53d1\u9001\u4e00\u4e2a\u4ecd\u5728\u7535\u8111\u4e0a\u7684\u6587\u4ef6\uff08\u4e0d\u652f\u6301\u6587\u4ef6\u5939\u548c\u591a\u4e2a\u6587\u4ef6\uff09\u3002":L"Only one file that is still on this PC can be sent (not folders or several files).",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
+ }
+ if(!iphoneSendFile(file)){
+  busy=true;prompt(hwnd,language?L"\u65e0\u6cd5\u53d1\u9001\uff1aiPhone \u672a\u8fde\u63a5\uff0c\u6216\u6587\u4ef6\u8d85\u8fc7 32 MB\u3002":L"Could not send: the iPhone is not connected, or the file is larger than 32 MB.",L"Daste",MB_OK|MB_ICONWARNING);busy=false;return;
+ }
+ operationNotice=language?L"\u5df2\u53d1\u9001\u5230 iPhone \u526a\u8d34\u677f\uff0c\u53ef\u5728\u201c\u6587\u4ef6\u201d App \u91cc\u7c98\u8d34":L"Sent to the iPhone clipboard; paste it in the Files app";
+ InvalidateRect(hwnd,nullptr,FALSE);
+}
 void cardMenu(HWND hwnd,POINT pt){
  if(busy||previewing||loading||layout.selected>=page.rows.size())return;
  if(!currentSearchForAction(hwnd))return;
@@ -222,6 +243,8 @@ void cardMenu(HWND hwnd,POINT pt){
  AppendMenuW(menu,MF_STRING|((multiple||!textCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),10,tr(L"Send text to device"));
  const bool richCandidate=kind!=4;
  AppendMenuW(menu,MF_STRING|((multiple||!richCandidate||peerConnectionTask.valid()||liveSync.active())?MF_GRAYED:0),16,tr(L"Send image or rich text"));
+ if(kind==4&&dk::panel::services().iphoneSync())
+  AppendMenuW(menu,MF_STRING|((multiple||!iphoneCanSendFile())?MF_GRAYED:0),27,language?L"\u53d1\u9001\u5230 iPhone":L"Send to iPhone");
  AppendMenuW(menu,MF_STRING,6,multiple?tr(L"Toggle favorites for selection"):(page.rows[layout.selected].favorite?tr(L"Remove favorite (allow auto-delete)"):tr(L"Favorite (protect from auto-delete)")));
  AppendMenuW(menu,MF_STRING|(multiple?MF_GRAYED:0),15,tr(page.rows[layout.selected].stickyOrder==-2147483647.?L"Pin card":L"Unpin card"));
  AppendMenuW(menu,MF_STRING,7,tr(L"Move to pinboard..."));AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
@@ -265,6 +288,7 @@ void cardMenu(HWND hwnd,POINT pt){
  }
 #endif
  if(selected==21||selected==22){startImagePaste(hwnd,selected==21);return;}
+ if(selected==27){sendCardFileToIPhone(hwnd,id);return;}
  switch(selected){case 20:if(!multiple)editHistoryKey(hwnd,id);break;case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 17:case 18:{auto i=layout.selected;if(i<page.pinned&&((selected==17&&i>0)||(selected==18&&i+1<page.pinned))){auto& row=page.rows[i];insertCard(hwnd,{row.id,board,row.stickyOrder,true},selected==17?i-1:i+1,selected==17);}break;}case 19:pinnedOrderMenu(hwnd,pt,layout.selected);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){

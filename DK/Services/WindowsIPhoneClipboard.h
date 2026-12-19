@@ -1,6 +1,8 @@
 #pragma once
 #include "NativeCapturePipeline.h"
 #include "WindowsIPhoneProbe.h"
+#include "IPhonePasteboardContent.h"
+#include "IPhoneClipInbox.h"
 #include "../Sync/AppleRemoteXpc.h"
 #include <array>
 #include <atomic>
@@ -8,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,7 +42,34 @@ struct PullReplyInfo {
     PullReplyStatus status = PullReplyStatus::error;
     std::string changeId;
     std::string textUtf8;
+    // A plain-text representation was too large for the threshold and came
+    // back with only its size (Safari, Shortcuts): fetch it again.
+    std::optional<std::uint64_t> textSizeHint;
 };
+
+// One item queued for the phone. Text and images follow the clipboard; a file
+// is sent only when the user chooses "Send to iPhone".
+struct IPhonePushItem {
+    enum class Kind { text, png, file };
+    Kind kind = Kind::text;
+    std::string textUtf8;
+    std::vector<std::uint8_t> bytes;
+    // A copied bitmap without a PNG: converted to PNG on the sending thread,
+    // so the capture worker never waits for image encoding.
+    std::vector<std::uint8_t> dib;
+    std::string uti;
+    std::string name;
+};
+
+// Builds the history record for what arrived from the phone. Text becomes
+// CF_UNICODETEXT, an image PNG, a received file a CF_HDROP of its saved path.
+std::optional<ClipboardPayload> iphoneHistoryPayload(
+    const std::string* textUtf8, const std::vector<std::uint8_t>* png, const std::wstring* filePath);
+// The capture source recorded with clips from the phone: "iphone:" and the
+// device name, percent-encoded so it is a valid source id.
+std::string iphoneHistorySource(std::string_view deviceName);
+
+
 
 PullReplyInfo parsePasteboardPullReply(const sync::apple::XpcValue& reply);
 sync::apple::XpcValue buildPasteboardPullRequest(bool allPromised);
@@ -124,6 +154,11 @@ public:
     void stop() noexcept;
 
     void publish(const sync::CaptureSource& source, const ClipboardPayload& payload) noexcept override;
+    // Explicit "Send to iPhone" for one file; false when it cannot be queued
+    // (not running, not a regular file, or larger than kMaxPushedFileBytes).
+    bool sendFile(const std::wstring& path) noexcept;
+    // Received iPhone clips go to the local history through iphoneClipInbox.
+    void setRecordHistory(bool enabled) noexcept { recordHistory_.store(enabled, std::memory_order_release); }
 
     void setSendEnabled(bool enabled) noexcept;
     void setReceiveEnabled(bool enabled) noexcept;
@@ -153,7 +188,10 @@ private:
     IPhoneSessionAttemptOutcome runOneSession(const std::string& explicitEndpoint);
     MetadataPollResult pullMetadataChangeId(ActiveSession& session);
     bool pullAndApply(ActiveSession& session, bool applyToClipboard);
-    bool pushPendingToPhone(ActiveSession& session, const std::string& textUtf8);
+    std::optional<sync::apple::XpcValue> pasteboardRpc(
+        ActiveSession& session, const sync::apple::XpcValue& request, int timeoutMs);
+    bool pushPendingToPhone(ActiveSession& session, const IPhonePushItem& item);
+    void queuePush(IPhonePushItem item) noexcept;
     void closeActiveSession(std::shared_ptr<ActiveSession> session) noexcept;
     void setPhase(IPhoneSyncPhase phase) noexcept;
     void setFailureDetail(std::string_view stage, int code = 0) noexcept;
@@ -176,7 +214,8 @@ private:
 
     std::mutex pushMutex_;
     std::condition_variable pushCv_;
-    std::optional<std::string> pendingPushUtf8_;
+    std::optional<IPhonePushItem> pendingPush_;
+    std::atomic_bool recordHistory_{true};
 
     std::mutex coordMutex_;
     std::condition_variable coordCv_;
@@ -189,6 +228,9 @@ private:
     std::chrono::steady_clock::time_point lastPushAt_{};
     // Coordinator thread only: rate limit for the full /24 port-49152 sweep.
     std::chrono::steady_clock::time_point lastSubnetSweepAt_{};
+    // Coordinator thread only: rate limit for wakes by the phone's mDNS announcement.
+    std::chrono::steady_clock::time_point lastAnnounceWakeAt_{};
+    std::atomic_bool announceWoke_{false};
     bool hasLastPush_ = false;
     std::array<std::uint8_t, 32> lastPullHash_{};
     std::chrono::steady_clock::time_point lastPullAt_{};

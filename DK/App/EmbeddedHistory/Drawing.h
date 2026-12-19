@@ -194,9 +194,9 @@ void drawSettings(float w,float h){
    renderer.caption(L"DASTE",D2D1::RectF(badge.right+8,top,right,bottom),brand,true);
  }
 }
-void applyVisualSearch(HWND hwnd,int command){
+void applyVisualSearch(HWND hwnd,int command,std::string value={}){
  if(!searchBox||busy||settingsOpen||boardsOpen||previewing||transition.closing()||composing(searchBox))return;
- std::string app;
+ std::string app=std::move(value);
  if(command==3){
   if(loading||layout.selected>=page.rows.size())return;
   app=utf8(page.rows[layout.selected].ownerExe.c_str());
@@ -237,11 +237,35 @@ void selectFilter(HWND hwnd){
  AppendMenuW(menu,MF_STRING|(source?0:MF_GRAYED),1013,label.c_str());
  AppendMenuW(menu,MF_STRING|(!advanced.app.empty()?0:MF_GRAYED),1014,language?L"\u79fb\u9664\u6765\u6e90\u7b5b\u9009":L"Remove application filter");
  AppendMenuW(menu,MF_STRING|(advanced.active?0:MF_GRAYED),1015,language?L"\u6e05\u9664\u9ad8\u7ea7\u7b5b\u9009":L"Clear advanced filters");
+ // Sync source: this PC, the iPhone, every paired PC, or one of them.
+ if(HMENU sources=CreatePopupMenu()){
+  const auto& from=advanced.from;
+  AppendMenuW(sources,MF_STRING|(from.empty()?MF_CHECKED:0),1030,language?L"\u5168\u90e8\u6765\u6e90":L"All sources");
+  AppendMenuW(sources,MF_STRING|(from=="local"?MF_CHECKED:0),1031,language?L"\u672c\u673a":L"This PC");
+  AppendMenuW(sources,MF_STRING|(from=="iphone"?MF_CHECKED:0),1032,L"iPhone");
+  AppendMenuW(sources,MF_STRING|(from=="sync"?MF_CHECKED:0),1033,language?L"\u6240\u6709\u5176\u4ed6\u7535\u8111":L"All other PCs");
+  sourceFilterIds.clear();
+  for(const auto& peer:syncTrustedPeers){
+   if(sourceFilterIds.size()>=16)break;
+   std::string id=peer.device.id.substr(0,(std::min)(std::size_t(8),peer.device.id.size()));
+   for(auto& c:id)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+   if(id.empty()||std::find(sourceFilterIds.begin(),sourceFilterIds.end(),id)!=sourceFilterIds.end())continue;
+   auto label=wide(peer.name);for(auto& c:label)if(c==L'&'||c==L'\t'||c==L'\r'||c==L'\n')c=L' ';
+   if(label.empty())label=wide(id);
+   if(sourceFilterIds.empty())AppendMenuW(sources,MF_SEPARATOR,0,nullptr);
+   AppendMenuW(sources,MF_STRING|(from=="sync:"+id?MF_CHECKED:0),1040+sourceFilterIds.size(),label.c_str());
+   sourceFilterIds.push_back(std::move(id));
+  }
+  AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(sources),language?L"\u540c\u6b65\u6765\u6e90":L"Sync source");
+ }
  }
  POINT pt=menuPoint(hwnd,3);
  busy=true;auto choice=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
  else if(choice>=1011&&choice<=1015)applyVisualSearch(hwnd,int(choice-1010));
+ else if(choice==1030)applyVisualSearch(hwnd,7);
+ else if(choice>=1031&&choice<=1033){constexpr const char* v[]={"local","iphone","sync"};applyVisualSearch(hwnd,6,v[choice-1031]);}
+ else if(choice>=1040&&choice<1040+static_cast<int>(sourceFilterIds.size()))applyVisualSearch(hwnd,6,"sync:"+sourceFilterIds[choice-1040]);
  else if(modes&&choice>=1021&&choice<=1024&&searchBox){
   const auto next=parsed.toggle(static_cast<dk::SearchToggle>(choice-1021));
   auto value=wide(next);if(value.size()>1024){status=tr(L"Invalid search");return;}

@@ -1,5 +1,7 @@
 #include "WindowsIPhoneClipboard.h"
 #include "WindowsIPhoneProbe.h"
+#include "IPhonePasteboardContent.h"
+#include "WindowsImageTranscode.h"
 #include "ApplePairingDiscoveryTag.h"
 #include "AppleRemoteXpc.h"
 #include <windows.h>
@@ -10,6 +12,10 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <optional>
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 namespace {
 using namespace dk::win32;
@@ -247,7 +253,12 @@ void testPhase1HelpersAndState() {
     using Phase = IPhoneSyncPhase;
     {
         auto d1 = computeIPhoneReconnectDecision(Outcome::noEndpoint, 0, 1000);
-        assert(!d1.stopCoordinator && d1.phase == Phase::backoff && d1.nextWaitMs == 1000 && d1.nextBackoffMs == 2000 && d1.nextMissCount == 1);
+        assert(!d1.stopCoordinator && d1.phase == Phase::backoff && d1.nextWaitMs == 1000 && d1.nextBackoffMs == 4000 && d1.nextMissCount == 1);
+        // A dropped session: first retry after about 1 s, every 4 s after that (CopiaGo 1.4.1).
+        auto dDrop = computeIPhoneReconnectDecision(Outcome::connectedEnded, 0, 1000);
+        assert(!dDrop.stopCoordinator && dDrop.phase == Phase::backoff && dDrop.nextWaitMs == 1000 && dDrop.nextBackoffMs == 4000);
+        auto dDrop2 = computeIPhoneReconnectDecision(Outcome::connectedEnded, 0, dDrop.nextBackoffMs);
+        assert(dDrop2.nextWaitMs == 4000 && dDrop2.nextBackoffMs == 4000);
         auto d5 = computeIPhoneReconnectDecision(Outcome::endpointUnreachable, 4, 4000);
         assert(!d5.stopCoordinator && d5.phase == Phase::endpointUnreachable && d5.nextWaitMs == 4000 && d5.nextMissCount == 5);
         auto d6Unreach = computeIPhoneReconnectDecision(Outcome::endpointUnreachable, 5, 4000);
@@ -427,6 +438,320 @@ void testMdnsQueryAndResponseParsing() {
     assert(parseMdnsResponsePacket(loopPkt).empty());
 }
 
+// ---- iPhone pasteboard content (CopiaGo 1.4.2 rules) ----
+
+XpcValue entryWith(std::optional<std::string_view> data, std::optional<std::uint64_t> size = std::nullopt) {
+    XpcValue::Dict e;
+    if (data) e.emplace_back("data", XpcValue(Bytes(data->begin(), data->end())));
+    if (size) e.emplace_back("size", XpcValue(*size));
+    return XpcValue(std::move(e));
+}
+
+XpcValue pullReply(std::int64_t change,
+                   std::vector<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, XpcValue>>>> items) {
+    XpcValue::Array arr;
+    for (auto& [types, entries] : items) {
+        XpcValue::Array t;
+        for (auto& ty : types) t.emplace_back(XpcValue(ty));
+        XpcValue::Dict data;
+        for (auto& [uti, v] : entries) data.emplace_back(uti, std::move(v));
+        XpcValue::Dict item;
+        item.emplace_back("types", XpcValue(std::move(t)));
+        item.emplace_back("data", XpcValue(std::move(data)));
+        arr.emplace_back(XpcValue(std::move(item)));
+    }
+    XpcValue::Dict meta;
+    meta.emplace_back("changeCount", XpcValue(change));
+    XpcValue::Dict board;
+    board.emplace_back("metadata", XpcValue(std::move(meta)));
+    board.emplace_back("items", XpcValue(std::move(arr)));
+    XpcValue::Dict root;
+    root.emplace_back("command", XpcValue(std::string("PULL_REPLY")));
+    root.emplace_back("pasteboard", XpcValue(std::move(board)));
+    return XpcValue(std::move(root));
+}
+
+// A minimal NSKeyedArchiver-style bplist: an array of ASCII strings.
+Bytes bplistOfStrings(const std::vector<std::string>& strings) {
+    Bytes out{'b', 'p', 'l', 'i', 's', 't', '0', '0'};
+    std::vector<std::uint64_t> offsets;
+    offsets.push_back(out.size());
+    out.push_back(static_cast<std::uint8_t>(0xA0 | strings.size()));
+    for (std::size_t i = 0; i < strings.size(); ++i) out.push_back(static_cast<std::uint8_t>(i + 1));
+    for (const auto& s : strings) {
+        offsets.push_back(out.size());
+        if (s.size() < 15) {
+            out.push_back(static_cast<std::uint8_t>(0x50 | s.size()));
+        } else {
+            out.push_back(0x5F);
+            out.push_back(0x10);
+            out.push_back(static_cast<std::uint8_t>(s.size()));
+        }
+        out.insert(out.end(), s.begin(), s.end());
+    }
+    const std::uint64_t table = out.size();
+    for (auto off : offsets) out.push_back(static_cast<std::uint8_t>(off));
+    Bytes trailer(32, 0);
+    trailer[6] = 1;
+    trailer[7] = 1;
+    auto be64 = [&](std::size_t at, std::uint64_t v) {
+        for (int b = 0; b < 8; ++b) trailer[at + b] = static_cast<std::uint8_t>(v >> (8 * (7 - b)));
+    };
+    be64(8, offsets.size());
+    be64(16, 0);
+    be64(24, table);
+    out.insert(out.end(), trailer.begin(), trailer.end());
+    return out;
+}
+
+void testPasteboardContent() {
+    const std::string kText = "public.utf8-plain-text";
+    // Safari and Shortcuts put the plain text after web or app formats.
+    {
+        const std::vector<std::string> safari = {"iOS rich content paste pasteboard type", "Apple Web Archive pasteboard type",
+                                                 "com.apple.webarchive", "public.html", kText,
+                                                 "com.apple.WebKit.custom-pasteboard-data"};
+        auto reply = pullReply(7, {{safari, {}}});
+        auto pasteboard = parsePasteboardListing(reply);
+        assert(pasteboard.ok && !pasteboard.remote && pasteboard.changeId == "7");
+        assert(classifyPasteboard(pasteboard) == PasteboardContentKind::text);
+        auto content = pullReply(7, {{safari, {}}});
+        // Threshold reply: the archive is inline too, the text comes after it.
+        auto withData = pullReply(7, {{safari, {}}});
+        std::vector<std::pair<std::string, XpcValue>> entries;
+        entries.emplace_back("com.apple.webarchive", entryWith("opaque archive"));
+        entries.emplace_back(kText, entryWith("标题\n链接 https://example.org/ 😀"));
+        auto threshold = pullReply(7, {{safari, std::move(entries)}});
+        auto t = takePasteboardText(parsePasteboardListing(threshold));
+        assert(t.utf8 == "标题\n链接 https://example.org/ 😀" && !t.pendingSize);
+        // A text over the threshold comes back with only its size.
+        std::vector<std::pair<std::string, XpcValue>> big;
+        big.emplace_back(kText, entryWith(std::nullopt, 300000));
+        auto large = takePasteboardText(parsePasteboardListing(pullReply(8, {{safari, std::move(big)}})));
+        assert(large.utf8.empty() && large.pendingSize && *large.pendingSize == 300000);
+        // Blank text or text with NUL is not synced.
+        std::vector<std::pair<std::string, XpcValue>> blank;
+        blank.emplace_back(kText, entryWith(" \n\xEF\xBF\xBC"));
+        assert(takePasteboardText(parsePasteboardListing(pullReply(9, {{{kText}, std::move(blank)}}))).utf8.empty());
+        const std::vector<std::string> shortcut = {"link.contentkit.name", "link.contentkit.itemclass.identifier", kText};
+        assert(classifyPasteboard(parsePasteboardListing(pullReply(1, {{shortcut, {}}}))) == PasteboardContentKind::text);
+    }
+    // Notes keeps text first even with an image; Photos is an image.
+    {
+        auto notes = pullReply(2, {{{kText, "com.apple.notes.richtext", "public.png"}, {}}});
+        assert(classifyPasteboard(parsePasteboardListing(notes)) == PasteboardContentKind::text);
+        auto photo = pullReply(3, {{{"public.heic", "public.jpeg"}, {}}});
+        assert(classifyPasteboard(parsePasteboardListing(photo)) == PasteboardContentKind::image);
+        std::vector<std::pair<std::string, XpcValue>> e;
+        e.emplace_back("public.heic", entryWith(std::nullopt, 10));
+        e.emplace_back("public.jpeg", entryWith("\xFF\xD8\xFF jpeg"));
+        auto img = takePasteboardImage(parsePasteboardListing(pullReply(3, {{{"public.heic", "public.jpeg"}, std::move(e)}})));
+        assert(img && img->uti == "public.jpeg" && img->itemIndex == 0 && img->bytes.size() == 8);
+        auto empty = pullReply(4, {});
+        assert(classifyPasteboard(parsePasteboardListing(empty)) == PasteboardContentKind::empty);
+    }
+    // A file copied in the Files app: its descriptor names it.
+    {
+        const auto archive = bplistOfStrings({"$null", "NSURL", "Quarterly report.pdf"});
+        std::vector<std::pair<std::string, XpcValue>> e;
+        e.emplace_back(std::string(kFileDescriptorType), entryWith(std::string_view(reinterpret_cast<const char*>(archive.data()), archive.size())));
+        e.emplace_back("com.adobe.pdf", entryWith(std::nullopt, 1234));
+        auto reply = pullReply(5, {{{std::string(kFileDescriptorType), "com.adobe.pdf"}, std::move(e)}});
+        auto files = parsePasteboardListing(reply);
+        assert(classifyPasteboard(files) == PasteboardContentKind::file);
+        assert(pasteboardFileUti(files) == std::optional<std::string>("com.adobe.pdf"));
+        assert(pasteboardFileName(files, "com.adobe.pdf") == std::optional<std::string>("Quarterly report.pdf"));
+        const auto strings = bplistStrings(archive);
+        assert(strings.size() == 3 && strings[2] == "Quarterly report.pdf");
+        // The Finder-node form keeps only a file URL.
+        const auto node = bplistOfStrings({"$null", "file:///private/var/a/Mon%20Plan.docx"});
+        std::vector<std::pair<std::string, XpcValue>> n;
+        n.emplace_back(std::string(kFinderNodeType), entryWith(std::string_view(reinterpret_cast<const char*>(node.data()), node.size())));
+        auto nodeReply = pullReply(6, {{{std::string(kFinderNodeType), "org.openxmlformats.wordprocessingml.document"}, std::move(n)}});
+        assert(pasteboardFileName(parsePasteboardListing(nodeReply), "org.openxmlformats.wordprocessingml.document") ==
+               std::optional<std::string>("Mon Plan.docx"));
+    }
+    // Universal Clipboard content from a Mac is refused by the phone.
+    {
+        XpcValue::Dict err;
+        err.emplace_back("domain", XpcValue(std::string("com.apple.dt.CoreDeviceError")));
+        err.emplace_back("code", XpcValue(std::int64_t{26006}));
+        XpcValue::Dict root;
+        root.emplace_back("error", XpcValue(std::move(err)));
+        auto refused = parsePasteboardListing(XpcValue(std::move(root)));
+        assert(refused.remote && !refused.ok && classifyPasteboard(refused) == PasteboardContentKind::unsupported);
+    }
+    // Requests.
+    {
+        auto pull = buildPasteboardPull(PasteboardPullPolicy::threshold, 1025);
+        assert(pull.find("dataPolicy")->find("thresholdData")->find("bytes")->asSigned() == 1025);
+        assert(buildPasteboardPull(PasteboardPullPolicy::promiseSecondary).find("dataPolicy")->find("promiseSecondary"));
+        auto resolve = buildPasteboardResolve(2, "public.jpeg");
+        assert(*resolve.find("command")->asString() == "RESOLVE" && resolve.find("itemIndex")->asSigned() == 2);
+        assert(*resolve.find("type")->asString() == "public.jpeg");
+        const Bytes png{0x89, 'P', 'N', 'G'};
+        auto set = buildPasteboardSetPng(png);
+        const auto* item = &(*set.find("items")->asArray())[0];
+        assert(*(*item->find("types")->asArray())[0].asString() == "public.png");
+        assert(*item->find("data")->find("public.png")->find("data")->asData() == png);
+        auto file = buildPasteboardSetFile(png, "com.adobe.pdf");
+        assert(*(*(*file.find("items")->asArray())[0].find("types")->asArray())[0].asString() == "com.adobe.pdf");
+        XpcValue::Dict data;
+        data.emplace_back("command", XpcValue(std::string("DATA")));
+        data.emplace_back("data", XpcValue(png));
+        assert(resolveReplyData(XpcValue(std::move(data)))->size() == 4);
+    }
+    // File names and types.
+    {
+        assert(utiForFileExtension("PDF") == "com.adobe.pdf" && utiForFileExtension("weird") == "public.data");
+        assert(fileExtensionForUti("public.zip-archive") == "zip" && fileExtensionForUti("x.y").empty());
+        assert(safeWindowsFileName("a/b:c?.txt", "txt") == "a_b_c_.txt");
+        assert(safeWindowsFileName("CON.txt", "txt") == "_CON.txt");
+        assert(safeWindowsFileName("", "pdf") == "iPhone.pdf");
+        assert(safeWindowsFileName("notes", "md") == "notes.md");
+        assert(safeWindowsFileName("trailing. ", "txt") == "trailing.txt");
+    }
+    // History records for clips from the phone.
+    {
+        assert(iphoneHistorySource("Da ve") == "iphone:%44%61%20%76%65");
+        assert(iphoneHistorySource("") == "iphone:%69%50%68%6f%6e%65");
+        const std::string text = "中";
+        auto p = iphoneHistoryPayload(&text, nullptr, nullptr);
+        assert(p && p->contains(dk::ClipboardFormatId::unicodeText));
+        const std::wstring file = L"C:\\x.pdf";
+        auto f = iphoneHistoryPayload(nullptr, nullptr, &file);
+        assert(f && f->contains(dk::ClipboardFormatId::fileDrop));
+        assert(!iphoneHistoryPayload(nullptr, nullptr, nullptr));
+    }
+}
+
+// WIC round trip: a 2x1 DIB becomes a PNG and back.
+void testImageTranscode() {
+    Bytes dib(sizeof(BITMAPINFOHEADER) + 8, 0);
+    BITMAPINFOHEADER bih{};
+    bih.biSize = sizeof(bih);
+    bih.biWidth = 2;
+    bih.biHeight = 1;
+    bih.biPlanes = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    std::memcpy(dib.data(), &bih, sizeof(bih));
+    const std::uint8_t px[8] = {0, 0, 255, 255, 255, 0, 0, 255}; // red, blue (BGRA)
+    std::memcpy(dib.data() + sizeof(bih), px, 8);
+    auto png = pngFromDib(dib);
+    assert(png && sniffImageContainer(*png) == ImageContainer::png);
+    auto back = transcodeImageForClipboard(*png);
+    assert(back && back->width == 2 && back->height == 1 && back->png == *png);
+    assert(back->dib.size() == sizeof(BITMAPINFOHEADER) + 8);
+    const auto* bgra = back->dib.data() + sizeof(BITMAPINFOHEADER);
+    assert(bgra[2] == 255 && bgra[0] == 0 && bgra[4] == 255 && bgra[6] == 0);
+    const Bytes jpegMagic{0xFF, 0xD8, 0xFF, 0xE0};
+    assert(sniffImageContainer(jpegMagic) == ImageContainer::jpeg);
+    const Bytes heic{0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'};
+    assert(sniffImageContainer(heic) == ImageContainer::heif);
+    assert(!transcodeImageForClipboard(Bytes{1, 2, 3}));
+}
+
+SOCKET listenLoopback(std::uint16_t& port) {
+    SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    assert(s != INVALID_SOCKET);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    assert(::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0);
+    assert(::listen(s, 8) == 0);
+    int len = sizeof(a);
+    assert(::getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+    port = ntohs(a.sin_port);
+    return s;
+}
+
+std::uint16_t closedLoopbackPort() {
+    std::uint16_t port = 0;
+    SOCKET s = listenLoopback(port);
+    ::closesocket(s);
+    return port;
+}
+
+IPhoneEndpoint loopbackEndpoint(std::uint16_t port) {
+    auto ep = parseIPhoneEndpoint("127.0.0.1:" + std::to_string(port), port);
+    assert(ep);
+    return *ep;
+}
+
+void testStaggeredDialer() {
+    WSADATA wsa{};
+    assert(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    StaggeredTcpDialer::Options fast;
+    fast.staggerMs = 50;
+    fast.perEndpointMs = 400;
+    fast.totalMs = 1500;
+
+    // A refused address does not hold up the next one; the listener wins.
+    {
+        std::uint16_t openPort = 0;
+        SOCKET listener = listenLoopback(openPort);
+        StaggeredTcpDialer dialer(nullptr, fast);
+        dialer.add(loopbackEndpoint(closedLoopbackPort()));
+        dialer.add(loopbackEndpoint(openPort));
+        dialer.add(loopbackEndpoint(openPort)); // duplicate is ignored
+        dialer.finishAdding();
+        const auto started = std::chrono::steady_clock::now();
+        auto c = dialer.next();
+        assert(c && c->stream && c->endpoint.port == openPort);
+        assert(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(1200));
+        assert(dialer.stats().added == 2);
+        assert(!dialer.next()); // nothing left
+        ::closesocket(listener);
+    }
+
+    // Addresses that arrive later (discovery still running) are still dialed.
+    {
+        std::uint16_t openPort = 0;
+        SOCKET listener = listenLoopback(openPort);
+        StaggeredTcpDialer dialer(nullptr, fast);
+        std::thread late([&] {
+            Sleep(120);
+            dialer.add(loopbackEndpoint(openPort));
+            dialer.finishAdding();
+        });
+        auto c = dialer.next();
+        late.join();
+        assert(c && c->endpoint.port == openPort);
+        ::closesocket(listener);
+    }
+
+    // Every address refused: next() ends without waiting for the deadline.
+    {
+        StaggeredTcpDialer dialer(nullptr, fast);
+        dialer.add(loopbackEndpoint(closedLoopbackPort()));
+        dialer.finishAdding();
+        const auto started = std::chrono::steady_clock::now();
+        assert(!dialer.next());
+        assert(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(1400));
+        assert(dialer.stats().connected == 0 && dialer.stats().dialed == 1);
+    }
+
+    // No address at all and discovery done: empty at once.
+    {
+        StaggeredTcpDialer dialer(nullptr, fast);
+        dialer.finishAdding();
+        assert(!dialer.next());
+        assert(dialer.stats().added == 0);
+    }
+
+    // Cancellation stops a dial that would otherwise wait for more addresses.
+    {
+        std::atomic_bool cancel{false};
+        StaggeredTcpDialer dialer(&cancel, fast);
+        std::thread stopper([&] { Sleep(100); cancel.store(true); });
+        assert(!dialer.next());
+        stopper.join();
+    }
+    WSACleanup();
+}
+
 } // namespace
 
 int main() {
@@ -436,6 +761,9 @@ int main() {
     testSetRequestRoundTrip();
     testPhase1HelpersAndState();
     testMdnsQueryAndResponseParsing();
+    testStaggeredDialer();
+    testPasteboardContent();
+    testImageTranscode();
     std::cout << "apple_iphone_clipboard_test PASSED\n";
     return 0;
 }

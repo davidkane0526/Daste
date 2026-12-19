@@ -33,6 +33,7 @@ public:
     bool cancelDuringRead = false;
     bool returnEmptyPayload = false;
     bool namedText = false;
+    bool imageOnly = false;
 
     dk::ClipboardPayloadReadResult read(
         dk::IClipboardCapturePort& port,
@@ -49,7 +50,9 @@ public:
 
         dk::ClipboardPayloadReadResult result;
         result.status = status;
-        if (status == dk::ClipboardPayloadReadStatus::ok && !returnEmptyPayload)
+        if (status == dk::ClipboardPayloadReadStatus::ok && !returnEmptyPayload && imageOnly)
+            result.payload.add(dk::ClipboardFormatId::png, std::vector<std::uint8_t>{0x89, 'P', 'N', 'G', 13, 10, 26, 10});
+        else if (status == dk::ClipboardPayloadReadStatus::ok && !returnEmptyPayload)
             result.payload.add(dk::ClipboardFormatId::unicodeText, std::vector<std::uint8_t>{65, 0, 0, 0});
         if (namedText) {
             result.named.push_back({"CF_UNICODETEXT", {65, 0, 0, 0}});
@@ -85,6 +88,41 @@ struct FakeCommitPort final : dk::sync::ICaptureCommitPort {
         return true;
     }
 };
+
+// A copied image reaches the iPhone sink only from an ordinary source: never
+// from a privacy-marked or uncertain owner, and never by a manual save.
+void testMobileImageCapture() {
+    FakeAdmission admission;
+    struct Store final : dk::ILocalClipboardStore {
+        dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord&) override { return {dk::LocalSaveStatus::inserted, 1, 0}; }
+    } store;
+    struct Sink final : dk::ILocalTextSyncSink {
+        int images = 0;
+        void publish(const dk::sync::CaptureSource&, const dk::ClipboardPayload& payload) noexcept override {
+            if (payload.contains(dk::ClipboardFormatId::png)) ++images;
+        }
+    } sink;
+    FakePort port;
+    FakeReader reader;
+    reader.imageOnly = true;
+    std::atomic_bool includePrivacy{true};
+    dk::sync::CapturePolicy policy;
+    policy.allowed = {"win32:notepad.exe"};
+    policy.images = true;
+    dk::NativeCapturePipeline pipeline(port, reader, admission, store, policy, nullptr, {}, &sink, &includePrivacy);
+    auto capture = [&](bool manual = false) {
+        ++port.observation.token.generation;
+        return pipeline.capture([](std::int64_t) {}, nullptr, manual);
+    };
+    assert(capture().status == dk::LocalSaveStatus::inserted && sink.images == 1);
+    assert(capture(true).status == dk::LocalSaveStatus::inserted && sink.images == 1);
+    admission.excluded = true;
+    assert(capture().status == dk::LocalSaveStatus::inserted && sink.images == 1);
+    admission.excluded = false;
+    admission.uncertain = true;
+    capture();
+    assert(sink.images == 1);
+}
 
 void testMobileCapture() {
     FakeAdmission admission;
@@ -266,4 +304,5 @@ int main() {
     auto unavailableAfterRead = ClipboardCaptureCoordinator::capture(port, reader);
     assert(unavailableAfterRead.outcome == ClipboardCaptureOutcome::unavailable);
     testMobileCapture();
+    testMobileImageCapture();
 }

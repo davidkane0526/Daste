@@ -7,6 +7,9 @@ struct AdvancedSearch {
  bool active=false,valid=true,favorite=false,pinned=false;
  int kind=0;
  std::string app;
+ // Sync source: "local" (copied on this PC), "iphone", "sync" (any paired
+ // PC) or "sync:<device id prefix>" (one paired PC). Empty means any source.
+ std::string from;
  std::vector<std::string> terms;
 };
 inline std::string searchAsciiLower(std::string_view s){
@@ -38,6 +41,14 @@ inline AdvancedSearch parseAdvancedSearch(std::string_view input){
    if(q.kind)return fail();
    auto v=lower.substr(5);
    if(v=="text")q.kind=1;else if(v=="image")q.kind=2;else if(v=="link")q.kind=3;else if(v=="file")q.kind=4;else if(v=="rich")q.kind=5;else if(v=="code")q.kind=6;else return fail();
+  }else if(!literal&&lower.rfind("from:",0)==0){
+   if(!q.from.empty()||token.size()<=5)return fail();
+   auto v=lower.substr(5);
+   if(v=="local"||v=="iphone"||v=="sync")q.from=v;
+   else if(v.rfind("sync:",0)==0&&v.size()>5&&v.size()<=5+64){
+    for(unsigned char c:v.substr(5))if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'))return fail();
+    q.from=v;
+   }else return fail();
   }else if(!literal&&lower.rfind("is:",0)==0){
    auto v=lower.substr(3);
    if(v=="favorite")q.favorite=true;else if(v=="pinned")q.pinned=true;else return fail();
@@ -64,7 +75,13 @@ inline bool visualSearchQuery(std::string_view current,int command,std::string_v
   for(unsigned char c:app)if(c<32||c==127||c=='/'||c==92||c==':'||c=='"')return false;
   q.app=std::string(app);
  }else if(command==4)q.app.clear();
- else if(command==5){q.favorite=q.pinned=false;q.kind=0;q.app.clear();}
+ else if(command==5){q.favorite=q.pinned=false;q.kind=0;q.app.clear();q.from.clear();}
+ else if(command==6){
+  // Set the sync source; `app` carries the value, as parseAdvancedSearch accepts it.
+  const auto check=parseAdvancedSearch(std::string("? from:")+std::string(app));
+  if(!check.valid||check.from.empty()||!check.terms.empty())return false;
+  q.from=check.from;
+ }else if(command==7)q.from.clear();
  else return false;
  std::string value="? ";
  auto add=[&](std::string_view term){if(value.size()>2)value+=' ';value.append(term);};
@@ -72,6 +89,7 @@ inline bool visualSearchQuery(std::string_view current,int command,std::string_v
  if(q.favorite)add("is:favorite");if(q.pinned)add("is:pinned");
  if(q.kind){constexpr const char* types[]={"","text","image","link","file","rich","code"};add(std::string("type:")+types[q.kind]);}
  if(!q.app.empty())add("app:\""+q.app+"\"");
+ if(!q.from.empty())add("from:"+q.from);
  if(value.size()>4096)return false;
  result=std::move(value);return true;
 }

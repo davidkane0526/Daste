@@ -3,7 +3,7 @@
 include(cmake/DKMaterial.cmake)
 add_executable(Daste WIN32
   DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/App/EmbeddedHistory/IPhoneSettings.cpp
-  DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp
+  DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp DK/Services/IPhonePasteboardContent.cpp DK/Services/WindowsImageTranscode.cpp
   DK/Services/WindowsMcpKernel.cpp
   DK/Sync/AppleCryptexDdi.cpp DK/Sync/AppleCrypto.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp
   DK/Sync/AppleTlsPskTunnel.cpp DK/Sync/AppleUserspaceTcp.cpp DK/Sync/AppleUsbCoreDevice.cpp

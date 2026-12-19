@@ -444,3 +444,19 @@ void iphoneSetting(HWND hwnd, int choice) {
 }
 
 } // namespace dk_native
+
+namespace dk_native {
+bool iphoneCanSendFile() noexcept {
+    try {
+        auto* sync = dk::panel::services().iphoneSync();
+        return sync && sync->running() && sync->snapshot().phase == dk::win32::IPhoneSyncPhase::connected;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool iphoneSendFile(const std::wstring& path) noexcept {
+    auto* sync = dk::panel::services().iphoneSync();
+    return sync && sync->sendFile(path);
+}
+} // namespace dk_native

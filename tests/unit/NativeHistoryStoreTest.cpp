@@ -5,6 +5,7 @@
 #include "../../DK/Storage/NativeTrialJournal.h"
 #include "../../DK/Services/AutoCapturePolicy.h"
 #include "ArchiveImageFixtures.h"
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -197,9 +198,46 @@ static void mixedCardClassification(const std::string& file){
  }
  std::filesystem::remove(file);
 }
+
+// History can be narrowed to where a clip came from: this PC, the iPhone, any
+// paired PC (by its "sync:" source or by a receipt), or one paired PC.
+static void syncSourceFilter(const std::string& file){
+  std::filesystem::remove(file);
+  auto text=[](char16_t c){ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{static_cast<std::uint8_t>(c),0,0,0})==ClipboardPayloadStatus::ok);return p;};
+  std::int64_t local=0,phone=0,named=0,receipted=0;
+  {
+   NativeHistoryStore store(file);
+   local=store.saveLocal({text(u'L'),"win32:notepad.exe",1000}).id;
+   phone=store.saveLocal({text(u'P'),"iphone:%44%61%76%65",1001}).id;
+   named=store.saveLocal({text(u'S'),"sync:abcd1234",1002}).id;
+   receipted=store.saveLocal({text(u'R'),"win32:placeholder.exe",1003}).id;
+   assert(local>0&&phone>0&&named>0&&receipted>0);
+  }
+  {
+   // A clip received while "append sender" was off keeps only its receipt.
+   sqlite3* raw=nullptr;assert(sqlite3_open(file.c_str(),&raw)==SQLITE_OK);
+   exec(raw,("UPDATE clips SET source='' WHERE id="+std::to_string(receipted)).c_str());
+   exec(raw,("INSERT INTO native_receipts(event,origin,seq,object,pin,protocol,clip_id,envelope) VALUES('e1','EF015678-aaaa',1,'o1','p',2,"+std::to_string(receipted)+",x'00')").c_str());
+   sqlite3_close(raw);
+  }
+  NativeHistoryRepository repo(file,true);
+  auto ids=[&](const char* query){std::vector<std::int64_t> out;for(const auto& r:repo.queryLayers(query,0,20,0).second.rows)out.push_back(r.id);std::sort(out.begin(),out.end());return out;};
+  using V=std::vector<std::int64_t>;
+  assert(ids("? from:local")==V{local});
+  assert(ids("? from:iphone")==V{phone});
+  assert((ids("? from:sync")==V{named,receipted}));
+  assert(ids("? from:sync:abcd1234")==V{named});
+  assert(ids("? from:sync:ef015678")==V{receipted});
+  assert(ids("? from:sync:00000000").empty());
+  assert(ids("").size()==4);
+  // The iPhone's name is shown on its cards.
+  for(const auto& r:repo.queryLayers("? from:iphone",0,20,0).second.rows)assert(r.ownerExe=="iPhone \u00b7 Dave");
+}
+
 int main(int argc,char** argv){
  assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
  approvedTextOnly(base+"-one-card.db");
+ syncSourceFilter(base+"-sources.db");
  mixedCardClassification(base+"-mixed-card.db");
  archiveImagePreview(base+"-hdr.db");
  for(const auto& path:{local,legacy,imported,bad})std::filesystem::remove(path);

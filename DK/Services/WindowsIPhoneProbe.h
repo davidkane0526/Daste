@@ -5,6 +5,10 @@
 #include "../Sync/AppleRemotePairing.h"
 #include "../Sync/AppleRemoteXpc.h"
 #include <atomic>
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -142,6 +146,96 @@ std::unique_ptr<sync::apple::IByteStream> connectWinsockStreamEx(
     const IPhoneEndpoint& endpoint, int timeoutMs = 4000,
     int* outWsaError = nullptr,
     const std::atomic_bool* cancel = nullptr) noexcept;
+
+// Staggered ("happy eyeballs") TCP dialing for one Wi-Fi attempt, after
+// CopiaGo 1.4.1 (wifi_connect.rs, GPL-3.0, (c) CopiaGo authors): start
+// another address every `staggerMs` instead of waiting for the previous one,
+// give each address `perEndpointMs`, and the whole attempt `totalMs` counted
+// from the first address. Addresses may arrive from another thread while
+// discovery is still running (add/finishAdding). next() hands out connected
+// sockets in completion order; later ones stay queued as backups for the next
+// call. Only one connection is ever handed to PairVerify at a time.
+class StaggeredTcpDialer {
+public:
+    struct Options {
+        int staggerMs = 250;
+        int perEndpointMs = 4000;
+        int totalMs = 10000;
+        std::size_t maxInFlight = 16;
+        std::size_t maxAddresses = 64;
+    };
+    struct Connected {
+        std::unique_ptr<sync::apple::IByteStream> stream;
+        IPhoneEndpoint endpoint;
+        int dialMs = 0;
+    };
+    struct Stats {
+        int added = 0;
+        int dialed = 0;
+        int connected = 0;
+        int timedOut = 0;
+        int refused = 0;
+        int lastError = 0;
+    };
+
+    explicit StaggeredTcpDialer(const std::atomic_bool* cancel = nullptr) noexcept;
+    StaggeredTcpDialer(const std::atomic_bool* cancel, Options options) noexcept;
+    ~StaggeredTcpDialer();
+    StaggeredTcpDialer(const StaggeredTcpDialer&) = delete;
+    StaggeredTcpDialer& operator=(const StaggeredTcpDialer&) = delete;
+
+    // Thread-safe. Duplicate addresses (same display text) are ignored.
+    void add(const IPhoneEndpoint& endpoint) noexcept;
+    // Thread-safe. No further addresses will arrive.
+    void finishAdding() noexcept;
+    // Owner thread only. Returns the next connected socket, or nullopt when
+    // every address failed, the attempt deadline passed or `cancel` was set.
+    std::optional<Connected> next() noexcept;
+    Stats stats() const noexcept;
+
+private:
+    struct Pending;
+    void launchDue(std::chrono::steady_clock::time_point now);
+    void reapPending(std::chrono::steady_clock::time_point now);
+    void drainIncoming();
+
+    const std::atomic_bool* cancel_ = nullptr;
+    Options options_{};
+    mutable std::mutex mutex_;
+    std::vector<IPhoneEndpoint> incoming_;
+    bool finished_ = false;
+    std::vector<IPhoneEndpoint> addresses_;
+    std::size_t nextIndex_ = 0;
+    std::vector<std::unique_ptr<Pending>> pending_;
+    std::vector<Connected> ready_;
+    std::chrono::steady_clock::time_point nextLaunch_{};
+    std::chrono::steady_clock::time_point deadline_{};
+    bool deadlineArmed_ = false;
+    Stats stats_{};
+};
+
+// Listens (without sending anything) for the paired iPhone's own
+// `_remotepairing._tcp` mDNS announcements on every active LAN interface and
+// calls `onSeen` when one carries the pinned discovery tag. Used while the
+// sync coordinator waits between attempts so it can reconnect as soon as the
+// phone rejoins the network (CopiaGo connection.rs does the same).
+class IPhoneAnnouncementWatcher {
+public:
+    IPhoneAnnouncementWatcher() = default;
+    ~IPhoneAnnouncementWatcher() { stop(); }
+    IPhoneAnnouncementWatcher(const IPhoneAnnouncementWatcher&) = delete;
+    IPhoneAnnouncementWatcher& operator=(const IPhoneAnnouncementWatcher&) = delete;
+
+    // Returns false when no pairing key or no LAN socket is available.
+    bool start(std::function<void()> onSeen) noexcept;
+    void stop() noexcept;
+    bool running() const noexcept { return thread_.joinable(); }
+
+private:
+    void run(std::vector<std::uintptr_t> sockets, std::function<void()> onSeen);
+    void* stopEvent_ = nullptr;
+    std::thread thread_;
+};
 
 std::unique_ptr<sync::apple::IByteStream> connectWinsockStream(
     const IPhoneEndpoint& endpoint, int timeoutMs = 4000,

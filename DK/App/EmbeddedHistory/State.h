@@ -194,6 +194,7 @@ dk::BackgroundTaskSlot<dk::sync::win::WindowsSyncSettingsResult> syncSettingsTas
 bool syncSettingsLoading=false,syncSettingsReady=false,syncEnabled=false,syncReceiveToClipboard=false;
 std::string syncDeviceId,syncCertificatePin;
 std::vector<dk::core::PairCandidate> syncTrustedPeers;
+std::vector<std::string> sourceFilterIds; // device id prefixes behind the Sync source filter menu
 dk::BackgroundTaskGate peerConnectionGate;
 dk::BackgroundTaskSlot<dk::sync::PeerConnectionResult> peerConnectionTask{peerConnectionGate};
 std::shared_ptr<dk::sync::PeerConnectionControl> peerConnectionControl;

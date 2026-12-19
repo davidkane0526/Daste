@@ -191,6 +191,7 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 | `:body :re 单号\d{6}$` | 正文使用与内容排除规则相同的受限正则，区分大小写 |
 | `:body ? app:chrome type:text "项目 1" is:favorite` | 来源名包含 chrome，文本类型，正文含短语且已收藏 |
 | `? is:pinned` | 当前范围的置顶条目 |
+| `? from:local` / `from:iphone` / `from:sync` / `from:sync:<设备 ID 前 8 位>` | 按同步来源：本机复制的、从 iPhone 收到的、从任意已配对电脑收到的、从某一台电脑收到的。筛选菜单的“同步来源”子菜单会写入这一项 |
 | `:text ? is:pinned` | 在标题和别名中按原文查找问号及后续内容 |
 
 普通和通配符匹配只折叠 ASCII 大小写。`? ` 后最多八个词，均需满足。正文仅查 CF_UNICODETEXT 或可解码的原生 Unicode 数据，不解析 RTF 和图片。正则及通配符最多 128 个状态，超出匹配预算会中止查询。

@@ -66,3 +66,44 @@ Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同
   - 10 分钟以上无线稳定性与保活防断连真机压测（P0-2/P1-1）：**NOT RUN**
   - 睡眠唤醒、Wi-Fi 切换、校园网隔离及密码管理器真机实测：**NOT RUN**
   - 公网 Tailscale/DERP 中转：**NOT RUN**
+
+---
+
+## 内容同步、连接调度与历史来源（2026-12-19）
+
+参考 CopiaGo 1.4.1/1.4.2（<https://github.com/xgod1862/CopiaGo>，GPL-3.0，与 Daste 相同）的做法，用 C++ 重写，没有复制其 Rust 代码。
+
+### 无线连接（`WindowsIPhoneProbe` `StaggeredTcpDialer`、`IPhoneAnnouncementWatcher`）
+
+- 发现和拨号同时进行：上次成功的地址立即拨（标记为推测地址，PairVerify 失败只换下一个，不判为身份不符），mDNS 发现的地址陆续加入。
+- 每 250 ms 多开一个地址，单地址 4 s、整次 10 s（从第一个地址算起）。连上的连接按完成顺序逐个交给 PairVerify，同一时间只有一个连接使用配对记录。
+- 重连：会话断开后约 1 s 重试一次，之后每 4 s；连续 6 次找不到手机后等 30 s。等待期间只监听（不发送）手机自己的 `_remotepairing._tcp` mDNS 广播，带固定发现标签的广播会立即唤醒重连，最多每 8 s 一次。
+
+### 手机 → 电脑（`IPhonePasteboardContent`、`WindowsIPhoneClipboard::pullAndApply`）
+
+每次变化先用 `allPromised` 只取类型、大小和变化号，再按内容取数据：
+
+| 内容 | 规则 |
+|---|---|
+| 文本 | `thresholdData` 256 KiB 取全部表示，选 `public.utf8-plain-text` 等纯文本（Safari、快捷指令的纯文本排在网页格式之后，也能取到）。只回大小的超阈值文本按其大小 +1 再取一次，上限 1 MiB。首个类型是文本的（备忘录）按文本处理，即使带图片。 |
+| 图片 | `promiseSecondary` 取每项首个表示；没有图片数据再 `allResolved`。HEIC 先用 `RESOLVE` 向手机要 JPEG/PNG 版本（核对文件头，再确认变化号未变），再用 WIC 解码。写入电脑剪贴板 `CF_DIB` + `PNG`。没装 HEIF 扩展时 HEIC 无法解码会记诊断，不写剪贴板。 |
+| 文件 | “文件”App 复制的文件（`FPItem`/`FINode` 描述符）。单个 ≤ 60 MB，按大小 +1 的阈值一次取回，名称取自描述符，存到 `%LOCALAPPDATA%\Daste\iPhone\Received\`（同名加序号，从不覆盖），剪贴板放 `CF_HDROP`。更大的文件跳过并记诊断。 |
+
+写入电脑剪贴板时仍带 `ExcludeClipboardContentFromMonitorProcessing` 等标记，Daste 自己的捕获和 Windows 剪贴板历史不会再记一次。
+
+### 电脑 → 手机
+
+- 文本：同以前。
+- 图片：普通来源复制的图片（有 PNG 用 PNG，否则把 DIB 在发送线程转成 PNG）以 `public.png` 发给手机，≤ 32 MB。带隐私标记或来源不确定的图片不发，密码管理器例外只对纯文本。
+- 文件：不自动发送。文件卡片右键“发送到 iPhone”，单个 ≤ 32 MB，按扩展名映射 UTI（未知为 `public.data`），之后在手机“文件”App 里粘贴。多个文件、文件夹、快捷指令自动保存：未实现。
+
+### 历史与来源筛选
+
+- 从 iPhone 收到的文本、图片（PNG ≤ 16 MB）、文件经 `iphoneClipInbox` 交给捕获工作线程写入本地历史，来源记为 `iphone:` + 百分号编码的设备名，卡片显示“iPhone · 设备名”。不进入多电脑同步，避免手机在电脑之间中转。暂停捕获、仅文本策略时不记录。
+- 高级搜索新增 `from:local`、`from:iphone`、`from:sync`、`from:sync:<设备 ID 前缀>`；筛选菜单有“同步来源”子菜单，列出本机、iPhone、所有其他电脑和每台已配对电脑。其他电脑的条目按 `sync:` 来源或接收回执识别（关闭“附加发送方”时也能识别）。旧版 Ditto 历史不支持来源筛选，返回空。
+
+### 验证状态
+
+- 离线单元测试（MinGW 交叉编译 + Wine 运行，2026-12-19）：`apple_iphone_clipboard`（错峰拨号、退避、Safari/快捷指令/备忘录/照片/文件分类、文件名、请求编码、WIC PNG↔DIB 往返）通过；`native_history_store`（来源筛选）、`history_reader`（`from:` 语法）、`clipboard_capture_coordinator`（图片只从普通来源发往手机）在 Linux 本机编译运行通过。
+- MSVC 编译和 Windows CI：以推送后的 CI 结果为准。
+- 真机：错峰拨号和广播唤醒的实际重连耗时、Safari/快捷指令文本、照片 HEIC→JPEG、文件双向、历史来源显示：**NOT RUN**。
