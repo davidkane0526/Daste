@@ -9,6 +9,7 @@
 #include "LiquidGlass.h"
 #include "LiveGlassAlpha.h"
 #include "MaterialEngine.h"
+#include "MaterialCapabilities.h"
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
 #include "../../Models/HistoryPresentation.h"
@@ -77,7 +78,7 @@ class AcrylicLayer {
  bool dwmSessionActive()const{return !nativeComposing_&&nativeSession_.active();}
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
  bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;
- HWND hwnd_=nullptr;bool accent_=false;bool alphaProbeDone_=false;bool mainPanel_=false;
+ HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;
  float customCornerDip_=0.f;bool menuSurface_=false;
  Ptr<ID3D11Device> d3d_;
  Ptr<ID2D1Factory1> factory_;
@@ -99,7 +100,6 @@ class AcrylicLayer {
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
- static bool accentBlur(HWND hwnd,int state,bool dark=false){struct Policy{int state,flags;DWORD color;int animation;};struct Data{int attribute;void* data;SIZE_T size;};using Fn=BOOL(WINAPI*)(HWND,Data*);auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));Policy policy{state,0,dark?0xA010141Cu:0x22f4f7fau,0};Data data{19,&policy,sizeof(policy)};return fn&&fn(hwnd,&data);}
  static void redirect(HWND hwnd,bool composition,bool layered=false){
    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
    auto next=style;
@@ -117,14 +117,9 @@ class AcrylicLayer {
  }
 public:
  ~AcrylicLayer(){reset();}
- static bool allowed(){
-  BOOL composition=FALSE;HIGHCONTRASTW high{};high.cbSize=sizeof(high);
-  DWORD value=1,size=sizeof(value);
-  const LONG transparency=RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&value,&size);
-  const bool transparencyEnabled=transparency==ERROR_SUCCESS?value!=0:(transparency==ERROR_FILE_NOT_FOUND||transparency==ERROR_PATH_NOT_FOUND);
-  return SUCCEEDED(DwmIsCompositionEnabled(&composition))&&composition&&transparencyEnabled&&
-    !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0)&&(high.dwFlags&HCF_HIGHCONTRASTON));
- }
+ // Same policy DKMaterial applies itself: DWM composition on, Windows
+ // transparency effects on, high contrast off.
+ static bool allowed(){return dk::material::isMaterialAllowed();}
  bool refracting()const{return lens_.refracting()||compositionAcrylicActive();}
  bool panelContour()const{return mainPanel_&&refracting();}
  float panelRadiusPx()const{return panelContour()?float(mainPanelCornerPx(hwnd_)):0.f;}
@@ -153,13 +148,12 @@ public:
   if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
   visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
   if(hwnd_&&IsWindow(hwnd_)){
-   if(accent_)accentBlur(hwnd_,0,false);
    liveGlassAlpha::disable(hwnd_);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
    MARGINS margins{};DwmExtendFrameIntoClientArea(hwnd_,&margins);
    redirect(hwnd_,false);
   }
-  hwnd_=nullptr;accent_=false;mainPanel_=false;
+  hwnd_=nullptr;mainPanel_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
@@ -196,7 +190,6 @@ public:
   if(mode!=6&&mode!=8)lens_.reset();
   const auto candidate=materialCandidate();
   if(mode==1||mode==2||mode==3||mode==4){
-   if(accent_){accentBlur(hwnd_,0);accent_=false;}
    const bool wantComposition=(candidate==MaterialCandidate::Composition&&mode==3);
    if(nativeSession_.active()&&(nativeSession_.queryResult().requested!=materialKindFor(mode)||nativeComposing_!=wantComposition)){
     nativeSession_.detach();nativeComposing_=false;
@@ -249,7 +242,6 @@ public:
   }
   if(nativeSession_.active()){nativeSession_.detach();nativeComposing_=false;}
   BOOL darkMode=dark;DwmSetWindowAttribute(hwnd_,20,&darkMode,sizeof(darkMode));
-  if(accent_){accentBlur(hwnd_,0);accent_=false;}
   DWORD none=1;
   DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
   if(mode==7){
