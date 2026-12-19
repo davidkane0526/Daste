@@ -844,14 +844,40 @@ struct WindowsIPhoneClipboard::ActiveSession {
     std::uint16_t pasteboardPort = 0;
     std::uint16_t notifyPort = 0;
     std::atomic_bool broken{false};
+    // One way to close a session, shared by the pusher (failed send), the
+    // coordinator (session ended), service stop and the destructor. The first
+    // caller closes everything once, in order; concurrent callers wait for it.
+    // Members are closed here but only destroyed with the session, so a thread
+    // still holding the session never touches a freed stream.
+    std::mutex lifecycleMutex;
+    bool shutDown = false;
 
-    ~ActiveSession() {
+    void shutdown() noexcept {
         broken.store(true, std::memory_order_release);
+        std::lock_guard lock(lifecycleMutex);
+        if (shutDown) return;
+        shutDown = true;
         if (notifyStream) notifyStream->close();
         if (stack) stack->stop();
         if (tunnel) tunnel->close();
         if (dataStream) dataStream->close();
         if (controlStream) controlStream->close();
+    }
+
+    // Swap in a new notification stream unless the session is closing.
+    bool replaceNotifyStream(std::unique_ptr<apple::VirtualTcpStream> fresh) noexcept {
+        std::lock_guard lock(lifecycleMutex);
+        if (shutDown || broken.load(std::memory_order_acquire)) {
+            if (fresh) fresh->close();
+            return false;
+        }
+        if (notifyStream) notifyStream->close();
+        notifyStream = std::move(fresh);
+        return notifyStream != nullptr;
+    }
+
+    ~ActiveSession() {
+        shutdown();
         notifyStream.reset();
         stack.reset();
         carrier.reset();
@@ -1179,12 +1205,7 @@ bool WindowsIPhoneClipboard::sendFile(const std::wstring& path) noexcept {
 }
 
 void WindowsIPhoneClipboard::closeActiveSession(std::shared_ptr<ActiveSession> session) noexcept {
-    if (!session) return;
-    session->broken.store(true, std::memory_order_release);
-    if (session->notifyStream) session->notifyStream->close();
-    if (session->stack) session->stack->stop();
-    if (session->tunnel) session->tunnel->close();
-    if (session->controlStream) session->controlStream->close();
+    if (session) session->shutdown();
 }
 
 void WindowsIPhoneClipboard::runCoordinator() {
@@ -1671,11 +1692,12 @@ IPhoneSessionAttemptOutcome WindowsIPhoneClipboard::runOneSession(const std::str
 
                     if (!session->stack->stopped() && session->stack->valid()) {
                         appendDiag("notify_stream_recreate");
+                        // The old stream stays alive (closed) until it is replaced, so a
+                        // concurrent shutdown never closes a freed stream.
                         session->notifyStream->close();
-                        session->notifyStream.reset();
                         auto freshNotify = session->stack->connect(session->notifyPort, 5000);
-                        if (freshNotify && sendRsdCheckinAndObserve(*freshNotify, stopRequested_, session->broken)) {
-                            session->notifyStream = std::move(freshNotify);
+                        if (freshNotify && sendRsdCheckinAndObserve(*freshNotify, stopRequested_, session->broken) &&
+                            session->replaceNotifyStream(std::move(freshNotify))) {
                             syncTrace("notify.recreated");
                             appendDiag("notify_recreated");
                             continue;
@@ -1786,21 +1808,26 @@ std::optional<apple::XpcValue> WindowsIPhoneClipboard::pasteboardRpc(
     ActiveSession& session, const apple::XpcValue& request, int timeoutMs) {
     if (session.broken.load(std::memory_order_acquire) || !session.stack) return std::nullopt;
     auto stream = session.stack->connect(session.pasteboardPort, 5000);
-    if (!stream) { syncTrace("rpc.connectFailed"); return std::nullopt; }
+    if (!stream) { syncTrace("rpc.connectFailed"); appendDiag("rpc_connect_failed"); return std::nullopt; }
     apple::RemoteXpcSession xpc(*stream);
     if (!xpc.init(6000)) {
         syncTrace("rpc.xpcInitFailed");
+        appendDiag("rpc_xpc_init_failed");
         stream->close();
         return std::nullopt;
     }
     if (!xpc.sendObject(request, true, (std::max)(6000, timeoutMs))) {
         syncTrace("rpc.sendFailed");
+        appendDiag("rpc_send_failed");
         stream->close();
         return std::nullopt;
     }
     auto reply = xpc.recvReply(timeoutMs);
     stream->close();
-    if (!reply) syncTrace("rpc.noReply");
+    if (!reply) {
+        syncTrace("rpc.noReply");
+        appendDiag(session.stack->stopped() ? "rpc_no_reply_tunnel_down" : "rpc_no_reply");
+    }
     return reply;
 }
 

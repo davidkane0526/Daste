@@ -102,8 +102,17 @@ Daste 通过 CoreDevice 协议栈实现免快捷指令的 iPhone <-> Windows 同
 - 以前收到的内容只写 Windows 剪贴板（带 `Clipboard Viewer Ignore`、`ExcludeClipboardContentFromMonitorProcessing`，Daste 捕获会跳过），所以从不进历史。现在写剪贴板后显式入库：从 iPhone 收到的文本、图片（PNG ≤ 16 MB）、文件经 `iphoneClipInbox` 交给捕获工作线程，先过 `prepareLocal`（大小上限、内容排除规则、所选格式）再 `saveLocal`（去重），同一手机变化（nonce + changeCount）重复送达只存一次。剪贴板和历史分开记诊断：`pull_applied` / `pull_clipboard_write_failed`，`history_queued` / `history_skipped_*`，`iphone_history_inserted` / `_duplicate` / `_skipped_rules` / `_skipped_paused` / `_failed`。来源为 `iphone:` 的条目不会再发回手机。写入本地历史，来源记为 `iphone:` + 百分号编码的设备名，卡片显示“iPhone · 设备名”。不进入多电脑同步，避免手机在电脑之间中转。暂停捕获、仅文本策略时不记录。
 - 高级搜索新增 `from:local`、`from:iphone`、`from:sync`、`from:sync:<设备 ID 前缀>`；筛选菜单有“同步来源”子菜单，列出本机、iPhone、所有其他电脑和每台已配对电脑。其他电脑的条目按 `sync:` 来源或接收回执识别（关闭“附加发送方”时也能识别）。旧版 Ditto 历史不支持来源筛选，返回空。
 
+### 会话关闭（Alpha 210 崩溃修复）
+
+- 崩溃链：`runPusher` 发送失败 → `closeActiveSession` → `UserspaceTcpStack::stop()` → `pumpThread_.join()` 抛出 `std::system_error("no such process")`，从 `noexcept` 函数里出来就终止了进程。原因是发送线程、coordinator、服务停止和析构可以同时进入 `stop()`，旧代码只有 `closeCarrier()` 受 `stopped_` 保护，每个调用者都会 `join()` 同一个线程。
+- `UserspaceTcpStack::stop()` 现在整段在独立的生命周期锁下执行：只有第一个调用者关闭 carrier 并 join pump，其他调用者等它做完。等待 join 时不持有 pump 退出时要拿的 `mutex_`。`stopped_` 只表示 pump 该停或已自己停（carrier 出错），关 carrier 和 join 线程另外记状态，所以 pump 自己退出后再调用 `stop()` 仍会 join。不会在 pump 线程上 join 自己；析构时若仍可 join 则 detach，避免 `std::terminate`。
+- `ActiveSession::shutdown()` 是唯一的关闭入口，pusher、coordinator、服务停止和析构都用它，通知流、TCP 栈、隧道和控制流只各关一次。重建通知流走 `replaceNotifyStream()`。
+- `pasteboardRpc` 按阶段记诊断（`rpc_connect_failed`、`rpc_xpc_init_failed`、`rpc_send_failed`、`rpc_no_reply`、`rpc_no_reply_tunnel_down`），下次发送失败能看出断在哪一步。
+- 回归测试（`apple_userspace_tcp`）：6 个线程并发 `stop()` 40 轮，carrier 只关一次；carrier 出错让 pump 自己退出后两个线程再 `stop()`；`stop()` 与流关闭并发 20 轮。旧版 `stop()` 在第一个测试下复现了同样的 `No such process` 崩溃，新版连跑 5 次通过。
+
 ### 验证状态
 
 - 离线单元测试（MinGW 交叉编译 + Wine 运行，2026-12-19）：`apple_iphone_clipboard`（错峰拨号、退避、Safari/快捷指令/备忘录/照片/文件分类、文件名、请求编码、WIC PNG↔DIB 往返）通过；`native_history_store`（来源筛选）、`history_reader`（`from:` 语法）、`clipboard_capture_coordinator`（图片只从普通来源发往手机）在 Linux 本机编译运行通过。
 - MSVC 编译和 Windows CI：以推送后的 CI 结果为准。
+- 会话层“发送失败与会话断开同时发生”和“断线重连后双向同步”需要真机或模拟手机，当前 **NOT RUN**；TCP 栈层的并发关闭测试已通过。
 - 真机：错峰拨号和广播唤醒的实际重连耗时、Safari/快捷指令文本、照片 HEIC→JPEG、文件双向、历史来源显示：**NOT RUN**。

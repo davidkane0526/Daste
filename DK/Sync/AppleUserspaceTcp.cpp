@@ -275,18 +275,57 @@ UserspaceTcpStack::UserspaceTcpStack(
 
 UserspaceTcpStack::~UserspaceTcpStack() {
     stop();
+    // stop() leaves the pump unjoined only when it runs on the pump itself.
+    // A joinable std::thread in a destructor terminates the process, so let
+    // it go; nothing on the pump touches the stack after this returns.
+    if (pumpThread_.joinable()) {
+        try { pumpThread_.detach(); } catch (...) {}
+    }
 }
 
 void UserspaceTcpStack::stop() noexcept {
-    const bool wasStopped = stopped_.exchange(true);
-    if (!wasStopped) {
+    // Several threads can stop the same stack at once: the pusher after a
+    // failed send, the coordinator when its session ends, service stop and the
+    // destructor. Serialize the whole shutdown on its own lifecycle lock so
+    // exactly one caller closes the carrier and joins the pump, and the others
+    // wait until that has finished. Two concurrent join() calls on the same
+    // std::thread are undefined; MSVC threw std::system_error ("no such
+    // process") out of this noexcept function and terminated Daste.
+    //
+    // stopped_ only says the pump should stop or has stopped by itself (the
+    // carrier failed). It does not mean the carrier was closed or the thread
+    // joined, so those are tracked separately.
+    stopped_.store(true);
+    cv_.notify_all();
+    std::lock_guard life(lifecycleMutex_);
+    if (!carrierClosed_) {
+        carrierClosed_ = true;
         carrier_.closeCarrier();
-        cv_.notify_all();
     }
-    if (pumpThread_.joinable()) pumpThread_.join();
+    cv_.notify_all();
+    if (!pumpJoined_) {
+        if (pumpThread_.joinable()) {
+            if (pumpThread_.get_id() == std::this_thread::get_id()) {
+                // Never join from the pump itself; a later stop() or the
+                // destructor on another thread joins it.
+                return;
+            }
+            // mutex_ is not held here: the pump takes it on its way out.
+            try {
+                pumpThread_.join();
+            } catch (...) {
+                if (pumpThread_.joinable()) {
+                    try { pumpThread_.detach(); } catch (...) {}
+                }
+            }
+        }
+        pumpJoined_ = true;
+    }
     std::lock_guard lk(mutex_);
+    for (auto& [k, cb] : streams_) cb->reset = true;
     streams_.clear();
     listeners_.clear();
+    cv_.notify_all();
 }
 
 Bytes UserspaceTcpStack::buildTcpPacket(

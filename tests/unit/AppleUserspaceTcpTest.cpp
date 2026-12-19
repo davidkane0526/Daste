@@ -3,6 +3,8 @@
 #include <cassert>
 #include <condition_variable>
 #include <cstdint>
+#include <atomic>
+#include <array>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -361,9 +363,111 @@ void testKeepaliveAckRfc5961RstAndGracefulClose() {
 
 } // namespace
 
+// A carrier whose recv blocks until it is closed or told to fail, and that
+// counts how often the stack closes it.
+class CountingCarrier final : public IIpv6PacketCarrier {
+public:
+    std::atomic<int> closes{0};
+    std::atomic<bool> fail{false};
+    bool sendPacket(std::span<const std::uint8_t>, int) override { return !closed_.load(); }
+    bool recvPacket(Bytes&, int timeoutMs, bool& timedOut) override {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < until) {
+            if (closed_.load() || fail.load()) {
+                timedOut = false;
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        timedOut = true;
+        return false;
+    }
+    void closeCarrier() noexcept override {
+        ++closes;
+        closed_.store(true);
+    }
+
+private:
+    std::atomic<bool> closed_{false};
+};
+
+// Regression: the pusher (failed send), the coordinator (session ended) and
+// service stop could all call stop() at once and join the same pump thread;
+// MSVC threw std::system_error ("no such process") out of the noexcept stop().
+void testConcurrentStopJoinsOnce() {
+    for (int round = 0; round < 40; ++round) {
+        CountingCarrier carrier;
+        auto stack = std::make_unique<UserspaceTcpStack>(carrier, "fd00::1", "fd00::2", 1500, true);
+        assert(stack->valid());
+        std::atomic<bool> go{false};
+        std::vector<std::thread> callers;
+        for (int i = 0; i < 6; ++i) {
+            callers.emplace_back([&] {
+                while (!go.load()) std::this_thread::yield();
+                stack->stop();
+                assert(stack->stopped());
+            });
+        }
+        go.store(true);
+        for (auto& t : callers) t.join();
+        assert(carrier.closes.load() == 1);
+        stack->stop(); // again, after everyone: still a no-op
+        stack.reset(); // destructor stops a third time
+        assert(carrier.closes.load() == 1);
+    }
+}
+
+// The pump can stop by itself when the carrier fails. stopped() is then true,
+// but stop() must still close the carrier and join the pump thread.
+void testStopAfterPumpExitedByItself() {
+    CountingCarrier carrier;
+    auto stack = std::make_unique<UserspaceTcpStack>(carrier, "fd00::1", "fd00::2", 1500, true);
+    carrier.fail.store(true);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!stack->stopped() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    assert(stack->stopped());
+    assert(carrier.closes.load() == 0);
+    std::thread other([&] { stack->stop(); });
+    stack->stop();
+    other.join();
+    assert(carrier.closes.load() == 1);
+    stack.reset();
+    assert(carrier.closes.load() == 1);
+}
+
+// Stopping while a stream is open and being closed from another thread.
+void testStopRacesStreamClose() {
+    for (int round = 0; round < 20; ++round) {
+        MemoryPacketLink link;
+        UserspaceTcpStack server(*link.b, "fd00::2", "fd00::1", 1500, true);
+        UserspaceTcpStack client(*link.a, "fd00::1", "fd00::2", 1500, true);
+        assert(server.listen(7000));
+        std::unique_ptr<VirtualTcpStream> accepted;
+        std::thread acceptor([&] { accepted = server.accept(7000, 3000); });
+        auto stream = client.connect(7000, 3000);
+        acceptor.join();
+        assert(stream && accepted);
+        std::atomic<bool> go{false};
+        std::thread a([&] { while (!go.load()) std::this_thread::yield(); client.stop(); });
+        std::thread b([&] { while (!go.load()) std::this_thread::yield(); stream->close(); });
+        std::thread c([&] { while (!go.load()) std::this_thread::yield(); client.stop(); });
+        go.store(true);
+        a.join();
+        b.join();
+        c.join();
+        assert(client.stopped());
+        std::array<std::uint8_t, 4> buf{};
+        assert(!stream->readSome(buf, 50).value_or(0));
+        server.stop();
+    }
+}
+
 int main() {
     testMultiplexedBigTransferAndFin();
     testSingleThreadSteppingModeAndDisconnectWakeup();
     testKeepaliveAckRfc5961RstAndGracefulClose();
+    testConcurrentStopJoinsOnce();
+    testStopAfterPumpExitedByItself();
+    testStopRacesStreamClose();
     return 0;
 }

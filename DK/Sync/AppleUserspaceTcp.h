@@ -112,6 +112,11 @@ private:
     std::unordered_map<std::uint16_t, std::deque<std::shared_ptr<VirtualTcpStream::ControlBlock>>> listeners_;
     std::uint16_t nextEphemeral_ = 49152;
     std::atomic_bool stopped_{false};
+    // Shutdown state, guarded by lifecycleMutex_ (never by mutex_, which the
+    // pump thread needs to exit).
+    std::mutex lifecycleMutex_;
+    bool carrierClosed_ = false;
+    bool pumpJoined_ = false;
     std::thread pumpThread_;
 };
 
