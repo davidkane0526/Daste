@@ -66,6 +66,7 @@ endif()
 
 # Each child uses an isolated directory, never a production profile.
 function(check_native_diagnostics mode expected_code)
+  set(worker_flag "${ARGN}")
   set(diag_dir "${evidence_dir}/diagnostics-${mode}-fixture")
   file(REMOVE_RECURSE "${diag_dir}")
   file(MAKE_DIRECTORY "${diag_dir}")
@@ -83,7 +84,7 @@ function(check_native_diagnostics mode expected_code)
     message(FATAL_ERROR "Expected one ${mode} crash log and minidump: ${crash_result}")
   endif()
   execute_process(COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/verify_native_dump.py"
-    "${crash_logs}" "${crash_dumps}" "${expected_code}" "${source_sha}"
+    "${crash_logs}" "${crash_dumps}" "${expected_code}" "${source_sha}" ${worker_flag}
     RESULT_VARIABLE dump_result ERROR_VARIABLE dump_error)
   if(NOT dump_result STREQUAL "0")
     message(FATAL_ERROR "${mode} crash fixture validation failed: ${dump_result} ${dump_error}")
@@ -92,6 +93,12 @@ endfunction()
 check_native_diagnostics(crash 0xe000da58)
 check_native_diagnostics(worker 0xc0000005)
 check_native_diagnostics(cpp 0xe000da57)
+# Worker-thread failures that previously bypassed the crash log. An escaping
+# C++ exception reaches abort() (MSVC terminate handlers are per thread);
+# either synthetic code is accepted for it.
+check_native_diagnostics(thread-cpp "0xe000da59,0xe000da57" worker)
+check_native_diagnostics(abort 0xe000da59 worker)
+check_native_diagnostics(stack 0xc00000fd worker)
 # Archive the exact install tree that passed smoke testing. The existing
 # native-test-logs artifact already captures Testing/Temporary.
 execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip -- .

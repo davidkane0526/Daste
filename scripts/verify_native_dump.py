@@ -10,7 +10,7 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def verify(log, dump, code, source):
+def verify(log, dump, codes, source, worker=False):
     # MINIDUMP_HEADER and MINIDUMP_DIRECTORY use little-endian 32-bit RVAs.
     require(len(dump) >= 32 and dump[:4] == b"MDMP", "invalid minidump signature")
     count, directory = struct.unpack_from("<II", dump, 8)
@@ -25,7 +25,8 @@ def verify(log, dump, code, source):
     exception = streams[6]
     require(len(exception) >= 168, "truncated exception record")
     tid, actual = struct.unpack_from("<I4xI", exception)
-    require(actual == code, "wrong exception code")
+    require(actual in codes, "wrong exception code")
+    code = actual
     require(struct.unpack_from("<Q", exception, 24)[0] != 0, "missing fault address")
     size, offset = struct.unpack_from("<II", exception, 160)
     require(0 < size <= len(dump) - offset and offset > 0, "missing exception context")
@@ -42,7 +43,7 @@ def verify(log, dump, code, source):
             and " rva=0x" in log, "missing write result or fault location")
     if source:
         require(f"source_commit={source}" in log, "wrong source commit")
-    if code == 0xc0000005:
+    if code == 0xc0000005 or worker:
         require(tid != int(startup[1]) and f" tid={tid} diagnostic_worker_started " in log,
                 "worker failure reported on wrong thread")
     else:
@@ -54,6 +55,7 @@ def verify(log, dump, code, source):
 if __name__ == "__main__":
     try:
         verify(Path(sys.argv[1]).read_text(encoding="utf-8"), Path(sys.argv[2]).read_bytes(),
-               int(sys.argv[3], 0), sys.argv[4])
+               {int(c, 0) for c in sys.argv[3].split(",")}, sys.argv[4],
+               len(sys.argv) > 5 and sys.argv[5] == "worker")
     except (ValueError, OSError, IndexError, struct.error) as error:
         sys.exit(f"Diagnostic verification failed: {error}")

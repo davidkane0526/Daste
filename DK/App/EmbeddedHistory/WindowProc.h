@@ -85,6 +85,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
  }
  case WM_SHOWWINDOW:
+   dk::diagnostics::debug("panel_visibility","shown=%d",wp?1:0);
    if(!wp){resetFrameRecovery(hwnd);renderer.visible(false);if(searchHost)ShowWindow(searchHost,SW_HIDE);if(previewHost)ShowWindow(previewHost,SW_HIDE);stopForegroundWatch(hwnd);
      KillTimer(hwnd,searchCommitTimer);KillTimer(hwnd,searchWatchTimer);KillTimer(hwnd,historyRefreshTimer);searchImeActive=false;searchDragging=false;
      scheduleIdleCache(hwnd);
@@ -239,6 +240,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp!=PBT_APMRESUMEAUTOMATIC)break;
    [[fallthrough]];
  case WM_DISPLAYCHANGE:
+   if(msg==WM_DISPLAYCHANGE)dk::diagnostics::info("display_change","bpp=%llu width=%d height=%d monitors=%d",static_cast<unsigned long long>(wp),LOWORD(lp),HIWORD(lp),GetSystemMetrics(SM_CMONITORS));
    resetFrameRecovery(hwnd);renderer.resetHdrDisplay();
    // No old display sample is current until the next successful present.
    RemovePropW(hwnd,L"Daste.HdrDisplayState");RemovePropW(hwnd,L"Daste.HdrOutput");
@@ -325,6 +327,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     }
     break;
  case WM_DPICHANGED: {
+   dk::diagnostics::info("dpi_change","dpi=%u",static_cast<unsigned>(HIWORD(wp)));
    if(transition.closing()){parkPanel(hwnd);return 0;}stopTransition(hwnd);cancelDrag(hwnd);
    UINT dpi=HIWORD(wp);if(!dpi)dpi=96;
    rebuildEditFont(hwnd,dpi);renderer.invalidateHdrDisplay();renderer.discard();

@@ -25,6 +25,8 @@ public:
  virtual void bindMcpSession(IMcpSession*)noexcept{}
  virtual mcp::KernelInvoke buildMcpKernel(IApplicationBackend&,IMcpSession&,std::uint64_t)noexcept{return {};}
  virtual DiagnosticSyncStats diagnosticSync()const noexcept{return {};}
+ // Owner thread, from the host monitor tick: log state changes only.
+ virtual void diagnosticTick()noexcept{}
  virtual void shortcut(ShortcutSlot)noexcept{}
  virtual void historyShortcut(HistoryShortcut)noexcept{}
  virtual void bindManualSave(bool(*)(void*)noexcept,void*)noexcept{}
@@ -49,7 +51,8 @@ class Win32NativeAppHost final:private INativeApplicationParts {
  ILocalTextSyncSink* mobile_=nullptr;
  const std::atomic_bool* mobileIncludePrivacy_=nullptr;
  static void action(void* context,bool menu)noexcept{static_cast<Win32NativeAppHost*>(context)->ui_.activate(menu);}
- static void committed(void*,std::int64_t)noexcept{
+ static void committed(void*,std::int64_t id)noexcept{
+  diagnostics::debug("capture_committed","clip=%lld",static_cast<long long>(id));
   dk::historyCommitted();
 #ifdef DASTE_NATIVE_BACKEND_ONLY
   win32::tools::feedback.committed();
@@ -155,6 +158,7 @@ public:
   const UINT_PTR monitor=SetTimer(nullptr,0,500,nullptr);
   if(!monitor){diagnostics::line("host_monitor_timer_failed",GetLastError());stop();return 1;}
   diagnostics::line("host_running");
+  diagnostics::info("host_mode","standalone=%d review=%d isolated=%d mcp_mode=%d named_capture=%d",source_?0:1,review_?1:0,win32::isolatedHostScope()?1:0,static_cast<int>(diagnosticsMode),namedCapture_?1:0);
   // Session-only opt-in. Sample on the owner thread on the existing monitor
   // tick; the IPC worker never dereferences UI, runtime or storage objects.
   win32::NativeDiagnosticBridge bridge;
@@ -181,9 +185,11 @@ public:
   sharing.bindKernel(ui_.buildMcpKernel(runtime_->backend(),sharing,started));
   ui_.bindMcpSession(&sharing);
   if(mode==McpLaunch::commandLine&&sharing.state()!=McpSharing::live)diagnostics::line("mcp_bridge_unavailable");
-  MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0;bool scanUnknown=false;
+  MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0,ticks=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
+    if(++ticks%20==0)diagnostics::ensureExceptionFilter();
+    ui_.diagnosticTick();
     if(!platform_->shell().retryTrayRecovery())diagnostics::line("tray_recovery_exhausted");
     if(sharing.refresh())ui_.bindMcpSession(&sharing);
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
@@ -194,13 +200,13 @@ public:
       ++restarts;if(sharing.refresh())ui_.bindMcpSession(&sharing);
       previousPid=0;consecutive=0;scanUnknown=false;continue;
      }
-     diagnostics::line("capture_runtime_stopped");lost=true;break;
+     diagnostics::lineAt(diagnostics::Level::error,"capture_runtime_stopped");lost=true;break;
     }
     if(state==win32::OtherHostState::unknown){if(!scanUnknown)diagnostics::line("host_scan_unknown");scanUnknown=true;consecutive=0;previousPid=0;continue;}
     scanUnknown=false;
     if(state==win32::OtherHostState::present){
      consecutive=pid==previousPid?consecutive+1:1;previousPid=pid;
-     if(consecutive>=6){diagnostics::line("confirmed_competing_host",pid);lost=true;break;}
+     if(consecutive>=6){diagnostics::lineAt(diagnostics::Level::error,"confirmed_competing_host",pid);lost=true;break;}
     }else{consecutive=0;previousPid=0;}
     continue;
    }

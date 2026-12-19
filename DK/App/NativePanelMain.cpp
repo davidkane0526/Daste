@@ -39,6 +39,7 @@
 #include <future>
 #include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -94,6 +95,10 @@ class NativePanelFrontend final:public dk::app::INativeApplicationUi,public dk::
  }
  static LRESULT CALLBACK ownerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_CLOSE){dk::diagnostics::line("owner_close_requested");PostQuitMessage(0);return 0;}
+  if(msg==WM_POWERBROADCAST&&(wp==PBT_APMSUSPEND||wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND))
+   dk::diagnostics::info("power_event","event=%s",wp==PBT_APMSUSPEND?"suspend":wp==PBT_APMRESUMESUSPEND?"resume_user":"resume_automatic");
+  if(msg==WM_QUERYENDSESSION)dk::diagnostics::info("session_ending_query","flags=0x%llx",static_cast<unsigned long long>(lp));
+  if(msg==WM_ENDSESSION)dk::diagnostics::info("session_ending","ending=%d flags=0x%llx",wp?1:0,static_cast<unsigned long long>(lp));
   if(msg==WM_POWERBROADCAST&&(wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND)&&instance_&&instance_->persistentSync_){
    // Wake only existing, authorized workers. Never restore a paused device.
    dk_native::liveSync.reconnect(true);
@@ -342,6 +347,138 @@ public:
   };
   return dk::win32::makeWindowsMcpKernel(std::move(ctx));
  }
+ static const char* phaseStr(dk::sync::SyncServicePhase p)noexcept{
+  using P=dk::sync::SyncServicePhase;
+  switch(p){
+  case P::idle:return "idle";
+  case P::starting:return "starting";
+  case P::listening:return "listening";
+  case P::connecting:return "connecting";
+  case P::authenticating:return "authenticating";
+  case P::online:return "online";
+  case P::backoff:return "backoff";
+  case P::stopping:return "stopping";
+  case P::stopped:return "stopped";
+  case P::denied:return "denied";
+  case P::failed:return "failed";
+  }
+  return "unknown";
+ }
+ static const char* faultStr(dk::sync::SyncFault f)noexcept{
+  using F=dk::sync::SyncFault;
+  switch(f){
+  case F::none:return "none";
+  case F::bindFailed:return "bindFailed";
+  case F::addressMissing:return "addressMissing";
+  case F::portBusy:return "portBusy";
+  case F::transport:return "transport";
+  case F::handshake:return "handshake";
+  case F::trust:return "trust";
+  case F::configuration:return "configuration";
+  case F::certificate:return "certificate";
+  case F::profile:return "profile";
+  case F::capture:return "capture";
+  case F::storage:return "storage";
+  }
+  return "unknown";
+ }
+ static const char* issueStr(dk::sync::SyncIssue is)noexcept{
+  using I=dk::sync::SyncIssue;
+  switch(is){
+  case I::none:return "none";
+  case I::sourceChanged:return "sourceChanged";
+  case I::queueRejected:return "queueRejected";
+  case I::unsupportedFormat:return "unsupportedFormat";
+  case I::quarantined:return "quarantined";
+  case I::storageError:return "storageError";
+  case I::transport:return "transport";
+  }
+  return "unknown";
+ }
+ static const char* chanStr(dk::sync::SyncChannelKind c)noexcept{
+  using C=dk::sync::SyncChannelKind;
+  switch(c){
+  case C::none:return "none";
+  case C::direct:return "direct";
+  case C::relay:return "relay";
+  }
+  return "unknown";
+ }
+ static const char* routeStr(dk::sync::SyncRouteState r)noexcept{
+  using R=dk::sync::SyncRouteState;
+  switch(r){
+  case R::unconfigured:return "unconfigured";
+  case R::connecting:return "connecting";
+  case R::waiting:return "waiting";
+  case R::unavailable:return "unavailable";
+  case R::authenticationFailed:return "authenticationFailed";
+  case R::addressMissing:return "addressMissing";
+  case R::portBusy:return "portBusy";
+  case R::standby:return "standby";
+  case R::peerAuthenticationFailed:return "peerAuthenticationFailed";
+  }
+  return "unknown";
+ }
+ static const char* stateStr(dk::sync::SyncState s)noexcept{
+  using S=dk::sync::SyncState;
+  switch(s){
+  case S::off:return "off";
+  case S::starting:return "starting";
+  case S::listening:return "listening";
+  case S::connecting:return "connecting";
+  case S::authenticating:return "authenticating";
+  case S::unreachable:return "unreachable";
+  case S::bindFailed:return "bindFailed";
+  case S::addressMissing:return "addressMissing";
+  case S::portBusy:return "portBusy";
+  case S::handshake:return "handshake";
+  case S::trust:return "trust";
+  case S::configuration:return "configuration";
+  case S::certificate:return "certificate";
+  case S::profile:return "profile";
+  case S::captureUnavailable:return "captureUnavailable";
+  case S::storage:return "storage";
+  case S::stopped:return "stopped";
+  case S::connectedOnly:return "connectedOnly";
+  case S::queueOnly:return "queueOnly";
+  case S::capturePaused:return "capturePaused";
+  case S::waitingForCopy:return "waitingForCopy";
+  case S::filtered:return "filtered";
+  case S::pending:return "pending";
+  case S::sourceChanged:return "sourceChanged";
+  case S::queueRejected:return "queueRejected";
+  case S::unsupported:return "unsupported";
+  case S::quarantined:return "quarantined";
+  case S::transferred:return "transferred";
+  case S::firstSent:return "firstSent";
+  case S::firstReceived:return "firstReceived";
+  case S::firstBoth:return "firstBoth";
+  case S::saveFailed:return "saveFailed";
+  case S::inviteExpired:return "inviteExpired";
+  case S::inviteFailed:return "inviteFailed";
+  }
+  return "unknown";
+ }
+ // State changes only, from the host's existing monitor tick: no clip data,
+ // peer ids, addresses or pins.
+ std::string lastSyncLog_;
+ void diagnosticTick()noexcept override{
+  if(!persistentSync_||!syncInitialized_)return;
+  try{
+   std::string summary="failure=";summary+=stateStr(dk_native::lastSyncFailure);
+   unsigned index=0;
+   for(const auto& worker:dk_native::liveSync.workers()){
+    char row[256];const auto& req=worker->request();
+    snprintf(row,sizeof(row)," [%u %s %s fault=%s issue=%s channel=%s direct=%s relay=%s]",index++,
+     req.role==dk::sync::PeerConnectionRole::listen?"listen":"connect",phaseStr(worker->phase()),faultStr(worker->fault()),
+     issueStr(worker->issue()),chanStr(worker->channel()),routeStr(worker->directState()),routeStr(worker->relayState()));
+    summary+=row;
+   }
+   if(summary==lastSyncLog_)return;
+   lastSyncLog_=summary;
+   dk::diagnostics::info("sync_state","workers=%u %s",index,summary.c_str());
+  }catch(...){}
+ }
  dk::app::DiagnosticSyncStats diagnosticSync()const noexcept override{
   if(!persistentSync_||!syncInitialized_)return {};
   dk::app::DiagnosticSyncStats stats;stats.known=true;
@@ -349,117 +486,6 @@ public:
   stats.fault=dk_native::lastSyncFailure!=dk::sync::SyncState::off;
   // Active is worker state, not the saved sync switch.
   using P=dk::sync::SyncServicePhase;
-  auto phaseStr=[](P p)noexcept->const char*{
-   switch(p){
-   case P::idle:return "idle";
-   case P::starting:return "starting";
-   case P::listening:return "listening";
-   case P::connecting:return "connecting";
-   case P::authenticating:return "authenticating";
-   case P::online:return "online";
-   case P::backoff:return "backoff";
-   case P::stopping:return "stopping";
-   case P::stopped:return "stopped";
-   case P::denied:return "denied";
-   case P::failed:return "failed";
-   }
-   return "unknown";
-  };
-  auto faultStr=[](dk::sync::SyncFault f)noexcept->const char*{
-   using F=dk::sync::SyncFault;
-   switch(f){
-   case F::none:return "none";
-   case F::bindFailed:return "bindFailed";
-   case F::addressMissing:return "addressMissing";
-   case F::portBusy:return "portBusy";
-   case F::transport:return "transport";
-   case F::handshake:return "handshake";
-   case F::trust:return "trust";
-   case F::configuration:return "configuration";
-   case F::certificate:return "certificate";
-   case F::profile:return "profile";
-   case F::capture:return "capture";
-   case F::storage:return "storage";
-   }
-   return "unknown";
-  };
-  auto issueStr=[](dk::sync::SyncIssue is)noexcept->const char*{
-   using I=dk::sync::SyncIssue;
-   switch(is){
-   case I::none:return "none";
-   case I::sourceChanged:return "sourceChanged";
-   case I::queueRejected:return "queueRejected";
-   case I::unsupportedFormat:return "unsupportedFormat";
-   case I::quarantined:return "quarantined";
-   case I::storageError:return "storageError";
-   case I::transport:return "transport";
-   }
-   return "unknown";
-  };
-  auto chanStr=[](dk::sync::SyncChannelKind c)noexcept->const char*{
-   using C=dk::sync::SyncChannelKind;
-   switch(c){
-   case C::none:return "none";
-   case C::direct:return "direct";
-   case C::relay:return "relay";
-   }
-   return "unknown";
-  };
-  auto routeStr=[](dk::sync::SyncRouteState r)noexcept->const char*{
-   using R=dk::sync::SyncRouteState;
-   switch(r){
-   case R::unconfigured:return "unconfigured";
-   case R::connecting:return "connecting";
-   case R::waiting:return "waiting";
-   case R::unavailable:return "unavailable";
-   case R::authenticationFailed:return "authenticationFailed";
-   case R::addressMissing:return "addressMissing";
-   case R::portBusy:return "portBusy";
-   case R::standby:return "standby";
-   case R::peerAuthenticationFailed:return "peerAuthenticationFailed";
-   }
-   return "unknown";
-  };
-  auto stateStr=[](dk::sync::SyncState s)noexcept->const char*{
-   using S=dk::sync::SyncState;
-   switch(s){
-   case S::off:return "off";
-   case S::starting:return "starting";
-   case S::listening:return "listening";
-   case S::connecting:return "connecting";
-   case S::authenticating:return "authenticating";
-   case S::unreachable:return "unreachable";
-   case S::bindFailed:return "bindFailed";
-   case S::addressMissing:return "addressMissing";
-   case S::portBusy:return "portBusy";
-   case S::handshake:return "handshake";
-   case S::trust:return "trust";
-   case S::configuration:return "configuration";
-   case S::certificate:return "certificate";
-   case S::profile:return "profile";
-   case S::captureUnavailable:return "captureUnavailable";
-   case S::storage:return "storage";
-   case S::stopped:return "stopped";
-   case S::connectedOnly:return "connectedOnly";
-   case S::queueOnly:return "queueOnly";
-   case S::capturePaused:return "capturePaused";
-   case S::waitingForCopy:return "waitingForCopy";
-   case S::filtered:return "filtered";
-   case S::pending:return "pending";
-   case S::sourceChanged:return "sourceChanged";
-   case S::queueRejected:return "queueRejected";
-   case S::unsupported:return "unsupported";
-   case S::quarantined:return "quarantined";
-   case S::transferred:return "transferred";
-   case S::firstSent:return "firstSent";
-   case S::firstReceived:return "firstReceived";
-   case S::firstBoth:return "firstBoth";
-   case S::saveFailed:return "saveFailed";
-   case S::inviteExpired:return "inviteExpired";
-   case S::inviteFailed:return "inviteFailed";
-   }
-   return "unknown";
-  };
   auto wToUtf8=[](std::wstring_view ws)->std::string{
    if(ws.empty())return {};
    const int n=WideCharToMultiByte(CP_UTF8,0,ws.data(),static_cast<int>(ws.size()),nullptr,0,nullptr,nullptr);
@@ -936,7 +962,9 @@ std::wstring chooseSource(){
  ofn.lpstrFilter=L"Daste history (*.db)\0*.db\0All files\0*.*\0";ofn.lpstrTitle=L"Select the original Daste or Ditto history database";ofn.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
  if(!GetOpenFileNameW(&ofn))return {};path.resize(wcslen(path.c_str()));return path;
 }
-int warning(const wchar_t* text){dk::diagnostics::line("application_warning");MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
+int warning(const wchar_t* text){
+ char brief[96]{};if(text)WideCharToMultiByte(CP_UTF8,0,text,static_cast<int>((std::min<std::size_t>)(wcslen(text),40)),brief,sizeof(brief)-1,nullptr,nullptr);
+ dk::diagnostics::warn("application_warning","text=%s",brief);MessageBoxW(nullptr,text,L"Daste",MB_OK|MB_ICONWARNING);return 1;}
 // Never wait for acknowledgement here. A second copy in another folder
 // remains visible to the incumbent's competing-host scan while it is alive.
 // A session-local, asynchronous OS notice does not keep the rejected PID up.
@@ -1361,6 +1389,35 @@ static void cleanupResolvedUpdates()noexcept{
   if(CreateProcessW(powershell.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);}
  }catch(...){}
 }
+// Every thread started after diagnostics are ready keeps 32 KiB in reserve
+// for exception dispatch, so a worker stack overflow still reaches the
+// unhandled filter (Windows otherwise leaves very little after the guard).
+extern "C" void NTAPI dasteThreadAttach(PVOID,DWORD reason,PVOID){
+ if(reason==DLL_THREAD_ATTACH&&dk::diagnostics::logFile!=INVALID_HANDLE_VALUE){ULONG reserve=32*1024;SetThreadStackGuarantee(&reserve);}
+}
+#if defined(_MSC_VER)
+#pragma comment(linker,"/INCLUDE:_tls_used")
+#pragma comment(linker,"/INCLUDE:dasteThreadAttachCallback")
+#pragma const_seg(".CRT$XLD")
+extern "C" const PIMAGE_TLS_CALLBACK dasteThreadAttachCallback=dasteThreadAttach;
+#pragma const_seg()
+#else
+extern "C" __attribute__((section(".CRT$XLD"),used)) const PIMAGE_TLS_CALLBACK dasteThreadAttachCallback=dasteThreadAttach;
+#endif
+// Unbounded recursion for the stack-overflow fixture only.
+volatile int diagnosticDepthLimit=0x7fffffff;
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+int diagnosticRecurse(volatile char* parent,int depth){
+ // Each frame's buffer is passed down, so no compiler can fold this into a loop.
+ volatile char frame[4096];frame[0]=static_cast<char>(depth);frame[sizeof(frame)-1]=parent?parent[0]:0;
+ if(depth>=diagnosticDepthLimit)return frame[0];
+ const int below=diagnosticRecurse(frame,depth+1);
+ return below+frame[sizeof(frame)-1];
+}
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
  int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 1;
  struct Guard{LPWSTR* argv;~Guard(){LocalFree(argv);}} args{argv};
@@ -1371,7 +1428,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  try{
   const auto diagnosticMode=argc==3?std::wstring_view(argv[1]):std::wstring_view{};
-  if(diagnosticMode==L"--diagnostics-crash-test"||diagnosticMode==L"--diagnostics-worker-test"||diagnosticMode==L"--diagnostics-cpp-test"){
+  if(diagnosticMode==L"--diagnostics-crash-test"||diagnosticMode==L"--diagnostics-worker-test"||diagnosticMode==L"--diagnostics-cpp-test"||
+     diagnosticMode==L"--diagnostics-thread-cpp-test"||diagnosticMode==L"--diagnostics-abort-test"||diagnosticMode==L"--diagnostics-stack-test"){
    wchar_t allowed[8]{};if(GetEnvironmentVariableW(L"DASTE_DIAGNOSTICS_TEST",allowed,8)!=1||allowed[0]!=L'1')return 51;
    SetErrorMode(SEM_NOGPFAULTERRORBOX|SEM_FAILCRITICALERRORS);
    if(!dk::diagnostics::initialize(argv[2]))return 52;
@@ -1385,6 +1443,20 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
    }
    if(diagnosticMode==L"--diagnostics-cpp-test"){
     try{throw 1;}catch(...){std::terminate();}
+   }
+   // The failures that used to leave no trace: an exception escaping a
+   // worker thread, abort() on a worker, and a worker stack overflow.
+   if(diagnosticMode==L"--diagnostics-thread-cpp-test"){
+    std::thread([]{dk::diagnostics::line("diagnostic_worker_started");throw std::runtime_error("diagnostic worker exception");}).join();
+    return 55;
+   }
+   if(diagnosticMode==L"--diagnostics-abort-test"){
+    std::thread([]{dk::diagnostics::line("diagnostic_worker_started");std::abort();}).join();
+    return 56;
+   }
+   if(diagnosticMode==L"--diagnostics-stack-test"){
+    std::thread([]{dk::diagnostics::line("diagnostic_worker_started");diagnosticRecurse(nullptr,1);}).join();
+    return 57;
    }
    RaiseException(0xe000da58,EXCEPTION_NONCONTINUABLE,0,nullptr);return 53;
   }
@@ -1535,5 +1607,6 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   const auto result=host.run();
   if(result)warning(L"Native host stopped safely after capture failure or a competing clipboard host was detected.");
   return result;
+ }catch(const std::exception& e){dk::diagnostics::error("main_cpp_exception","type=%s what=%.160s",typeid(e).name(),e.what());return warning(L"Native startup failed; original history was not switched or deleted. See %LOCALAPPDATA%\\Daste\\Diagnostics.");
  }catch(...){dk::diagnostics::line("main_cpp_exception");return warning(L"Native startup failed; original history was not switched or deleted. See %LOCALAPPDATA%\\Daste\\Diagnostics.");}
 }

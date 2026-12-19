@@ -66,7 +66,7 @@ HRESULT presentPanel(HWND hwnd){
    SetPropW(hwnd,L"Daste.PresentedMaterial",reinterpret_cast<HANDLE>(INT_PTR(mode+1)));
    SetPropW(hwnd,L"Daste.PresentedOpacity",reinterpret_cast<HANDLE>(INT_PTR(renderer.acrylicActive()?acrylicTint+1:101)));
  }
- if(FAILED(hr)){dk::diagnostics::line("render_present_failed",static_cast<DWORD>(hr));RemovePropW(hwnd,L"Daste.HdrDisplayState");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrImageOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");scheduleFrameRecovery(hwnd);}
+ if(FAILED(hr)){static unsigned presentFailures=0;if(++presentFailures<=20||presentFailures%500==0)dk::diagnostics::logf(dk::diagnostics::Level::warn,"render_present_failed","code=0x%08lx count=%u",static_cast<unsigned long>(hr),presentFailures);RemovePropW(hwnd,L"Daste.HdrDisplayState");RemovePropW(hwnd,L"Daste.HdrOutput");RemovePropW(hwnd,L"Daste.HdrImageOutput");RemovePropW(hwnd,L"Daste.HdrWhiteLevel");scheduleFrameRecovery(hwnd);}
  scheduleMaterialRetry(hwnd);
  return hr;
 }
