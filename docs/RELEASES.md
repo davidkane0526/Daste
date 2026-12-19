@@ -2,6 +2,11 @@
 
 Windows x64 · [首次升级说明](RELEASE_ALPHA186.md)
 
+## [Alpha 211](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.211)
+
+- [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.211/Daste-alpha211-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.211/Daste-alpha211-setup-x64.exe.sha256)
+- [便携版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.211/Daste-alpha211-win-x64.zip) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.211/Daste-alpha211-win-x64.zip.sha256)
+
 ## [Alpha 210](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.210)
 
 - [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.210/Daste-alpha210-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.210/Daste-alpha210-setup-x64.exe.sha256)
@@ -51,6 +56,11 @@ Windows x64 · [首次升级说明](RELEASE_ALPHA186.md)
 
 - [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.201/Daste-alpha201-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.201/Daste-alpha201-setup-x64.exe.sha256)
 - [便携版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.201/Daste-alpha201-win-x64.zip) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.201/Daste-alpha201-win-x64.zip.sha256)
+
+## [Alpha 200](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.200)
+
+- [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.200/Daste-alpha200-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.200/Daste-alpha200-setup-x64.exe.sha256)
+- [便携版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.200/Daste-alpha200-win-x64.zip) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.200/Daste-alpha200-win-x64.zip.sha256)
 
 ## [Alpha 199](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.199)
 
