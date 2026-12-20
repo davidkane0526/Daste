@@ -118,7 +118,7 @@ const wchar_t* materialName(int mode){
 }
 void saveAcrylicParameters(){
  dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicTint",darkAppearance,systemAcrylicTint,12);
- dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicLuminosity",darkAppearance,systemAcrylicLuminosity,65);
+ dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicLuminosity",darkAppearance,systemAcrylicLuminosity,dk::defaultAcrylicLuminosity(true)); // fallback = what dark inherits
  dk::panel::PanelProfile::SetThemedLong(L"DasteAcrylicTint",darkAppearance,acrylicTint,12);
 }
 void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){

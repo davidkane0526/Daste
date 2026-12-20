@@ -53,7 +53,7 @@
 - `DasteAcrylicTint` / `DasteAcrylicTintDark` (0..100，默认 `12`，面板叠加透明度/模式 8 前景 overlay)
 - `DasteBackgroundColor` / `DasteBackgroundColorDark` (`-1` 跟随主题，或 `0xRRGGBB`)
 - `DasteSystemAcrylicTint` / `DasteSystemAcrylicTintDark` (0..100，默认 `12`，模式 3 系统色调不透明度)
-- `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认 `65`，模式 3 系统亮度不透明度)
+- `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认浅色 `80`、深色 `65`，模式 3 系统亮度不透明度；浅色原来是 65，黑色窗口透上来会发灰)
 - `DasteLiveBlur` / `DasteLiveBlurDark` (0..100，默认 `26`)
 - `DasteLiveTint` / `DasteLiveTintDark` (0..100，默认 `12`)
 - `DasteLiveSaturation` / `DasteLiveSaturationDark` (0..200，默认 `100`)

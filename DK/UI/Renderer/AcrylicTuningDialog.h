@@ -7,6 +7,7 @@
 #include "DialogChrome.h"
 #include "DialogSlider.h"
 #include "DialogInlineNumber.h"
+#include "../Layout/VisualMetrics.h"
 #pragma comment(lib,"comctl32.lib")
 namespace dk {
 struct AcrylicTuningDialog {
@@ -99,7 +100,7 @@ struct AcrylicTuningDialog {
     s->sync(true,HIWORD(wp)==EN_CHANGE&&dialogChrome::InlineNumber::editing(s->values[i])?s->values[i]:nullptr);return TRUE;
    }
    switch(id){
-    case 140:{int defaults[]={12,65,12},liveDefaults[]={26,12,12,100,100};for(int i=0;i<(s->live?5:3);++i)if(IsWindowEnabled(s->sliders[i]))SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,s->live?liveDefaults[i]:defaults[i]);s->sync(true);return TRUE;}
+    case 140:{int defaults[]={12,static_cast<int>(defaultAcrylicLuminosity(s->dark)),12},liveDefaults[]={26,12,12,100,100};for(int i=0;i<(s->live?5:3);++i)if(IsWindowEnabled(s->sliders[i]))SendMessageW(s->sliders[i],TBM_SETPOS,TRUE,s->live?liveDefaults[i]:defaults[i]);s->sync(true);return TRUE;}
     case IDOK:s->sync(true);EndDialog(h,IDOK);return TRUE;
     case IDCANCEL:EndDialog(h,IDCANCEL);return TRUE;
    }
