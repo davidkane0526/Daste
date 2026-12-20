@@ -33,8 +33,6 @@ SetupLogging=yes
 SetupMutex=Global\DasteStandaloneSetup
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-[Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 ; Publish the exact target byte inventory before changing a single live program file.
 ; Manual setup and older updaters do not opt into this protocol.
@@ -49,8 +47,9 @@ Source: "{#Payload}\READ-FIRST.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ui\Daste.ui.json"; DestDir: "{app}\ui"; Flags: onlyifdoesntexist uninsneveruninstall
 [Icons]
 Name: "{autoprograms}\Daste"; Filename: "{app}\Daste.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Daste"; Filename: "{app}\Daste.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{autoprograms}\Daste - Import legacy history"; Filename: "{app}\Daste.exe"; Parameters: "--import-dialog"; WorkingDir: "{app}"
+[InstallDelete]
+; Alpha 213 and earlier installed this Start menu entry. Importing stays available inside Daste.
+Type: files; Name: "{autoprograms}\Daste - Import legacy history.lnk"
 [Run]
 Filename: "{app}\Daste.exe"; Description: "Launch Daste"; Flags: nowait postinstall skipifsilent
 [Code]

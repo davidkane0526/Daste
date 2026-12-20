@@ -12,6 +12,7 @@
 #include "MaterialCapabilities.h"
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
+#include "LowPowerDevice.h"
 #include "../../Models/HistoryPresentation.h"
 #include <wrl/client.h>
 #include <algorithm>
@@ -284,8 +285,7 @@ public:
   redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
   if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
-  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr))&&
-     FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d_.GetAddressOf(),nullptr,nullptr)))return fail();
+  if(FAILED(display::createLowPowerDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,d3d_.GetAddressOf())))return fail();
   // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
