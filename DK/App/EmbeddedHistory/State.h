@@ -1,6 +1,9 @@
 // Part of EmbeddedHistory.h: panel state, settings pages, view rows and query requests.
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
+#if defined(_MSC_VER)
+#include <malloc.h> // _heapmin: return freed heap pages after idle trim.
+#endif
 namespace dk_native {
 dk::D2DRenderer renderer;
 dk::UiStyle uiStyle;
@@ -30,7 +33,7 @@ PendingOrder pickedOrder;
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,pinStackTimer=517;
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
- constexpr UINT idleCacheDelayMs=10000;
+ constexpr UINT idleCacheDelayMs=180000; // 3 min: avoid trim+re-query churn on brief hides.
  ULONGLONG idleCacheSince=0;
  void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;}
  void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
@@ -52,6 +55,9 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    SetPropW(hwnd,L"Daste.BitmapCacheCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheCount()+1)));
    auto count=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleCacheTrims"));
    SetPropW(hwnd,L"Daste.IdleCacheTrims",reinterpret_cast<HANDLE>(count+1));
+#if defined(_MSC_VER)
+   _heapmin(); // Hand freed trim/decode-peak pages back to the OS.
+#endif
  }
  dk::FrameRecovery frameRecovery;
  void resetFrameRecovery(HWND hwnd){KillTimer(hwnd,frameRecoveryTimer);frameRecovery.reset();}
@@ -133,6 +139,9 @@ void trimIdlePagePreviews(){
  for(auto& row:page.rows){
   std::vector<std::uint8_t>().swap(row.preview.bgra);
   row.preview.width=0;row.preview.height=0;
+  row.preview.hdrPixels.reset();
+  row.preview.hdrWidth=0;row.preview.hdrHeight=0;
+  row.preview.hdrEncoding=dk::Thumbnail::HdrEncoding::none;
  }
  page.thumbnailCacheBytes=0;
  idlePreviewsTrimmed=true; // Next show must re-query to re-decode previews.
