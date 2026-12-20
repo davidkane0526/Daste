@@ -44,7 +44,7 @@
 | `daste_capabilities` | `daste://kernel/capabilities` | 静态能力和快照时限，不证明主程序在线。以 `access.transports`、`preferredTransport`、`selectedText` 等为准。为兼容旧诊断客户端保留 `transport:"stdio"`（已弃用，不标识当前连接）、`clipboardContent:false`（诊断不含正文）。 |
 | `daste_status` | `daste://kernel/status` | 通道状态 `bridge`。仅实时样本提供版本、宿主状态、托盘可用性、样本年龄。 |
 | `daste_health` | `daste://kernel/health` | 监听器状态和恢复次数。仅 `syncKnown:true` 时报告工作者数、在线数、是否活动及异常标志；在线不证明内容已送达。 |
-| `daste_performance` | `daste://kernel/performance` | 运行时长（秒）、样本年龄（毫秒）。仅 `processKnown:true` 时报告句柄数和工作集（MiB，向下取整）。不是私有内存或 CPU。 |
+| `daste_performance` | `daste://kernel/performance` | 运行时长（秒）、样本年龄（毫秒）。仅 `processKnown:true` 时报告：句柄数；工作集、峰值工作集、私有内存、私有工作集（MiB，向下取整；`privateWorkingSetMiB` 对应任务管理器的“内存”列，Windows 10 2004 之前为 0）；以及 Daste 自己持有的大小（KiB，向上取整）：当前页卡片缩略图 `cardPreviewKiB`、打开的预览图 `openPreviewKiB`、渲染位图缓存 `renderCacheKiB`。只有大小，没有内容。不是 CPU，也不是泄漏诊断。 |
 | `daste_read_selected_text` | `daste://clipboard/selected-text` | 仅一次批准的一条本机纯文本；结果仅版本字段和 `text`。不返回条目 ID、来源、路径、时间或其他格式。 |
 | `daste_read_selected_image` | `daste://clipboard/selected-image` | 仅一次批准的本机图片预览，包含你**之前已经截取并选中**的截图卡片。工具返回一份 `image/png` 图像块，结构数据给出版本、宽、高、`preview:true` 和 MIME 类型；资源返回同一 PNG 的 Base64 `blob`。 |
 

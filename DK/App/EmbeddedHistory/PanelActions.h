@@ -30,6 +30,7 @@ HRESULT presentPanel(HWND hwnd){
  const auto hr=renderer.end();
  if(SUCCEEDED(hr)){
    resetFrameRecovery(hwnd);
+   publishMemoryCounters();
    SetPropW(hwnd,L"Daste.FrameRecovery",reinterpret_cast<HANDLE>(UINT_PTR(1)));
    SetPropW(hwnd,L"Daste.RenderGeneration",reinterpret_cast<HANDLE>(renderer.targetGeneration()));
    SetPropW(hwnd,L"Daste.ResizeCalls",reinterpret_cast<HANDLE>(renderer.resizeCalls()+1));

@@ -1,15 +1,37 @@
 #pragma once
 #include "Win32McpHandoff.h"
+#include "../Services/MemoryCounters.h"
 #ifdef _WIN32
 namespace dk::win32 {
 namespace diagnostic_pipe {
+// PROCESS_MEMORY_COUNTERS_EX2 (Windows 10 2004+) without depending on the
+// SDK version: older systems reject this size, then the EX fields are used.
+struct ProcessMemoryCountersEx2 {
+ DWORD cb,PageFaultCount;
+ SIZE_T PeakWorkingSetSize,WorkingSetSize,QuotaPeakPagedPoolUsage,QuotaPagedPoolUsage,
+        QuotaPeakNonPagedPoolUsage,QuotaNonPagedPoolUsage,PagefileUsage,PeakPagefileUsage,
+        PrivateUsage,PrivateWorkingSetSize;
+ ULONG64 SharedCommitUsage;
+};
 inline void addProcessCounters(app::NativeDiagnosticSnapshot& sample)noexcept{
+ using app::diagnostic_wire::bounded;
  DWORD handles=0;
- PROCESS_MEMORY_COUNTERS usage{};usage.cb=sizeof(usage);
+ ProcessMemoryCountersEx2 usage{};usage.cb=sizeof(usage);
+ auto* raw=reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&usage);
+ bool ex2=GetProcessMemoryInfo(GetCurrentProcess(),raw,sizeof(usage))!=FALSE;
+ if(!ex2){usage={};usage.cb=sizeof(PROCESS_MEMORY_COUNTERS_EX);}
  if(GetProcessHandleCount(GetCurrentProcess(),&handles)&&
-    GetProcessMemoryInfo(GetCurrentProcess(),&usage,sizeof(usage))){
+    (ex2||GetProcessMemoryInfo(GetCurrentProcess(),raw,sizeof(PROCESS_MEMORY_COUNTERS_EX)))){
+  constexpr SIZE_T MiB=1024*1024;
   sample.processKnown=true;sample.handles=handles;
-  sample.workingSetMiB=app::diagnostic_wire::bounded(usage.WorkingSetSize/(1024*1024));
+  sample.workingSetMiB=bounded(usage.WorkingSetSize/MiB);
+  sample.peakWorkingSetMiB=bounded(usage.PeakWorkingSetSize/MiB);
+  sample.privateMiB=bounded(usage.PrivateUsage/MiB);
+  sample.privateWorkingSetMiB=ex2?bounded(usage.PrivateWorkingSetSize/MiB):0;
+  namespace counters=app::memory_counters;
+  sample.cardPreviewKiB=counters::kib(counters::cardPreviewBytes.load(std::memory_order_relaxed));
+  sample.openPreviewKiB=counters::kib(counters::openPreviewBytes.load(std::memory_order_relaxed));
+  sample.renderCacheKiB=counters::kib(counters::renderCacheBytes.load(std::memory_order_relaxed));
  }
 }
 }

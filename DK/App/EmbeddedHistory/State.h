@@ -1,6 +1,7 @@
 // Part of EmbeddedHistory.h: panel state, settings pages, view rows and query requests.
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
+#include "../../Services/MemoryCounters.h"
 namespace dk_native {
 dk::D2DRenderer renderer;
 dk::UiStyle uiStyle;
@@ -39,6 +40,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;idlePreviewStage=false;}
  void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
  void releaseParkedPreview();
+ void publishMemoryCounters();
  void trimIdlePagePreviews();
  // Hand pages freed by a trim back to Windows. Windows 8.1+; no-op elsewhere.
  void optimizeHeapResources(){
@@ -59,6 +61,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
      optimizeHeapResources();
      auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
      SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
+     publishMemoryCounters();
      return;
    }
    // Keep idleCacheSince: the preview stage counts from the same hide.
@@ -77,6 +80,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    optimizeHeapResources();
    auto count=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleCacheTrims"));
    SetPropW(hwnd,L"Daste.IdleCacheTrims",reinterpret_cast<HANDLE>(count+1));
+   publishMemoryCounters();
  }
  dk::FrameRecovery frameRecovery;
  void resetFrameRecovery(HWND hwnd){KillTimer(hwnd,frameRecoveryTimer);frameRecovery.reset();}
@@ -216,6 +220,14 @@ bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
 // A preview left open behind a hidden panel is always closed by the next
 // show(); its decoded pixels are not needed until then. Drafts never park.
 void releaseParkedPreview(){if(previewing&&!previewEditing)detail.image=dk::Thumbnail{};}
+// Sizes for daste_performance, after each presented frame and each hidden trim.
+void publishMemoryCounters(){
+ namespace counters=dk::app::memory_counters;
+ std::uint64_t cards=0;for(const auto& row:page.rows)cards+=row.preview.storageBytes();
+ counters::cardPreviewBytes.store(cards,std::memory_order_relaxed);
+ counters::openPreviewBytes.store(previewing?detail.image.storageBytes():0,std::memory_order_relaxed);
+ counters::renderCacheBytes.store(renderer.bitmapCacheBytes(),std::memory_order_relaxed);
+}
 int readingMode=0; // 0 original, 11 Markdown, 12 code
 dk::AiConfig aiConfig;
 std::shared_ptr<dk::AiJob> aiJob;

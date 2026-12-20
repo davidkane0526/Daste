@@ -22,7 +22,8 @@ FIELDS = [
     {"schemaVersion", "readOnly", "transport", "hostOptInRequired", "clipboardContent", "snapshotMaxAgeMs", "access"},
     {"schemaVersion", "bridge", "host", "trayVisible", "hostVersion", "ageMs"},
     {"schemaVersion", "listener", "listenerRestarts", "syncKnown", "syncActive", "syncWorkers", "syncOnline", "syncFault", "ageMs"},
-    {"schemaVersion", "uptimeSeconds", "ageMs", "processKnown", "handles", "workingSetMiB"},
+    {"schemaVersion", "uptimeSeconds", "ageMs", "processKnown", "handles", "workingSetMiB", "peakWorkingSetMiB",
+     "privateMiB", "privateWorkingSetMiB", "cardPreviewKiB", "openPreviewKiB", "renderCacheKiB"},
     {"schemaVersion", "text"},
     {"schemaVersion", "width", "height", "preview", "mimeType"},
 ]
@@ -265,7 +266,7 @@ def snapshot(command, mode, hosted=False):
             assert health["listener"] == "running" and status["trayVisible"] is True
             marker = Path(command[0]).with_name("Daste-version.txt").read_text(encoding="ascii").strip()
             assert status["hostVersion"] > 0 and marker == f'DASTE-STANDALONE {status["hostVersion"]}'
-            assert perf["processKnown"] and perf["handles"] > 0
+            assert perf["processKnown"] and perf["handles"] > 0 and perf["privateMiB"] > 0
         else:
             assert health["listener"] == "paused" and health["listenerRestarts"] == 1
             assert perf["uptimeSeconds"] == 123

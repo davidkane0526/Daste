@@ -217,6 +217,7 @@ static int portable(){
  CHECK(bounded(0x100000000ULL)==0xffffffffu);
  constexpr auto tick=0x100000001ULL;
  auto s=fixture();s.processKnown=true;s.handles=233;s.workingSetMiB=117;
+ s.privateMiB=88;s.privateWorkingSetMiB=64;s.peakWorkingSetMiB=140;s.cardPreviewKiB=3072;s.openPreviewKiB=9216;s.renderCacheKiB=4096;
  const auto f=encode(s,tick);
  const auto result=decode(f,tick+maxAgeMs);
  const auto& value=result.snapshot;
@@ -225,6 +226,8 @@ static int portable(){
  CHECK(value.listener==ListenerState::running&&value.listenerRestarts==1&&value.trayVisible);
  CHECK(value.syncKnown&&value.syncEnabled&&value.syncFault&&value.syncWorkers==8&&value.syncOnline==3);
  CHECK(value.processKnown&&value.handles==233&&value.workingSetMiB==117);
+ CHECK(value.privateMiB==88&&value.privateWorkingSetMiB==64&&value.peakWorkingSetMiB==140);
+ CHECK(value.cardPreviewKiB==3072&&value.openPreviewKiB==9216&&value.renderCacheKiB==4096);
  const auto old=decode(f,tick+maxAgeMs+1);
  CHECK(old.status==DiagnosticStatus::stale&&!old.snapshot.version&&!old.snapshot.syncKnown&&!old.snapshot.processKnown);
  CHECK(decode(f,tick-1).status==DiagnosticStatus::invalid);
@@ -234,10 +237,16 @@ static int portable(){
   const auto bad=decode(malformed,tick);
   return bad.status==DiagnosticStatus::invalid&&!bad.snapshot.version&&!bad.snapshot.syncKnown&&!bad.snapshot.processKnown;
  };
- CHECK(rejects(0,0)&&rejects(1,2)&&rejects(2,0)&&rejects(2,1000001));
+ CHECK(rejects(0,0)&&rejects(1,1)&&rejects(1,3)&&rejects(2,0)&&rejects(2,1000001));
  CHECK(rejects(6,0)&&rejects(6,3)&&rejects(7,4)&&rejects(8,2));
  CHECK(rejects(9,9)&&rejects(10,9)&&rejects(11,32));
  CHECK(rejects(11,30)&&rejects(11,29)&&rejects(11,15));
+ {
+  // Memory sizes are only valid with process counters.
+  auto hidden=s;hidden.processKnown=false;hidden.handles=hidden.workingSetMiB=0;
+  for(unsigned i=14;i<20;++i){auto frame=encode(hidden,tick);frame[i]=1;CHECK(decode(frame,tick).status==DiagnosticStatus::invalid);}
+  CHECK(memory_counters::kib(0)==0&&memory_counters::kib(1)==1&&memory_counters::kib(2048)==2&&memory_counters::kib(~0ull)==0xffffffffu);
+ }
  NativeDiagnosticSnapshot minimal{};minimal.host=HostState::running;minimal.version=191;
  CHECK(decode(encode(minimal,tick),tick).status==DiagnosticStatus::live);
  minimal.syncKnown=true;minimal.syncEnabled=true;
