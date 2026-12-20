@@ -30,23 +30,51 @@ PendingOrder pickedOrder;
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,pinStackTimer=517;
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
- constexpr UINT idleCacheDelayMs=10000;
+ // Two hidden stages share one timer. After 10 s: disposable render caches
+ // and a parked preview image. After 60 s: decoded card previews, which the
+ // next show() decodes again with its page query.
+ constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000;
  ULONGLONG idleCacheSince=0;
- void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;}
+ bool idlePreviewStage=false,idlePreviewsTrimmed=false;
+ void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;idlePreviewStage=false;}
  void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
+ void releaseParkedPreview();
+ void trimIdlePagePreviews();
+ // Hand pages freed by a trim back to Windows. Windows 8.1+; no-op elsewhere.
+ void optimizeHeapResources(){
+#ifdef HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION
+   HEAP_OPTIMIZE_RESOURCES_INFORMATION info{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,0};
+   (void)HeapSetInformation(nullptr,HeapOptimizeResources,&info,sizeof(info));
+#endif
+ }
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
-   if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;return;}
+   if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=false;return;}
    const auto elapsed=GetTickCount64()-idleCacheSince;
-   if(elapsed<idleCacheDelayMs){if(!SetTimer(hwnd,idleCacheTimer,static_cast<UINT>(idleCacheDelayMs-elapsed),nullptr))idleCacheSince=0;return;}
-   idleCacheSince=0;
+   const UINT due=idlePreviewStage?idlePreviewDelayMs:idleCacheDelayMs;
+   if(elapsed<due){if(!SetTimer(hwnd,idleCacheTimer,static_cast<UINT>(due-elapsed),nullptr)){idleCacheSince=0;idlePreviewStage=false;}return;}
+   if(idlePreviewStage){
+     idleCacheSince=0;idlePreviewStage=false;
+     trimIdlePagePreviews();
+     optimizeHeapResources();
+     auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
+     SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
+     return;
+   }
+   // Keep idleCacheSince: the preview stage counts from the same hide.
+   idlePreviewStage=SetTimer(hwnd,idleCacheTimer,idlePreviewDelayMs-idleCacheDelayMs,nullptr)!=0;
+   if(!idlePreviewStage)idleCacheSince=0;
    // Keep the swap chain, material host, window and page. Only disposable
    // render caches are released after a genuinely hidden interval.
    renderer.clearBitmaps();
+   // A preview left open behind a hidden panel is always closed by the next
+   // show(); its decoded pixels are not needed until then. Drafts never park.
+   releaseParkedPreview();
    SetPropW(hwnd,L"Daste.HeaderLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.headerCacheSize()+1)));
    SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));
    SetPropW(hwnd,L"Daste.BitmapCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheBytes()+1)));
    SetPropW(hwnd,L"Daste.BitmapCacheCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheCount()+1)));
+   optimizeHeapResources();
    auto count=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleCacheTrims"));
    SetPropW(hwnd,L"Daste.IdleCacheTrims",reinterpret_cast<HANDLE>(count+1));
  }
@@ -124,6 +152,17 @@ void chooseDeviceTransfer(HWND hwnd);
 bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
 void requestPreview(HWND hwnd);
 ViewPage page;
+// Hidden-only: drop decoded card previews (up to 8 MiB per layer). Row text
+// and metadata stay; show() then runs the page query, which decodes them again.
+void trimIdlePagePreviews(){
+ bool released=false;
+ for(auto& row:page.rows){
+  if(row.preview.bgra.empty()&&!row.preview.hdrPixels)continue;
+  row.preview=dk::Thumbnail{};released=true;
+ }
+ page.thumbnailCacheBytes=0;
+ if(released)idlePreviewsTrimmed=true;
+}
 std::string query;
 std::vector<std::int64_t> cursors{0},previousPageCursors;
 bool loading=false;
@@ -174,6 +213,9 @@ dk::OwnedTextSurface previewSurface;
 HWND previewEdit=nullptr;HWND& previewHost=previewSurface.hwnd;
 COLORREF& previewKey=previewSurface.key;bool& previewKeyed=previewSurface.keyed;
 bool previewRich=false,previewEditing=false,previewCanOverwrite=false;
+// A preview left open behind a hidden panel is always closed by the next
+// show(); its decoded pixels are not needed until then. Drafts never park.
+void releaseParkedPreview(){if(previewing&&!previewEditing)detail.image=dk::Thumbnail{};}
 int readingMode=0; // 0 original, 11 Markdown, 12 code
 dk::AiConfig aiConfig;
 std::shared_ptr<dk::AiJob> aiJob;
