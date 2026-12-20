@@ -11,9 +11,8 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    # DKMaterial 1.1.1 (main 9f464cc): minimum-power adapter for the noise tile.
-    GIT_TAG        9f464cc617d9d85f553c670c07e70a4b2fde7f01
-    GIT_SHALLOW    FALSE
+    GIT_TAG        v1.1.1
+    GIT_SHALLOW    TRUE
   )
   FetchContent_MakeAvailable(DKMaterial)
 endif()
