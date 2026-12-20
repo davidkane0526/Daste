@@ -257,6 +257,16 @@ bool LiquidGlass::paintControl(HWND child, const ControlShape* shapes, std::size
     }
 }
 
+bool LiquidGlass::glassEdge(float thicknessDip, unsigned layers, float lightAngleDeg, float intensity) noexcept {
+    if (!scene_) return false;
+    dk::material::GlassEdgeV1 edge{};
+    edge.thicknessDip = thicknessDip;
+    edge.layers = layers;
+    edge.lightAngleDeg = lightAngleDeg;
+    edge.intensity = intensity;
+    return scene_->session.setGlassEdge(edge);
+}
+
 void LiquidGlass::removeControl(HWND child) noexcept {
     RemovePropW(child, L"Daste.SmoothControl");
     if (scene_) {

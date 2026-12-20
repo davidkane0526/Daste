@@ -11,8 +11,10 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    GIT_TAG        v1.1.1
-    GIT_SHALLOW    TRUE
+    # DKMaterial 1.2.0 candidate (branch claude/glass-edge f672539): glass edge
+    # (thickness). Switch to the v1.2.0 tag (shallow) once it is published.
+    GIT_TAG        f672539c0b9662fdd5057d398258d5adce95e7b4
+    GIT_SHALLOW    FALSE
   )
   FetchContent_MakeAvailable(DKMaterial)
 endif()

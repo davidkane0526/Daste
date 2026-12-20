@@ -21,7 +21,6 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> target_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwndTarget_;
-    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> glassLight_;
     AcrylicLayer acrylic_;bool wantsAcrylic_=false,dark_=false,acrylicFailed_=false;
     float tint_=0.42f;int materialMode_=3;
     display::HdrPolicy hdrPolicy_;
@@ -97,7 +96,7 @@ public:
     UINT_PTR resizeSkipped()const noexcept{return resizeSkipped_;}
     UINT_PTR dpiCalls()const noexcept{return dpiCalls_;}
     UINT_PTR dpiSkipped()const noexcept{return dpiSkipped_;}
-    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};warningIcon_.Reset();roundStroke_.Reset();clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);for(auto& icon:actionIcons_)icon={};warningIcon_.Reset();roundStroke_.Reset();clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;
@@ -214,7 +213,10 @@ public:
         }else target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
     }
     bool refracting()const{return acrylic_.refracting();}
+    static constexpr float kLiquidGlassEdgeDip=7.f;
+    static constexpr unsigned kLiquidGlassEdgeLayers=6;
     void materialRim(float w,float h,bool dark,float lightX){
+      (void)dark; // DKMaterial picks the light / dark edge colours from the glass theme.
       if(!acrylicActive()||materialMode_==7||w<24||h<24)return;
       const float radius=panelRadius();
       if(radius>0.f&&materialMode_==8){
@@ -230,33 +232,14 @@ public:
       }
       const auto bounds=D2D1::RoundedRect(D2D1::RectF(1,1,w-1,h-1),12,12);
       if(materialMode_==6){
-        // Directional reflection, a bright crown and a faint inner shadow.
-        // All strokes stay inside the surface. The optical scene underneath
-        // supplies the displaced background pixels independently of the UI.
-        D2D1_GRADIENT_STOP stops[]={
-          {0,D2D1::ColorF(0xc7ebff,.58f)}, {.27f,D2D1::ColorF(0xffffff,.9f)},
-          {.52f,D2D1::ColorF(0xffffff,.08f)}, {.78f,D2D1::ColorF(0x829ac6,.3f)},
-          {1,D2D1::ColorF(0xffeff7,.67f)}};
-        if(!glassLight_){
-          Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-          if(SUCCEEDED(target_->CreateGradientStopCollection(stops,5,collection.GetAddressOf())))
-            target_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
-              D2D1::Point2F(),D2D1::Point2F(w,h)),collection.Get(),glassLight_.GetAddressOf());
-        }
-        if(glassLight_){
-          glassLight_->SetStartPoint(D2D1::Point2F(w*(lightX*.24f-.12f),0));
-          glassLight_->SetEndPoint(D2D1::Point2F(w*(.78f+lightX*.22f),h));
-          for(int i=0;i<6;++i){
-            const float inset=.7f+i*1.18f;
-            const float weight=1.f-float(i)/6.f;
-            glassLight_->SetOpacity((dark?.68f:.84f)*weight*weight);
-            target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(inset,inset,w-inset,h-inset),
-                (std::max)(0.f,(radius>0.f?radius:14.f)-inset),(std::max)(0.f,(radius>0.f?radius:14.f)-inset)),glassLight_.Get(),i?1.25f:1.f);
-          }
-        }
-        brush_->SetColor(D2D1::ColorF(0x273353,dark?.12f:.09f));
-        const float innerRadius=radius>0.f?(std::max)(0.f,radius-6.f):8.f;
-        target_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(6,6,w-6,h-6),innerRadius,innerRadius),brush_.Get(),1.f);
+        // Liquid Glass thickness: DKMaterial stacks the edge strokes inside the
+        // live glass (under this surface), so nothing is drawn here. The light
+        // follows the pointer across the panel, from the upper left to the top.
+        // The panel tint lies over the glass, so the highlight is raised by the
+        // same factor the tint takes away.
+        const float lightAngle=295.f+40.f*(std::clamp)(lightX,0.f,1.f);
+        const float intensity=(std::min)(200.f,100.f/(std::max)(.5f,1.f-tint_));
+        acrylic_.glassEdge(kLiquidGlassEdgeDip,kLiquidGlassEdgeLayers,lightAngle,intensity);
         return;
       }
       brush_->SetColor(D2D1::ColorF(0xffffff,materialMode_==6?.38f:.12f));

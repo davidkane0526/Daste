@@ -28,6 +28,9 @@ public:
     struct ControlShape {RECT bounds;float radius;COLORREF color;};
     bool paintControl(HWND child,const ControlShape* shapes,std::size_t count) noexcept;
     void removeControl(HWND child) noexcept;
+    // Glass thickness drawn by DKMaterial inside the live glass (1.2+): band width,
+    // stacked strokes, where the light comes from (0 top, clockwise) and strength.
+    bool glassEdge(float thicknessDip, unsigned layers, float lightAngleDeg, float intensity) noexcept;
     bool refracting() const noexcept { return scene_ != nullptr; }
 };
 }
