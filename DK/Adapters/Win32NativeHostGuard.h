@@ -78,6 +78,14 @@ public:
  NativeHostLease& operator=(const NativeHostLease&)=delete;
  explicit operator bool()const noexcept{return mutex_!=nullptr;}
 };
+// Installed Ditto holds this session-local mutex while it runs (portable and
+// store builds append their executable path, so they are left to the scan).
+// Opening it costs microseconds, unlike a whole-system process snapshot.
+inline bool dittoMutexPresent()noexcept{
+ HANDLE h=OpenMutexW(SYNCHRONIZE,FALSE,L"Ditto Is Now Running");
+ if(h){CloseHandle(h);return true;}
+ return GetLastError()==ERROR_ACCESS_DENIED;
+}
 enum class OtherHostState { absent, present, unknown };
 inline OtherHostState otherClipboardHostState(DWORD* foundPid=nullptr,bool ignoreSameBinary=false)noexcept{
  if(foundPid)*foundPid=0;

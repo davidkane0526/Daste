@@ -193,11 +193,14 @@ public:
     if(!platform_->shell().retryTrayRecovery())diagnostics::line("tray_recovery_exhausted");
     if(sharing.refresh())ui_.bindMcpSession(&sharing);
     // A whole-system process snapshot is the costliest part of this tick
-    // (about a megabyte of page faults per scan on a busy desktop). Scan
-    // every 5 s while nothing competes; an unknown or competing result is
-    // rechecked on every tick, so the six-scan confirmation is unchanged.
+    // (about a megabyte of page faults per scan on a busy desktop). Another
+    // Daste cannot start past the host mutex, and installed Ditto announces
+    // itself with its own mutex, checked on every tick. The full scan, for
+    // portable Ditto and older Daste builds, runs once a minute while nothing
+    // competes; an unknown or competing result is rechecked on every tick,
+    // so the six-scan confirmation is unchanged.
     const bool running=runtime_->running();
-    if(running&&scanWait){--scanWait;continue;}
+    if(running&&scanWait&&!win32::dittoMutexPresent()){--scanWait;continue;}
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
     if(!running){
      platform_->captureStatus().connected(false);
@@ -213,7 +216,7 @@ public:
     if(state==win32::OtherHostState::present){
      consecutive=pid==previousPid?consecutive+1:1;previousPid=pid;
      if(consecutive>=6){diagnostics::lineAt(diagnostics::Level::error,"confirmed_competing_host",pid);lost=true;break;}
-    }else{consecutive=0;previousPid=0;scanWait=9;}
+    }else{consecutive=0;previousPid=0;scanWait=119;}
     continue;
    }
    diagnostics::noteMessage(msg.message);TranslateMessage(&msg);DispatchMessageW(&msg);
