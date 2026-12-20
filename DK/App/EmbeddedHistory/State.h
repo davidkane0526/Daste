@@ -30,13 +30,14 @@ PendingOrder pickedOrder;
 std::wstring operationNotice;
 constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualTimer=504,uiReloadTimer=505,remoteCheckTimer=506,remoteResultTimer=507,historyRefreshTimer=508,pasteFocusTimer=509,focusDismissTimer=510,nativeUpdateTimer=511,materialRetryTimer=512,navigationTimer=513,pinStackTimer=517;
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
- // Two hidden stages share one timer. After 10 s: disposable render caches
- // and a parked preview image. After 60 s: decoded card previews, which the
- // next show() decodes again with its page query.
- constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000;
+ // Hidden stages share one timer. After 10 s: disposable render caches and
+ // a parked preview image. After 60 s: decoded card previews, which the next
+ // show() decodes again with its page query. After 5 min: the GPU device,
+ // swap chain and material host, which the next paint creates again.
+ constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000,idleRendererDelayMs=300000;
  ULONGLONG idleCacheSince=0;
- bool idlePreviewStage=false,idlePreviewsTrimmed=false;
- void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;idlePreviewStage=false;}
+ bool idlePreviewStage=false,idleRendererStage=false,idlePreviewsTrimmed=false;
+ void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;idlePreviewStage=idleRendererStage=false;}
  void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
  void releaseParkedPreview();
  void trimIdlePagePreviews();
@@ -49,16 +50,26 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  }
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
-   if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=false;return;}
+   if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=idleRendererStage=false;return;}
    const auto elapsed=GetTickCount64()-idleCacheSince;
-   const UINT due=idlePreviewStage?idlePreviewDelayMs:idleCacheDelayMs;
-   if(elapsed<due){if(!SetTimer(hwnd,idleCacheTimer,static_cast<UINT>(due-elapsed),nullptr)){idleCacheSince=0;idlePreviewStage=false;}return;}
+   const UINT due=idleRendererStage?idleRendererDelayMs:idlePreviewStage?idlePreviewDelayMs:idleCacheDelayMs;
+   if(elapsed<due){if(!SetTimer(hwnd,idleCacheTimer,static_cast<UINT>(due-elapsed),nullptr)){idleCacheSince=0;idlePreviewStage=idleRendererStage=false;}return;}
+   if(idleRendererStage){
+     idleCacheSince=0;idleRendererStage=false;
+     renderer.discard();
+     optimizeHeapResources();
+     auto discards=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleRendererDiscards"));
+     SetPropW(hwnd,L"Daste.IdleRendererDiscards",reinterpret_cast<HANDLE>(discards+1));
+     return;
+   }
    if(idlePreviewStage){
-     idleCacheSince=0;idlePreviewStage=false;
+     idlePreviewStage=false;
      trimIdlePagePreviews();
      optimizeHeapResources();
      auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
      SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
+     idleRendererStage=SetTimer(hwnd,idleCacheTimer,idleRendererDelayMs-idlePreviewDelayMs,nullptr)!=0;
+     if(!idleRendererStage)idleCacheSince=0;
      return;
    }
    // Keep idleCacheSince: the preview stage counts from the same hide.
