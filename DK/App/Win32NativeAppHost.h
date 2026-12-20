@@ -185,15 +185,21 @@ public:
   sharing.bindKernel(ui_.buildMcpKernel(runtime_->backend(),sharing,started));
   ui_.bindMcpSession(&sharing);
   if(mode==McpLaunch::commandLine&&sharing.state()!=McpSharing::live)diagnostics::line("mcp_bridge_unavailable");
-  MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0,ticks=0;bool scanUnknown=false;
+  MSG msg{};int result=0;bool lost=false;DWORD previousPid=0;unsigned consecutive=0,ticks=0,scanWait=0;bool scanUnknown=false;
   while((result=GetMessageW(&msg,nullptr,0,0))>0){
    if(!msg.hwnd&&msg.message==WM_TIMER&&msg.wParam==monitor){
     if(++ticks%20==0)diagnostics::ensureExceptionFilter();
     ui_.diagnosticTick();
     if(!platform_->shell().retryTrayRecovery())diagnostics::line("tray_recovery_exhausted");
     if(sharing.refresh())ui_.bindMcpSession(&sharing);
+    // A whole-system process snapshot is the costliest part of this tick
+    // (about a megabyte of page faults per scan on a busy desktop). Scan
+    // every 5 s while nothing competes; an unknown or competing result is
+    // rechecked on every tick, so the six-scan confirmation is unchanged.
+    const bool running=runtime_->running();
+    if(running&&scanWait){--scanWait;continue;}
     DWORD pid=0;const auto state=win32::otherClipboardHostState(&pid,true);
-    if(!runtime_->running()){
+    if(!running){
      platform_->captureStatus().connected(false);
      if(!source_&&!review_&&lease_&&*lease_&&runtime_->recoverLostListener(state==win32::OtherHostState::absent)){
       platform_->captureStatus().connected(true);ui_.captureReady();
@@ -207,7 +213,7 @@ public:
     if(state==win32::OtherHostState::present){
      consecutive=pid==previousPid?consecutive+1:1;previousPid=pid;
      if(consecutive>=6){diagnostics::lineAt(diagnostics::Level::error,"confirmed_competing_host",pid);lost=true;break;}
-    }else{consecutive=0;previousPid=0;}
+    }else{consecutive=0;previousPid=0;scanWait=9;}
     continue;
    }
    diagnostics::noteMessage(msg.message);TranslateMessage(&msg);DispatchMessageW(&msg);
