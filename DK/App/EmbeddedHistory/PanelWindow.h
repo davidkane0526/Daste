@@ -270,6 +270,15 @@ std::unique_ptr<Worker> makePanelWorker(HWND hwnd,std::shared_ptr<dk::IHistoryRe
        finish();return out;
      },[hwnd]() noexcept { PostMessageW(hwnd,queryDone,0,0); });
 }
+dk::PanelGeometry geometry(HWND hwnd);
+// Decode card previews no larger than the cards draw them, with 25% headroom
+// for hover and motion. Never above the previous 512 px first tier.
+void updateCardPreviewEdge(HWND hwnd){
+ const auto g=geometry(hwnd);
+ const float dip=(std::max)(layout.cardWidth-16.f,g.cardBottom-g.cardTop-94.f);
+ const float px=dip*static_cast<float>(uiDpi(hwnd))/96.f*1.25f;
+ dk::cardPreviewEdge.store(static_cast<unsigned>((std::min)(512.f,(std::max)(160.f,std::ceil(px)))),std::memory_order_relaxed);
+}
 void requestPage(HWND hwnd) {
  if(previewEditing){historyDirty=true;return;} // Never discard a draft during a background refresh.
  previousPageCursors.clear();
@@ -283,7 +292,7 @@ void requestPage(HWND hwnd) {
  layout.favoritesView=favorites;resetPinStack(hwnd);
  page={};layout.count=0;resetCardMotion();
  layout.pinned=page.pinned;layout.first=layout.pinned;layout.selected=0;selection.reset(page.rows.size());resetMotion(hwnd);resetVisual(hwnd);wheelVertical.reset();wheelHorizontal.reset();renderer.clearBitmaps();hovered=static_cast<std::size_t>(-1);status=tr(L"Searching...");
- try { activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites}); }
+ try { updateCardPreviewEdge(hwnd);activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites}); }
  catch(...) { activeGeneration=0; loading=false; status=tr(L"Cannot submit query"); }
  InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -306,7 +315,7 @@ void refreshCommittedHistory(HWND hwnd){
  // A user browsing away from the first card keeps the selected record by ID.
  refreshSelection=layout.selected!=layout.newest()&&layout.selected<page.rows.size()&&selection.size()==1?page.rows[layout.selected].id:0;
  historyDirty=false;liveRefresh=true;loading=true;
- try{activeGeneration=worker->submit(Request{query,0,filter,board,0,favorites});}
+ try{updateCardPreviewEdge(hwnd);activeGeneration=worker->submit(Request{query,0,filter,board,0,favorites});}
  catch(...){liveRefresh=false;loading=false;historyDirty=true;scheduleHistoryRefresh(hwnd,300);}
 }
 // Refresh after a pin, delete, order or favorite change on this page.
@@ -319,7 +328,7 @@ void reflowPage(HWND hwnd,std::int64_t keep=0){
  }
  historyDirty=false;KillTimer(hwnd,historyRefreshTimer);cancelDrag(hwnd);
  refreshSelection=keep;liveRefresh=reflowRefresh=true;loading=true;
- try{activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites});}
+ try{updateCardPreviewEdge(hwnd);activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites});}
  catch(...){liveRefresh=reflowRefresh=false;loading=false;requestPage(hwnd);refreshSelection=keep;return;}
  InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -351,7 +360,7 @@ void navigatePage(HWND hwnd,bool next) {
  if(!worker){cursors.swap(previousPageCursors);previousPageCursors.clear();return;}
  // Keep drawing the previous page until the next complete result is ready.
  try{
-   activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites});
+   updateCardPreviewEdge(hwnd);activeGeneration=worker->submit(Request{query,cursors.back(),filter,board,0,favorites});
    refreshSelection=layout.selected<page.pinned?page.rows[layout.selected].id:0;
    loading=true;
  }catch(...){cursors.swap(previousPageCursors);previousPageCursors.clear();}

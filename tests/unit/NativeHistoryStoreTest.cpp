@@ -258,8 +258,20 @@ static void iphoneInboxSave(const std::string& file){
   assert(rows.size()==1&&rows[0].summary=="D-4");
 }
 
+void cardPreviewTiers(){
+ constexpr std::size_t MiB=1024*1024;
+ cardPreviewEdge.store(512);
+ assert(cardPreviewTier(8*MiB)==512&&cardPreviewTier(3*MiB)==320&&cardPreviewTier(MiB)==160);
+ cardPreviewEdge.store(275); // 220 DIP card at 100% scaling, with headroom
+ assert(cardPreviewTier(8*MiB)==275&&cardPreviewTier(3*MiB)==275&&cardPreviewTier(MiB)==160);
+ cardPreviewEdge.store(9000); // never above the earlier first tier
+ assert(cardPreviewTier(8*MiB)==512&&cardPreviewTier(3*MiB)==320);
+ cardPreviewEdge.store(40);   // never below the earlier last tier
+ assert(cardPreviewTier(8*MiB)==160&&cardPreviewTier(MiB)==160);
+ cardPreviewEdge.store(512);
+}
 int main(int argc,char** argv){
- assert(argc==2);const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
+ assert(argc==2);cardPreviewTiers();const std::string base=argv[1],local=base+"-local.db",legacy=base+"-legacy.db",imported=base+"-import.db",bad=base+"-bad.db";
  approvedTextOnly(base+"-one-card.db");
  syncSourceFilter(base+"-sources.db");
  iphoneInboxSave(base+"-iphone.db");

@@ -1283,10 +1283,35 @@ void WindowsIPhoneClipboard::runPusher() {
             pushCv_.wait(lock, [this] {
                 if (stopRequested_.load(std::memory_order_acquire)) return true;
                 if (!pendingPush_.has_value()) return false;
+                if (pushNeedsPngEncoding(*pendingPush_)) return true;
                 std::lock_guard sl(sessionMutex_);
                 return activeSession_ != nullptr && !activeSession_->broken.load(std::memory_order_acquire);
             });
             if (stopRequested_.load(std::memory_order_acquire)) break;
+            if (pushNeedsPngEncoding(*pendingPush_)) {
+                // Encode a copied bitmap now, not when the phone connects: a
+                // waiting raw DIB (14 MiB for 2560x1440) becomes a far smaller
+                // PNG. The same encoder and limit run as at send time, so the
+                // phone receives the same bytes.
+                auto dib = std::move(pendingPush_->dib);
+                pendingPush_->dib.clear();
+                const auto generation = pushGeneration_.load(std::memory_order_acquire);
+                lock.unlock();
+                auto png = pngFromDib(dib);
+                std::vector<std::uint8_t>().swap(dib);
+                const bool usable = png && !png->empty() && png->size() <= kMaxPushedFileBytes;
+                lock.lock();
+                if (pushGeneration_.load(std::memory_order_acquire) == generation && pendingPush_.has_value()) {
+                    if (usable) {
+                        pendingPush_->bytes = std::move(*png);
+                    } else {
+                        pendingPush_.reset();
+                        lock.unlock();
+                        appendDiag("push_image_encode_failed");
+                    }
+                }
+                continue;
+            }
             item = std::move(*pendingPush_);
             pendingPush_.reset();
         }

@@ -61,6 +61,12 @@ struct IPhonePushItem {
     std::string name;
 };
 
+// A copied bitmap still waiting as a raw DIB; the pusher encodes it to PNG
+// while it waits, so an offline phone does not keep the raw pixels alive.
+inline bool pushNeedsPngEncoding(const IPhonePushItem& item) noexcept {
+    return item.kind == IPhonePushItem::Kind::png && item.bytes.empty() && !item.dib.empty();
+}
+
 // Builds the history record for what arrived from the phone. Text becomes
 // CF_UNICODETEXT, an image PNG, a received file a CF_HDROP of its saved path.
 std::optional<ClipboardPayload> iphoneHistoryPayload(

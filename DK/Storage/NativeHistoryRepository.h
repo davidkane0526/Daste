@@ -19,6 +19,14 @@
 #include "../Adapters/Win32ExtendedHdrPixels.h"
 #endif
 namespace dk {
+// Card preview edge in pixels for the panel's current card size and DPI, with
+// headroom. The UI sets it before each page query. It only lowers the first
+// budget tier (512): card previews are never decoded larger than they draw.
+inline std::atomic<unsigned> cardPreviewEdge{512};
+inline unsigned cardPreviewTier(std::size_t remaining)noexcept{
+ const unsigned top=(std::min)(512u,(std::max)(160u,cardPreviewEdge.load(std::memory_order_relaxed)));
+ return remaining>=4*1024*1024?top:remaining>=2*1024*1024?(std::min)(top,320u):160u;
+}
 // Independent repository; no vendor table names. One worker owns the
 // connection, read snapshots and mutations. Unsupported edits fail closed.
 class NativeHistoryRepository final:public IHistoryViewRepository{
@@ -187,7 +195,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
    if(r.kind==2&&thumbnailBytes<budget){
     // Prioritize visible cards. Reserve room for later thumbnails.
     const auto remaining=budget-thumbnailBytes;
-    const auto edge=remaining>=4*1024*1024?512u:remaining>=2*1024*1024?320u:160u;
+    const auto edge=cardPreviewTier(remaining);
     auto image=imagePreview(r.id,edge,sqlite3_column_int(q.get(),10)!=0);
     if(image.storageBytes()>remaining){image.hdrPixels.reset();image.hdrWidth=image.hdrHeight=0;} // retain tone-mapped SDR when budget is exhausted
     if(image.storageBytes()<=remaining){thumbnailBytes+=image.storageBytes();r.preview=std::move(image);}
