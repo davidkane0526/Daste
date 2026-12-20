@@ -303,6 +303,7 @@ public:
   if(path.empty()||path.find('\0')!=path.npos)throw std::invalid_argument("history path");
   sqlite3* raw=nullptr;int rc=sqlite3_open_v2(path.c_str(),&raw,(readOnly?SQLITE_OPEN_READONLY:(SQLITE_OPEN_READWRITE|(allowCreate?SQLITE_OPEN_CREATE:0)))|SQLITE_OPEN_NOMUTEX,nullptr);db_.reset(raw);sqlite_write::require(rc==SQLITE_OK);
   sqlite3_busy_timeout(raw,1500);
+  exec(raw,"PRAGMA cache_size=-512;"); // 512KiB page cache; resident connections stay lean while idle.
   const auto id=scalar(raw,"PRAGMA application_id");
   if(readOnly){
    sqlite_write::require(id==appId&&scalar(raw,"PRAGMA user_version")==2&&sqlite3_db_readonly(raw,"main")==1);

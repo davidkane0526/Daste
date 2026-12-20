@@ -34,6 +34,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  ULONGLONG idleCacheSince=0;
  void cancelIdleCache(HWND hwnd){KillTimer(hwnd,idleCacheTimer);idleCacheSince=0;}
  void scheduleIdleCache(HWND hwnd){cancelIdleCache(hwnd);idleCacheSince=GetTickCount64();if(!SetTimer(hwnd,idleCacheTimer,idleCacheDelayMs,nullptr))idleCacheSince=0;}
+ bool idlePreviewsTrimmed=false;
+ void trimIdlePagePreviews();
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
    if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;return;}
@@ -43,6 +45,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    // Keep the swap chain, material host, window and page. Only disposable
    // render caches are released after a genuinely hidden interval.
    renderer.clearBitmaps();
+   trimIdlePagePreviews();
    SetPropW(hwnd,L"Daste.HeaderLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.headerCacheSize()+1)));
    SetPropW(hwnd,L"Daste.BodyLayoutCount",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bodyCacheSize()+1)));
    SetPropW(hwnd,L"Daste.BitmapCacheBytes",reinterpret_cast<HANDLE>(UINT_PTR(renderer.bitmapCacheBytes()+1)));
@@ -124,6 +127,16 @@ void chooseDeviceTransfer(HWND hwnd);
 bool syncInput(HWND hwnd,const wchar_t* title,const wchar_t* hint,const std::wstring& initial,std::wstring& out,int maxLength);
 void requestPreview(HWND hwnd);
 ViewPage page;
+// Idle-only: drop decoded card previews (up to ~8MB/page). Metadata stays, so
+// reopening renders placeholders and the query worker re-decodes previews.
+void trimIdlePagePreviews(){
+ for(auto& row:page.rows){
+  std::vector<std::uint8_t>().swap(row.preview.bgra);
+  row.preview.width=0;row.preview.height=0;
+ }
+ page.thumbnailCacheBytes=0;
+ idlePreviewsTrimmed=true; // Next show must re-query to re-decode previews.
+}
 std::string query;
 std::vector<std::int64_t> cursors{0},previousPageCursors;
 bool loading=false;

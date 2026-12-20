@@ -15,7 +15,7 @@ class ThumbnailSourceCache {
  std::size_t bytes_=0,budget_;
  std::uint64_t hits_=0,misses_=0;
 public:
- explicit ThumbnailSourceCache(std::size_t budget=16u*1024u*1024u):budget_(budget){}
+ explicit ThumbnailSourceCache(std::size_t budget=8u*1024u*1024u):budget_(budget){}
  const Thumbnail* find(std::int64_t id,unsigned edge,std::string_view format,const std::uint8_t* source,std::size_t size){
   for(auto it=entries_.begin();it!=entries_.end();++it){
    if(it->id!=id||it->edge!=edge||std::string_view(it->format)!=format)continue;
@@ -35,6 +35,10 @@ public:
    while(!entries_.empty()&&(entries_.size()>=48||bytes_>budget_-bytes)){bytes_-=entries_.front().bytes();entries_.pop_front();}
    entries_.push_back({id,edge,std::string(format),std::vector<std::uint8_t>(source,source+size),image});bytes_+=bytes;
   }catch(...){/* Optional cache; result remains valid. */}
+ }
+ // Idle trim: evict oldest entries until within the given budget.
+ void trimTo(std::size_t budget){
+  while(!entries_.empty()&&bytes_>budget){bytes_-=entries_.front().bytes();entries_.pop_front();}
  }
  std::size_t bytes()const{return bytes_;}
  std::size_t count()const{return entries_.size();}

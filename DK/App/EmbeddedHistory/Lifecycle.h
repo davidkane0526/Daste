@@ -29,14 +29,14 @@ bool show(HWND owner,bool toggle=true) {
    if(newPath.empty()) { MessageBoxW(owner,L"Daste history database is unavailable.",L"Daste preview",MB_OK|MB_ICONWARNING); return true; }
    if(panel&&IsWindow(panel)&&newPath==path&&worker){
      startActivationSample(true);
-     bool clean=historyReady&&!loading&&!historyDirty&&!previewing&&!detailLoading&&!filter&&!board&&!favorites&&query.empty()&&cursors.size()==1;
+     bool clean=historyReady&&!loading&&!historyDirty&&!idlePreviewsTrimmed&&!previewing&&!detailLoading&&!filter&&!board&&!favorites&&query.empty()&&cursors.size()==1;
      closePreview(panel);boardsOpen=settingsOpen=updateView=settingsIndexOpen=false;RemovePropW(panel,L"Daste.SettingsIndex");boardSelection=0;pickedOrder={};filter=0;board=0;favorites=false;hovered=static_cast<std::size_t>(-1);toolbarHover=-1;
      stopTransition(panel);searchExpanded=false;searchFraction=searchFrom=0;searchReveal.reset();searchGrow.reset();
      // The parked editor's pending search timer was cancelled. Clear its
      // text and explicitly submit the default page when prior data is dirty.
      cancelIdleCache(panel);KillTimer(panel,searchCommitTimer);KillTimer(panel,searchWatchTimer);
      if(searchBox&&GetWindowTextLengthW(searchBox))SetWindowTextW(searchBox,L"");
-     if(!clean){query.clear();cursors.assign(1,0);requestPage(panel);}
+     if(!clean){idlePreviewsTrimmed=false;query.clear();cursors.assign(1,0);requestPage(panel);}
      if(clean){layout.selected=layout.newest();layout.first=layout.pinned;selection.reset(page.rows.size());if(!page.rows.empty())selection.click(layout.selected);layout.normalize(clientWidth(panel));resetMotion(panel);}
      MONITORINFO mi{};mi.cbSize=sizeof(mi);
      if(GetMonitorInfoW(MonitorFromWindow(pasteTarget.hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
