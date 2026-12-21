@@ -11,10 +11,9 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    # DKMaterial 1.2.0 candidate (branch claude/glass-edge 8de455c): glass edge
-    # (thickness) and glass tone (floor and ceiling). Switch to the v1.2.0 tag (shallow) once it is published.
-    GIT_TAG        8de455c05edc5df5e88b172d7f8015b9e6693da3
-    GIT_SHALLOW    FALSE
+    # DKMaterial 1.2.0: glass edge (thickness) and glass tone (floor and ceiling).
+    GIT_TAG        v1.2.0
+    GIT_SHALLOW    TRUE
   )
   FetchContent_MakeAvailable(DKMaterial)
 endif()
