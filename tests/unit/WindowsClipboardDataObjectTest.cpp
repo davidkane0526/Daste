@@ -878,6 +878,27 @@ int main(int argc,char** argv) {
       assert(!snapshot.replacementIntact()&&snapshot.restore(restoreOwner)==ClipboardSnapshot::Restore::changed);
       assert(OpenClipboard(nullptr));auto h=GetClipboardData(CF_UNICODETEXT);auto p=static_cast<const wchar_t*>(GlobalLock(h));assert(p&&p[0]==L'Z');GlobalUnlock(h);CloseClipboard();
      }
+     // Taking the bytes: the data object serves the same bytes, the source keeps
+     // its names but no longer holds a second copy. A rejected set is untouched.
+     {
+      LocalNamedFormats owned{{"CF_UNICODETEXT",{66,0,0,0}},{"Daste.CI.MovedBytes",{1,2,3,4,5}}};
+      const auto expected=owned;
+      auto* moved=prepareNamedClipboard(std::move(owned),true);assert(moved);
+      assert(owned.size()==expected.size());
+      for(std::size_t i=0;i<owned.size();++i)assert(owned[i].name==expected[i].name&&owned[i].bytes.empty());
+      for(const auto& f:expected){
+       FORMATETC req{snapshotWriteFormat(f.name),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};STGMEDIUM m{};
+       assert(SUCCEEDED(moved->GetData(&req,&m))&&m.tymed==TYMED_HGLOBAL);
+       auto* bytes=static_cast<const std::uint8_t*>(GlobalLock(m.hGlobal));assert(bytes&&GlobalSize(m.hGlobal)>=f.bytes.size()&&std::equal(f.bytes.begin(),f.bytes.end(),bytes));GlobalUnlock(m.hGlobal);ReleaseStgMedium(&m);
+      }
+      moved->Release();
+      LocalNamedFormats rejected{{"CF_UNICODETEXT",{66,0,0}},{"Daste.CI.Kept",{9,9}}};
+      assert(!prepareNamedClipboard(std::move(rejected),true));
+      assert(rejected[0].bytes.size()==3&&rejected[1].bytes.size()==2);
+      LocalNamedFormats pasted{{"CF_UNICODETEXT",{67,0,0,0}}};
+      assert(actual.consumeLocalNamed(std::move(pasted)).written()&&pasted[0].bytes.empty());
+      assert(OpenClipboard(nullptr));auto h=GetClipboardData(CF_UNICODETEXT);auto p=static_cast<const wchar_t*>(GlobalLock(h));assert(p&&p[0]==L'C');GlobalUnlock(h);CloseClipboard();
+     }
      OleSetClipboard(nullptr);
      wchar_t temp[MAX_PATH]{},fixtureDb[MAX_PATH]{};
      assert(GetTempPathW(MAX_PATH,temp)&&GetTempFileNameW(temp,L"dcp",0,fixtureDb));

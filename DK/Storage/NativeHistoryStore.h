@@ -379,7 +379,7 @@ public:
    for(const auto& f:record.named)bytes+=f.bytes.size();
    if(bytes>static_cast<std::size_t>(limit)||!allowedByContent(db,record))return false;
    if(record.partial){record.localOnly=true;record.namedSyncEligible=false;}
-   if(record.namedSyncEligible&&!record.payload.empty()&&!sync::encodeClip(record.payload)){record.namedSyncEligible=false;record.localOnly=true;}
+   if(record.namedSyncEligible&&!record.payload.empty()&&!sync::encodedClipSize(record.payload)){record.namedSyncEligible=false;record.localOnly=true;}
    const auto ignoreApps=nativeTextSetting(db,"DasteNativeIgnoreBitmapApps");
    if(!ignoreApps.empty()&&sourceMatchesBitmapIgnore(ignoreApps,record.source)){
     const bool hasNonBitmapPayload=std::any_of(record.payload.formats().begin(),record.payload.formats().end(),[](const auto& item){

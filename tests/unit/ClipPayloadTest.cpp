@@ -17,6 +17,8 @@ int main() {
 
     auto encoded = dk::sync::encodeClip(input);
     assert(encoded && encoded->size() < dk::sync::payloadLimit);
+    const auto predicted = dk::sync::encodedClipSize(input);
+    assert(predicted && *predicted == encoded->size());
     assert((*encoded)[0] == 'D' && (*encoded)[1] == 'C' && (*encoded)[2] == 'P' && (*encoded)[3] == '1');
     auto decoded = dk::sync::decodeClip(*encoded);
     assert(decoded && *decoded == input);
@@ -48,5 +50,7 @@ int main() {
     std::vector<std::uint8_t> exact(ClipboardPayload::maxBytes, 7);
     assert(maximum.add(ClipboardFormatId::png, std::move(exact)) == ClipboardPayloadStatus::ok);
     assert(!dk::sync::encodeClip(maximum));
+    assert(!dk::sync::encodedClipSize(maximum));
     assert(!dk::sync::encodeClip(ClipboardPayload{}));
+    assert(!dk::sync::encodedClipSize(ClipboardPayload{}));
 }
