@@ -137,14 +137,6 @@ public:
   customCornerDip_=cornerRadiusDip;menuSurface_=true;
  }
  void visible(bool value){lens_.visible(value);if(compositionAcrylicActive())nativeSession_.setVisible(value);}
- // Glass thickness: DKMaterial draws the stacked edge strokes inside the glass itself.
- bool glassEdge(float thicknessDip,unsigned layers,float lightAngleDeg,float intensity){
-  if(lens_.refracting())return lens_.glassEdge(thicknessDip,layers,lightAngleDeg,intensity);
-  if(!compositionAcrylicActive())return false;
-  dk::material::GlassEdgeV1 edge{};
-  edge.thicknessDip=thicknessDip;edge.layers=layers;edge.lightAngleDeg=lightAngleDeg;edge.intensity=intensity;
-  return nativeSession_.setGlassEdge(edge);
- }
  void reset(){
   lens_.reset();
   nativeSession_.detach();

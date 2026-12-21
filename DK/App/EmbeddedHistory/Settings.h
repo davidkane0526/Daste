@@ -155,6 +155,16 @@ void chooseAcrylicParameters(HWND hwnd){
  busy=true;const bool ok=dialog.run();busy=false;
  if(ok)saveAcrylicParameters();else previewAcrylicParameters(hwnd,oldTint,oldLum,oldOverlay);
 }
+void choosePopupGlassEdge(HWND hwnd){
+ const int popupMode=dk::popupMaterialMode(materialPreference,materialMode);
+ if(!popupMode)return;
+ const auto old=dk::LiquidGlass::popupEdge();
+ dk::PopupEdgeDialog dialog{};
+ dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=popupMode;
+ dialog.theme=palette;dialog.edge=old;dialog.preview=[](dk::PopupGlassEdge e){dk::LiquidGlass::setPopupEdge(e);};
+ busy=true;const bool ok=dialog.run();busy=false;
+ if(ok)savePopupGlassEdge(dialog.edge);else dk::LiquidGlass::setPopupEdge(old);
+}
 void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=8;++i){auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";if(i==5)label+=L" ("+std::wstring(tr(L"Unavailable"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0)|(i==5?MF_GRAYED:0),4200+i,label.c_str());}
@@ -162,10 +172,13 @@ void chooseMaterial(HWND hwnd){
  const auto tuning=themedMaterialLabel(materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570...":L"Persistent glass parameters..."):tr(L"Acrylic parameters..."));
  const auto colorLabel=themedMaterialLabel(tr(L"Background color..."));
  AppendMenuW(menu,MF_STRING|(materialPreference&&(materialMode==3||materialMode==8)?0:MF_GRAYED),4212,tuning.c_str());
+ // Menus and dialogs only; the main panel keeps its own rim.
+ AppendMenuW(menu,MF_STRING|(dk::popupMaterialMode(materialPreference,materialMode)?0:MF_GRAYED),4213,language==1?L"\u5f39\u7a97\u73bb\u7483\u539a\u5ea6...":L"Popup glass thickness...");
  AppendMenuW(menu,MF_STRING,4210,colorLabel.c_str());
  AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id==4212){chooseAcrylicParameters(hwnd);return;}
+ if(id==4213){choosePopupGlassEdge(hwnd);return;}
  if(id==4210||id==4211){
    if(id==4210){
      static COLORREF custom[16]{};

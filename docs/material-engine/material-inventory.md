@@ -15,7 +15,7 @@
 | 3 | Desktop Acrylic（默认） | `NativeAcrylicBridge` (`DesktopAcrylicController`, `TintColor/FallbackColor/TintOpacity/LuminosityOpacity`, `IsInputActive=true`, `DWMWA_USE_HOSTBACKDROPBRUSH(17)=TRUE`) | `start()` 时 `redirect(hwnd, false, false)`，`backdrop()` 内 `redirect(hwnd, true, false)` | DComp + DXGI SwapChain + 1px `materialRim` (`0xffffff, 0.12f`) | 失败 → `redirect(hwnd, false, false)` → `DwmSetWindowAttribute(38, DWMSBT_TRANSIENTWINDOW=3)` (`AcrylicBackend=2`) → 失败 → `ACCENT_ENABLE_ACRYLICBLURBEHIND(4)` (`AcrylicBackend=3`) |
 | 4 | Aero Glass | `SetWindowCompositionAttribute(19, state=3)` (`ACCENT_ENABLE_BLURBEHIND`) | `redirect(hwnd, true, false)` | DComp + DXGI SwapChain | 失败 → `DwmSetWindowAttribute(38, 3)` → `accentBlur(4)` |
 | 5 | Gaussian Blur | 菜单 `MF_GRAYED` 禁用；`start()` 与 `popupMaterialMode()` 明确拒绝 `mode==5` | 无 | 回退 Solid | N/A（保持禁用） |
-| 6 | Liquid Glass | `LiquidGlass` 九分区 Snell 折射（9 个 `Band`，`CompositionBackdropBrush` + `RoundedRectangleGeometry` 裁剪）+ `liveGlassAlpha::enable` (`DwmEnableBlurBehindWindow` 空区域) | `redirect(hwnd, false, false)` | D2D `FillRoundedRectangle` (`r = panelRadius()`)；玻璃厚度由 DKMaterial 1.2 的 `setGlassEdge`（7 DIP、6 层、光随指针在左上到正上方之间移动）画在伴生玻璃里，`materialRim` 不再自绘描边 | 失败 → `D2DRenderer` 回退 `HwndRenderTarget` Solid |
+| 6 | Liquid Glass | `LiquidGlass` 九分区 Snell 折射（9 个 `Band`，`CompositionBackdropBrush` + `RoundedRectangleGeometry` 裁剪）+ `liveGlassAlpha::enable` (`DwmEnableBlurBehindWindow` 空区域) | `redirect(hwnd, false, false)` | D2D `FillRoundedRectangle` (`r = panelRadius()`) + `materialRim` 6 层渐进高光描边 + 内阴影 | 失败 → `D2DRenderer` 回退 `HwndRenderTarget` Solid |
 | 7 | Alpha Transparency | `D2DRenderer` + `AcrylicLayer`（无后台玻璃、无 DWM backdrop，直接透明表面） | `redirect(hwnd, true, false)` | DComp `DXGI_ALPHA_MODE_PREMULTIPLIED` 透明表面 | 失败 → Solid |
 | 8 | Persistent live Acrylic | `LiquidGlass` 单层常驻模糊（`blur=26` -> 读自 `PersistentGlassParameters`；`CompositionBackdropBrush` → `D2D1GaussianBlur` → `D2D1Saturation` → `lightVisual` → `tintVisual`）+ `liveGlassAlpha::enable` | `redirect(hwnd, false, false)` | D2D `FillRoundedRectangle` (`r = panelRadius()`)，不画 `materialRim` 外框（防双圆角边） | 失败 → Solid |
 
@@ -54,6 +54,10 @@
 - `DasteBackgroundColor` / `DasteBackgroundColorDark` (`-1` 跟随主题，或 `0xRRGGBB`)
 - `DasteSystemAcrylicTint` / `DasteSystemAcrylicTintDark` (0..100，默认 `12`，模式 3 系统色调不透明度)
 - `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认浅色 `80`、深色 `65`，模式 3 系统亮度不透明度；浅色原来是 65，黑色窗口透上来会发灰)
+- `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的玻璃厚度，DIP；0 = 不画；主界面不加)
+- `DastePopupEdgeLayers` (1..8，默认 `4`，立体边层数)
+- `DastePopupEdgeLight` (0..359，默认 `315`，光照方向：0 上、90 右，315 = 左上)
+- `DastePopupEdgeIntensity` (0..200，默认 `100`，边缘高光 %)
 - `DasteLiveBlur` / `DasteLiveBlurDark` (0..100，默认 `26`)
 - `DasteLiveTint` / `DasteLiveTintDark` (0..100，默认 `12`)
 - `DasteLiveSaturation` / `DasteLiveSaturationDark` (0..200，默认 `100`)
