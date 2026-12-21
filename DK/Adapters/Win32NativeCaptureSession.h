@@ -3,6 +3,7 @@
 #include "Win32NativeCaptureAdmission.h"
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32LocalNamedClipboardReader.h"
+#include <algorithm>
 #include <cstdio>
 namespace dk::win32 {
 // Native worker entry component, not a second app. Construct, start, pump,
@@ -20,9 +21,23 @@ class NativeCaptureSession{
  const std::atomic<DWORD>* selectionPid_=nullptr;const std::atomic<DWORD>* selectionFocusPid_=nullptr;
  ISettingsStore* settings_=nullptr;
  ULONGLONG lastAutoAcceptedTick_=0;DWORD resumeAfter_=0;
+public:
+ // Wait this long after the last clipboard change before reading it, the
+ // way Ditto does (ProcessDrawClipboardDelay, 100 ms by default). Many
+ // programs write the clipboard in more than one step (Explorer and Office
+ // among them): reading at once holds the clipboard while the program wants
+ // it back, its next OpenClipboard fails and the copy is lost or partial.
+ // An explicit setting of 0 still reads at once.
+ static constexpr DWORD defaultSaveDelayMs=100;
+ // First retry after a busy or failed read, doubled for each later retry
+ // (60, 120, 240, 480, 960 ms): about 1.9 s in all for a busy clipboard.
+ static constexpr DWORD retryBaseMs=60;
+ static constexpr unsigned maxRetries=5;
+ static constexpr DWORD retryDelayMs(unsigned remaining)noexcept{return remaining>=maxRetries?retryBaseMs:retryBaseMs<<(maxRetries-remaining);}
+private:
  DWORD configuredSaveDelayMs()noexcept{
-  if(!settings_)return 0;
-  try{const auto v=settings_->integer(u"DasteNativeClipboardSaveDelayMs",0);return v<=0?0u:v>5000?5000u:static_cast<DWORD>(v);}catch(...){return 0;}
+  if(!settings_)return defaultSaveDelayMs;
+  try{const auto v=settings_->integer(u"DasteNativeClipboardSaveDelayMs",static_cast<std::int32_t>(defaultSaveDelayMs));return v<=0?0u:v>5000?5000u:static_cast<DWORD>(v);}catch(...){return defaultSaveDelayMs;}
  }
  DWORD configuredIgnoreRapidMs()noexcept{
   if(!settings_)return 0;
@@ -56,13 +71,18 @@ class NativeCaptureSession{
     std::fprintf(stderr,"Capture attempt: seq=%lu->%lu status=%d id=%lld pass=%u\n",static_cast<unsigned long>(before),static_cast<unsigned long>(after),static_cast<int>(result.status),static_cast<long long>(result.id),pass);
    if(enabled_&&!enabled_->load()){retries_=0;retryAt_=0;break;}
    if(changed){
-    retries_=5;retrySequence_=after;retryAt_=GetTickCount64();
-    if(pass+1<3)continue;
+    // The owner is still writing. With a save delay, wait until it has
+    // been quiet that long instead of reading again at once, which would
+    // take the clipboard from it again (handle() restarts the same wait).
+    retries_=maxRetries;retrySequence_=after;
+    const DWORD settle=configuredSaveDelayMs();
+    retryAt_=GetTickCount64()+settle;
+    if(!settle&&pass+1<3)continue;
     break;
    }
    if(result.status==LocalSaveStatus::queued){lastAutoAcceptedTick_=GetTickCount64();retryAt_=0;break;}
    if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){lastAutoAcceptedTick_=GetTickCount64();retries_=0;retryAt_=0;break;}
-   if(retries_){--retries_;retrySequence_=after;retryAt_=GetTickCount64()+60;}else retryAt_=0;
+   if(retries_){const auto wait=retryDelayMs(retries_);--retries_;retrySequence_=after;retryAt_=GetTickCount64()+wait;}else retryAt_=0;
    break;
   }
   active_=false;
@@ -83,7 +103,7 @@ class NativeCaptureSession{
    if(rapidMs>0&&self.lastAutoAcceptedTick_>0&&now>=self.lastAutoAcceptedTick_&&now-self.lastAutoAcceptedTick_<rapidMs&&!self.selectionDeferred()){
     return;
    }
-   self.retries_=5;self.retrySequence_=GetClipboardSequenceNumber();
+   self.retries_=maxRetries;self.retrySequence_=GetClipboardSequenceNumber();
    const DWORD saveDelayMs=self.configuredSaveDelayMs();
    if(saveDelayMs>0&&!self.selectionDeferred()){
     self.retryAt_=now+saveDelayMs;
@@ -123,10 +143,18 @@ public:
   if(!host_.pump())return false;
   auto completed=pipeline_.complete([this](std::int64_t id){if(notify_)notify_(context_,id);},false);
   if(completed&&completed->status==LocalSaveStatus::failed&&retries_){
-   --retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+60;
+   const auto wait=retryDelayMs(retries_);--retries_;retrySequence_=GetClipboardSequenceNumber();retryAt_=GetTickCount64()+wait;
   }
   if(enabled_&&!enabled_->load()){retryAt_=0;retries_=0;return true;}
-  if(retryAt_&&GetTickCount64()>=retryAt_){retryAt_=0;if(GetClipboardSequenceNumber()==retrySequence_)attempt();else retries_=0;}
+  if(retryAt_&&GetTickCount64()>=retryAt_){
+   retryAt_=0;const auto sequence=GetClipboardSequenceNumber();
+   if(sequence==retrySequence_)attempt();
+   // A delayed render can advance the sequence without a new clipboard
+   // update message. Wait for that generation to settle instead of
+   // dropping the copy; a real new copy has already re-armed handle().
+   else if(retries_){--retries_;retrySequence_=sequence;retryAt_=GetTickCount64()+std::max<DWORD>(configuredSaveDelayMs(),retryBaseMs);}
+   else retries_=0;
+  }
   return true;
  }
  bool stop()noexcept{const bool flushed=flush();return host_.stop()&&flushed;}

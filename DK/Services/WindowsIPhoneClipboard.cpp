@@ -2093,15 +2093,18 @@ bool WindowsIPhoneClipboard::pullAndApply(ActiveSession& session, bool applyToCl
     if (!recordHistory_.load(std::memory_order_acquire)) {
         appendDiag("history_skipped_disabled");
     } else {
-        const std::vector<std::uint8_t>* png =
-            image && image->png.size() <= ClipboardPayload::maxBytes ? &image->png : nullptr;
-        if (auto payload = iphoneHistoryPayload(text ? &*text : nullptr, png, file ? &*file : nullptr)) {
-            const auto ms = static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count());
-            iphoneClipInbox.push({std::move(*payload), iphoneHistorySource(deviceName), ms, listing.changeId});
-            syncTrace("pull.historyQueued");
-            appendDiag("history_queued");
+        const auto ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+        if (auto item = iphoneHistoryItem(text ? &*text : nullptr, image ? &image->png : nullptr,
+                                          file ? &*file : nullptr)) {
+            item->source = iphoneHistorySource(deviceName);
+            item->capturedAtMs = ms;
+            item->remoteEvent = listing.changeId;
+            const bool large = !item->named.empty();
+            iphoneClipInbox.push(std::move(*item));
+            syncTrace(large ? "pull.historyQueuedLargeImage" : "pull.historyQueued");
+            appendDiag(large ? "history_queued_large_image" : "history_queued");
         } else {
             syncTrace("pull.historySkipped");
             appendDiag(image ? "history_skipped_image_too_large" : "history_skipped_payload");
@@ -2274,6 +2277,26 @@ std::string iphoneHistorySource(std::string_view deviceName) {
         out.push_back(hex[c & 15]);
     }
     return out;
+}
+
+std::optional<IPhoneInboxItem> iphoneHistoryItem(
+    const std::string* textUtf8, const std::vector<std::uint8_t>* png, const std::wstring* filePath) {
+    try {
+        IPhoneInboxItem item;
+        // A PNG over the portable 16 MiB limit (a camera photo, say) is kept as
+        // one local-only "PNG" format, as a large local copy is. It never syncs.
+        if (!textUtf8 && png && png->size() > ClipboardPayload::maxBytes) {
+            if (png->size() > localNamedByteLimit) return std::nullopt;
+            item.named.push_back({"PNG", *png});
+            return item;
+        }
+        auto payload = iphoneHistoryPayload(textUtf8, png, filePath);
+        if (!payload) return std::nullopt;
+        item.payload = std::move(*payload);
+        return item;
+    } catch (...) {
+        return std::nullopt;
+    }
 }
 
 std::optional<ClipboardPayload> iphoneHistoryPayload(

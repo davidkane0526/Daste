@@ -235,27 +235,61 @@ static void syncSourceFilter(const std::string& file){
   for(const auto& r:repo.queryLayers("? from:iphone",0,20,0).second.rows)assert(r.ownerExe=="iPhone \u00b7 Dave");
 }
 
-// A clip received from the iPhone is saved the way the capture worker does it:
-// prepareLocal (limits, rules, formats), then saveLocal (dedupe); a retried
-// delivery of the same phone change is dropped before it reaches the store.
+// A clip received from the iPhone is saved the way the capture worker does it
+// (saveIPhoneInboxItem): prepareLocal (limits, rules, formats), then saveLocal
+// (dedupe); a retried delivery of the same phone change is dropped before it
+// reaches the store, and a failed write is tried again.
 static void iphoneInboxSave(const std::string& file){
   std::filesystem::remove(file);
   NativeHistoryStore store(file);
   ClipboardPayload p;assert(p.add(ClipboardFormatId::unicodeText,{'D',0,'-',0,'4',0,0,0})==ClipboardPayloadStatus::ok);
   IPhoneClipInbox inbox;
-  inbox.push({p,"iphone:%44%61%76%65",1000,"s:n:7"});
-  inbox.push({p,"iphone:%44%61%76%65",1001,"s:n:7"});
-  std::vector<LocalSaveStatus> results;
-  for(auto& item:inbox.drain()){
-   if(!inbox.firstDelivery(item.remoteEvent))continue;
-   LocalClipboardRecord record{std::move(item.payload),std::move(item.source),item.capturedAtMs};
-   assert(store.prepareLocal(record));
-   results.push_back(store.saveLocal(record).status);
-  }
-  assert(results.size()==1&&results[0]==LocalSaveStatus::inserted&&inbox.empty());
+  IPhoneInboxItem first;first.payload=p;first.source="iphone:%44%61%76%65";first.capturedAtMs=1000;first.remoteEvent="s:n:7";
+  IPhoneInboxItem again=first;again.capturedAtMs=1001;
+  inbox.push(std::move(first));inbox.push(std::move(again));
+  std::vector<IPhoneHistoryOutcome> results;
+  for(auto& item:inbox.drain())results.push_back(saveIPhoneInboxItem(store,inbox,std::move(item),true,true).outcome);
+  assert(results.size()==2&&results[0]==IPhoneHistoryOutcome::inserted&&results[1]==IPhoneHistoryOutcome::repeat&&inbox.empty());
   NativeHistoryRepository repo(file,true);
   const auto rows=repo.queryLayers("? from:iphone",0,10,0).second.rows;
   assert(rows.size()==1&&rows[0].summary=="D-4");
+  // Paused capture and a text-only policy keep the clip out, as for a local copy.
+  IPhoneInboxItem paused;paused.payload=p;paused.source="iphone:%44";paused.remoteEvent="s:n:8";
+  assert(saveIPhoneInboxItem(store,inbox,paused,false,true).outcome==IPhoneHistoryOutcome::paused);
+
+  // A camera photo is over the 16 MiB portable limit as PNG. It is kept as one
+  // local-only "PNG" format instead of being left out of history.
+  std::vector<std::uint8_t> png{137,80,78,71,13,10,26,10};png.resize(ClipboardPayload::maxBytes+4096,7);
+  IPhoneInboxItem photo;photo.named.push_back({"PNG",png});photo.source="iphone:%44%61%76%65";photo.capturedAtMs=2000;photo.remoteEvent="s:n:9";
+  IPhoneInboxItem textOnly=photo;textOnly.remoteEvent="s:n:10";
+  assert(saveIPhoneInboxItem(store,inbox,std::move(textOnly),true,false).outcome==IPhoneHistoryOutcome::textOnly);
+  const auto saved=saveIPhoneInboxItem(store,inbox,std::move(photo),true,true);
+  assert(saved.outcome==IPhoneHistoryOutcome::inserted&&saved.id>0);
+  auto named=store.readLocalNamed(saved.id);
+  assert(named&&named->size()==1&&named->front().name=="PNG"&&named->front().bytes==png);
+
+  // A write that fails (a database busy with another write) goes back to the
+  // inbox, keeps its bytes and is not mistaken for a repeated delivery.
+  struct Flaky final:ILocalClipboardStore{
+   unsigned calls=0,failures=0;std::size_t lastBytes=0;
+   LocalSaveResult saveLocal(const LocalClipboardRecord& r)override{++calls;lastBytes=r.payload.totalBytes();if(calls<=failures)return {LocalSaveStatus::failed};return {LocalSaveStatus::inserted,41};}
+  } flaky;flaky.failures=1;
+  IPhoneClipInbox retries;
+  IPhoneInboxItem busy;busy.payload=p;busy.source="iphone:%44";busy.remoteEvent="s:n:11";
+  assert(saveIPhoneInboxItem(flaky,retries,std::move(busy),true,true).outcome==IPhoneHistoryOutcome::retrying);
+  auto queued=retries.drain();assert(queued.size()==1&&queued[0].attempts==1&&queued[0].payload.totalBytes()==p.totalBytes());
+  const auto second=saveIPhoneInboxItem(flaky,retries,std::move(queued[0]),true,true);
+  assert(second.outcome==IPhoneHistoryOutcome::inserted&&second.id==41&&flaky.calls==2&&flaky.lastBytes==p.totalBytes());
+  // Three failed writes in all, then it is given up and logged as failed.
+  flaky.calls=0;flaky.failures=9;
+  IPhoneInboxItem stuck;stuck.payload=p;stuck.source="iphone:%44";stuck.remoteEvent="s:n:12";
+  auto outcome=saveIPhoneInboxItem(flaky,retries,std::move(stuck),true,true).outcome;
+  for(int turn=0;turn<5&&outcome==IPhoneHistoryOutcome::retrying;++turn){auto again=retries.drain();assert(again.size()==1);outcome=saveIPhoneInboxItem(flaky,retries,std::move(again[0]),true,true).outcome;}
+  assert(outcome==IPhoneHistoryOutcome::failed&&flaky.calls==3&&retries.empty());
+  // A rejected record is not retried.
+  struct Rejects final:ILocalClipboardStore{unsigned calls=0;LocalSaveResult saveLocal(const LocalClipboardRecord&)override{++calls;return {LocalSaveStatus::rejected};}} rejects;
+  IPhoneInboxItem bad;bad.payload=p;bad.source="iphone:%44";bad.remoteEvent="s:n:13";
+  assert(saveIPhoneInboxItem(rejects,retries,std::move(bad),true,true).outcome==IPhoneHistoryOutcome::failed&&rejects.calls==1&&retries.empty());
 }
 
 void cardPreviewTiers(){

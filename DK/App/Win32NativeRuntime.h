@@ -78,25 +78,13 @@ public:
        // Clips received from the iPhone are saved here, on the connection that owns
        // local history, with an "iphone:" source so history can be filtered by it.
        // They never enter multi-PC sync (no commit port), so the phone cannot relay
-       // between computers. Paused capture and text-only policy are respected.
-       // Same rules as a local copy: prepareLocal applies the size limit, content
-       // exclusion rules and the selected formats; saveLocal deduplicates. Each
-       // outcome is logged on its own (the clipboard write is logged by the sender).
+       // between computers. Paused capture and text-only policy are respected, and
+       // a failed write is tried again on a later turn (saveIPhoneInboxItem).
+       // Each outcome is logged on its own (the clipboard write is logged by the sender).
        if(!iphoneClipInbox.empty())for(auto& item:iphoneClipInbox.drain()){
-        if(!iphoneClipInbox.firstDelivery(item.remoteEvent)){diagnostics::line("iphone_history_skipped_repeat");continue;}
-        if(enabled_&&!enabled_->load()){diagnostics::line("iphone_history_skipped_paused");continue;}
-        const bool image=item.payload.contains(ClipboardFormatId::png)||item.payload.contains(ClipboardFormatId::dib);
-        const bool file=item.payload.contains(ClipboardFormatId::fileDrop);
-        if((image||file)&&!policy_.images){diagnostics::line("iphone_history_skipped_text_only");continue;}
-        LocalClipboardRecord record{std::move(item.payload),std::move(item.source),item.capturedAtMs};
-        try{
-         if(!store.prepareLocal(record)){diagnostics::line("iphone_history_skipped_rules");continue;}
-         const auto result=store.saveLocal(record);
-         if(result.status==LocalSaveStatus::inserted||result.status==LocalSaveStatus::duplicate){
-          diagnostics::line(result.status==LocalSaveStatus::inserted?"iphone_history_inserted":"iphone_history_duplicate");
-          if(notify_)notify_(context_,result.id);
-         }else diagnostics::line("iphone_history_failed",static_cast<DWORD>(result.status));
-        }catch(...){diagnostics::line("iphone_history_failed",0xFFFF);}
+        const auto saved=saveIPhoneInboxItem(store,iphoneClipInbox,std::move(item),!enabled_||enabled_->load(),policy_.images);
+        diagnostics::line(iphoneHistoryEvent(saved.outcome),static_cast<DWORD>(saved.status));
+        if((saved.outcome==IPhoneHistoryOutcome::inserted||saved.outcome==IPhoneHistoryOutcome::duplicate)&&notify_)notify_(context_,saved.id);
        }
        if(MsgWaitForMultipleObjects(0,nullptr,FALSE,25,QS_ALLINPUT)==WAIT_FAILED){diagnostics::line("capture_wait_failed",GetLastError());break;}
       }

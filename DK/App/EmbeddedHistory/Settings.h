@@ -472,7 +472,7 @@ void chooseDefaultActionChord(HWND hwnd,const wchar_t* title,const wchar_t* prof
 void editCaptureDelaysMenu(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  const long rapid=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeIgnoreRapidCopiesMs",0);
- const long saveDelay=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeClipboardSaveDelayMs",0);
+ const long saveDelay=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeClipboardSaveDelayMs",100);
  const long bufDelay=dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCopySaveDelay",0);
  const auto item1=std::wstring(tr(L"Ignore rapid copies (ms)"))+L"    "+std::to_wstring(rapid);
  const auto item2=std::wstring(tr(L"Clipboard save delay (ms)"))+L"    "+std::to_wstring(saveDelay);
@@ -646,7 +646,7 @@ std::wstring advancedValue(int i){
  if(settingsPage==capturePage&&i==6)return language?L"配置":L"Configure";
  if(settingsPage==enginePage&&i==5){
   return std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeIgnoreRapidCopiesMs",0))+L" / "+
-         std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeClipboardSaveDelayMs",0))+L" / "+
+         std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeClipboardSaveDelayMs",100))+L" / "+
          std::to_wstring(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeCopySaveDelay",0));
  }
  if(settingsPage==enginePage&&i==2)return language?L"始终开启":L"Always on";

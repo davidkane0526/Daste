@@ -14,7 +14,9 @@
 #include "../../DK/Adapters/Win32StandaloneProfile.h"
 #include "../../DK/Adapters/Win32NativeHostGuard.h"
 #include <shlobj.h>
+#include <atomic>
 #include <cassert>
+#include <thread>
 #include <cstring>
 #include <cwchar>
 #include <limits>
@@ -447,8 +449,9 @@ int main(int argc,char** argv) {
      const bool mcpImage=std::strcmp(argv[1],"--ci-copy-mcp-image")==0;
      const bool mcpText=std::strcmp(argv[1],"--ci-copy-mcp-text")==0;
      const bool traySave=std::strcmp(argv[1],"--ci-copy-tray-save")==0;
+     const bool reopenCopy=std::strcmp(argv[1],"--ci-copy-reopen")==0;
      WNDCLASSW cls{};cls.lpfnWndProc=+[](HWND hwnd,UINT message,WPARAM wp,LPARAM lp)->LRESULT{
-      if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const wchar_t* text=GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
+      if(message==WM_RENDERFORMAT&&wp==CF_UNICODETEXT){const bool slow=GetPropW(hwnd,L"Daste.CI.Reopen")!=nullptr;if(slow)Sleep(80);const wchar_t* text=slow?L"Reopen fixture":GetPropW(hwnd,L"Daste.CI.Burst")?L"Daste burst 02":L"Delayed Unicode fixture";const auto size=(wcslen(text)+1)*sizeof(wchar_t);auto h=GlobalAlloc(GMEM_MOVEABLE,size);if(h){auto* ptr=GlobalLock(h);if(ptr){std::memcpy(ptr,text,size);GlobalUnlock(h);if(SetClipboardData(CF_UNICODETEXT,h))return 0;}GlobalFree(h);}return 0;}
       return DefWindowProcW(hwnd,message,wp,lp);
      };cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=fallbackIcon?nullptr:LoadIconW(nullptr,alternateIcon?IDI_WARNING:IDI_APPLICATION);cls.lpszClassName=L"Daste.CI.ClipboardOwner";
      if(!RegisterClassW(&cls))return 94;
@@ -474,6 +477,22 @@ int main(int argc,char** argv) {
        while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(5);}
       }
       RemovePropW(owner,L"Daste.CI.Burst");DestroyWindow(owner);return 0;
+     }
+     if(reopenCopy){
+      // Slow delayed text: a reader that opens the clipboard at once keeps it
+      // open for the whole 80 ms render. A second thread of this program
+      // opens the clipboard again 20 ms after the copy, with no retry.
+      if(!SetPropW(owner,L"Daste.CI.Reopen",reinterpret_cast<HANDLE>(1)))return 96;
+      const std::uint8_t raw[]{0,255,42,5};
+      bool ok=EmptyClipboard();SetClipboardData(CF_UNICODETEXT,nullptr);ok=ok&&IsClipboardFormatAvailable(CF_UNICODETEXT);
+      ok=ok&&write(RegisterClipboardFormatW(L"Daste.CI.External"),raw,sizeof(raw));
+      CloseClipboard();if(!ok)return 93;
+      std::atomic_int again{0};
+      std::thread second([&]{Sleep(20);if(OpenClipboard(nullptr)){CloseClipboard();again.store(1);}else again.store(2);});
+      const auto until=GetTickCount64()+1800;
+      while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(5);}
+      second.join();RemovePropW(owner,L"Daste.CI.Reopen");DestroyWindow(owner);
+      return again.load()==1?0:97;
      }
      const wchar_t* value=mcpText?L"Daste MCP selected sample":traySave?L"CI tray manual save":postExplorer?L"Explorer restart copy fixture":fallbackIcon?L"Executable fallback icon fixture":alternateIcon?L"Alternate owner icon fixture":privateCopy?L"Private fixture":pausedCopy?L"Paused fixture":lockedCopy?L"Temporarily locked fixture":includeCopy?L"Allowed history fixture":excludeCopy?L"Excluded history fixture":cloudCopy?L"Local-only cloud veto fixture":parityCopy?L"Daste parity 180":L"External clipboard fixture";
      const std::uint8_t raw[]{0,255,42,5};
@@ -722,6 +741,10 @@ int main(int argc,char** argv) {
     assert(host.stop()&&!host.window()&&!host.pump());
     struct Store final:ILocalClipboardStore{LocalSaveResult saveLocal(const LocalClipboardRecord&)override{return {};}} store;
     NativeCaptureSession session(store,{{"win32:notepad.exe"},{},false});
+    // Ditto's 100 ms settle wait by default; busy retries back off to ~1.9 s.
+    static_assert(NativeCaptureSession::defaultSaveDelayMs==100);
+    static_assert(NativeCaptureSession::retryDelayMs(5)==60&&NativeCaptureSession::retryDelayMs(4)==120&&NativeCaptureSession::retryDelayMs(1)==960);
+    static_assert(Win32ExtendedClipboardReader::busyReadsBeforeDirect==2);
     assert(!session.start(false)&&session.stop()); // no implicit capture
     // Deliberately opt in only on the disposable GitHub Actions desktop.
     // This path exercises the real OLE clipboard instead of the mock setter.
@@ -992,6 +1015,12 @@ int main(int argc,char** argv) {
      wchar_t self[32768]{};assert(GetModuleFileNameW(nullptr,self,32768));
      auto executablePixels=dk::renderOwnedIcon(dk::iconFromExecutable(self));
      assert(executablePixels.size()==dk::ownerIconBytes&&liveStore.records.back().sourceIcon==executablePixels);
+     // A program that opens the clipboard again right after its copy (Office
+     // and Explorer write in more than one step) must get it: Daste waits for
+     // the clipboard to settle before reading. The fixture exits 97 when its
+     // second OpenClipboard fails, which copy() turns into a failed assert.
+     copy(L"--ci-copy-reopen");assert(liveStore.records.size()==beforeBurst+6);
+     {const auto* text=liveStore.records.back().payload.find(ClipboardFormatId::unicodeText);const wchar_t expected[]=L"Reopen fixture";assert(text&&text->bytes.size()>=sizeof(expected)&&std::memcmp(text->bytes.data(),expected,sizeof(expected))==0);}
      assert(listener.stop());
      // Actual native history loader -> OLE -> readback, from the saved IDs.
      PayloadClipboardLoader historyLoader(liveStore.store,actual);

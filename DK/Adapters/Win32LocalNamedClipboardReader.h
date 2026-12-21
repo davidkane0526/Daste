@@ -300,12 +300,24 @@ class Win32ExtendedClipboardReader final:public IClipboardPayloadReader{
  Win32ClipboardPayloadReader strict_;
  Win32LocalNamedClipboardReader named_;
  Win32ClipboardPayloadReader fallback_;bool tolerant_=false;
+ std::uint64_t busyGeneration_=0;unsigned busyReads_=0;
 public:
+ // Reads of one clipboard generation that may find it busy before the
+ // direct fallback runs. That fallback keeps the clipboard open while the
+ // owner renders every format, so using it while the owner is still
+ // writing is exactly what makes the owner's own next OpenClipboard fail.
+ static constexpr unsigned busyReadsBeforeDirect=2;
  explicit Win32ExtendedClipboardReader(Win32ClipboardPayloadReader::Open open=&OleGetClipboard,bool tolerant=false):strict_(open,true),named_(open,tolerant),fallback_(open,false,true),tolerant_(tolerant){}
  ClipboardPayloadReadResult read(IClipboardCapturePort& p,const ClipboardCaptureToken& t,const std::atomic_bool* cancel)noexcept override{
   if(tolerant_){
    auto r=named_.read(p,t,cancel);
    if(r.status==ClipboardPayloadReadStatus::ok||r.status==ClipboardPayloadReadStatus::stale||r.status==ClipboardPayloadReadStatus::cancelled||r.status==ClipboardPayloadReadStatus::permissionDenied)return r;
+   // Busy: the owner (or another program) has the clipboard open. Let the
+   // capture session try again later; fall back only once it stays busy.
+   if(r.status==ClipboardPayloadReadStatus::unavailable){
+    if(busyGeneration_!=t.generation){busyGeneration_=t.generation;busyReads_=0;}
+    if(++busyReads_<=busyReadsBeforeDirect)return r;
+   }
    auto basic=fallback_.read(p,t,cancel);
    // A reduced representation must never enter automatic sync.
    if(basic.status==ClipboardPayloadReadStatus::ok){

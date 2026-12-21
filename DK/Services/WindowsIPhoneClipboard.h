@@ -74,6 +74,11 @@ std::optional<ClipboardPayload> iphoneHistoryPayload(
 // The capture source recorded with clips from the phone: "iphone:" and the
 // device name, percent-encoded so it is a valid source id.
 std::string iphoneHistorySource(std::string_view deviceName);
+// The history inbox entry for a received clip, without source, time and
+// change id. A PNG over ClipboardPayload::maxBytes becomes one local-only
+// "PNG" named format instead of being left out of history.
+std::optional<IPhoneInboxItem> iphoneHistoryItem(
+    const std::string* textUtf8, const std::vector<std::uint8_t>* png, const std::wstring* filePath);
 
 
 

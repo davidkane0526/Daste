@@ -622,6 +622,18 @@ void testPasteboardContent() {
         auto f = iphoneHistoryPayload(nullptr, nullptr, &file);
         assert(f && f->contains(dk::ClipboardFormatId::fileDrop));
         assert(!iphoneHistoryPayload(nullptr, nullptr, nullptr));
+        // A photo over the 16 MiB portable limit as PNG still goes to history,
+        // as one local-only "PNG" format; smaller pictures stay portable.
+        std::vector<std::uint8_t> small{137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3};
+        auto portable = iphoneHistoryItem(nullptr, &small, nullptr);
+        assert(portable && portable->named.empty() && portable->payload.contains(dk::ClipboardFormatId::png));
+        std::vector<std::uint8_t> photo(dk::ClipboardPayload::maxBytes + 1, 9);
+        auto large = iphoneHistoryItem(nullptr, &photo, nullptr);
+        assert(large && large->payload.empty() && large->named.size() == 1 &&
+               large->named.front().name == "PNG" && large->named.front().bytes == photo);
+        auto words = iphoneHistoryItem(&text, nullptr, nullptr);
+        assert(words && words->named.empty() && words->payload.contains(dk::ClipboardFormatId::unicodeText));
+        assert(!iphoneHistoryItem(nullptr, nullptr, nullptr));
     }
 }
 
