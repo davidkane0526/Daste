@@ -88,11 +88,11 @@ try{
   $package=Join-Path $out 'package'
   if(Test-Path $package){throw "Package already exists; remove the old output explicitly: $package"}
   Invoke-Checked cmake @('--install',$out,'--config','Release','--prefix',$package,'--component','Native')
-  Set-Content -LiteralPath (Join-Path $package 'Daste-version.txt') -Value 'DASTE-STANDALONE 215' -Encoding ascii
+  Set-Content -LiteralPath (Join-Path $package 'Daste-version.txt') -Value 'DASTE-STANDALONE 216' -Encoding ascii
   $sha=(& git rev-parse HEAD).Trim()
   if($LASTEXITCODE -ne 0){throw 'Source commit unavailable'}
   Set-Content -LiteralPath (Join-Path $package 'source-commit.txt') -Value $sha -Encoding ascii
-  $zip=Join-Path $out 'Daste-alpha215-win-x64.zip'
+  $zip=Join-Path $out 'Daste-alpha216-win-x64.zip'
   if(Test-Path $zip){throw "Refusing to overwrite $zip"}
   Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
   Get-FileHash -Algorithm SHA256 -LiteralPath $zip | Format-List
