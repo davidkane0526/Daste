@@ -11,7 +11,8 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    GIT_TAG        v1.1.1
+    # DKMaterial 1.2.0: glass edge (thickness) and glass tone (floor and ceiling).
+    GIT_TAG        v1.2.0
     GIT_SHALLOW    TRUE
   )
   FetchContent_MakeAvailable(DKMaterial)

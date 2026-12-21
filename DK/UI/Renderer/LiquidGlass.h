@@ -3,6 +3,7 @@
 #include <memory>
 #include <cstddef>
 #include "PersistentGlassParameters.h"
+#include "PopupGlassEdge.h"
 
 namespace dk {
 // Match the compact main-window silhouette, not the larger dialog radius.
@@ -21,6 +22,10 @@ public:
     void attach(HWND hwnd,float blur=0.f,UINT32 rgb=0,int tint=0,bool popup=false,bool mainPanel=false,float cornerRadiusDip=0.f,bool menuSurface=false) noexcept;
     static void setPersistentParameters(PersistentGlassParameters parameters) noexcept;
     static PersistentGlassParameters persistentParameters() noexcept;
+    // Glass thickness for menus and dialogs (never the main panel). Applied to
+    // every live popup glass on this thread and to the ones created later.
+    static void setPopupEdge(PopupGlassEdge edge) noexcept;
+    static PopupGlassEdge popupEdge() noexcept;
     void resize(UINT width, UINT height, float dpi) noexcept;
     void reset() noexcept;
     void visible(bool value) noexcept;

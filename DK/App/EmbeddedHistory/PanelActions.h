@@ -71,6 +71,22 @@ HRESULT presentPanel(HWND hwnd){
  scheduleMaterialRetry(hwnd);
  return hr;
 }
+// Glass thickness of menus and dialogs (one value for both appearances).
+void loadPopupGlassEdge(){
+ using P=dk::panel::PanelProfile;
+ const dk::PopupGlassEdge d{};dk::PopupGlassEdge e;
+ e.thickness=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeThickness",d.thickness));
+ e.layers=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeLayers",d.layers));
+ e.light=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeLight",d.light));
+ e.intensity=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeIntensity",d.intensity));
+ dk::LiquidGlass::setPopupEdge(e);
+}
+void savePopupGlassEdge(dk::PopupGlassEdge e){
+ using P=dk::panel::PanelProfile;e.normalize();
+ P::SetProfileLong(L"DastePopupEdgeThickness",e.thickness);P::SetProfileLong(L"DastePopupEdgeLayers",e.layers);
+ P::SetProfileLong(L"DastePopupEdgeLight",e.light);P::SetProfileLong(L"DastePopupEdgeIntensity",e.intensity);
+ dk::LiquidGlass::setPopupEdge(e);
+}
 void loadPersistentGlassParameters(bool dark){
  using P=dk::panel::PanelProfile;
  dk::PersistentGlassParameters p;
@@ -81,6 +97,7 @@ void loadPersistentGlassParameters(bool dark){
  p.overlay=static_cast<int>(P::GetThemedLong(L"DasteAcrylicTint",dark,12));
  p.color=static_cast<int>(P::GetThemedLong(L"DasteBackgroundColor",dark,-1));
  dk::LiquidGlass::setPersistentParameters(p);
+ loadPopupGlassEdge();
 }
 void savePersistentGlassParameters(dk::PersistentGlassParameters p){
  using P=dk::panel::PanelProfile;
@@ -97,7 +114,7 @@ void loadThemeMaterial(bool dark){
  backgroundColor=P::GetThemedLong(L"DasteBackgroundColor",dark,-1);
  acrylicTint=dk::tintPercent(static_cast<int>(P::GetThemedLong(L"DasteAcrylicTint",dark,12)));
  systemAcrylicTint=(std::max)(0,(std::min)(100,static_cast<int>(P::GetThemedLong(L"DasteSystemAcrylicTint",dark,12))));
- systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(P::GetThemedLong(L"DasteSystemAcrylicLuminosity",dark,65))));
+ systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(P::GetThemedLong(L"DasteSystemAcrylicLuminosity",dark,dk::defaultAcrylicLuminosity(dark)))));
  loadPersistentGlassParameters(dark);
 }
 void resetThemeMaterial(){
@@ -105,7 +122,8 @@ void resetThemeMaterial(){
  P::SetBothThemesLong(L"DasteLiveBlur",26);P::SetBothThemesLong(L"DasteLiveTint",12);
  P::SetBothThemesLong(L"DasteLiveSaturation",100);P::SetBothThemesLong(L"DasteLiveBrightness",100);
  P::SetBothThemesLong(L"DasteAcrylicTint",12);P::SetBothThemesLong(L"DasteBackgroundColor",-1);
- P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetBothThemesLong(L"DasteSystemAcrylicLuminosity",65);
+ P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetThemedLong(L"DasteSystemAcrylicLuminosity",false,dk::defaultAcrylicLuminosity(false),dk::defaultAcrylicLuminosity(false));P::SetThemedLong(L"DasteSystemAcrylicLuminosity",true,dk::defaultAcrylicLuminosity(true),dk::defaultAcrylicLuminosity(true));
+ savePopupGlassEdge({});
  materialThemeDark=-1;
 }
 std::wstring themedMaterialLabel(std::wstring label){

@@ -8,6 +8,9 @@ inline constexpr std::uint32_t searchHitPosition(std::uint32_t limit,std::uint32
  return pos+(trailing?(std::min)(limit-pos,length):0u);
 }
 inline constexpr int tintPercent(int v) noexcept{return v<0?0:v>100?100:v;}
+// Mode 3 (Desktop Acrylic) luminosity opacity default per appearance. Light is 80:
+// at the old 65 a black window under the white acrylic read as mid grey.
+inline constexpr long defaultAcrylicLuminosity(bool dark) noexcept{return dark?65:80;}
 inline constexpr float hoverEase(std::uint64_t elapsed,unsigned duration=120) noexcept{
  if(elapsed>=duration)return 1.f;
  float t=1.f-static_cast<float>(elapsed)/duration;return 1.f-t*t*t;

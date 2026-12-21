@@ -21,6 +21,7 @@ struct LiquidGlass::Scene {
     dk::material::MaterialSession session;
 
     inline static thread_local PersistentGlassParameters parameters{};
+    inline static thread_local PopupGlassEdge edge{};
     inline static thread_local Scene* first = nullptr;
     Scene* next = nullptr;
     bool linked = false;
@@ -101,6 +102,24 @@ struct LiquidGlass::Scene {
         writeParameterProperties();
     }
 
+    // Menus and dialogs get the popup glass edge; the main panel and other
+    // surfaces keep DKMaterial's default for their kind (none in mode 8).
+    bool edgeSurface() const noexcept { return !mainPanel && (popup || menuSurface); }
+
+    void applyEdge() noexcept {
+        if (!edgeSurface() || !session.active()) return;
+        dk::material::GlassEdgeV1 e{};
+        e.thicknessDip = static_cast<float>(edge.thickness);
+        e.layers = static_cast<std::uint32_t>(edge.layers);
+        e.lightAngleDeg = static_cast<float>(edge.light);
+        e.intensity = static_cast<float>(edge.intensity);
+        if (session.setGlassEdge(e)) {
+            SetPropW(hwnd, L"Daste.PopupEdgeThickness", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(edge.thickness + 1)));
+        } else {
+            RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
+        }
+    }
+
     void link() {
         if (persistent && !linked) {
             next = first;
@@ -146,6 +165,7 @@ struct LiquidGlass::Scene {
             writeParameterProperties();
             link();
         }
+        applyEdge();
         RemovePropW(hwnd, L"Daste.LensError");
         return true;
     }
@@ -156,6 +176,7 @@ struct LiquidGlass::Scene {
         if (hwnd && IsWindow(hwnd)) {
             RemovePropW(hwnd, L"Daste.PopupSmoothRadius");
             RemovePropW(hwnd, L"Daste.PanelContourRadius");
+            RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
             for (auto key : {
                      L"Daste.LiveBlurAmount",
                      L"Daste.LiveBlurValue",
@@ -195,6 +216,19 @@ void LiquidGlass::setPersistentParameters(PersistentGlassParameters p) noexcept 
 
 PersistentGlassParameters LiquidGlass::persistentParameters() noexcept {
     return Scene::parameters;
+}
+
+void LiquidGlass::setPopupEdge(PopupGlassEdge e) noexcept {
+    e.normalize();
+    if (e == Scene::edge) return;
+    Scene::edge = e;
+    for (auto* scene = Scene::first; scene; scene = scene->next) {
+        scene->applyEdge();
+    }
+}
+
+PopupGlassEdge LiquidGlass::popupEdge() noexcept {
+    return Scene::edge;
 }
 
 void LiquidGlass::attach(HWND hwnd, float blur, UINT32 rgb, int tint, bool popup, bool mainPanel,
