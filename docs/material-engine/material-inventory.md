@@ -54,6 +54,7 @@
 - `DasteBackgroundColor` / `DasteBackgroundColorDark` (`-1` 跟随主题，或 `0xRRGGBB`)
 - `DasteSystemAcrylicTint` / `DasteSystemAcrylicTintDark` (0..100，默认 `12`，模式 3 系统色调不透明度)
 - `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认浅色 `80`、深色 `65`，模式 3 系统亮度不透明度；浅色原来是 65，黑色窗口透上来会发灰)
+- `DasteGlassTone` / `DasteGlassToneDark` (0..100，默认 `0` 关，防发灰强度，模式 3 和 8 的主界面与弹窗都用；浅色 = 白色玻璃在黑底上的黑位，地板 = 强度 × 0.85；深色 = 黑色玻璃在白底上的白位，天花板 = 1 − 强度 × 0.85；在「亚克力参数」/「常驻毛玻璃参数」里调。模式 8 现在会把深色主题告诉 DKMaterial，深色弹窗的立体边改用深色配色)
 - `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的玻璃厚度，DIP；0 = 不画；主界面不加)
 - `DastePopupEdgeLayers` (1..8，默认 `4`，立体边层数)
 - `DastePopupEdgeLight` (0..359，默认 `315`，光照方向：0 上、90 右，315 = 左上)

@@ -132,6 +132,12 @@ void previewPersistentGlass(HWND hwnd,dk::PersistentGlassParameters p){
  p.normalize();dk::LiquidGlass::setPersistentParameters(p);acrylicTint=p.overlay;
  renderer.tint(acrylicTint);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
+void previewGlassTone(HWND hwnd,int strength){
+ glassToneStrength=dk::clampGlassTone(strength);
+ dk::LiquidGlass::setGlassTone(glassToneStrength,darkAppearance);
+ renderer.glassTone(glassToneStrength);
+ InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+}
 void chooseAcrylicParameters(HWND hwnd){
  if(!materialPreference||(materialMode!=3&&materialMode!=8))return;
  if(materialMode==8){
@@ -139,8 +145,10 @@ void chooseAcrylicParameters(HWND hwnd){
   dk::AcrylicTuningDialog dialog{};
   dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=8;
   dialog.theme=palette;dialog.live=true;dialog.liveParameters=old;dialog.previewLive=previewPersistentGlass;
+  const int oldTone=glassToneStrength;dialog.tone=oldTone;dialog.previewTone=previewGlassTone;
   busy=true;const bool ok=dialog.run();busy=false;
-  if(ok)savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());else previewPersistentGlass(hwnd,old);
+  if(ok){savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveGlassTone(dialog.tone);}
+  else{previewPersistentGlass(hwnd,old);previewGlassTone(hwnd,oldTone);}
   return;
  }
  // Retry the real controller before opening parameter controls.
@@ -152,8 +160,10 @@ void chooseAcrylicParameters(HWND hwnd){
  dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=dk::popupMaterialMode(materialPreference,materialMode);
  dialog.theme=palette;dialog.tint=oldTint;dialog.luminosity=oldLum;dialog.overlay=oldOverlay;
  dialog.nativeActive=renderer.nativeAcrylicActive();dialog.preview=previewAcrylicParameters;
+ const int oldTone=glassToneStrength;dialog.tone=oldTone;dialog.previewTone=previewGlassTone;
  busy=true;const bool ok=dialog.run();busy=false;
- if(ok)saveAcrylicParameters();else previewAcrylicParameters(hwnd,oldTint,oldLum,oldOverlay);
+ if(ok){saveAcrylicParameters();saveGlassTone(dialog.tone);}
+ else{previewAcrylicParameters(hwnd,oldTint,oldLum,oldOverlay);previewGlassTone(hwnd,oldTone);}
 }
 void choosePopupGlassEdge(HWND hwnd){
  const int popupMode=dk::popupMaterialMode(materialPreference,materialMode);
