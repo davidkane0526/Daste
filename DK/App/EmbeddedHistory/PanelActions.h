@@ -98,6 +98,12 @@ void loadPersistentGlassParameters(bool dark){
  p.color=static_cast<int>(P::GetThemedLong(L"DasteBackgroundColor",dark,-1));
  dk::LiquidGlass::setPersistentParameters(p);
  loadPopupGlassEdge();
+ glassToneStrength=dk::clampGlassTone(static_cast<int>(P::GetThemedLong(L"DasteGlassTone",dark,0)));
+ dk::LiquidGlass::setGlassTone(glassToneStrength,dark);
+}
+void saveGlassTone(int strength){
+ glassToneStrength=dk::clampGlassTone(strength);
+ dk::panel::PanelProfile::SetThemedLong(L"DasteGlassTone",darkAppearance,glassToneStrength,0);
 }
 void savePersistentGlassParameters(dk::PersistentGlassParameters p){
  using P=dk::panel::PanelProfile;
@@ -124,6 +130,7 @@ void resetThemeMaterial(){
  P::SetBothThemesLong(L"DasteAcrylicTint",12);P::SetBothThemesLong(L"DasteBackgroundColor",-1);
  P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetThemedLong(L"DasteSystemAcrylicLuminosity",false,dk::defaultAcrylicLuminosity(false),dk::defaultAcrylicLuminosity(false));P::SetThemedLong(L"DasteSystemAcrylicLuminosity",true,dk::defaultAcrylicLuminosity(true),dk::defaultAcrylicLuminosity(true));
  savePopupGlassEdge({});
+ P::SetBothThemesLong(L"DasteGlassTone",0);
  materialThemeDark=-1;
 }
 std::wstring themedMaterialLabel(std::wstring label){
@@ -157,6 +164,7 @@ void applyTheme(HWND hwnd){
  dk::LiquidGlass::setPersistentParameters(live);
  renderer.tint(acrylicTint);
  renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),systemAcrylicTint,systemAcrylicLuminosity);
+ renderer.glassTone(glassToneStrength);
  renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
  if(readingMode&&previewEdit&&!previewEditing){
    const auto mode=readingMode;
