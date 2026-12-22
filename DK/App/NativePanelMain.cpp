@@ -662,6 +662,7 @@ public:
     MENUITEMINFOW info{sizeof(info)};info.fMask=MIIM_DATA;info.dwItemData=dk::NativeMenu::ownIcon|style;SetMenuItemInfoW(menu,id,FALSE,&info);
    };
    add(7601,L"备份数据库…",L"Back up database...",0xEA35);
+   add(7605,L"合并历史 / 恢复备份…",L"Merge history / restore backup...",0xE777);
    add(7602,L"清理过期及超量条目…",L"Run retention cleanup...",0xEA99);
    add(7603,L"清空未保护条目…",L"Delete unprotected clips...",0xE74D|dk::NativeMenu::destructive);
    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
@@ -670,6 +671,7 @@ public:
    const auto id=dk_native::styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
    dk_native::busy=false;DestroyMenu(menu);
    if(id==7601)return manageLocalHistoryAction(hwnd,1);
+   if(id==7605)return openLocalImport(hwnd);
    if(id==7602)return manageLocalHistoryAction(hwnd,2);
    if(id==7603)return deleteAllUnprotectedHistory(hwnd);
    if(id==7604)return importLocalPreferences(hwnd);
@@ -819,12 +821,10 @@ public:
    if(persistentSync_){
     add(14,L"新建条目…",L"New clip...",0xE710);
     add(15,L"导入条目文件…",L"Import clip file...",0xE8B5);
-    add(6,L"备份数据库",L"Back up database",0xEA35);
-    add(7,L"合并历史 / 恢复备份",L"Merge history / restore backup",0xE777);
-    add(16,L"清空未保护条目",L"Delete unprotected clips",0xE74D,Menu::destructive);
+    separator();
     add(8,L"设备同步",L"Device synchronization",0xE895);
-    add(17,L"AI 连接 (MCP)",L"AI connection (MCP)",0xE99A);
     add(18,L"iPhone 同步",L"iPhone sync",0xE8EA);
+    add(17,L"AI 连接 (MCP)",L"AI connection (MCP)",0xE99A);
    }
    separator();
    add(9,L"检查更新",L"Check for updates",0xE896);
@@ -865,7 +865,7 @@ public:
  }
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{18,L"iPhone 同步",L"iPhone sync"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{8,L"设备同步",L"Device synchronization"},{18,L"iPhone 同步",L"iPhone sync"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
