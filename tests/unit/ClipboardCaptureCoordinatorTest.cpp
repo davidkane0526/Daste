@@ -129,6 +129,7 @@ void testMobileCapture() {
     struct Store final : dk::ILocalClipboardStore {
         bool partial = false;
         bool lastLocalOnly = false;
+        std::string storedSource;
         int prepareCalls = 0;
         int saveCalls = 0;
         dk::LocalSaveStatus status = dk::LocalSaveStatus::inserted;
@@ -140,6 +141,11 @@ void testMobileCapture() {
         dk::LocalSaveResult saveLocal(const dk::LocalClipboardRecord& record) override {
             ++saveCalls;
             lastLocalOnly = record.localOnly;
+            storedSource = record.source;
+            if (record.uncertainSource) {
+                assert(record.localOnly && !record.namedSyncEligible);
+                assert(record.sourceIcon.empty() && record.sourceName == "来源未知");
+            }
             return {status, 1, 0};
         }
     } store;
@@ -214,12 +220,14 @@ void testMobileCapture() {
         dk::sync::CapturePolicy localAllPolicy = policy;
         localAllPolicy.allLocalApplications = true;
         dk::NativeCapturePipeline localAllPipeline(port, reader, admission, store, localAllPolicy, &syncCommit, "profile-a", &sink, &includePrivacy);
+        assert(store.storedSource == "win32:notepad.exe");
         admission.uncertain = true;
         ++port.observation.token.generation;
         assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 4);
         includePrivacy.store(false);
         ++port.observation.token.generation;
         assert(localAllPipeline.capture([](std::int64_t) {}, nullptr, false).status == dk::LocalSaveStatus::duplicate && sink.published == 4);
+        assert(store.storedSource == "local:unknown");
         admission.uncertain = false;
         includePrivacy.store(true);
     }

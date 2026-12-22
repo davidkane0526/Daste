@@ -40,6 +40,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
    for(unsigned char c:source)if(c<32||c==127)return {};
    return source.empty()?std::string{}:("Sync · "+source);
   }
+  if(source=="local:unknown")return "来源未知";
   const bool phone=source.rfind("iphone:",0)==0;
   if(!phone&&source.rfind("win32:",0)!=0)return {};
   source.erase(0,phone?7:6);if(source.empty())return {};
@@ -48,7 +49,7 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
   return phone?("iPhone · "+source):source;
  }
  std::shared_ptr<const Thumbnail> applicationIcon(const std::string& source,const std::string& name){
-  if(name.empty()||source.rfind("sync:",0)==0||source.rfind("iphone:",0)==0)return {};auto it=icons_.find(source);if(it!=icons_.end())return it->second;
+  if(name.empty()||source=="local:unknown"||source.rfind("sync:",0)==0||source.rfind("iphone:",0)==0)return {};auto it=icons_.find(source);if(it!=icons_.end())return it->second;
   Thumbnail image;try{auto q=sqlite_write::prepare(db(),"SELECT pixels FROM native_source_icons WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)image=sharedOwnerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0)),sqlite3_column_bytes(q.get(),0));}catch(...){}
 #ifdef _WIN32
   if(image.bgra.empty())image=registeredOwnerIcon(name);

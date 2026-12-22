@@ -124,7 +124,14 @@ public:
    // Preserve order and avoid racing a read against our own SQLite commit.
    complete(notify,true);
    if(!store_.prepareLocal(record))return {S::rejected};
-   try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed){record.sourceIcon=admission_.icon(observed.token);record.sourceName=admission_.displayName(observed.token);}}catch(...){}
+   // The foreground fallback is useful for exclusion checks, but it is
+   // not proof of authorship. Keep the bytes local and never persist
+   // the foreground application's name, ID or icon for ownerless data.
+   if(record.uncertainSource){
+    record.source="local:unknown";
+    record.sourceName="来源未知";
+    record.sourceIcon.clear();
+   }else try{if(port_.validate(observed.token)==ClipboardCaptureStatus::observed){record.sourceIcon=admission_.icon(observed.token);record.sourceName=admission_.displayName(observed.token);}}catch(...){}
    if(cancel&&cancel->load())return {S::rejected};
    const bool permitted=!record.localOnly&&(record.named.empty()||record.namedSyncEligible)&&!record.payload.empty()&&ticket&&!profile_.empty()&&syncCommit_->permits(ticket,source,record.payload);
    const bool mobilePermitted=mobile_&&!manual&&(textSinkEligible||imageSinkEligible);
