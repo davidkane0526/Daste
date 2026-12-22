@@ -21,7 +21,7 @@ int main(){
  PopupGlassEdge edge;edge.thickness=99;edge.light=-45;edge.intensity=-1;edge.normalize();
  if(edge.thickness!=16||edge.light!=315||edge.intensity!=0)return 1;
  GlassStyleSetting style;
- if(style.on||style.thickness!=67||style.accent!=0||style.fill!=0)return 2; // off by default
+ if(style.thickness!=67||style.accent!=0||style.fill!=0)return 2;
  style.thickness=-5;style.accent=101;style.fill=300;style.normalize();
  if(style.thickness!=0||style.accent!=100||style.fill!=100||style==GlassStyleSetting{})return 3;
  return 0;

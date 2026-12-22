@@ -3,7 +3,7 @@
 #endif
 #include "LiquidGlass.h"
 #include "MaterialEngine.h"
-#include "GlassToneSetting.h"
+#include "GlassStyleSession.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -23,7 +23,6 @@ struct LiquidGlass::Scene {
 
     inline static thread_local PersistentGlassParameters parameters{};
     inline static thread_local PopupGlassEdge edge{};
-    inline static thread_local int toneStrength = 0;
     inline static thread_local bool darkTheme = false;
     inline static thread_local GlassStyleSetting style{};
     inline static thread_local UINT32 styleAccent = 0;
@@ -61,7 +60,7 @@ struct LiquidGlass::Scene {
             ? dk::material::BlendPolicy::SingleLayerHost
             : dk::material::BlendPolicy::DasteMultiLayer;
         gp.flags = persistent ? dk::material::kGlassFlagPersistent : dk::material::kGlassFlagNone;
-        // Mode 8 only: tells DKMaterial which theme the glass is for (tone curve and
+        // Mode 8 only: tells DKMaterial which theme the glass is for (style band and
         // edge colours). Mode 6 keeps its light rim as before.
         if (persistent && darkTheme) gp.flags |= dk::material::kGlassFlagDark;
         return gp;
@@ -127,15 +126,6 @@ struct LiquidGlass::Scene {
         }
     }
 
-    void applyTone() noexcept {
-        if (!persistent || !session.active()) return;
-        if (session.setGlassTone(glassToneFor(toneStrength, darkTheme))) {
-            SetPropW(hwnd, L"Daste.GlassTone", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(toneStrength + 1)));
-        } else {
-            RemovePropW(hwnd, L"Daste.GlassTone");
-        }
-    }
-
     void applyStyle() noexcept {
         if (persistent && session.active()) applyGlassStyle(session, hwnd, style, styleAccent);
     }
@@ -186,7 +176,6 @@ struct LiquidGlass::Scene {
             link();
         }
         applyEdge();
-        applyTone();
         applyStyle();
         RemovePropW(hwnd, L"Daste.LensError");
         return true;
@@ -199,7 +188,6 @@ struct LiquidGlass::Scene {
             RemovePropW(hwnd, L"Daste.PopupSmoothRadius");
             RemovePropW(hwnd, L"Daste.PanelContourRadius");
             RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
-            RemovePropW(hwnd, L"Daste.GlassTone");
             RemovePropW(hwnd, L"Daste.GlassStyle");
             for (auto key : {
                      L"Daste.LiveBlurAmount",
@@ -251,25 +239,17 @@ void LiquidGlass::setPopupEdge(PopupGlassEdge e) noexcept {
     }
 }
 
-void LiquidGlass::setGlassTone(int strength, bool dark) noexcept {
-    strength = clampGlassTone(strength);
-    if (strength == Scene::toneStrength && dark == Scene::darkTheme) return;
-    const bool themeChanged = dark != Scene::darkTheme;
-    Scene::toneStrength = strength;
+void LiquidGlass::setDarkTheme(bool dark) noexcept {
+    if (dark == Scene::darkTheme) return;
     Scene::darkTheme = dark;
     for (auto* scene = Scene::first; scene; scene = scene->next) {
         try {
-            if (themeChanged) scene->updateParameters();
-            scene->applyTone();
+            scene->updateParameters();
         } catch (...) {
             SetPropW(scene->hwnd, L"Daste.LiveParameterError",
                      reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(E_FAIL)));
         }
     }
-}
-
-int LiquidGlass::glassTone() noexcept {
-    return Scene::toneStrength;
 }
 
 void LiquidGlass::setGlassStyle(GlassStyleSetting s, UINT32 accentRgb) noexcept {

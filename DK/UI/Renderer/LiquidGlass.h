@@ -27,10 +27,8 @@ public:
     // every live popup glass on this thread and to the ones created later.
     static void setPopupEdge(PopupGlassEdge edge) noexcept;
     static PopupGlassEdge popupEdge() noexcept;
-    // "Keep from greying" for persistent glass (mode 8): strength 0..100 and the
-    // current appearance. The appearance also sets DKMaterial's dark flag.
-    static void setGlassTone(int strength, bool dark) noexcept;
-    static int glassTone() noexcept;
+    // The current appearance: sets DKMaterial's dark flag on persistent glass (mode 8).
+    static void setDarkTheme(bool dark) noexcept;
     // DKMaterial glass style for persistent glass (mode 8, menus and dialogs).
     static void setGlassStyle(GlassStyleSetting style, UINT32 accentRgb) noexcept;
     void resize(UINT width, UINT height, float dpi) noexcept;

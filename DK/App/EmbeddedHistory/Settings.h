@@ -116,55 +116,6 @@ const wchar_t* materialName(int mode){
  const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency",L"Persistent live Acrylic"};
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
-void saveAcrylicParameters(){
- dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicTint",darkAppearance,systemAcrylicTint,12);
- dk::panel::PanelProfile::SetThemedLong(L"DasteSystemAcrylicLuminosity",darkAppearance,systemAcrylicLuminosity,dk::defaultAcrylicLuminosity(true)); // fallback = what dark inherits
- dk::panel::PanelProfile::SetThemedLong(L"DasteAcrylicTint",darkAppearance,acrylicTint,12);
-}
-void previewAcrylicParameters(HWND hwnd,int tint,int luminosity,int overlay){
- systemAcrylicTint=tint;systemAcrylicLuminosity=luminosity;acrylicTint=overlay;
- auto live=dk::LiquidGlass::persistentParameters();live.overlay=overlay;dk::LiquidGlass::setPersistentParameters(live);
- renderer.tint(acrylicTint);
- renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),tint,luminosity);
- InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
-}
-void previewPersistentGlass(HWND hwnd,dk::PersistentGlassParameters p){
- p.normalize();dk::LiquidGlass::setPersistentParameters(p);acrylicTint=p.overlay;
- renderer.tint(acrylicTint);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
-}
-void previewGlassTone(HWND hwnd,int strength){
- glassToneStrength=dk::clampGlassTone(strength);
- dk::LiquidGlass::setGlassTone(glassToneStrength,darkAppearance);
- renderer.glassTone(glassToneStrength);
- InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
-}
-void chooseAcrylicParameters(HWND hwnd){
- if(!materialPreference||(materialMode!=3&&materialMode!=8))return;
- if(materialMode==8){
-  const auto old=dk::LiquidGlass::persistentParameters();
-  dk::AcrylicTuningDialog dialog{};
-  dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=8;
-  dialog.theme=palette;dialog.live=true;dialog.liveParameters=old;dialog.previewLive=previewPersistentGlass;
-  const int oldTone=glassToneStrength;dialog.tone=oldTone;dialog.previewTone=previewGlassTone;
-  busy=true;const bool ok=dialog.run();busy=false;
-  if(ok){savePersistentGlassParameters(dk::LiquidGlass::persistentParameters());saveGlassTone(dialog.tone);}
-  else{previewPersistentGlass(hwnd,old);previewGlassTone(hwnd,oldTone);}
-  return;
- }
- // Retry the real controller before opening parameter controls.
- if(!renderer.nativeAcrylicActive()&&dk::AcrylicLayer::allowed()){
-   renderer.resetMaterial();refreshVisibleMaterial(hwnd);
- }
- const int oldTint=systemAcrylicTint,oldLum=systemAcrylicLuminosity,oldOverlay=acrylicTint;
- dk::AcrylicTuningDialog dialog{};
- dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=dk::popupMaterialMode(materialPreference,materialMode);
- dialog.theme=palette;dialog.tint=oldTint;dialog.luminosity=oldLum;dialog.overlay=oldOverlay;
- dialog.nativeActive=renderer.nativeAcrylicActive();dialog.preview=previewAcrylicParameters;
- const int oldTone=glassToneStrength;dialog.tone=oldTone;dialog.previewTone=previewGlassTone;
- busy=true;const bool ok=dialog.run();busy=false;
- if(ok){saveAcrylicParameters();saveGlassTone(dialog.tone);}
- else{previewAcrylicParameters(hwnd,oldTint,oldLum,oldOverlay);previewGlassTone(hwnd,oldTone);}
-}
 void choosePopupGlassEdge(HWND hwnd){
  const int popupMode=dk::popupMaterialMode(materialPreference,materialMode);
  if(!popupMode)return;
@@ -182,37 +133,37 @@ void choosePopupGlassEdge(HWND hwnd){
  busy=true;const bool ok=dialog.run();busy=false;
  if(ok)savePopupGlassEdge(edge);else dk::LiquidGlass::setPopupEdge(old);
 }
-void previewGlassStyle(HWND hwnd){
- glassStyle.normalize();applyGlassStyleSetting();
- InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+// The glass is a layer of its own: a new value reaches it without repainting the panel,
+// which would redraw every card on each step of a slider.
+void previewGlassStyle(){glassStyle.normalize();applyGlassStyleSetting();}
+std::wstring glassParameterTitle(){
+ return materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570":L"Persistent glass parameters"):(language==1?L"\u4e9a\u514b\u529b\u53c2\u6570":L"Acrylic parameters");
 }
 void chooseGlassStyle(HWND hwnd){
  if(!glassStyleDrawn())return;
+ // Retry a refused glass before opening its controls.
+ if(!renderer.refracting()&&dk::AcrylicLayer::allowed()){renderer.resetMaterial();refreshVisibleMaterial(hwnd);}
  const auto old=glassStyle;const dk::GlassStyleSetting d{};
  dk::MaterialSliderDialog dialog{};
- dialog.title=language==1?L"\u65b0\u6750\u8d28\u6837\u5f0f\u53c2\u6570":L"New glass style parameters";
+ const auto title=glassParameterTitle();dialog.title=title.c_str();
  dialog.hint=language==1?L"0 \u8d85\u8584\uff0c33 \u8584\uff0c67 \u6807\u51c6\uff0c100 \u539a\uff0c\u5b9e\u65f6\u9884\u89c8":L"0 ultra thin, 33 thin, 67 regular, 100 thick; live preview";
  dialog.rows[0]={language==1?L"\u6750\u8d28\u539a\u5ea6":L"Material thickness",L"%",0,100,10,d.thickness,&glassStyle.thickness};
  dialog.rows[1]={language==1?L"\u5f3a\u8c03\u8272\u6d53\u5ea6":L"Accent color strength",L"%",0,100,10,d.accent,&glassStyle.accent};
- dialog.rows[2]={language==1?L"\u5361\u7247\u5e95\u8272":L"Card fill",L"%",0,100,10,d.fill,&glassStyle.fill};
+ dialog.rows[2]={language==1?L"\u5e95\u8272\u6d53\u5ea6":L"Surface color strength",L"%",0,100,10,d.fill,&glassStyle.fill};
  dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;
  dialog.materialMode=dk::popupMaterialMode(materialPreference,materialMode);dialog.theme=palette;
- dialog.preview=[hwnd]{previewGlassStyle(hwnd);};
+ dialog.preview=[]{previewGlassStyle();};
  busy=true;const bool ok=dialog.run();busy=false;
- if(ok)saveGlassStyle();else{glassStyle=old;previewGlassStyle(hwnd);}
+ if(ok)saveGlassStyle();else{glassStyle=old;previewGlassStyle();}
+ InvalidateRect(hwnd,nullptr,FALSE); // the settings page shows the surface color strength
 }
 void chooseMaterial(HWND hwnd){
  HMENU menu=CreatePopupMenu();if(!menu)return;
  for(int i=0;i<=8;++i){if(i==5)continue; /* Gaussian blur is not implemented */ auto label=std::wstring(materialName(i));if(i==4)label+=L" ("+std::wstring(tr(L"Experimental system blur"))+L")";AppendMenuW(menu,MF_STRING|((materialPreference?materialMode:0)==i?MF_CHECKED:0),4200+i,label.c_str());}
  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
- const auto tuning=themedMaterialLabel(materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570...":L"Persistent glass parameters..."):tr(L"Acrylic parameters..."));
  const auto colorLabel=themedMaterialLabel(tr(L"Background color..."));
- // Only entries that change the current material are listed. The style replaces every
- // classic parameter, so one of the two parameter dialogs is shown, never both.
- const bool styleMode=materialPreference&&(materialMode==3||materialMode==8);
- if(styleMode&&!glassStyle.on)AppendMenuW(menu,MF_STRING,4212,tuning.c_str());
- if(styleMode)AppendMenuW(menu,MF_STRING|(glassStyle.on?MF_CHECKED:0),4214,themedMaterialLabel(language==1?L"\u65b0\u6750\u8d28\u6837\u5f0f":L"New glass style").c_str());
- if(styleMode&&glassStyle.on)AppendMenuW(menu,MF_STRING,4215,themedMaterialLabel(language==1?L"\u65b0\u6750\u8d28\u6837\u5f0f\u53c2\u6570...":L"New glass style parameters...").c_str());
+ // Only entries that change the current material are listed.
+ if(glassStyleDrawn())AppendMenuW(menu,MF_STRING,4212,themedMaterialLabel(glassParameterTitle()+L"...").c_str());
  // Menus and dialogs only; the main panel keeps its own rim.
  if(dk::popupMaterialMode(materialPreference,materialMode))AppendMenuW(menu,MF_STRING,4213,language==1?L"\u5f39\u7a97\u73bb\u7483\u539a\u5ea6...":L"Popup glass thickness...");
  if(!glassStyleDrawn()){
@@ -220,10 +171,8 @@ void chooseMaterial(HWND hwnd){
   AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  }
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
- if(id==4212){chooseAcrylicParameters(hwnd);return;}
+ if(id==4212){chooseGlassStyle(hwnd);return;}
  if(id==4213){choosePopupGlassEdge(hwnd);return;}
- if(id==4214){glassStyle.on=!glassStyle.on;saveGlassStyle();previewGlassStyle(hwnd);return;}
- if(id==4215){chooseGlassStyle(hwnd);return;}
  if(id==4210||id==4211){
    if(id==4210){
      static COLORREF custom[16]{};
@@ -268,14 +217,15 @@ void previewUiScale(HWND hwnd,int value){
 void previewOpacity(HWND hwnd,int value){
  if(value==acrylicTint)return;
  auto live=dk::LiquidGlass::persistentParameters();live.overlay=value;dk::LiquidGlass::setPersistentParameters(live);
- acrylicTint=value;if(!glassStyleDrawn())renderer.tint(value);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+ acrylicTint=value;renderer.tint(value);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
-void previewStyleFill(HWND hwnd,int value){glassStyle.fill=value;previewGlassStyle(hwnd);}
+void previewStyleFill(HWND,int value){glassStyle.fill=value;previewGlassStyle();}
 void chooseOpacity(HWND hwnd){
- if(glassStyleDrawn()){ // the style replaces the panel overlay with its card fill
+ if(glassStyleDrawn()){ // these materials carry their own surface color
   const int old=glassStyle.fill;
   const auto title=themedMaterialLabel(tr(L"Background opacity"));const int value=chooseRange(hwnd,title.c_str(),old,0,100,L"%",previewStyleFill);
   previewStyleFill(hwnd,value<0?old:value);if(value>=0)saveGlassStyle();
+  InvalidateRect(hwnd,nullptr,FALSE);
   return;
  }
  const int old=acrylicTint;

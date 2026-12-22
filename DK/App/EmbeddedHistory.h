@@ -16,7 +16,6 @@
 #include "../UI/Renderer/NameDialog.h"
 #include "../UI/Renderer/HotkeyEditor.h"
 #include "../UI/Renderer/GlobalHotkeyDialog.h"
-#include "../UI/Renderer/AcrylicTuningDialog.h"
 #include "../UI/Renderer/MaterialSliderDialog.h"
 #include "../UI/Renderer/WindowsOwnerIcon.h"
 #include <uxtheme.h>
