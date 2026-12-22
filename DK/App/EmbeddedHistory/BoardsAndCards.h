@@ -305,10 +305,21 @@ void showHiddenPins(HWND hwnd){
  if(choice==4299){pinnedOrderMenu(hwnd,pt);return;}
  if(choice>=4300+fixed&&choice<4300+page.pinned){layout.selected=choice-4300;selection.click(layout.selected);action(hwnd,0);}
 }
+// Accessible action IDs of the two header buttons, below every other range.
+constexpr LONG quickAccessBase=-2000;
+LONG quickAccessAction(std::size_t index,int button){return quickAccessBase-static_cast<LONG>(index*2)-(button-1);}
+// Where a card is painted relative to its layout slot, in card-local DIPs.
+// Paint and accessibility share it, so reported bounds match the pixels
+// during hover lift, page reveal and reflow.
+D2D1_POINT_2F cardPaintOffset(std::size_t i,float reveal){
+ const bool pinned=i<page.pinned;const auto id=page.rows[i].id;
+ const float lift=!pinned&&animationsAllowed()?cardMotion.hoverWeight(id)*2.f:0.f;
+ return {cardMotion.offsetX(id),(pinned?0.f:(1.f-reveal)*5.f-lift)+cardMotion.offsetY(id)};
+}
 dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  dk::AccessibleSnapshot result;result.window=hwnd;result.message=accessibleAction;result.token=accessSerial;
  auto dpi=uiDpi(hwnd);float scale=(dpi?dpi:96)/96.f;
- auto pixels=[&](dk::PanelRect r){return RECT{LONG(r.left*scale),LONG(r.top*scale),LONG(r.right*scale),LONG(r.bottom*scale)};};
+ auto pixels=[&](dk::PanelRect r){return RECT{std::lround(r.left*scale),std::lround(r.top*scale),std::lround(r.right*scale),std::lround(r.bottom*scale)};};
  auto add=[&](LONG action,LONG role,LONG state,dk::PanelRect r,std::wstring name){result.items.push_back({action,role,state,pixels(r),std::move(name)});};
  const auto w=clientWidth(hwnd);const auto g=geometry(hwnd);
  if(boardsOpen){
@@ -331,17 +342,37 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
    for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],tr(names[i]));
    if(page.pinned>layout.fixedVisible(w))add(-6,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,pinOverflowRect(g),tr(L"Pinned"));
+   // Sample copies: a query must not advance or finish a running animation.
+   auto revealing=pageReveal;const float reveal=revealing.value(dk::motion::nowMs());
+   std::vector<dk::AccessibleItem> quick;
    if(!loading)for(std::size_t i=0;i<page.rows.size();++i){
      syncPinStack(hwnd);
      const auto& row=page.rows[i];const auto exposed=pinStack.exposed(i,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop);
-     auto x=i<page.pinned?exposed.left:motion.x(i,layout.ordinaryLeft(w),layout.stride());
+     const bool pinned=i<page.pinned,stacked=pinned&&layout.depthStack();
+     auto shift=cardPaintOffset(i,reveal);
+     // The depth stack paints through its pose and never applies offsetX.
+     if(stacked)shift={0.f,shift.y*pinStack.pose(i,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop).scale};
+     auto x=(pinned?exposed.left:motion.x(i,layout.ordinaryLeft(w),layout.stride()))+shift.x;
      const float exposedWidth=i<page.pinned?exposed.right-exposed.left:layout.cardWidth;
      LONG state=STATE_SYSTEM_SELECTABLE|STATE_SYSTEM_FOCUSABLE;if(selection.contains(i))state|=STATE_SYSTEM_SELECTED;
      if((i<page.pinned&&i>=layout.fixedVisible(w))||(i>=page.pinned&&x+layout.cardWidth<=layout.ordinaryLeft(w))||x>=w-layout.outerInset)state|=STATE_SYSTEM_OFFSCREEN;
      std::wstring name=std::wstring(row.partial?(language?L"部分格式未保存 / ":L"Some formats not saved / "):L"")+(i<page.pinned?std::wstring(tr(L"Pinned"))+L" / ":L"")+std::wstring(tr(kinds[row.kind]))+L": "+row.summary.substr(0,100);
-     add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,i<page.pinned?layout.outerInset:layout.ordinaryLeft(w)),i<page.pinned?exposed.top:g.cardTop,(std::min)(x+exposedWidth,w-layout.outerInset),i<page.pinned?exposed.bottom:g.cardBottom},std::move(name));
+     add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,{(std::max)(x,i<page.pinned?layout.outerInset:layout.ordinaryLeft(w)),(i<page.pinned?exposed.top:g.cardTop)+shift.y,(std::min)(x+exposedWidth,w-layout.outerInset),(i<page.pinned?exposed.bottom:g.cardBottom)+shift.y},std::move(name));
+     // Header buttons, only while painted. A card fading out of hover still
+     // counts, and an obscured or moving back card has no usable button.
+     if(!(state&STATE_SYSTEM_OFFSCREEN)&&(!stacked||(i==pinStack.front()&&!pinStack.active()))){
+       const bool all=i==hovered||selection.contains(i)||cardMotion.hoverWeight(row.id)>.004f;
+       const float right=x+layout.cardWidth,top=g.cardTop+shift.y;
+       for(int button=1;button<=2;++button){
+         const bool on=button==1?row.favorite:pinned;if(!all&&!on)continue;
+         const float left=right-(button==1?64.f:34.f);
+         if(left<(pinned?layout.outerInset:layout.ordinaryLeft(w))||left+30.f>w-layout.outerInset)continue;
+         quick.push_back({quickAccessAction(i,button),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(on?STATE_SYSTEM_PRESSED:0),pixels({left,top+2.f,left+30.f,top+34.f}),tr(button==1?L"Favorites":L"Pinned"),static_cast<LONG>(result.items.size())});
+       }
+     }
      if(i==layout.selected)result.focused=static_cast<LONG>(result.items.size());
    }
+   for(auto& item:quick)result.items.push_back(std::move(item));
  }else {
    const dk::PreviewToolbar toolbar(w,previewEditing,previewEdit!=nullptr);
    for(int i=0;i<5;++i)if(toolbar.visible(i))add(-110-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(previewEnabled(i)?0:STATE_SYSTEM_UNAVAILABLE),toolbar.actions[i],previewLabel(i));

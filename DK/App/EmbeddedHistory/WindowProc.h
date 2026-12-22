@@ -81,6 +81,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(boardsOpen){if(id<=-201&&id>=-205)boardCommand(hwnd,-201-id);else if(id==-206||id==-207){dk::BoardGrid grid(clientWidth(hwnd),clientHeight(hwnd));moveBoardSelection(hwnd,(id==-206?-1:1)*static_cast<int>(grid.capacity()));}else if(id<=-1000&&id>=-1100){auto i=static_cast<std::size_t>(-1000-id);if(i<=page.boards.size()){boardSelection=i;openSelectedBoard(hwnd);}}return 0;}
    if(settingsOpen){if(nativeUpdate.installing())return 0;if(updateView){if(id<=-401&&id>=-406)updateAction(hwnd,-401-id);return 0;}if(settingsIndexOpen){if(id==-305)selectSettingsCategory(hwnd);else if(id<=-700&&id>-700-publicSettingsCount)goSettingsPage(hwnd,publicSettingsPages[-700-id]);return 0;}if(id==-305)selectSettingsCategory(hwnd);else if(id<=-101&&id>-101-settingCount())changeSetting(hwnd,-101-id);else if(id<=-301&&id>-301-settingTabCount()){goSettingsPage(hwnd,settingTabPage(-301-id));}return 0;}
    if(previewing){if(id<=-110&&id>=-114)previewAction(hwnd,-110-id);return 0;}
+   if(id<=quickAccessBase){const auto n=quickAccessBase-id;quickCardToggle(hwnd,static_cast<std::size_t>(n/2),static_cast<int>(n%2)+1);return 0;}
    if(id<0){switch(id){case -1:board=0;favorites=false;filter=0;cursors.assign(1,0);requestPage(hwnd);break;case -2:selectBoard(hwnd);break;case -3:favorites=!favorites;board=0;cursors.assign(1,0);requestPage(hwnd);break;case -4:selectFilter(hwnd);break;case -5:selectSettings(hwnd);break;case -6:showHiddenPins(hwnd);break;}return 0;}
    if(!loading&&id>0){for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){layout.selected=i;selection.click(i);layout.normalize(clientWidth(hwnd));SetFocus(hwnd);animateMotion(hwnd);NotifyWinEvent(EVENT_OBJECT_SELECTION,hwnd,OBJID_CLIENT,static_cast<LONG>(i+6));break;}}return 0;
  }
@@ -655,12 +656,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      // next fades in (CardMotion), instead of the glow switching instantly.
      cardMotion.enable(cardMotionAllowed());cardMotion.hover(hovered<page.rows.size()?page.rows[hovered].id:0,visualNow);scheduleCardMotion(hwnd);
      const auto fixed=layout.fixedVisible(w);pinStack.sync(fixed,layout.depthStack(),layout.cardGap);const float normalLeft=layout.ordinaryLeft(w);
-     const bool hoverMotion=animationsAllowed();
      auto drawCard=[&](std::size_t i,float x,bool recessed=false){
        const auto& row=page.rows[i];const bool pinned=i<page.pinned;float right=x+layout.cardWidth;
        const float hoverWeight=cardMotion.hoverWeight(row.id);
-       const float lift=(!pinned?hoverWeight*2.f:0.f)*(hoverMotion?1.f:0.f);
-       const float offset=(pinned?0.f:(1.f-reveal)*5.f-lift)+cardMotion.offsetY(row.id);
+       const float offset=cardPaintOffset(i,reveal).y;
        const float cardTop=g.cardTop+offset,cardBottom=g.cardBottom+offset;
        int k=row.kind>=1&&row.kind<=6?row.kind:1;
        auto rect=D2D1::RectF(x,cardTop,right,cardBottom);
@@ -759,7 +758,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      // While cards reflow, a card whose slot is just outside the viewport can
      // still be travelling through it, so two extra slots are considered.
      const std::size_t reflowSlack=cardMotion.active()?2:0;
-     auto drawTravelling=[&](std::size_t i,float x){const auto id=page.rows[i].id;renderer.withOpacity(cardMotion.opacity(id),[&]{drawCard(i,x+cardMotion.offsetX(id));});};
+     auto drawTravelling=[&](std::size_t i,float x){const auto id=page.rows[i].id;renderer.withOpacity(cardMotion.opacity(id),[&]{drawCard(i,x+cardPaintOffset(i,reveal).x);});};
      for(auto i=(std::max)(page.pinned,motion.firstDraw()>reflowSlack?motion.firstDraw()-reflowSlack:0);i<page.rows.size()&&motion.x(i,normalLeft,layout.stride())<w+layout.stride()*reflowSlack;i++)drawTravelling(i,motion.x(i,normalLeft,layout.stride()));
      renderer.popClip();
      if(fixed){
