@@ -1,5 +1,10 @@
 param([int]$Current,[int]$Target,[int]$ParentId,[UInt64]$HostHandle,[int]$Chinese=0,[switch]$Embedded,[switch]$SelfTest,[switch]$CleanupResolved,[switch]$RecoverPending,[switch]$PackageManifest)
 $ErrorActionPreference='Stop'
+# A parent running PowerShell 7 can put incompatible modules ahead of
+# Windows PowerShell's built-ins. Prefer the current engine's own modules.
+if($PSVersionTable.PSEdition -eq 'Desktop'){
+ $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')+';'+$env:PSModulePath
+}
 function ProgressLine([int]$Phase,[long]$Done=0,[long]$Total=0){try{[Console]::WriteLine("P $Phase $Done $Total")}catch{}}
 function Parse-Checksum([string]$Text,[string]$Name){
  $lines=@($Text.Trim() -split "\r?\n")
@@ -37,7 +42,12 @@ function Write-Result([string]$Name,[string]$Value){
 }
 function FileHash([string]$Path){
  Assert-Ordinary $Path
- $hash=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{
+  $stream=[IO.File]::OpenRead($Path)
+  try{$hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}
+  finally{$stream.Dispose()}
+ }finally{$sha.Dispose()}
  if($hash -notmatch '^[a-f0-9]{64}$'){throw 'Missing SHA-256'}
  return $hash.ToLowerInvariant()
 }
@@ -446,6 +456,10 @@ function Invoke-UpdateSelfTest {
  try{
   $root=Join-Path $fixture 'app with spaces'
   Fixture-App $root 191
+  $sample=Join-Path $fixture 'hash [fixture].bin'
+  [IO.File]::WriteAllBytes($sample,[byte[]](97,98,99))
+  if((FileHash $sample) -cne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'){throw 'SHA-256 self-test failed'}
+  [IO.File]::Delete($sample)
   [void][IO.Directory]::CreateDirectory((Join-Path $root 'ui'))
   [void][IO.Directory]::CreateDirectory((Join-Path $root 'manual-backup'))
   $protected=@('History.db','History.db-wal','Ditto.db','Favorites.json','ui/Daste.ui.json','identity.key','peer.pem','manual-backup/Daste.exe')
