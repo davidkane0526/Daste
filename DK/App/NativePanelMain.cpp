@@ -651,7 +651,31 @@ public:
    return true;
   }catch(...){return false;}
  }
- bool manageLocalHistory(HWND hwnd)noexcept override{return manageLocalHistoryAction(hwnd,0);}
+ // Settings > System > Database management: every maintenance action by name.
+ bool manageLocalHistory(HWND hwnd)noexcept override{
+  try{
+   if(!persistentSync_||!backend_||dk_native::busy)return false;
+   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
+   HMENU menu=CreatePopupMenu();if(!menu)return false;
+   auto add=[&](UINT id,const wchar_t* zh,const wchar_t* en,ULONG_PTR style){
+    AppendMenuW(menu,MF_STRING,id,chinese?zh:en);
+    MENUITEMINFOW info{sizeof(info)};info.fMask=MIIM_DATA;info.dwItemData=dk::NativeMenu::ownIcon|style;SetMenuItemInfoW(menu,id,FALSE,&info);
+   };
+   add(7601,L"备份数据库…",L"Back up database...",0xEA35);
+   add(7602,L"清理过期及超量条目…",L"Run retention cleanup...",0xEA99);
+   add(7603,L"清空未保护条目…",L"Delete unprotected clips...",0xE74D|dk::NativeMenu::destructive);
+   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+   add(7604,L"导入 Ditto 或旧版 Daste 设置…",L"Import Ditto or legacy Daste preferences...",0xE8B5);
+   RECT r{};GetWindowRect(hwnd,&r);dk_native::busy=true;
+   const auto id=dk_native::styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);
+   dk_native::busy=false;DestroyMenu(menu);
+   if(id==7601)return manageLocalHistoryAction(hwnd,1);
+   if(id==7602)return manageLocalHistoryAction(hwnd,2);
+   if(id==7603)return deleteAllUnprotectedHistory(hwnd);
+   if(id==7604)return importLocalPreferences(hwnd);
+  }catch(...){dk_native::busy=false;}
+  return false;
+ }
  static bool runLocalFilePicker(OPENFILENAMEW& dialog,bool save)noexcept{
   // Trace the real common-dialog result; never substitute a test-selected path.
   SetPropW(dialog.hwndOwner,L"Daste.FileDialogStage",reinterpret_cast<HANDLE>(INT_PTR(1)));
@@ -666,14 +690,11 @@ public:
   try{
    if(!persistentSync_||!backend_||dk_native::busy||bufferClipboard_.ready()||bufferCopy_!=BufferCopyPhase::idle)return false;
    const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
-   auto path=dk::win32::standalonePath();
-   auto question=path+(chinese?L"\n\n是：备份数据库快照；否：按当前已启用的清理规则清理；取消：返回。":L"\n\nYes: create a database snapshot backup; No: run enabled retention rules; Cancel: return.");
-   const int answer=action==1?IDYES:action==2?IDNO:dk_native::prompt(hwnd,question.c_str(),L"Daste",MB_YESNOCANCEL|MB_ICONQUESTION);
-   if(answer==IDNO){
+   if(action==2){
     if(dk_native::prompt(hwnd,chinese?L"清理会永久删除未受保护的过期/超量条目。继续？":L"Retention permanently deletes unprotected expired/excess entries. Continue?",L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return false;
     const auto n=backend_->engineCompatibility().cleanupNativeHistory();dk::historyCommitted();auto result=(chinese?std::wstring(L"删除条目："):std::wstring(L"Entries removed: "))+std::to_wstring(n);dk_native::prompt(hwnd,result.c_str(),L"Daste",MB_OK);return true;
    }
-   if(answer!=IDYES)return false;
+   if(action!=1)return false;
    wchar_t destination[32768]=L"Daste-history-backup.db";OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=hwnd;ofn.lpstrFile=destination;ofn.nMaxFile=32768;ofn.lpstrFilter=L"SQLite backup (*.db)\0*.db\0";ofn.lpstrDefExt=L"db";ofn.lpstrTitle=chinese?L"备份 Daste 数据库":L"Daste backup database";ofn.Flags=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
    if(!runLocalFilePicker(ofn,true))return false;
    auto created=CreateFileW(destination,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -782,29 +803,34 @@ public:
  }
  HMENU buildTrayMenu(bool chinese,bool capturing){
    HMENU popup=CreatePopupMenu();if(!popup)return nullptr;
-   AppendMenuW(popup,MF_STRING,1,chinese?L"打开剪贴板历史":L"Open clipboard history");
-   AppendMenuW(popup,MF_STRING,2,chinese?L"设置":L"Settings");
-   AppendMenuW(popup,MF_STRING,4,chinese?L"全局快捷键":L"Global hotkeys");
-   AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-   AppendMenuW(popup,MF_STRING|(capturing?MF_CHECKED:0),5,chinese?L"剪贴板捕获":L"Clipboard capture");
-   AppendMenuW(popup,MF_STRING,11,chinese?L"保存当前剪贴板":L"Save current clipboard");
+   // The icon is a code point of the Windows icon font, passed as item data.
+   using Menu=dk::NativeMenu;
+   auto add=[&](UINT id,const wchar_t* zh,const wchar_t* en,wchar_t icon,ULONG_PTR flags=0,UINT state=0){
+    AppendMenuW(popup,MF_STRING|state,id,chinese?zh:en);
+    MENUITEMINFOW info{sizeof(info)};info.fMask=MIIM_DATA;info.dwItemData=Menu::ownIcon|flags|icon;SetMenuItemInfoW(popup,id,FALSE,&info);
+   };
+   auto separator=[&]{AppendMenuW(popup,MF_SEPARATOR,0,nullptr);};
+   add(1,L"打开剪贴板历史",L"Open clipboard history",0xE81C);
+   add(2,L"设置",L"Settings",0xE713);
+   add(4,L"全局快捷键",L"Global hotkeys",0xE765);
+   separator();
+   add(5,L"剪贴板捕获",L"Clipboard capture",0,0,capturing?MF_CHECKED:0); // check mark or nothing
+   add(11,L"保存当前剪贴板",L"Save current clipboard",0xE74E);
    if(persistentSync_){
-    AppendMenuW(popup,MF_STRING,14,chinese?L"新建条目…":L"New clip...");
-    AppendMenuW(popup,MF_STRING,15,chinese?L"导入条目文件…":L"Import clip file...");
-    AppendMenuW(popup,MF_STRING,6,chinese?L"备份数据库":L"Back up database");
-    AppendMenuW(popup,MF_STRING,7,chinese?L"合并历史 / 恢复备份":L"Merge history / restore backup");
-    AppendMenuW(popup,MF_STRING,13,chinese?L"清理过期及超量条目":L"Run retention cleanup");
-    AppendMenuW(popup,MF_STRING,16,chinese?L"清空未保护条目":L"Delete unprotected clips");
-    AppendMenuW(popup,MF_STRING,12,chinese?L"导入旧版设置":L"Import legacy preferences");
-    AppendMenuW(popup,MF_STRING,8,chinese?L"设备同步":L"Device synchronization");
-    AppendMenuW(popup,MF_STRING,17,chinese?L"AI 连接 (MCP)":L"AI connection (MCP)");
-    AppendMenuW(popup,MF_STRING,18,chinese?L"iPhone 同步":L"iPhone sync");
+    add(14,L"新建条目…",L"New clip...",0xE710);
+    add(15,L"导入条目文件…",L"Import clip file...",0xE8B5);
+    add(6,L"备份数据库",L"Back up database",0xEA35);
+    add(7,L"合并历史 / 恢复备份",L"Merge history / restore backup",0xE777);
+    add(16,L"清空未保护条目",L"Delete unprotected clips",0xE74D,Menu::destructive);
+    add(8,L"设备同步",L"Device synchronization",0xE895);
+    add(17,L"AI 连接 (MCP)",L"AI connection (MCP)",0xE99A);
+    add(18,L"iPhone 同步",L"iPhone sync",0xE8EA);
    }
-   AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-   AppendMenuW(popup,MF_STRING,9,chinese?L"检查更新":L"Check for updates");
-   AppendMenuW(popup,MF_STRING,10,chinese?L"关于 Daste":L"About Daste");
-   AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-   AppendMenuW(popup,MF_STRING,3,chinese?L"退出 Daste":L"Exit Daste");
+   separator();
+   add(9,L"检查更新",L"Check for updates",0xE896);
+   add(10,L"关于 Daste",L"About Daste",0xE946);
+   separator();
+   add(3,L"退出 Daste",L"Exit Daste",0xE7E8);
    return popup;
  }
  HMENU buildTrayMenu(){
@@ -831,13 +857,15 @@ public:
    const int cnt=GetMenuItemCount(popup);
    int pos=-1;
    for(int idx=0;idx<cnt;++idx){if(GetMenuItemID(popup,idx)==18){pos=idx+1;break;}}
-   if(pos>=0)InsertMenuW(popup,static_cast<UINT>(pos),MF_BYPOSITION|MF_STRING,19,chinese?L"立即重连 iPhone":L"Reconnect iPhone now");
+   if(pos>=0&&InsertMenuW(popup,static_cast<UINT>(pos),MF_BYPOSITION|MF_STRING,19,chinese?L"立即重连 iPhone":L"Reconnect iPhone now")){
+    MENUITEMINFOW info{sizeof(info)};info.fMask=MIIM_DATA;info.dwItemData=dk::NativeMenu::ownIcon|0xE72C;SetMenuItemInfoW(popup,19,FALSE,&info);
+   }
   }
   return popup;
  }
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{13,L"清理过期及超量条目",L"Run retention cleanup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{12,L"导入旧版设置",L"Import legacy preferences"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{18,L"iPhone 同步",L"iPhone sync"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{6,L"备份数据库",L"Back up database"},{7,L"合并历史 / 恢复备份",L"Merge history / restore backup"},{16,L"清空未保护条目",L"Delete unprotected clips"},{8,L"设备同步",L"Device synchronization"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{18,L"iPhone 同步",L"iPhone sync"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
@@ -853,6 +881,20 @@ public:
   }
   return true;
  }
+ bool openSettingsPage(int page){
+  if(!dk_native::showSettings(owner_)||!dk_native::panel||dk_native::busy||!dk_native::settingsOpen)return false;
+  dk_native::goSettingsPage(dk_native::panel,page);return true;
+ }
+ // While a dialog of the tray or the panel is open, commands would be ignored
+ // or stack a second dialog. Bring the open one forward instead.
+ bool surfaceOpenDialog(){
+  for(HWND base:{owner_,dk_native::panel}){
+   if(!base||!IsWindow(base)||IsWindowEnabled(base))continue;
+   HWND top=GetLastActivePopup(base);
+   if(top&&top!=base&&IsWindowVisible(top)){SetForegroundWindow(top);MessageBeep(MB_OK);return true;}
+  }
+  return false;
+ }
  void dispatchTrayCommand(UINT cmd){
   if(!owner_||!backend_)return;
   // Observability only: record the command selected by the real popup.
@@ -863,22 +905,24 @@ public:
   auto actionResult=[&](bool ok){SetPropW(owner_,L"Daste.TrayActionResult",reinterpret_cast<HANDLE>(INT_PTR(ok?1:2)));};
   const bool chinese=backend_->settings().integer(u"DasteLanguage",1)==1;
   if(!persistentSync_&&(cmd==6||cmd==7||cmd==8||(cmd>=12&&cmd<=19)))return;
+  if(cmd&&surfaceOpenDialog())return;
    if(cmd==1)dk_native::show(owner_,false);else if(cmd==2)dk_native::showSettings(owner_);else if(cmd==3){if(!dk_native::busy){dk::diagnostics::line("tray_exit_requested");PostQuitMessage(0);}}
-   else if(cmd==4)dk_native::showGlobalHotkeys(owner_);
+   else if(cmd==4)openSettingsPage(dk_native::shortcutsPage);
    else if(cmd==5)dk_native::toggleCapture(owner_);
    else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))dk_native::prompt(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
    else if(cmd==14)actionResult(dk_native::createNewClipDialog(owner_));
    else if(cmd==15)actionResult(dk_native::importClipFileDialog(owner_));
    else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
    else if(cmd==7)actionResult(openLocalImport(owner_));
-   else if(cmd==13)actionResult(manageLocalHistoryAction(owner_,2));
    else if(cmd==16)actionResult(deleteAllUnprotectedHistory(owner_));
-   else if(cmd==12)actionResult(importLocalPreferences(owner_));
-   else if(cmd==8){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::syncPage);}
-   else if(cmd==17){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::mcpPage);}
-   else if(cmd==18){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::goSettingsPage(dk_native::panel,dk_native::iphoneSyncPage);}
+   else if(cmd==8)openSettingsPage(dk_native::syncPage);
+   else if(cmd==17)openSettingsPage(dk_native::mcpPage);
+   else if(cmd==18)openSettingsPage(dk_native::iphoneSyncPage);
    else if(cmd==19){if(iphone_)iphone_->requestReconnectNow();}
-   else if(cmd==9){if(dk_native::showSettings(owner_)&&dk_native::panel&&!dk_native::busy)dk_native::requestRemoteUi(dk_native::panel,true);}
+   else if(cmd==9){
+    // Open the update page itself: the check reports its result there. Back leads to System.
+    if(openSettingsPage(dk_native::systemPage)){dk_native::updateCenter(dk_native::panel);dk_native::requestRemoteUi(dk_native::panel,true);}
+   }
    else if(cmd==10){
     const bool zh=backend_->settings().integer(u"DasteLanguage",1)==1;
     auto about=L"Daste Alpha "+std::to_wstring(dk::programVersion)+L"\n\n%LOCALAPPDATA%\\Daste\\Diagnostics\n\n";
@@ -899,7 +943,7 @@ public:
   dispatchTrayCommand(2);if(!dk_native::settingsOpen)return false;
   // Persistent-only actions must be no-ops in the disposable review host.
   const auto page=dk_native::settingsPage;
-  for(UINT cmd:{6u,7u,8u,12u,13u,14u,15u,16u,18u,19u})dispatchTrayCommand(cmd);
+  for(UINT cmd:{6u,7u,8u,14u,15u,16u,18u,19u})dispatchTrayCommand(cmd);
   return dk_native::settingsOpen&&dk_native::settingsPage==page&&!importTask_.valid();
  }
  void activate(bool menu)noexcept override{

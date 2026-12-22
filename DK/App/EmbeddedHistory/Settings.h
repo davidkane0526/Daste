@@ -88,9 +88,11 @@ void changePrimaryHotkey(HWND hwnd){
    const bool checked=key.code==presets[i]||(i==0&&key.code==dk::DasteHotkeyManager::physicalGrave);
    AppendMenuW(menu,MF_STRING|(checked?MF_CHECKED:0),3000+i,i==4?tr(L"Disabled"):label.c_str());
  }
+ AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(menu,MF_STRING,3010,language?L"查看全部快捷键的注册状态…":L"Registration status of all hotkeys...");
  RECT rc{};GetWindowRect(hwnd,&rc);busy=true;
  auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,rc.left+24,rc.top+190,0,hwnd,nullptr);DestroyMenu(menu);
- busy=false;if(selected<3000||selected>3005)return;
+ busy=false;if(selected==3010){showGlobalHotkeys(hwnd);return;}if(selected<3000||selected>3005)return;
  const DWORD proposed=presets[selected-3000];
  const auto result=registry.change({dk::ShortcutGroup::primary,0},proposed);
  if(result.status==dk::ShortcutEditStatus::conflict&&!result.nativeError){prompt(hwnd,tr(L"Shortcut already assigned. No change made."),L"Daste",MB_OK|MB_ICONWARNING);return;}

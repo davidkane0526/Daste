@@ -122,6 +122,7 @@ void drawUpdate(float w,float h){
 }
 void drawSettings(float w,float h){
  if(panel)SetPropW(panel,L"Daste.SettingsPage",reinterpret_cast<HANDLE>(INT_PTR(settingsPage+1)));
+ if(panel)SetPropW(panel,L"Daste.UpdateView",reinterpret_cast<HANDLE>(INT_PTR(updateView?2:1)));
  drawNavigation(w,h);if(updateView){drawUpdate(w,h);return;}
  if(settingsIndexOpen){
    for(int i=0;i<publicSettingsCount;++i){
