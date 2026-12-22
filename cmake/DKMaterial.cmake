@@ -13,7 +13,7 @@ if(NOT TARGET DKMaterial)
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
     # DKMaterial 1.3.0 plus live glass-style sliders and the lighter accent (1.3.1, not
     # tagged yet). Pin the tag with GIT_SHALLOW TRUE once it exists.
-    GIT_TAG        06d7d04bc09c9a21ad7864b12c286d71878fa2df
+    GIT_TAG        c578026bf4f18197578f5fbe945627eed766edce
     GIT_SHALLOW    FALSE
   )
   FetchContent_MakeAvailable(DKMaterial)
