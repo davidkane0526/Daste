@@ -300,7 +300,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,6,7,16,8,17,18,9,10,3)
+ $order=@(1,2,4,5,11,14,15,8,18,17,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -938,10 +938,10 @@ try{
  $backup=Join-Path $Output 'tray-history-backup.db'
  if(Test-Path -LiteralPath $backup){throw 'Backup path already exists'}
  $before=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
- Select-Tray 6
+ Open-DatabaseMenu
+ Choose-Menu 0
  Pick-File $backup 'Daste backup database' 'Save'
  Acknowledge-Dialog 'Snapshot saved.'
- Assert-TrayAction 'backup'
  if(-not(Test-Path -LiteralPath $backup -PathType Leaf)){throw 'Backup missing'}
  $null=Sql "b=sqlite3.connect(sys.argv[2]); assert b.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert b.execute('SELECT count(*) FROM clips').fetchone()[0]==int(sys.argv[3]); assert b.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0]==1" @($backup,$before)
  $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
@@ -950,18 +950,18 @@ try{
  # recovery; existing protected group and buffer entries must survive.
  $null=Sql "c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeLimitEnabled',)); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeMaxEntries',)); c.commit()"
  Open-DatabaseMenu
- Choose-Menu 1
+ Choose-Menu 2
  Click-Dialog (Dialog 6 'Retention permanently deletes') 6
  Acknowledge-Dialog 'Entries removed:'
  $after=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0]); assert c.execute('SELECT count(*) FROM native_copy_buffers').fetchone()[0]==5; assert c.execute('SELECT count(*) FROM clips WHERE is_group=1 AND title=?',('CI shortcut group',)).fetchone()[0]==1"
  if([int]$after -ge [int]$before){throw 'Retention did not remove eligible history'}
  $null=Sql "c.execute('UPDATE native_settings SET number=0 WHERE key=?',('DasteNativeLimitEnabled',)); c.commit()"
  Note "retention $before -> $after with protected records"
- Select-Tray 7
+ Open-DatabaseMenu
+ Choose-Menu 1
  Pick-File $backup 'Daste restore history' 'Open'
  Click-Dialog (Dialog 6 'Merge legacy history or native backup') 6
  Acknowledge-Dialog 'Imported '
- Assert-TrayAction 'restore'
  $recovered=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  if([int]$recovered -ne ([int]$before+[int]$after) -or (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ne $hash){throw 'Backup recovery count or source integrity mismatch'}
  Note "recovery $recovered records; source SHA256 unchanged"
@@ -971,16 +971,17 @@ try{
  Cancel-Titled 'New clip'
  Select-Tray 15
  Cancel-Titled 'Import clip file...'
- Select-Tray 16
+ Open-DatabaseMenu
+ Choose-Menu 3
  Click-Dialog (Dialog 7 'Permanently delete all non-favorite') 7
  if((Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne $kept){throw 'Cancelled tray actions changed history'}
  # A second command while a dialog is open must not stack another one.
- Select-Tray 16
- $first=Dialog 7 'Permanently delete all non-favorite'
  Select-Tray 14
- Start-Sleep -Milliseconds 500
- if([DasteTrayFixture]::FindDialog($pidUnderTest,'New clip',2,'') -ne [IntPtr]::Zero -or -not [DasteTrayFixture]::IsWindow($first)){throw 'Tray stacked a second dialog'}
- Click-Dialog $first 7
+ $first=Wait-For {$x=[DasteTrayFixture]::FindDialog($pidUnderTest,'New clip',2,'');if($x -ne [IntPtr]::Zero){$x}} 'new clip dialog'
+ Select-Tray 15
+ Start-Sleep -Milliseconds 1500
+ if([DasteTrayFixture]::FindDialog($pidUnderTest,'Import clip file...',2,'') -ne [IntPtr]::Zero -or -not [DasteTrayFixture]::IsWindow($first)){throw 'Tray stacked a second dialog'}
+ Click-Dialog $first 2
  # Explicit portable preference import, using normal source and scope
  # choice dialogs. Do not read real registry keys in this test.
  $ini=Join-Path $Output 'tray-fixture.ini'
@@ -1010,5 +1011,5 @@ try{
  Decline-About
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
- Note 'PASS all 16 tray commands via actual menu and dialogs'
+ Note 'PASS all 13 tray commands via actual menu and dialogs'
 }catch{Note "FAIL $($_.Exception.Message)";Trace-Windows;throw}

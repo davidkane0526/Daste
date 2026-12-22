@@ -821,7 +821,7 @@ public:
    if(persistentSync_){
     add(14,L"新建条目…",L"New clip...",0xE710);
     add(15,L"导入条目文件…",L"Import clip file...",0xE8B5);
-    separator();
+    separator(); // sync group, present only with it
     add(8,L"设备同步",L"Device synchronization",0xE895);
     add(18,L"iPhone 同步",L"iPhone sync",0xE8EA);
     add(17,L"AI 连接 (MCP)",L"AI connection (MCP)",0xE99A);
@@ -865,16 +865,17 @@ public:
  }
  bool trayMenuSelfTest(){
   struct Entry{UINT id;const wchar_t* zh;const wchar_t* en;};
-  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{8,L"设备同步",L"Device synchronization"},{18,L"iPhone 同步",L"iPhone sync"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
+  constexpr UINT syncGroup=~0u; // a separator that belongs to the sync entries
+  const Entry expected[]={{1,L"打开剪贴板历史",L"Open clipboard history"},{2,L"设置",L"Settings"},{4,L"全局快捷键",L"Global hotkeys"},{0,nullptr,nullptr},{5,L"剪贴板捕获",L"Clipboard capture"},{11,L"保存当前剪贴板",L"Save current clipboard"},{14,L"新建条目…",L"New clip..."},{15,L"导入条目文件…",L"Import clip file..."},{syncGroup,nullptr,nullptr},{8,L"设备同步",L"Device synchronization"},{18,L"iPhone 同步",L"iPhone sync"},{17,L"AI 连接 (MCP)",L"AI connection (MCP)"},{0,nullptr,nullptr},{9,L"检查更新",L"Check for updates"},{10,L"关于 Daste",L"About Daste"},{0,nullptr,nullptr},{3,L"退出 Daste",L"Exit Daste"}};
   for(bool chinese:{false,true})for(bool capturing:{false,true}){
    auto menu=buildTrayMenu(chinese,capturing);if(!menu)return false;
    bool good=true;int position=0;
    for(const auto& item:expected){
-    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=19)))continue;
+    if(!persistentSync_&&((item.id>=6&&item.id<=8)||(item.id>=12&&item.id<=19)||item.id==syncGroup))continue;
     MENUITEMINFOW info{sizeof(info)};wchar_t label[128]{};
     info.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING;info.dwTypeData=label;info.cch=128;
     if(!GetMenuItemInfoW(menu,position++,TRUE,&info)){good=false;break;}
-    if(!item.id){good=good&&bool(info.fType&MFT_SEPARATOR);continue;}
+    if(!item.id||item.id==syncGroup){good=good&&bool(info.fType&MFT_SEPARATOR);continue;}
     good=good&&info.wID==item.id&&!(info.fType&MFT_SEPARATOR)&&!(info.fState&(MFS_DISABLED|MFS_GRAYED))&&bool(info.fState&MFS_CHECKED)==(item.id==5&&capturing)&&wcscmp(label,chinese?item.zh:item.en)==0;
    }
    good=good&&GetMenuItemCount(menu)==position;DestroyMenu(menu);if(!good)return false;
@@ -912,9 +913,6 @@ public:
    else if(cmd==11){if(!manualSave_||!manualSave_(manualSaveContext_))dk_native::prompt(owner_,chinese?L"当前剪贴板保存请求未能提交。":L"Could not queue the current clipboard save.",L"Daste",MB_OK|MB_ICONWARNING); }
    else if(cmd==14)actionResult(dk_native::createNewClipDialog(owner_));
    else if(cmd==15)actionResult(dk_native::importClipFileDialog(owner_));
-   else if(cmd==6)actionResult(manageLocalHistoryAction(owner_,1));
-   else if(cmd==7)actionResult(openLocalImport(owner_));
-   else if(cmd==16)actionResult(deleteAllUnprotectedHistory(owner_));
    else if(cmd==8)openSettingsPage(dk_native::syncPage);
    else if(cmd==17)openSettingsPage(dk_native::mcpPage);
    else if(cmd==18)openSettingsPage(dk_native::iphoneSyncPage);
@@ -943,7 +941,7 @@ public:
   dispatchTrayCommand(2);if(!dk_native::settingsOpen)return false;
   // Persistent-only actions must be no-ops in the disposable review host.
   const auto page=dk_native::settingsPage;
-  for(UINT cmd:{6u,7u,8u,14u,15u,16u,18u,19u})dispatchTrayCommand(cmd);
+  for(UINT cmd:{8u,14u,15u,18u,19u})dispatchTrayCommand(cmd);
   return dk_native::settingsOpen&&dk_native::settingsPage==page&&!importTask_.valid();
  }
  void activate(bool menu)noexcept override{
