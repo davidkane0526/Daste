@@ -133,7 +133,7 @@ std::wstring settingValue(int i){
     case 4:return std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
     case 6:return std::wstring(tr(accentNames[(std::max)(0,(std::min)(5,accentIndex))]))+L" \u00b7 "+tr(hoverAccentNames[(std::max)(0,(std::min)(6,hoverAccentIndex))])+L" \u00b7 "+std::to_wstring(glowPercent)+L"%";
-    case 7:return std::to_wstring(acrylicTint)+L"%";
+    case 7:return std::to_wstring(glassStyleDrawn()?glassStyle.fill:acrylicTint)+L"%";
    }
  }else if(settingsPage==historyPage){
    switch(i){case 6:return tr(L"Open");case 7:return tr(L"Open");}

@@ -88,7 +88,7 @@ void savePopupGlassEdge(dk::PopupGlassEdge e){
 }
 // The style's colour cast uses the panel accent colour.
 UINT32 glassStyleAccent(){return accentColors[(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5)];}
-bool glassStyleDrawn(){return glassStyle.on&&(materialMode==3||materialMode==8);}
+bool glassStyleDrawn(){return materialPreference&&glassStyle.on&&(materialMode==3||materialMode==8);}
 // The style brings its own card fill, so the panel stops painting its overlay on top.
 void applyGlassStyleSetting(){
  const auto accent=glassStyleAccent();

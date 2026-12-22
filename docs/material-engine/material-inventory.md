@@ -57,7 +57,7 @@
 - `DasteGlassTone` / `DasteGlassToneDark` (0..100，默认 `0` 关，防发灰强度，模式 3 和 8 的主界面与弹窗都用；浅色 = 白色玻璃在黑底上的黑位，地板 = 强度 × 0.85；深色 = 黑色玻璃在白底上的白位，天花板 = 1 − 强度 × 0.85；在「亚克力参数」/「常驻毛玻璃参数」里调。模式 8 现在会把深色主题告诉 DKMaterial，深色弹窗的立体边改用深色配色)
 - `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的玻璃厚度，DIP；0 = 不画；主界面不加)
 - `DastePopupEdgeLayers`（已停用：DKMaterial 1.3 起立体边逐像素绘制，不再有层数；旧值保留在注册表里但不读取）
-- `DasteGlassStyle` / `DasteGlassStyleDark` (0/1，默认 `0`，DKMaterial 1.3 新材质样式；只对模式 3、8 的主界面和所有实时玻璃弹窗生效。开启后经典的模糊、色调、饱和度、明暗、背景色和防发灰参数不起作用，主界面也不再另叠底色；菜单仍保留自己的底色以保证文字清楚)
+- `DasteGlassStyle` / `DasteGlassStyleDark` (0/1，默认 `0`，DKMaterial 1.3 新材质样式；只对模式 3、8 的主界面和所有实时玻璃弹窗生效。开启后经典的模糊、色调、饱和度、明暗、背景色和防发灰参数不起作用，主界面也不再另叠底色，设置里的「背景不透明度」改为调 `DasteGlassStyleFill`；材质菜单只列出对当前材质起作用的项；菜单仍保留自己的底色以保证文字清楚)
 - `DasteGlassStyleThickness` / `…Dark` (0..100，默认 `67`；0 超薄、33 薄、67 标准、100 厚)
 - `DasteGlassStyleAccent` / `…Dark` (0..100，默认 `0`，强调色浓度，颜色取 `DasteAccentColor`)
 - `DasteGlassStyleFill` / `…Dark` (0..100，默认 `0`，卡片底色)

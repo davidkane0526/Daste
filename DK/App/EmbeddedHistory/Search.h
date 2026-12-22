@@ -3,7 +3,8 @@
 #pragma once
 namespace dk_native {
 COLORREF winColor(std::uint32_t c);
-std::uint32_t searchSurfaceColor(){return highContrast||backgroundColor<0?palette.bg:static_cast<std::uint32_t>(backgroundColor);}
+bool glassStyleDrawn();
+std::uint32_t searchSurfaceColor(){return highContrast||glassStyleDrawn()||backgroundColor<0?palette.bg:static_cast<std::uint32_t>(backgroundColor);}
 // Search and preview share the same foreground-only native surface.
 bool createSearchHost(HWND owner){
  if(!searchSurface.create(owner,L"DasteSearchSurface"))return false;
