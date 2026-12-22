@@ -755,7 +755,7 @@ function Acknowledge-Dialog([string]$contains){
  if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
 }
-$aboutVersion='Daste Alpha 222'
+$aboutVersion='Daste Alpha 223'
 function Decline-About {
  $h=Wait-For {
   $d=[DasteTrayFixture]::FindDialog($pidUnderTest,'Daste',7,$aboutVersion)
