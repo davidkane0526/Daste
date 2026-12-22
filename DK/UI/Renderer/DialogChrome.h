@@ -139,6 +139,33 @@ inline bool drawCloseD2D(HDC dc,const RECT& r,int s,float strokeWidth,COLORREF i
  if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
  return SUCCEEDED(hr);
 }
+// Direct2D may return background pixels one step off, and faint glyph edges land next to the
+// key colour. The colour key only matches exactly, so those pixels stayed on the glass as dark
+// specks around buttons and labels. Put near-key pixels back to the key.
+inline void snapKey(HDC dc,const RECT& r,COLORREF key)noexcept{
+ const int w=r.right-r.left,h=r.bottom-r.top;if(!dc||w<=0||h<=0)return;
+ BITMAPINFO info{};info.bmiHeader.biSize=sizeof(info.bmiHeader);info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;
+ info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+ void* bits=nullptr;HDC mem=CreateCompatibleDC(dc);if(!mem)return;
+ HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+ if(bitmap&&bits){
+  auto old=SelectObject(mem,bitmap);
+  if(BitBlt(mem,0,0,w,h,dc,r.left,r.top,SRCCOPY)){
+   GdiFlush();
+   const int kr=GetRValue(key),kg=GetGValue(key),kb=GetBValue(key);bool changed=false;
+   auto* p=static_cast<BYTE*>(bits);
+   for(int n=w*h;n>0;--n,p+=4){
+    const int db=p[0]-kb,dg=p[1]-kg,dr=p[2]-kr;
+    if((db|dg|dr)==0||db<-4||db>4||dg<-4||dg>4||dr<-4||dr>4)continue;
+    p[0]=BYTE(kb);p[1]=BYTE(kg);p[2]=BYTE(kr);changed=true;
+   }
+   if(changed)BitBlt(dc,r.left,r.top,w,h,mem,0,0,SRCCOPY);
+  }
+  SelectObject(mem,old);
+ }
+ if(bitmap)DeleteObject(bitmap);
+ DeleteDC(mem);
+}
 // Solid windows can antialias directly against their known background.
 inline void roundedAA(HDC dc,RECT r,int diameter,COLORREF color){
  if(!roundedD2D(dc,r,diameter,color))rounded(dc,r,diameter,color);
@@ -283,6 +310,7 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
   if(font)SelectObject(dc,font);
   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
  }
+ if(glass)snapKey(dc,r,glass->key);
  if((d->itemState&ODS_FOCUS)&&!(d->itemState&ODS_NOFOCUSRECT)){
   InflateRect(&r,-3,-3);auto pen=CreatePen(PS_SOLID,1,high?GetSysColor(COLOR_WINDOWTEXT):rgb(primary?0x59401b:t.selection));
   if(pen){auto p=SelectObject(dc,pen);auto b=SelectObject(dc,GetStockObject(NULL_BRUSH));RoundRect(dc,r.left,r.top,r.right,r.bottom,corner,corner);SelectObject(dc,b);SelectObject(dc,p);DeleteObject(pen);}
@@ -328,6 +356,7 @@ struct HeaderState{
       SelectObject(dc,old);DeleteObject(pen);
      }
     }
+    if(glass)snapKey(dc,d->rcItem,glass->key);
     if(saved)RestoreDC(dc,saved);return TRUE;
    }
   }
@@ -389,6 +418,7 @@ struct LabelState {
       }
      }
     }
+    if(glass)snapKey(dc,r,glass->key);
     EndPaint(hwnd,&ps);
    }
    return 0;

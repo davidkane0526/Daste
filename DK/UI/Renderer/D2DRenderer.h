@@ -126,7 +126,6 @@ public:
         if(hdrActive()||(enabled&&wantsAcrylic_&&display::hdrMaterial(materialMode_))){discard();acrylicFailed_=false;}
     }
     bool nativeAcrylicActive()const{return acrylic_.nativeAcrylicActive();}
-    void glassTone(int strength){acrylic_.glassTone(strength);}
     void glassStyle(GlassStyleSetting style,UINT32 accentRgb){acrylic_.glassStyle(style,accentRgb);}
     void acrylicParameters(UINT32 rgb,int tint,int luminosity){if(!acrylic_.nativeParameters(rgb,tint,luminosity))resetMaterial();}
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
@@ -196,7 +195,9 @@ public:
     float width() const { return target_?target_->GetSize().width:0; }
     float height() const { return target_?target_->GetSize().height:0; }
     void tint(int percent) noexcept {tint_=float(dk::tintPercent(percent))/100.f;}
-    void tintExact(int percent) noexcept {tint_=static_cast<float>((std::max)(0,(std::min)(100,percent)))/100.f;}
+    // Modes 3 and 8 carry their own surface colour in the glass; painting the panel overlay
+    // on top as well would tint it twice. Still used when the compositor refused the style.
+    float surfaceTint()const noexcept{return (materialMode_==3||materialMode_==8)&&acrylic_.glassStyleDrawn()?0.f:tint_;}
     float panelRadius()const{
         if(!acrylic_.panelContour()||!target_)return 0.f;
         float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);
@@ -211,9 +212,9 @@ public:
             // outer coverage changes; no full-window layer allocation.
             target_->Clear(D2D1::ColorF(0,0.f));
             const auto size=target_->GetSize();
-            brush_->SetColor(D2D1::ColorF(background,tint_));
+            brush_->SetColor(D2D1::ColorF(background,surfaceTint()));
             target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0,0,size.width,size.height),r,r),brush_.Get());
-        }else target_->Clear(D2D1::ColorF(background,acrylicActive()?tint_:1.f));
+        }else target_->Clear(D2D1::ColorF(background,acrylicActive()?surfaceTint():1.f));
     }
     bool refracting()const{return acrylic_.refracting();}
     void materialRim(float w,float h,bool dark,float lightX){

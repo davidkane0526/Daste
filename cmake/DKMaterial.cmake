@@ -11,9 +11,10 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    # DKMaterial 1.3.0: per-pixel glass edge (no stroke layers) and the glass style preview.
-    GIT_TAG        v1.3.0
-    GIT_SHALLOW    TRUE
+    # DKMaterial 1.3.0 plus live glass-style sliders and the lighter accent (1.3.1, not
+    # tagged yet). Pin the tag with GIT_SHALLOW TRUE once it exists.
+    GIT_TAG        06d7d04bc09c9a21ad7864b12c286d71878fa2df
+    GIT_SHALLOW    FALSE
   )
   FetchContent_MakeAvailable(DKMaterial)
 endif()

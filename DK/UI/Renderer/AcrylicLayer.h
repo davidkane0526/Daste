@@ -7,7 +7,7 @@
 #include <d2d1_1helper.h>
 #include <dcomp.h>
 #include "LiquidGlass.h"
-#include "GlassToneSetting.h"
+#include "GlassStyleSession.h"
 #include "LiveGlassAlpha.h"
 #include "MaterialEngine.h"
 #include "MaterialCapabilities.h"
@@ -79,7 +79,7 @@ class AcrylicLayer {
  bool compositionAcrylicActive()const{return nativeComposing_&&nativeSession_.active();}
  bool dwmSessionActive()const{return !nativeComposing_&&nativeSession_.active();}
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
- bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;int toneStrength_=0;GlassStyleSetting style_{};UINT32 styleAccent_=0;
+ bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;GlassStyleSetting style_{};UINT32 styleAccent_=0;
  HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;
  float customCornerDip_=0.f;bool menuSurface_=false;
  Ptr<ID3D11Device> d3d_;
@@ -102,12 +102,6 @@ class AcrylicLayer {
  Ptr<IDCompositionDevice> composition_;
  Ptr<IDCompositionTarget> compositionTarget_;
  Ptr<IDCompositionVisual> visual_;
- // "Keep from greying" for mode 3; DKMaterial draws it on the composition acrylic only.
- void applyTone()noexcept{
-  if(!hwnd_||!compositionAcrylicActive()){if(hwnd_)RemovePropW(hwnd_,L"Daste.GlassTone");return;}
-  if(nativeSession_.setGlassTone(glassToneFor(toneStrength_,nativeDark_)))SetPropW(hwnd_,L"Daste.GlassTone",reinterpret_cast<HANDLE>(INT_PTR(toneStrength_+1)));
-  else RemovePropW(hwnd_,L"Daste.GlassTone");
- }
  // DKMaterial glass style for mode 3, on the composition acrylic only.
  void applyStyle()noexcept{
   if(compositionAcrylicActive())applyGlassStyle(nativeSession_,hwnd_,style_,styleAccent_);
@@ -145,11 +139,8 @@ public:
   if(ok)writeSessionDiagnostics(nativeRequestedMode_,nativeSession_.queryResult());
   return ok;
  }
- void glassTone(int strength)noexcept{
-  strength=clampGlassTone(strength);
-  if(strength==toneStrength_)return;
-  toneStrength_=strength;applyTone();
- }
+ // The style is on screen (modes 3 and 8): it brings its own surface colour.
+ bool glassStyleDrawn()const noexcept{return hwnd_&&GetPropW(hwnd_,L"Daste.GlassStyle")!=nullptr;}
  void glassStyle(GlassStyleSetting style,UINT32 accentRgb)noexcept{
   style.normalize();
   if(style==style_&&accentRgb==styleAccent_)return;
@@ -164,7 +155,7 @@ public:
   lens_.reset();
   nativeSession_.detach();
   nativeComposing_=false;nativeRequestedMode_=0;
-  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.AcrylicTintApplied");RemovePropW(hwnd_,L"Daste.AcrylicLuminosityApplied");RemovePropW(hwnd_,L"Daste.AcrylicRuntimePath");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");RemovePropW(hwnd_,L"Daste.BackdropState");RemovePropW(hwnd_,L"Daste.GlassTone");RemovePropW(hwnd_,L"Daste.GlassStyle");}
+  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.AcrylicTintApplied");RemovePropW(hwnd_,L"Daste.AcrylicLuminosityApplied");RemovePropW(hwnd_,L"Daste.AcrylicRuntimePath");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");RemovePropW(hwnd_,L"Daste.BackdropState");RemovePropW(hwnd_,L"Daste.GlassStyle");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
@@ -221,7 +212,7 @@ public:
    if(nativeSession_.active()){
     const bool updated=nativeSession_.update(makeNativeSessionParams(dark));
     writeSessionDiagnostics(mode,nativeSession_.queryResult());
-    applyTone();applyStyle();
+    applyStyle();
     return updated;
    }
    if(wantComposition){
@@ -246,7 +237,7 @@ public:
      redirect(hwnd_,true,false);
      return true;
     }
-    applyTone();applyStyle();
+    applyStyle();
     if(context_){nativeSession_.setVisible(true);InvalidateRect(hwnd_,nullptr,TRUE);}
     return true;
    }

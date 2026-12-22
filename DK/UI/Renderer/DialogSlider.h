@@ -36,7 +36,11 @@ struct SliderState {
    {{x-radius,center-radius,x+radius+1,center+radius+1},float(radius)+.5f,thumbColor}
   };
   const bool composed=!s->high&&smoothShapes(hwnd,shapes,4);
-  if(composed){
+  if(composed&&s->tracking){
+   // While dragging the compositor draws the slider alone. A GDI copy would be on screen a
+   // frame earlier than the composed shapes: two thumbs. The mouse is captured, so the
+   // see-through key colour costs no hit target.
+  }else if(composed){
    // Keep native mouse hit targets but exclude the thumb edge from the
    // underlying opaque GDI track. The GPU composites the complete shapes.
    const int outer=focus?ring:radius;

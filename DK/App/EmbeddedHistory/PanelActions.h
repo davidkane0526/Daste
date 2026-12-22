@@ -88,16 +88,14 @@ void savePopupGlassEdge(dk::PopupGlassEdge e){
 }
 // The style's colour cast uses the panel accent colour.
 UINT32 glassStyleAccent(){return accentColors[(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0)),0,5)];}
-bool glassStyleDrawn(){return materialPreference&&glassStyle.on&&(materialMode==3||materialMode==8);}
-// The style brings its own card fill, so the panel stops painting its overlay on top.
+bool glassStyleDrawn(){return materialPreference&&(materialMode==3||materialMode==8);}
 void applyGlassStyleSetting(){
  const auto accent=glassStyleAccent();
  dk::LiquidGlass::setGlassStyle(glassStyle,accent);renderer.glassStyle(glassStyle,accent);
- if(glassStyleDrawn())renderer.tintExact(0);else renderer.tint(acrylicTint);
+ renderer.tint(acrylicTint);
 }
 void loadGlassStyle(bool dark){
  using P=dk::panel::PanelProfile;const dk::GlassStyleSetting d{};
- glassStyle.on=P::GetThemedLong(L"DasteGlassStyle",dark,0)!=0;
  glassStyle.thickness=static_cast<int>(P::GetThemedLong(L"DasteGlassStyleThickness",dark,d.thickness));
  glassStyle.accent=static_cast<int>(P::GetThemedLong(L"DasteGlassStyleAccent",dark,d.accent));
  glassStyle.fill=static_cast<int>(P::GetThemedLong(L"DasteGlassStyleFill",dark,d.fill));
@@ -106,7 +104,6 @@ void loadGlassStyle(bool dark){
 }
 void saveGlassStyle(){
  using P=dk::panel::PanelProfile;const dk::GlassStyleSetting d{};
- P::SetThemedLong(L"DasteGlassStyle",darkAppearance,glassStyle.on?1:0,0);
  P::SetThemedLong(L"DasteGlassStyleThickness",darkAppearance,glassStyle.thickness,d.thickness);
  P::SetThemedLong(L"DasteGlassStyleAccent",darkAppearance,glassStyle.accent,d.accent);
  P::SetThemedLong(L"DasteGlassStyleFill",darkAppearance,glassStyle.fill,d.fill);
@@ -122,21 +119,8 @@ void loadPersistentGlassParameters(bool dark){
  p.color=static_cast<int>(P::GetThemedLong(L"DasteBackgroundColor",dark,-1));
  dk::LiquidGlass::setPersistentParameters(p);
  loadPopupGlassEdge();
- glassToneStrength=dk::clampGlassTone(static_cast<int>(P::GetThemedLong(L"DasteGlassTone",dark,0)));
- dk::LiquidGlass::setGlassTone(glassToneStrength,dark);
+ dk::LiquidGlass::setDarkTheme(dark);
  loadGlassStyle(dark);
-}
-void saveGlassTone(int strength){
- glassToneStrength=dk::clampGlassTone(strength);
- dk::panel::PanelProfile::SetThemedLong(L"DasteGlassTone",darkAppearance,glassToneStrength,0);
-}
-void savePersistentGlassParameters(dk::PersistentGlassParameters p){
- using P=dk::panel::PanelProfile;
- P::SetThemedLong(L"DasteLiveBlur",darkAppearance,p.blur,26);
- P::SetThemedLong(L"DasteLiveTint",darkAppearance,p.tint,12);
- P::SetThemedLong(L"DasteLiveSaturation",darkAppearance,p.saturation,100);
- P::SetThemedLong(L"DasteLiveBrightness",darkAppearance,p.brightness,100);
- P::SetThemedLong(L"DasteAcrylicTint",darkAppearance,p.overlay,12);
 }
 // Load the material values saved for one appearance (light or dark).
 void loadThemeMaterial(bool dark){
@@ -155,9 +139,8 @@ void resetThemeMaterial(){
  P::SetBothThemesLong(L"DasteAcrylicTint",12);P::SetBothThemesLong(L"DasteBackgroundColor",-1);
  P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetThemedLong(L"DasteSystemAcrylicLuminosity",false,dk::defaultAcrylicLuminosity(false),dk::defaultAcrylicLuminosity(false));P::SetThemedLong(L"DasteSystemAcrylicLuminosity",true,dk::defaultAcrylicLuminosity(true),dk::defaultAcrylicLuminosity(true));
  savePopupGlassEdge({});
- P::SetBothThemesLong(L"DasteGlassTone",0);
  const dk::GlassStyleSetting style{};
- P::SetBothThemesLong(L"DasteGlassStyle",0);P::SetBothThemesLong(L"DasteGlassStyleThickness",style.thickness);
+ P::SetBothThemesLong(L"DasteGlassStyleThickness",style.thickness);
  P::SetBothThemesLong(L"DasteGlassStyleAccent",style.accent);P::SetBothThemesLong(L"DasteGlassStyleFill",style.fill);
  materialThemeDark=-1;
 }
@@ -192,7 +175,6 @@ void applyTheme(HWND hwnd){
  dk::LiquidGlass::setPersistentParameters(live);
  applyGlassStyleSetting();
  renderer.acrylicParameters(backgroundColor<0?palette.bg:static_cast<UINT32>(backgroundColor),systemAcrylicTint,systemAcrylicLuminosity);
- renderer.glassTone(glassToneStrength);
  renderer.material(materialPreference&&!high&&dk::AcrylicLayer::allowed(),darkAppearance,materialMode);
  if(readingMode&&previewEdit&&!previewEditing){
    const auto mode=readingMode;
