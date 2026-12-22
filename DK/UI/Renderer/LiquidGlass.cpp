@@ -25,6 +25,8 @@ struct LiquidGlass::Scene {
     inline static thread_local PopupGlassEdge edge{};
     inline static thread_local int toneStrength = 0;
     inline static thread_local bool darkTheme = false;
+    inline static thread_local GlassStyleSetting style{};
+    inline static thread_local UINT32 styleAccent = 0;
     inline static thread_local Scene* first = nullptr;
     Scene* next = nullptr;
     bool linked = false;
@@ -116,7 +118,6 @@ struct LiquidGlass::Scene {
         if (!edgeSurface() || !session.active()) return;
         dk::material::GlassEdgeV1 e{};
         e.thicknessDip = static_cast<float>(edge.thickness);
-        e.layers = static_cast<std::uint32_t>(edge.layers);
         e.lightAngleDeg = static_cast<float>(edge.light);
         e.intensity = static_cast<float>(edge.intensity);
         if (session.setGlassEdge(e)) {
@@ -133,6 +134,10 @@ struct LiquidGlass::Scene {
         } else {
             RemovePropW(hwnd, L"Daste.GlassTone");
         }
+    }
+
+    void applyStyle() noexcept {
+        if (persistent && session.active()) applyGlassStyle(session, hwnd, style, styleAccent);
     }
 
     void link() {
@@ -182,6 +187,7 @@ struct LiquidGlass::Scene {
         }
         applyEdge();
         applyTone();
+        applyStyle();
         RemovePropW(hwnd, L"Daste.LensError");
         return true;
     }
@@ -194,6 +200,7 @@ struct LiquidGlass::Scene {
             RemovePropW(hwnd, L"Daste.PanelContourRadius");
             RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
             RemovePropW(hwnd, L"Daste.GlassTone");
+            RemovePropW(hwnd, L"Daste.GlassStyle");
             for (auto key : {
                      L"Daste.LiveBlurAmount",
                      L"Daste.LiveBlurValue",
@@ -263,6 +270,16 @@ void LiquidGlass::setGlassTone(int strength, bool dark) noexcept {
 
 int LiquidGlass::glassTone() noexcept {
     return Scene::toneStrength;
+}
+
+void LiquidGlass::setGlassStyle(GlassStyleSetting s, UINT32 accentRgb) noexcept {
+    s.normalize();
+    if (s == Scene::style && accentRgb == Scene::styleAccent) return;
+    Scene::style = s;
+    Scene::styleAccent = accentRgb;
+    for (auto* scene = Scene::first; scene; scene = scene->next) {
+        scene->applyStyle();
+    }
 }
 
 PopupGlassEdge LiquidGlass::popupEdge() noexcept {

@@ -79,7 +79,7 @@ class AcrylicLayer {
  bool compositionAcrylicActive()const{return nativeComposing_&&nativeSession_.active();}
  bool dwmSessionActive()const{return !nativeComposing_&&nativeSession_.active();}
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
- bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;int toneStrength_=0;
+ bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;int toneStrength_=0;GlassStyleSetting style_{};UINT32 styleAccent_=0;
  HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;
  float customCornerDip_=0.f;bool menuSurface_=false;
  Ptr<ID3D11Device> d3d_;
@@ -107,6 +107,11 @@ class AcrylicLayer {
   if(!hwnd_||!compositionAcrylicActive()){if(hwnd_)RemovePropW(hwnd_,L"Daste.GlassTone");return;}
   if(nativeSession_.setGlassTone(glassToneFor(toneStrength_,nativeDark_)))SetPropW(hwnd_,L"Daste.GlassTone",reinterpret_cast<HANDLE>(INT_PTR(toneStrength_+1)));
   else RemovePropW(hwnd_,L"Daste.GlassTone");
+ }
+ // DKMaterial glass style for mode 3, on the composition acrylic only.
+ void applyStyle()noexcept{
+  if(compositionAcrylicActive())applyGlassStyle(nativeSession_,hwnd_,style_,styleAccent_);
+  else if(hwnd_)RemovePropW(hwnd_,L"Daste.GlassStyle");
  }
  static void redirect(HWND hwnd,bool composition,bool layered=false){
    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
@@ -145,6 +150,12 @@ public:
   if(strength==toneStrength_)return;
   toneStrength_=strength;applyTone();
  }
+ void glassStyle(GlassStyleSetting style,UINT32 accentRgb)noexcept{
+  style.normalize();
+  if(style==style_&&accentRgb==styleAccent_)return;
+  style_=style;styleAccent_=accentRgb;
+  if(compositionAcrylicActive())applyStyle(); // mode 8 owns the property otherwise
+ }
  void configureMenuSurface(float cornerRadiusDip)noexcept{
   customCornerDip_=cornerRadiusDip;menuSurface_=true;
  }
@@ -153,7 +164,7 @@ public:
   lens_.reset();
   nativeSession_.detach();
   nativeComposing_=false;nativeRequestedMode_=0;
-  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.AcrylicTintApplied");RemovePropW(hwnd_,L"Daste.AcrylicLuminosityApplied");RemovePropW(hwnd_,L"Daste.AcrylicRuntimePath");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");RemovePropW(hwnd_,L"Daste.BackdropState");RemovePropW(hwnd_,L"Daste.GlassTone");}
+  if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.AcrylicTintApplied");RemovePropW(hwnd_,L"Daste.AcrylicLuminosityApplied");RemovePropW(hwnd_,L"Daste.AcrylicRuntimePath");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");RemovePropW(hwnd_,L"Daste.BackdropState");RemovePropW(hwnd_,L"Daste.GlassTone");RemovePropW(hwnd_,L"Daste.GlassStyle");}
   alphaProbeDone_=false;
   if(context_)context_->SetTarget(nullptr);
   clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
@@ -210,7 +221,7 @@ public:
    if(nativeSession_.active()){
     const bool updated=nativeSession_.update(makeNativeSessionParams(dark));
     writeSessionDiagnostics(mode,nativeSession_.queryResult());
-    applyTone();
+    applyTone();applyStyle();
     return updated;
    }
    if(wantComposition){
@@ -235,7 +246,7 @@ public:
      redirect(hwnd_,true,false);
      return true;
     }
-    applyTone();
+    applyTone();applyStyle();
     if(context_){nativeSession_.setVisible(true);InvalidateRect(hwnd_,nullptr,TRUE);}
     return true;
    }

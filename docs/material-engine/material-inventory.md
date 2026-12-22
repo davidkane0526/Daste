@@ -56,7 +56,11 @@
 - `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认浅色 `80`、深色 `65`，模式 3 系统亮度不透明度；浅色原来是 65，黑色窗口透上来会发灰)
 - `DasteGlassTone` / `DasteGlassToneDark` (0..100，默认 `0` 关，防发灰强度，模式 3 和 8 的主界面与弹窗都用；浅色 = 白色玻璃在黑底上的黑位，地板 = 强度 × 0.85；深色 = 黑色玻璃在白底上的白位，天花板 = 1 − 强度 × 0.85；在「亚克力参数」/「常驻毛玻璃参数」里调。模式 8 现在会把深色主题告诉 DKMaterial，深色弹窗的立体边改用深色配色)
 - `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的玻璃厚度，DIP；0 = 不画；主界面不加)
-- `DastePopupEdgeLayers` (1..8，默认 `4`，立体边层数)
+- `DastePopupEdgeLayers`（已停用：DKMaterial 1.3 起立体边逐像素绘制，不再有层数；旧值保留在注册表里但不读取）
+- `DasteGlassStyle` / `DasteGlassStyleDark` (0/1，默认 `0`，DKMaterial 1.3 新材质样式；只对模式 3、8 的主界面和所有实时玻璃弹窗生效。开启后经典的模糊、色调、饱和度、明暗、背景色和防发灰参数不起作用，主界面也不再另叠底色；菜单仍保留自己的底色以保证文字清楚)
+- `DasteGlassStyleThickness` / `…Dark` (0..100，默认 `67`；0 超薄、33 薄、67 标准、100 厚)
+- `DasteGlassStyleAccent` / `…Dark` (0..100，默认 `0`，强调色浓度，颜色取 `DasteAccentColor`)
+- `DasteGlassStyleFill` / `…Dark` (0..100，默认 `0`，卡片底色)
 - `DastePopupEdgeLight` (0..359，默认 `315`，光照方向：0 上、90 右，315 = 左上)
 - `DastePopupEdgeIntensity` (0..200，默认 `100`，边缘高光 %)
 - `DasteLiveBlur` / `DasteLiveBlurDark` (0..100，默认 `26`)
@@ -70,5 +74,5 @@
 ## 4. 窗口诊断属性清单
 
 - SDK 桥接属性：`Daste.AcrylicBackend` (1=SDK, 2=DWM, 3=Accent), `Daste.AcrylicRuntimePath` (1=Shared, 2=Private), `Daste.AcrylicStage`, `Daste.AcrylicError`, `Daste.AcrylicFactoryStatus`, `Daste.AcrylicSupportStatus`, `Daste.AcrylicTintApplied`, `Daste.AcrylicLuminosityApplied`, `Daste.BackdropState` (1=Active, 2=Fallback), `Daste.BackdropInputActive` (1/2), `Daste.NativeBackdropMode`
-- Composition/LiquidGlass 属性：`Daste.LensAlphaEnabled`, `Daste.LensAlphaComposition`, `Daste.LensLayeredAlpha`, `Daste.LensStage`, `Daste.LensError`, `Daste.LensActive`, `Daste.LiveGlassHost`, `Daste.LiveGlassGeneration`, `Daste.LiveBlurAmount`, `Daste.LiveBlurValue`, `Daste.LiveTintValue`, `Daste.LiveSaturationValue`, `Daste.LiveBrightnessValue`, `Daste.LiveOverlayValue`, `Daste.LiveParameterError`, `Daste.PanelContourRadius`, `Daste.PopupSmoothRadius`, `Daste.PopupKeyedGlass`, `Daste.PopupBackdrop`, `Daste.PopupSolidSafety`, `Daste.SmoothControl`
+- Composition/LiquidGlass 属性：`Daste.LensAlphaEnabled`, `Daste.LensAlphaComposition`, `Daste.LensLayeredAlpha`, `Daste.LensStage`, `Daste.LensError`, `Daste.LensActive`, `Daste.LiveGlassHost`, `Daste.LiveGlassGeneration`, `Daste.LiveBlurAmount`, `Daste.LiveBlurValue`, `Daste.LiveTintValue`, `Daste.LiveSaturationValue`, `Daste.LiveBrightnessValue`, `Daste.LiveOverlayValue`, `Daste.LiveParameterError`, `Daste.PanelContourRadius`, `Daste.PopupSmoothRadius`, `Daste.PopupKeyedGlass`, `Daste.PopupBackdrop`, `Daste.PopupSolidSafety`, `Daste.GlassStyle` (2 柔和曲线, 3 线性回退，无 = 经典样式), `Daste.SmoothControl`
 - HDR 与呈现属性：`Daste.HdrPreference`, `Daste.HdrRequested`, `Daste.HdrDisplayState`, `Daste.HdrOutput`, `Daste.HdrWhiteLevel`, `Daste.HdrImageOutput`, `Daste.MenuHdrOutput`, `Daste.DialogHdrOutput`, `Daste.PresentedPreference`, `Daste.PresentedMaterial`, `Daste.PresentedOpacity`

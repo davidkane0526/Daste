@@ -127,6 +127,7 @@ public:
     }
     bool nativeAcrylicActive()const{return acrylic_.nativeAcrylicActive();}
     void glassTone(int strength){acrylic_.glassTone(strength);}
+    void glassStyle(GlassStyleSetting style,UINT32 accentRgb){acrylic_.glassStyle(style,accentRgb);}
     void acrylicParameters(UINT32 rgb,int tint,int luminosity){if(!acrylic_.nativeParameters(rgb,tint,luminosity))resetMaterial();}
     bool materialRetryPending()const{return wantsAcrylic_&&acrylicFailed_;}
     void visible(bool value){acrylic_.visible(value);}
