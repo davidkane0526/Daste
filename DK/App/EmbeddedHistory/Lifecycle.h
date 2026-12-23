@@ -76,11 +76,15 @@ bool show(HWND owner,bool toggle=true) {
    }
    // Prepare the live companion at its real dimensions while still hidden.
    // Start the slide clock after GPU setup so cold creation cannot consume it.
-   if(materialPreference&&(materialMode==6||materialMode==8))renderer.ensure(panel);
-   transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-   SetWindowPos(panel,nullptr,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+   if(materialPreference&&(materialMode==3||materialMode==6||materialMode==8))renderer.ensure(panel);
+   beginOpening(panel);
+   // Windows compiles the glass effects after the first frame. Shown at once, the panel
+   // was see-through until then, which looked like a light theme over a white window.
+   const bool waiting=firstFrame.hide(panel,renderer.glassWindow());
    ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0)));UpdateWindow(panel);
-   if(transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
+   firstFrameUntil=GetTickCount64()+firstFrameLimitMs;
+   if(waiting&&!SetTimer(panel,firstFrameTimer,USER_TIMER_MINIMUM,nullptr))dropFirstFrame(panel);
+   if(!firstFrame.pending()&&transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
  } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }

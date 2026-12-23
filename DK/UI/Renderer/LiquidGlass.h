@@ -35,6 +35,10 @@ public:
     void reset() noexcept;
     void visible(bool value) noexcept;
     void sync() noexcept;
+    // False while Windows still compiles the glass effects; until then nothing is drawn.
+    bool ready() const noexcept;
+    // The companion window that carries the glass, or null.
+    HWND host() const noexcept;
     struct ControlShape {RECT bounds;float radius;COLORREF color;};
     bool paintControl(HWND child,const ControlShape* shapes,std::size_t count) noexcept;
     void removeControl(HWND child) noexcept;

@@ -107,6 +107,10 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  }
 dk::PanelTransition transition;
 RECT restingRect{};
+// First show of a new panel: hidden from the screen until its glass is compiled,
+// then it slides in complete (see FirstFrame.h).
+dk::FirstFrame firstFrame;ULONGLONG firstFrameUntil=0;
+constexpr UINT_PTR firstFrameTimer=533;constexpr UINT firstFrameLimitMs=500;
 bool animationPreference=true,materialPreference=true,settingsOpen=false;
 // Animation speed in percent of the designed durations (Appearance > Animations).
 int animationSpeedPercent=100;
