@@ -50,6 +50,8 @@ bool createNewClipDialog(HWND hwnd);
 bool importClipFileDialog(HWND hwnd);
 void goSettingsPage(HWND hwnd,int pageIndex);
 void requestRemoteUi(HWND hwnd,bool manual);
+void updateCenter(HWND hwnd);
+UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int reserved,HWND owner,void* unused);
 void loadPersistentGlassParameters(bool dark);
 int settingCount();
 const wchar_t* settingName(int i);

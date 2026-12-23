@@ -300,7 +300,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,6,7,13,16,12,8,17,18,9,10,3)
+ $order=@(1,2,4,5,11,14,15,8,18,17,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -320,6 +320,29 @@ function Select-Tray([int]$command){
  $actual=[DasteTrayFixture]::GetProp($owner,'Daste.TrayLastCommand').ToInt64()
  if($actual -ne $command){throw "Tray selected command $actual instead of $command"}
  Note "actual tray popup dispatched command $command"
+}
+function Settings-Page([int]$page,[string]$name){
+ Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage').ToInt64() -eq $page){$h}} $name
+}
+# Zero-based row of the open settings popup, or its last row.
+function Choose-Menu([int]$row,[switch]$Last){
+ $menu=Wait-For {$h=Window 'DasteModernMenu';if($h -ne [IntPtr]::Zero){$h}} 'settings popup'
+ $keys=if($Last){@(0x23,0x0d)}else{@(0x24)+@(0x28)*$row+@(0x0d)}
+ foreach($key in $keys){if(-not [DasteTrayFixture]::Key($menu,$key)){throw 'Settings popup key failed'}}
+ [void](Wait-For {-not [DasteTrayFixture]::IsWindow($menu)} 'settings popup closed')
+}
+# Settings > System > Database management.
+function Open-DatabaseMenu {
+ Select-Tray 2
+ $h=Settings-Page 1 'settings page'
+ for($i=0;$i -lt 3;$i++){[void][DasteTrayFixture]::Key($h,0x09)}
+ $h=Settings-Page 4 'system settings'
+ foreach($key in @(0x27,0x27,0x27,0x0d)){if(-not [DasteTrayFixture]::Key($h,$key)){throw 'Database management key failed'}}
+}
+function Cancel-Titled([string]$title){
+ $h=Wait-For {$x=[DasteTrayFixture]::FindDialog($pidUnderTest,$title,2,'');if($x -ne [IntPtr]::Zero){$x}} "dialog [$title]"
+ Click-Dialog $h 2
+ Note "dialog [$title] opened and cancelled"
 }
 function Dialog([int]$button,[string]$contains=''){
  Wait-For {
@@ -891,6 +914,10 @@ try{
  Select-Tray 2
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]1){$true}} 'settings page')
  Select-Tray 4
+ $h=Settings-Page 7 'shortcut settings'
+ # Primary activation > last entry lists what Windows actually registered.
+ if(-not [DasteTrayFixture]::Key($h,0x0d)){throw 'Primary shortcut menu key failed'}
+ Choose-Menu 0 -Last
  $h=Wait-For {$x=Window '#32770' 'Daste.GlobalHotkeyDialog' 2;if($x -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($x,'Daste.HotkeyRows').ToInt64() -ge 30){$x}} 'global hotkey rows'
  Click-Dialog $h 2
  Select-Tray 5
@@ -911,10 +938,10 @@ try{
  $backup=Join-Path $Output 'tray-history-backup.db'
  if(Test-Path -LiteralPath $backup){throw 'Backup path already exists'}
  $before=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
- Select-Tray 6
+ Open-DatabaseMenu
+ Choose-Menu 0
  Pick-File $backup 'Daste backup database' 'Save'
  Acknowledge-Dialog 'Snapshot saved.'
- Assert-TrayAction 'backup'
  if(-not(Test-Path -LiteralPath $backup -PathType Leaf)){throw 'Backup missing'}
  $null=Sql "b=sqlite3.connect(sys.argv[2]); assert b.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; assert b.execute('SELECT count(*) FROM clips').fetchone()[0]==int(sys.argv[3]); assert b.execute('SELECT count(*) FROM clips WHERE title=?',('CI tray manual save',)).fetchone()[0]==1" @($backup,$before)
  $hash=(Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
@@ -922,34 +949,51 @@ try{
  # Real retention cleanup on the synthetic fixture. Reset rules before
  # recovery; existing protected group and buffer entries must survive.
  $null=Sql "c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeLimitEnabled',)); c.execute('INSERT OR REPLACE INTO native_settings VALUES(?,0,1,NULL)',('DasteNativeMaxEntries',)); c.commit()"
- Select-Tray 13
+ Open-DatabaseMenu
+ Choose-Menu 2
  Click-Dialog (Dialog 6 'Retention permanently deletes') 6
  Acknowledge-Dialog 'Entries removed:'
- Assert-TrayAction 'retention'
  $after=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0]); assert c.execute('SELECT count(*) FROM native_copy_buffers').fetchone()[0]==5; assert c.execute('SELECT count(*) FROM clips WHERE is_group=1 AND title=?',('CI shortcut group',)).fetchone()[0]==1"
  if([int]$after -ge [int]$before){throw 'Retention did not remove eligible history'}
  $null=Sql "c.execute('UPDATE native_settings SET number=0 WHERE key=?',('DasteNativeLimitEnabled',)); c.commit()"
  Note "retention $before -> $after with protected records"
- Select-Tray 7
+ Open-DatabaseMenu
+ Choose-Menu 1
  Pick-File $backup 'Daste restore history' 'Open'
  Click-Dialog (Dialog 6 'Merge legacy history or native backup') 6
  Acknowledge-Dialog 'Imported '
- Assert-TrayAction 'restore'
  $recovered=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
  if([int]$recovered -ne ([int]$before+[int]$after) -or (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ne $hash){throw 'Backup recovery count or source integrity mismatch'}
  Note "recovery $recovered records; source SHA256 unchanged"
+ # The remaining entries: right target, and nothing changes on cancel.
+ $kept=Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])"
+ Select-Tray 14
+ Cancel-Titled 'New clip'
+ Select-Tray 15
+ Cancel-Titled 'Import clip file...'
+ Open-DatabaseMenu
+ Choose-Menu 3
+ Click-Dialog (Dialog 7 'Permanently delete all non-favorite') 7
+ if((Sql "print(c.execute('SELECT count(*) FROM clips').fetchone()[0])") -ne $kept){throw 'Cancelled tray actions changed history'}
+ # A second command while a dialog is open must not stack another one.
+ Select-Tray 14
+ $first=Wait-For {$x=[DasteTrayFixture]::FindDialog($pidUnderTest,'New clip',2,'');if($x -ne [IntPtr]::Zero){$x}} 'new clip dialog'
+ Select-Tray 15
+ Start-Sleep -Milliseconds 1500
+ if([DasteTrayFixture]::FindDialog($pidUnderTest,'Import clip file...',2,'') -ne [IntPtr]::Zero -or -not [DasteTrayFixture]::IsWindow($first)){throw 'Tray stacked a second dialog'}
+ Click-Dialog $first 2
  # Explicit portable preference import, using normal source and scope
  # choice dialogs. Do not read real registry keys in this test.
  $ini=Join-Path $Output 'tray-fixture.ini'
  ("[Ditto]"+[Environment]::NewLine+"MultiPasteReverse=1"+[Environment]::NewLine) | Set-Content -LiteralPath $ini -Encoding ascii
  $iniHash=(Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
  $null=Sql "c.execute('DELETE FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)); c.commit()"
- Select-Tray 12
+ Open-DatabaseMenu
+ Choose-Menu 0 -Last
  Click-Dialog (Dialog 7 'Choose legacy preferences source.') 7
  Pick-File $ini 'Daste import preferences' 'Open'
  Click-Dialog (Dialog 7 'Import missing appearance') 7
  Acknowledge-Dialog 'Imported:'
- Assert-TrayAction 'preferences'
  if((Sql "print(c.execute('SELECT number FROM native_settings WHERE key=?',('DasteNativeReverseMultiPaste',)).fetchone()[0])") -ne '1' -or (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash -ne $iniHash){throw 'Settings import failed or source changed'}
  Note 'actual preference import saved mapped key'
  Select-Tray 8
@@ -957,12 +1001,15 @@ try{
  Select-Tray 17
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.SettingsPage') -eq [IntPtr]18){$true}} 'MCP settings')
  Test-McpSettings
+ Select-Tray 18
+ [void](Settings-Page 19 'iPhone settings')
  Select-Tray 9
+ [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.UpdateView') -eq [IntPtr]2){$true}} 'update page')
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
  Note 'sync settings and manual update request reached; no server response asserted'
  Select-Tray 10
  Decline-About
  Select-Tray 3
  if(-not $App.WaitForExit(15000) -or $App.ExitCode -ne 0){throw 'Normal tray exit failed'}
- Note 'PASS all 14 tray commands via actual menu and dialogs'
+ Note 'PASS all 13 tray commands via actual menu and dialogs'
 }catch{Note "FAIL $($_.Exception.Message)";Trace-Windows;throw}

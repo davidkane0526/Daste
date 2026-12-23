@@ -20,7 +20,7 @@ namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
 class NativeMenu {
- struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false;std::vector<Entry> children;};
+ struct Entry {std::wstring label;UINT id=0,state=0;bool separator=false;std::vector<Entry> children;ULONG_PTR style=0;};
  std::vector<Entry> entries_;
  std::unique_ptr<NativeMenu> child_;
  NativeMenu* parent_=nullptr;NativeMenu* pendingPane_=nullptr;NativeMenu* pressedPane_=nullptr;
@@ -47,10 +47,37 @@ class NativeMenu {
  // opaque halo of the surface colour around every glyph, and GDI hinting
  // flattened the CJK glyphs. The GDI path keeps drawing everything itself.
  bool gdiLabels_=true;
- Microsoft::WRL::ComPtr<IDWriteFactory> write_;Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat_;
+ Microsoft::WRL::ComPtr<IDWriteFactory> write_;Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat_,iconFormat_;
+ const wchar_t* iconFamily_=nullptr;bool iconFamilyKnown_=false;
+ bool writeFactory(){return write_||SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(write_.GetAddressOf())));}
+ // Windows' own icon font; the older name covers Windows 10. Null leaves the column empty.
+ const wchar_t* iconFamily(){
+   if(iconFamilyKnown_)return iconFamily_;
+   if(!writeFactory())return nullptr;
+   iconFamilyKnown_=true;Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
+   if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf())))for(auto* name:{L"Segoe Fluent Icons",L"Segoe MDL2 Assets"}){
+    UINT32 index=0;BOOL exists=FALSE;if(SUCCEEDED(fonts->FindFamilyName(name,&index,&exists))&&exists){iconFamily_=name;break;}
+   }
+   return iconFamily_;
+ }
+ bool iconFormat(){
+   if(iconFormat_)return true;
+   const auto* family=iconFamily();
+   if(!family||FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(iconSize_),L"",iconFormat_.GetAddressOf())))return false;
+   iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);return true;
+ }
+ static constexpr int iconSize_=14;
+ RECT iconRect(const RECT& r)const{return {r.left+px(8),r.top,r.left+px(28),r.bottom};}
+ // A checked row shows the check mark in place of its icon, like the card menu.
+ static wchar_t iconGlyph(const Entry& item){return (item.state&MFS_CHECKED)?wchar_t(0xE73E):static_cast<wchar_t>(item.style&0xffff);}
+ UINT32 iconColor(const Entry& item,bool disabled)const{
+   return disabled?theme_.line:(item.state&MFS_CHECKED)?theme_.selection:dangerous(item)?labelColor(item,false):theme_.cardMuted;
+ }
+ // Without item data this is a card menu, where command 5 is Delete.
+ static bool dangerous(const Entry& item){return item.style?(item.style&destructive)!=0:item.id==5;}
  bool labelFormat(){
    if(labelFormat_)return true;
-   if(!write_&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(write_.GetAddressOf()))))return false;
+   if(!writeFactory())return false;
    const wchar_t* family=L"Microsoft YaHei";
    Microsoft::WRL::ComPtr<IDWriteFontCollection> fonts;
    if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";}
@@ -69,7 +96,7 @@ class NativeMenu {
    return out;
  }
  UINT32 labelColor(const Entry& item,bool disabled)const{
-   return disabled?theme_.cardMuted:item.id==5?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
+   return disabled?theme_.cardMuted:dangerous(item)?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
  }
  RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
  void drawOverlay(ID2D1DeviceContext* target,float opacity){
@@ -91,6 +118,10 @@ class NativeMenu {
      color(labelColor(e,disabled),1.f);
      const auto text=visibleLabel(e.label);
      target->DrawText(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),dip(labelRect(e,r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+     if(const wchar_t glyph=e.style?iconGlyph(e):0;glyph&&iconFormat()){
+       color(iconColor(e,disabled),1.f);
+       target->DrawText(&glyph,1,iconFormat_.Get(),dip(iconRect(r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+     }
      if(!e.children.empty()){color(theme_.ink,1.f);RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};target->DrawText(L"\u203a",1,labelFormat_.Get(),dip(arrow),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
    }
    if(scrollable_){
@@ -336,7 +367,12 @@ class NativeMenu {
    }
    case WM_PRINT:case WM_PRINTCLIENT:
      self->paintPopup(hwnd,reinterpret_cast<HDC>(wp));return 0;
-   case WM_MOUSEMOVE:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().hoverAt(pt);return 0;}
+   case WM_MOUSEMOVE:{
+     // Windows also sends this without any movement, e.g. when the popup
+     // appears under the pointer. That must not undo a keyboard selection.
+     POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);auto& r=self->root();
+     if(r.pointerSeen_&&pt.x==r.lastPointer_.x&&pt.y==r.lastPointer_.y)return 0;
+     r.hoverAt(pt);return 0;}
    case WM_MOUSEWHEEL:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(auto* pane=self->root().hitPane(pt))pane->scroll(GET_WHEEL_DELTA_WPARAM(wp)>0?-3:3);return 0;}
    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerDown(pt);return 0;}
    case WM_LBUTTONUP:case WM_RBUTTONUP:{POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&pt);self->root().pointerUp(pt);return 0;}
@@ -388,12 +424,17 @@ class NativeMenu {
    reveal_.reset();
    if(entrance_&&wantsMaterial_&&dk::motion::systemAnimationsEnabled()){reveal_.begin(dk::motion::nowMs(),true,parent_?90:120,dk::motion::decelerate);revealClock_.bind(popup_,revealMessage_,revealTimer_);if(!revealClock_.arm())reveal_.reset();}
    finished_=false;chosen_=0;pressed_=hover_=-1;
+   if(!parent_)pointerSeen_=GetCursorPos(&lastPointer_)!=FALSE;
    if(parent_){ShowWindow(popup_,SW_SHOWNOACTIVATE);UpdateWindow(popup_);return true;}
    ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
    UpdateWindow(popup_);return true;
  }
 public:
+ // Item data of menus that bring their own icons: a code point of the system
+ // icon font in the low word plus these flags. Item data 0 keeps the drawn
+ // icons in draw(), which belong to the card menu's command IDs.
+ static constexpr ULONG_PTR ownIcon=0x10000,destructive=0x20000;
  static int lastRootOutput()noexcept{return lastRootOutput_;}
  static int lastChildOutput()noexcept{return lastChildOutput_;}
  static void recordSystemFallback()noexcept{lastRootOutput_=1;lastChildOutput_=0;}
@@ -415,9 +456,9 @@ public:
      int count=GetMenuItemCount(source);if(count<=0||count>128||depth>8||total+count>512)return false;
      total+=count;out.reserve(count);
      for(int i=0;i<count;++i){
-       MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_ID|MIIM_STATE|MIIM_FTYPE|MIIM_SUBMENU;
+       MENUITEMINFOW info{};info.cbSize=sizeof(info);info.fMask=MIIM_ID|MIIM_STATE|MIIM_FTYPE|MIIM_SUBMENU|MIIM_DATA;
        if(!GetMenuItemInfoW(source,i,TRUE,&info)||(info.fType&MFT_OWNERDRAW))return false;
-       Entry item;item.id=info.wID;item.state=info.fState;item.separator=(info.fType&MFT_SEPARATOR)!=0;
+       Entry item;item.id=info.wID;item.state=info.fState;item.style=info.dwItemData;item.separator=(info.fType&MFT_SEPARATOR)!=0;
        if(!item.separator){wchar_t label[512]{};if(!GetMenuStringW(source,i,label,512,MF_BYPOSITION))return false;item.label=chinese?dk::translate(label,true):label;}
        if(info.hSubMenu){nested_=true;if(!self(self,info.hSubMenu,item.children,depth+1))return false;}
        out.push_back(std::move(item));
@@ -512,7 +553,14 @@ public:
       DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
       if(!item->children.empty()){RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
      }
-     if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
+     if(item->style){
+      const wchar_t glyph=iconGlyph(*item);
+      // On the material path drawOverlay() draws the icon with the label.
+      if(const auto* family=gdiLabels_&&glyph?iconFamily():nullptr)if(HFONT icons=CreateFontW(-px(iconSize_),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,family)){
+       auto previous=SelectObject(dc,icons);SetTextColor(dc,rgb(iconColor(*item,disabled)));RECT box=iconRect(r);
+       DrawTextW(dc,&glyph,1,&box,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_NOPREFIX);SelectObject(dc,previous);DeleteObject(icons);
+      }
+     }else if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));
      }else if(item->id<1000||item->id>=1007){
        SetDCPenColor(dc,rgb(disabled?theme_.line:theme_.cardMuted));SelectObject(dc,GetStockObject(DC_PEN));SelectObject(dc,GetStockObject(NULL_BRUSH));
