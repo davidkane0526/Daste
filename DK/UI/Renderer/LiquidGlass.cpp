@@ -302,6 +302,14 @@ void LiquidGlass::sync() noexcept {
     }
 }
 
+bool LiquidGlass::ready() const noexcept {
+    return !scene_ || scene_->session.ready();
+}
+
+HWND LiquidGlass::host() const noexcept {
+    return scene_ ? reinterpret_cast<HWND>(scene_->session.hostHwnd()) : nullptr;
+}
+
 bool LiquidGlass::paintControl(HWND child, const ControlShape* shapes, std::size_t count) noexcept {
     if (!scene_ || !shapes || !count) return false;
     try {

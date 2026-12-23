@@ -168,14 +168,27 @@ void animateMotion(HWND hwnd){
 }
 void stopTransition(HWND hwnd){disarmFrame(transitionTimer);transition.cancel();}
 void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);}
+void beginOpening(HWND hwnd){
+ transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(hwnd),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
+ SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+}
+void dropFirstFrame(HWND hwnd){if(firstFrame.pending()){KillTimer(hwnd,firstFrameTimer);firstFrame.reveal();}}
+void checkFirstFrame(HWND hwnd){
+ if(!firstFrame.pending()){KillTimer(hwnd,firstFrameTimer);return;}
+ firstFrame.follow(renderer.glassWindow());
+ if(!renderer.glassReady()&&GetTickCount64()<firstFrameUntil)return;
+ beginOpening(hwnd);dropFirstFrame(hwnd);
+ if(transition.active()&&!armFrame(hwnd,transitionTimer))settleTransition(hwnd);
+}
 void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
- searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);
+ searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);dropFirstFrame(hwnd);
 }
 void requestClose(HWND hwnd){
  if(busy||databaseTaskGate.occupied()||transition.closing())return;
  if(previewEditing)return; // Preserve the draft during external focus changes.
+ if(firstFrame.pending()){parkPanel(hwnd);return;} // never reached the screen
  if(previewHost)ShowWindow(previewHost,SW_HIDE);
  if(searchHost&&IsWindowVisible(searchHost)){if(GetFocus()==searchBox)SetFocus(hwnd);ShowWindow(searchHost,SW_HIDE);}
  drag.cancel();dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();

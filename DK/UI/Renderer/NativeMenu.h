@@ -14,6 +14,7 @@
 #include "PopupMaterialPolicy.h"
 #include "../Localization.h"
 #include "AcrylicLayer.h"
+#include "FirstFrame.h"
 #include "WindowsDisplayCapability.h"
 #include "../Motion/FrameClock.h"
 namespace dk {
@@ -32,6 +33,12 @@ class NativeMenu {
  static constexpr UINT revealMessage_=WM_APP+176;static constexpr UINT_PTR revealTimer_=0xDA5F;
  bool entrance_=false;dk::motion::Tween reveal_;dk::motion::FrameClock revealClock_;
  void revealFrame(HWND hwnd){revealClock_.acknowledge();reveal_.value(dk::motion::nowMs());if(!reveal_.active())revealClock_.disarm();InvalidateRect(hwnd,nullptr,FALSE);}
+ // The tray menu is as wide as its longest label; card and settings menus keep
+ // the wider common minimum.
+ bool fitLabels_=false;
+ // Longest time a menu stays hidden for its glass; then it opens without it.
+ static constexpr DWORD glassWaitMs_=300;
+ static constexpr int fitMinimum_=168;
  HMENU original_=nullptr;bool nested_=false,hdrRequested_=false,scrollable_=false;int first_=0;
  // Last actual paint in this process (UI thread only); 0 not yet painted,
  // 1 SDR, 2 FP16. Root and descendant reports are independent.
@@ -165,6 +172,7 @@ class NativeMenu {
    if(i<first_){first_=i;layoutRows();}
    while(rows_[i].bottom<=rows_[i].top&&first_<i){++first_;layoutRows();}
  }
+ HWND glassWindow()const{return acrylic_.refracting()?acrylic_.backdropWindow():nullptr;}
  void startMaterial(bool allowHdr=true){
    acrylic_.reset();if(!wantsMaterial_||!popup_)return;
    acrylic_.nativeParameters(theme_.bg,12,65);
@@ -401,7 +409,10 @@ class NativeMenu {
    BOOL reader=FALSE;if(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return fallback(1);
    MONITORINFO mi{};mi.cbSize=sizeof(mi);POINT pt{x,y};
    if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi))return fallback(2);
-   popupWidth_=px(240);popupHeight_=px(12);rows_.clear();
+   popupWidth_=px(fitLabels_?fitMinimum_:240);
+   // Both margins round up at 125 % and 175 %; px(12) is then a pixel short
+   // and layoutRows() drops the last row.
+   popupHeight_=2*px(6);rows_.clear();
    for(auto& e:entries_){
      MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return fallback(3);
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
@@ -425,10 +436,15 @@ class NativeMenu {
    if(entrance_&&wantsMaterial_&&dk::motion::systemAnimationsEnabled()){reveal_.begin(dk::motion::nowMs(),true,parent_?90:120,dk::motion::decelerate);revealClock_.bind(popup_,revealMessage_,revealTimer_);if(!revealClock_.arm())reveal_.reset();}
    finished_=false;chosen_=0;pressed_=hover_=-1;
    if(!parent_)pointerSeen_=GetCursorPos(&lastPointer_)!=FALSE;
-   if(parent_){ShowWindow(popup_,SW_SHOWNOACTIVATE);UpdateWindow(popup_);return true;}
-   ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
-   if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
-   UpdateWindow(popup_);return true;
+   FirstFrame first;first.hide(popup_,glassWindow());
+   if(parent_)ShowWindow(popup_,SW_SHOWNOACTIVATE);
+   else{
+    ShowWindow(popup_,SW_SHOW);SetActiveWindow(popup_);SetFocus(popup_);SetCapture(popup_);
+    if(GetCapture()!=popup_){acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;return fallback(7);}
+   }
+   UpdateWindow(popup_);
+   first.wait([&]{return acrylic_.ready();},[&]{return !root().finished_&&IsWindow(popup_);},glassWaitMs_);
+   first.reveal();return true;
  }
 public:
  // Item data of menus that bring their own icons: a code point of the system
@@ -442,7 +458,7 @@ public:
  // Opt in to the short content fade when the owner allows animations.
  void entranceMotion(bool on)noexcept{entrance_=on;}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
- ~NativeMenu(){child_.reset();acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
+ ~NativeMenu(){child_.reset();FirstFrame::vanish(popup_,glassWindow());acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
  bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=8,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
    original_=original;hdrRequested_=hdrRequested;
    materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity,dark);
@@ -481,6 +497,7 @@ public:
  // Tray owners do not have the panel's WM_DRAWITEM handlers. Use the
  // original system menu if our custom window cannot be shown.
  bool trackTray(HWND owner,int x,int y,UINT& result){
+   fitLabels_=true;
    if(!openPopup(owner,x,y))return false;
    result=runPopup(owner,false);return true;
  }
@@ -525,16 +542,23 @@ public:
 private:
  UINT runPopup(HWND owner,bool restoreOwner){
    MSG msg{};while(!finished_){int code=GetMessageW(&msg,nullptr,0,0);if(code<=0){if(code==0)PostQuitMessage(static_cast<int>(msg.wParam));finish();break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
-   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;closeChild();acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
+   bool restore=GetActiveWindow()==popup_||GetActiveWindow()==owner;closeChild();FirstFrame::vanish(popup_,glassWindow());acrylic_.reset();DestroyWindow(popup_);popup_=nullptr;
    if(restoreOwner&&restore&&IsWindow(owner)){SetActiveWindow(owner);SetFocus(owner);}return chosen_;
  }
 public:
+ // Width of a label as drawOverlay() draws it, in pixels; 0 when unavailable.
+ int layoutWidth(const Entry& item){
+   if(!labelFormat())return 0;
+   const auto text=visibleLabel(item.label);Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;DWRITE_TEXT_METRICS metrics{};
+   if(FAILED(write_->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),4096.f,64.f,layout.GetAddressOf()))||FAILED(layout->GetMetrics(&metrics)))return 0;
+   return static_cast<int>(metrics.widthIncludingTrailingWhitespace*static_cast<float>(dpi_)/96.f+.999f);
+ }
  bool measure(HWND owner,MEASUREITEMSTRUCT* m){
    if(!m||m->CtlType!=ODT_MENU)return false;auto* item=entry(m->itemData);if(!item)return false;
-   m->itemHeight=px(item->separator?9:rowHeight_);m->itemWidth=px(210);
+   m->itemHeight=px(item->separator?9:rowHeight_);m->itemWidth=fitLabels_?0:px(210);
    if(!item->separator){
      HDC dc=GetDC(owner);if(dc){auto old=SelectObject(dc,font_);SIZE size{};GetTextExtentPoint32W(dc,item->label.c_str(),static_cast<int>(item->label.size()),&size);if(old)SelectObject(dc,old);ReleaseDC(owner,dc);
-       m->itemWidth=(std::min)(maxWidth_,(std::max)(px(200),static_cast<int>(size.cx)+px(66)));}
+       m->itemWidth=(std::min)(maxWidth_,fitLabels_?(std::max)(static_cast<int>(size.cx),layoutWidth(*item))+px(54):(std::max)(px(200),static_cast<int>(size.cx)+px(66)));}
    }
    return true;
  }

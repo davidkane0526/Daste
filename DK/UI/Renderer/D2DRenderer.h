@@ -11,6 +11,7 @@
 #include "DibThumbnail.h"
 #include "PreviewContent.h"
 #include "AcrylicLayer.h"
+#include "FirstFrame.h"
 #include "WindowsDisplayCapability.h"
 #include "../Layout/VisualMetrics.h"
 #include "../Layout/UiStyle.h"
@@ -217,6 +218,8 @@ public:
         }else target_->Clear(D2D1::ColorF(background,acrylicActive()?surfaceTint():1.f));
     }
     bool refracting()const{return acrylic_.refracting();}
+    bool glassReady()const{return acrylic_.ready();}
+    HWND glassWindow()const{return acrylic_.refracting()?acrylic_.backdropWindow():nullptr;}
     void materialRim(float w,float h,bool dark,float lightX){
       if(!acrylicActive()||materialMode_==7||w<24||h<24)return;
       const float radius=panelRadius();

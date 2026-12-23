@@ -1228,7 +1228,26 @@ int migrateStandalone(const std::wstring& source,dk::sync::AutoCapturePolicy pol
  MessageBoxW(nullptr,summary.c_str(),L"Daste",MB_OK|MB_ICONINFORMATION);
  return launchStandalone(destination,policy,true,policy.images);
 }
+// The updater runs the new version's self test right after setup, on the user's
+// desktop. It uses a throw-away profile, so its panel ignored the saved theme and
+// flashed up light before the real start in dark. DWM still composes cloaked
+// windows, so every check runs as before; only nothing reaches the screen.
+class CloakThreadWindows{
+ HHOOK hook_=nullptr;
+ static LRESULT CALLBACK proc(int code,WPARAM wp,LPARAM lp){
+  if(code==HC_ACTION){
+   const auto* m=reinterpret_cast<const CWPSTRUCT*>(lp);
+   if(m->message==WM_CREATE&&!(GetWindowLongPtrW(m->hwnd,GWL_STYLE)&WS_CHILD)){const BOOL on=TRUE;DwmSetWindowAttribute(m->hwnd,DWMWA_CLOAK,&on,sizeof(on));}
+  }
+  return CallNextHookEx(nullptr,code,wp,lp);
+ }
+public:
+ CloakThreadWindows():hook_(SetWindowsHookExW(WH_CALLWNDPROC,proc,nullptr,GetCurrentThreadId())){dk::FirstFrame::keepHidden=hook_!=nullptr;}
+ ~CloakThreadWindows(){if(hook_)UnhookWindowsHookEx(hook_);dk::FirstFrame::keepHidden=false;}
+ CloakThreadWindows(const CloakThreadWindows&)=delete;CloakThreadWindows& operator=(const CloakThreadWindows&)=delete;
+};
 int selfTest(bool acrylic=false){
+ const CloakThreadWindows cloak;
  // No production registry writes, no user history, no clipboard writes. The randomly
  // named allowed executable does not exist; actual capture admission denies
  // the ambient clipboard. Exercise the installed real frontend and host.

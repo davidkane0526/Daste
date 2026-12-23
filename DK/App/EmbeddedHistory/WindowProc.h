@@ -294,6 +294,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(wp==syncSettingsTimer){completeSyncSettings(hwnd);return 0;}
    if(wp==peerConnectionTimer){pollPeerConnection(hwnd);return 0;}
    if(wp==idleCacheTimer){trimIdleCache(hwnd);return 0;}
+   if(wp==firstFrameTimer){checkFirstFrame(hwnd);return 0;}
    if(wp==searchWatchTimer){
      if(!IsWindowVisible(hwnd)||!searchBox||GetFocus()!=searchBox){KillTimer(hwnd,searchWatchTimer);return 0;}
      // TSF may update the native text without delivering EN_CHANGE.
@@ -836,7 +837,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_CLOSE: if(!busy&&!databaseTaskGate.occupied()) requestClose(hwnd); return 0;
  case WM_DESTROY: // No new writes can be launched during this synchronous owner-thread teardown.
    finishMcpProof(hwnd,true);clearMcpSetupClipboard(hwnd);
-   releaseFrames();cardMotion.reset();
+   dropFirstFrame(hwnd);releaseFrames();cardMotion.reset();
    KillTimer(hwnd,clipMutationTimer);KillTimer(hwnd,previewSaveTimer);KillTimer(hwnd,syncSettingsTimer);
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};

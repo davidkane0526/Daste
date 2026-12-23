@@ -198,6 +198,10 @@ public:
    entry.source=image.hdrPixels;entry.rect=rect;entry.pending=true;hdrImages_.push_back(std::move(entry));return true;
   }catch(...){return false;}
  }
+ // False while Windows still compiles the glass effects of this surface.
+ bool ready()const{return lens_.ready()&&(!compositionAcrylicActive()||nativeSession_.ready());}
+ // The companion window that carries the glass behind this one, or null.
+ HWND backdropWindow()const{return compositionAcrylicActive()?reinterpret_cast<HWND>(nativeSession_.hostHwnd()):lens_.host();}
  void syncBackdrop(){lens_.sync();if(nativeSession_.active())nativeSession_.sync();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;
