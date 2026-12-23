@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$VerifiedDirectory)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REPOSITORY -ne 'davidkane0526/Daste' -or $env:GITHUB_REF -ne 'refs/heads/main'){throw 'Only fixed main CI may publish'}
-$tag='v0.1.0-alpha.226'
+$tag='v0.1.0-alpha.227'
 $expected=$env:GITHUB_SHA
 $main=(& gh api "repos/$env:GITHUB_REPOSITORY/branches/main" --jq .commit.sha).Trim()
 if($LASTEXITCODE -or $main -ne $expected -or (& git rev-parse HEAD).Trim() -ne $expected){throw 'main advanced, rerun from verified current source'}
@@ -9,13 +9,13 @@ if($LASTEXITCODE -or $main -ne $expected -or (& git rev-parse HEAD).Trim() -ne $
 function Assert-PreviousChannel {
  $path='ui/daste-release.txt'
  $old=(& gh api "repos/$env:GITHUB_REPOSITORY/contents/$($path)?ref=main" | ConvertFrom-Json)
- if($LASTEXITCODE -or [Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($old.content)).Trim() -ne 'DASTE-STANDALONE 1 225'){throw 'Expected the unchanged Alpha 225 channel'}
+ if($LASTEXITCODE -or [Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($old.content)).Trim() -ne 'DASTE-STANDALONE 1 226'){throw 'Expected the unchanged Alpha 226 channel'}
 }
 Assert-PreviousChannel
 $refs=(& gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | ConvertFrom-Json)
 if($LASTEXITCODE -or @($refs | Where-Object { $_.ref -eq "refs/tags/$tag" }).Count){throw 'Cannot verify absence of release tag; never overwrite'}
 $out=New-Item -ItemType Directory -Path build/native-release
-foreach($name in @('Daste-alpha226-win-x64.zip','Daste-alpha226-setup-x64.exe')){
+foreach($name in @('Daste-alpha227-win-x64.zip','Daste-alpha227-setup-x64.exe')){
  $files=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter $name)
  $sums=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter "$name.sha256")
  if($files.Count -ne 1 -or $sums.Count -ne 1){throw 'Missing or ambiguous verified files'}
@@ -26,7 +26,7 @@ foreach($name in @('Daste-alpha226-win-x64.zip','Daste-alpha226-setup-x64.exe'))
 # Tie the archive to this run's executable and real live/disabled MCP probes.
 $replay='build/replay'
 $package=(Get-Content -LiteralPath "$replay/candidate-package.json" -Raw | ConvertFrom-Json)
-$archive=Join-Path $out.FullName 'Daste-alpha226-win-x64.zip'
+$archive=Join-Path $out.FullName 'Daste-alpha227-win-x64.zip'
 if($package.sha -ne $expected -or $package.zip_sha256 -ne (Get-FileHash -LiteralPath $archive).Hash){throw 'Replay is not for this exact portable package'}
 foreach($mode in @('live','disabled')){
  $proof=(Get-Content -LiteralPath "$replay/candidate-mcp-$mode.json" -Raw | ConvertFrom-Json)
@@ -65,7 +65,7 @@ try{
     if($entries[0].Length -gt 64){throw 'Invalid version or source marker'}
     $reader=[IO.StreamReader]::new($stream)
     try{$value=$reader.ReadToEnd().Trim()}finally{$reader.Dispose()}
-    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 226'}else{$expected}
+    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 227'}else{$expected}
     if($value -cne $required){throw 'Archive does not match the tested release source/version'}
    }
   }finally{$stream.Dispose()}
@@ -81,7 +81,7 @@ foreach($asset in $assets){
  Write-Host "Staging $(Split-Path $asset -Leaf) SHA256 $($verified[$asset])"
 }
 Assert-PreviousChannel
-& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 226 (Windows x64)' --notes-file docs/RELEASE_ALPHA226.md
+& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 227 (Windows x64)' --notes-file docs/RELEASE_ALPHA227.md
 if($LASTEXITCODE){throw 'Independent release publication failed'}
 # Verify the new prerelease against the exact tested commit and four files.
 $actual=(& gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json)
@@ -90,4 +90,4 @@ foreach($asset in $assets){$name=Split-Path $asset -Leaf;$digest='sha256:'+$veri
 $tagSha=(& gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
 if($LASTEXITCODE -or $tagSha -ne $expected){throw 'Published tag does not match the tested commit'}
 Assert-PreviousChannel
-Write-Host "Verified $tag at $expected. Alpha 225 to 226 live-updater validation is required before channel promotion."
+Write-Host "Verified $tag at $expected. Alpha 226 to 227 live-updater validation is required before channel promotion."
