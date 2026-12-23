@@ -281,6 +281,7 @@ struct McpHttpServer::Impl {
    if(status)reply.status=status;
    else process(req,reply);
    const bool sent=valid()&&(!attempted||socket.peerOpen())&&reply.send(socket,peer,ok);
+   if(sent&&status)socket.discardRest(ok);
    if(reply.issue&&!sent){
     std::lock_guard guard(server.registry);
     for(auto& slot:server.sessions)if(slot==peer)server.drop(slot);

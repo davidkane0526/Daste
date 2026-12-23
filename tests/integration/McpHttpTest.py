@@ -109,11 +109,16 @@ class Owner:
     def connect(self):
         return socket.create_connection((LOCAL, self.port), 6)
 
-    def raw(self, data, expected=200, split=False):
+    def raw(self, data, expected=200, split=False, late=0):
         with self.connect() as sock:
             if split:
                 for i in range(0, len(data), 7):
                     sock.sendall(data[i:i + 7])
+            elif late:
+                sock.sendall(data[:late])
+                time.sleep(.15)
+                sock.sendall(data[late:])
+                time.sleep(.05)
             else:
                 sock.sendall(data)
             res = http.client.HTTPResponse(sock)
@@ -201,6 +206,12 @@ def boundaries(s):
         (b"X_Test: alias\r\n", 400), (b"X-Hop: " + b"x" * 16384 + b"\r\n", 431),
     ]:
         s.post(obj, good, status, extra=extra)
+    # A refusal sent before the whole request arrived must still be readable:
+    # the late rest must not turn the reply into a connection reset.
+    padded = json.dumps(obj).encode().ljust(60000)
+    for headers, extra, code in [({**good, "Authorization": None}, b"", 401), ({**good, "Host": "other"}, b"", 403),
+                                 (good, b"X-Hop: " + b"x" * 40000 + b"\r\n", 431)]:
+        s.raw(s.packet(padded, headers, extra=extra), code, late=20000)
     s.raw(s.packet(obj, good, chunks=True), split=True)
     s.raw(s.packet(obj, good, chunks=True)[:-2] + b"Host: duplicate\r\n\r\n", 400)
     for value in (b"{", b"[]", b"null", b'{"id":"test"}', b"{}\n{}", b"\xff", b'{"id":1,"id":2}'):

@@ -31,6 +31,7 @@ constexpr auto invalid=INVALID_SOCKET;
 inline bool retry()noexcept{const int e=WSAGetLastError();return e==WSAEWOULDBLOCK||e==WSAEINTR;}
 inline bool nonblocking(Handle fd)noexcept{u_long flag=1;return !ioctlsocket(fd,FIONBIO,&flag);}
 inline void closeFd(Handle fd)noexcept{closesocket(fd);}
+inline void endOutput(Handle fd)noexcept{::shutdown(fd,SD_SEND);}
 inline int waitSocket(Handle fd,bool output,int timeout=40)noexcept{
  WSAPOLLFD p{fd,short(output?POLLWRNORM:POLLRDNORM),0};
  return WSAPoll(&p,1,timeout);
@@ -48,6 +49,7 @@ inline bool nonblocking(Handle fd)noexcept{
  return true;
 }
 inline void closeFd(Handle fd)noexcept{::close(fd);}
+inline void endOutput(Handle fd)noexcept{::shutdown(fd,SHUT_WR);}
 inline int waitSocket(Handle fd,bool output,int timeout=40)noexcept{
  pollfd p{fd,short(output?POLLOUT:POLLIN),0};
  return poll(&p,1,timeout);
@@ -112,6 +114,20 @@ struct Socket {
    if(n==0||!retry()||waitSocket(fd,true)<0)return false;
   }
   return bytes.empty();
+ }
+ // A refusal can be sent before the whole request was read. Closing with
+ // unread input makes TCP reset the connection, and the peer may lose the
+ // reply. End our side, then discard a bounded rest until the peer closes.
+ template<class Valid>void discardRest(Valid valid)const{
+  endOutput(fd);
+  std::array<char,4096> chunk{};std::size_t total=0;
+  const auto until=Clock::now()+1s;
+  while(total<=maxWire&&valid()&&Clock::now()<until){
+   const auto n=recv(fd,chunk.data(),static_cast<int>(chunk.size()),0);
+   if(n>0){total+=std::size_t(n);continue;}
+   if(n==0||!retry()||waitSocket(fd,false)<0)break;
+  }
+  selected_text::erase(chunk.data(),chunk.size());
  }
 };
 inline std::string nonce(){
