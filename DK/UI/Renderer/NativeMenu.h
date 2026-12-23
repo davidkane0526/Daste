@@ -409,7 +409,10 @@ class NativeMenu {
    BOOL reader=FALSE;if(SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0)&&reader)return fallback(1);
    MONITORINFO mi{};mi.cbSize=sizeof(mi);POINT pt{x,y};
    if(!GetMonitorInfoW(MonitorFromPoint(pt,MONITOR_DEFAULTTONEAREST),&mi))return fallback(2);
-   popupWidth_=px(fitLabels_?fitMinimum_:240);popupHeight_=px(12);rows_.clear();
+   popupWidth_=px(fitLabels_?fitMinimum_:240);
+   // Both margins round up at 125 % and 175 %; px(12) is then a pixel short
+   // and layoutRows() drops the last row.
+   popupHeight_=2*px(6);rows_.clear();
    for(auto& e:entries_){
      MEASUREITEMSTRUCT a{};a.CtlType=ODT_MENU;a.itemData=reinterpret_cast<ULONG_PTR>(&e);if(!measure(owner,&a))return fallback(3);
      popupWidth_=(std::max)(popupWidth_,static_cast<int>(a.itemWidth)+px(12));popupHeight_+=static_cast<int>(a.itemHeight);
