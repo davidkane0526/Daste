@@ -28,6 +28,8 @@ const wchar_t* settingName(int i){
  {L"MCP over HTTP",L"Client setup",L"Listen address",L"Local port",L"Access token",L"Connection status",L"Local STDIO",L"Share one item"},
  {L"iPhone wireless sync",L"Setup wizard / pair iPhone",L"Send to iPhone",L"Receive from iPhone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect / prepare developer service",L"Back to secure sync"}};
  static_assert(std::size(names)==std::size(settingsTabs));
+ // Modes 3 and 8 edit the glass style's own surface color here, so the row has its name.
+ if(settingsPage==appearancePage&&i==7&&glassStyleDrawn())return L"Surface color strength";
  if(settingsPage==mcpPage&&i==0&&mcpHttpActive())return L"HTTP + STDIO";
  if(settingsPage==iphoneSyncPage&&i==6)return language?L"重连、DDI 与诊断":L"Reconnect, DDI & diagnostics";
  if(settingsPage==iphoneSyncPage&&i==7)return language?L"返回设备同步":L"Back to device sync";
@@ -115,7 +117,7 @@ void toggleCapture(HWND hwnd){
  busy=false;
 }
 const wchar_t* materialName(int mode){
- const wchar_t* names[]={L"Solid",L"Mica Glass",L"Mica Alt Glass",L"Desktop Acrylic",L"Aero Glass",L"Gaussian Blur",L"Liquid Glass",L"Alpha Transparency",L"Persistent live Acrylic"};
+ const wchar_t* names[]={L"Solid",L"Mica",L"Mica Alt",L"Desktop acrylic",L"Aero glass",L"Gaussian Blur",L"Liquid glass",L"Transparent",L"Persistent acrylic"};
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
 void choosePopupGlassEdge(HWND hwnd){
@@ -139,7 +141,7 @@ void choosePopupGlassEdge(HWND hwnd){
 // which would redraw every card on each step of a slider.
 void previewGlassStyle(){glassStyle.normalize();applyGlassStyleSetting();}
 std::wstring glassParameterTitle(){
- return materialMode==8?(language==1?L"\u5e38\u9a7b\u6bdb\u73bb\u7483\u53c2\u6570":L"Persistent glass parameters"):(language==1?L"\u4e9a\u514b\u529b\u53c2\u6570":L"Acrylic parameters");
+ return materialMode==8?(language==1?L"\u5e38\u9a7b\u4e9a\u514b\u529b\u53c2\u6570":L"Persistent acrylic parameters"):(language==1?L"\u684c\u9762\u4e9a\u514b\u529b\u53c2\u6570":L"Desktop acrylic parameters");
 }
 void chooseGlassStyle(HWND hwnd){
  if(!glassStyleDrawn())return;
@@ -225,7 +227,7 @@ void previewStyleFill(HWND,int value){glassStyle.fill=value;previewGlassStyle();
 void chooseOpacity(HWND hwnd){
  if(glassStyleDrawn()){ // these materials carry their own surface color
   const int old=glassStyle.fill;
-  const auto title=themedMaterialLabel(tr(L"Background opacity"));const int value=chooseRange(hwnd,title.c_str(),old,0,100,L"%",previewStyleFill);
+  const auto title=themedMaterialLabel(tr(L"Surface color strength"));const int value=chooseRange(hwnd,title.c_str(),old,0,100,L"%",previewStyleFill);
   previewStyleFill(hwnd,value<0?old:value);if(value>=0)saveGlassStyle();
   InvalidateRect(hwnd,nullptr,FALSE);
   return;

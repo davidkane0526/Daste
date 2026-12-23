@@ -4,7 +4,15 @@
 int main(){
  assert(std::wcscmp(dk::translate(L"Use theme background color",true),L"\u4f7f\u7528\u4e3b\u9898\u80cc\u666f\u8272")==0);
  assert(std::wcscmp(dk::translate(L"Background color...",true),L"\u80cc\u666f\u989c\u8272\u2026")==0);
- assert(std::wcscmp(dk::translate(L"Liquid Glass",true),L"\u6db2\u6001\u73bb\u7483")==0);
+ // Material and parameter names shared with DKMaterial (docs/backend-matrix.md there).
+ assert(std::wcscmp(dk::translate(L"Mica",true),L"\u4e91\u6bcd")==0);
+ assert(std::wcscmp(dk::translate(L"Mica Alt",true),L"\u4e91\u6bcd Alt")==0);
+ assert(std::wcscmp(dk::translate(L"Desktop acrylic",true),L"\u684c\u9762\u4e9a\u514b\u529b")==0);
+ assert(std::wcscmp(dk::translate(L"Aero glass",true),L"Aero \u73bb\u7483")==0);
+ assert(std::wcscmp(dk::translate(L"Liquid glass",true),L"\u6db2\u6001\u73bb\u7483")==0);
+ assert(std::wcscmp(dk::translate(L"Transparent",true),L"\u7eaf\u900f\u660e")==0);
+ assert(std::wcscmp(dk::translate(L"Persistent acrylic",true),L"\u5e38\u9a7b\u4e9a\u514b\u529b")==0);
+ assert(std::wcscmp(dk::translate(L"Surface color strength",true),L"\u5e95\u8272\u6d53\u5ea6")==0);
  assert(dk::searchHitPosition(5,2,2,false)==2&&dk::searchHitPosition(5,2,2,true)==4);
  assert(dk::searchHitPosition(5,4,2,true)==5&&dk::searchHitPosition(5,99,2,true)==5);
  assert(dk::searchHitPosition(0,0,1,true)==0&&dk::searchHitPosition(5,2,0xffffffffu,true)==5);
