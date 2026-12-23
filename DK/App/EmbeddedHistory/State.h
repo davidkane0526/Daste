@@ -8,7 +8,7 @@ dk::UiStyle uiStyle;
 dk::UiConfigWatch uiWatch;
 dk::UiRemoteWorker remoteUi;
 dk::NativeUpdateSession nativeUpdate;
-bool updateView=false;int updateSelection=0;float updateDisplay=0.f;
+bool updateView=false,updateKeyboard=false;int updateSelection=0;float updateDisplay=0.f;
 dk::UiRemoteStatus remoteStatus=dk::UiRemoteStatus::idle;
 bool remoteAuto=true,remoteManual=false;int remoteHighwater=0,nativeAvailable=-1;
 HWINEVENTHOOK foregroundHook=nullptr;

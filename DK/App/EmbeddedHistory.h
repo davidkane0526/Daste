@@ -34,6 +34,7 @@
 #pragma comment(lib,"dwmapi.lib")
 #include "../UI/Layout/CardLayout.h"
 #include "../UI/Layout/PanelGeometry.h"
+#include "../UI/Layout/UpdateGeometry.h"
 #include "../UI/Layout/UiConfigWatch.h"
 #include "../UI/Layout/UiRemoteUpdate.h"
 #include "../UI/Layout/NativeUpdater.h"

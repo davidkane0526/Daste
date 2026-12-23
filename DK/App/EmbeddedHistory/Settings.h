@@ -29,7 +29,7 @@ const wchar_t* settingName(int i){
  {L"iPhone wireless sync",L"Setup wizard / pair iPhone",L"Send to iPhone",L"Receive from iPhone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect / prepare developer service",L"Back to secure sync"}};
  static_assert(std::size(names)==std::size(settingsTabs));
  // Modes 3 and 8 edit the glass style's own surface color here, so the row has its name.
- if(settingsPage==appearancePage&&i==7&&glassStyleDrawn())return L"Surface color strength";
+ if(settingsPage==appearancePage&&i==7&&glassStyleDrawn())return tr(L"Surface color strength");
  if(settingsPage==mcpPage&&i==0&&mcpHttpActive())return L"HTTP + STDIO";
  if(settingsPage==iphoneSyncPage&&i==6)return language?L"重连、DDI 与诊断":L"Reconnect, DDI & diagnostics";
  if(settingsPage==iphoneSyncPage&&i==7)return language?L"返回设备同步":L"Back to device sync";

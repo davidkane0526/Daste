@@ -81,13 +81,12 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      
 }
 void drawUpdate(float w,float h){
- const UpdateGeometry g(w,h);
+ const dk::UpdateGeometry g(w,h);
  const auto left=g.left,right=g.right;
- renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,right-88,g.top+25),palette.foreground);
+ renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,right-88,g.top+g.header),palette.foreground);
  auto card=D2D1::RectF(left,g.cardTop,right,g.cardBottom);
  renderer.rounded(card,10,palette.card);
  if(highContrast)renderer.insetOutline(card,10,palette.line,1);
- renderer.label(L"Alpha "+std::to_wstring(dk::programVersion),D2D1::RectF(left+14,g.cardTop+5,right-14,g.cardTop+27),palette.ink,true);
  auto detail=nativeStatusText();
  const int phase=nativeUpdate.phase();
  if(phase){
@@ -96,9 +95,12 @@ void drawUpdate(float w,float h){
    if(phase==2&&nativeUpdate.total())detail+=L"  "+std::to_wstring(nativeUpdate.percent())+L"%";
    if(phase==5&&!nativeUpdate.error().empty())detail=nativeUpdate.error();
  }else if(remoteStatus==dk::UiRemoteStatus::checking)detail=tr(L"Checking updates");
- renderer.label(detail,D2D1::RectF(left+14,g.cardTop+26,right-14,g.cardBottom-4),palette.cardMuted);
+ // Two lines, centered as a block; a failure message starts higher so it can wrap.
+ const float textTop=g.cardTop+(phase==5?4.f:(std::max)(2.f,(g.cardBottom-g.cardTop-44)/2));
+ renderer.label(L"Alpha "+std::to_wstring(dk::programVersion),D2D1::RectF(left+g.pad,textTop,g.textRight,textTop+23),palette.ink,true);
+ renderer.label(detail,D2D1::RectF(left+g.pad,textTop+24,g.textRight,g.cardBottom-(nativeUpdate.running()?7:2)),palette.cardMuted);
  if(nativeUpdate.running()){
-   const float x=left+14,y=g.cardBottom-5,width=right-left-28;
+   const float x=left+g.pad,y=g.cardBottom-5,width=right-left-g.pad*2;
    renderer.rounded(D2D1::RectF(x,y,x+width,y+2),1,palette.toolbar);
    const float fraction=phase==2&&nativeUpdate.total()?updateDisplay:phase>=3?1.f:0.f;
    if(fraction>0)renderer.rounded(D2D1::RectF(x,y,x+width*fraction,y+2),1,palette.selection);
@@ -113,10 +115,12 @@ void drawUpdate(float w,float h){
    const auto r=g.action(i);const auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    const bool enabled=(!nativeUpdate.running()||(!nativeUpdate.installing()&&(i==0||i==5)))&&(i!=2||nativeAvailable>dk::programVersion);
    const bool emphasized=enabled&&i==primary;
-   if(i)renderer.rounded(rect,7,emphasized?palette.selection:palette.card,enabled?1.f:.65f);
-   if(enabled&&i==updateSelection)renderer.insetOutline(rect,7,emphasized?palette.ink:palette.selection,1.f);
+   // Buttons inside the version card need a fill that differs from the card.
+   renderer.rounded(rect,8,emphasized?palette.selection:g.wide&&(i==1||i==2)?dk::blendRgb(palette.card,palette.foreground,.1f):palette.card,enabled?1.f:.65f);
+   if(highContrast)renderer.insetOutline(rect,8,palette.line,1);
+   if(enabled&&i==updateSelection&&(updateKeyboard||highContrast))renderer.insetOutline(rect,8,emphasized?palette.ink:palette.selection,1.f);
    auto title=std::wstring(updateActionName(i));
-   if(i==3)title+=L"  /  "+std::wstring(tr(remoteAuto?L"On":L"Off"));
+   if(i==3)title+=std::wstring(language==1?L"\uff1a":L": ")+std::wstring(tr(remoteAuto?L"On":L"Off"));
    renderer.centered(title,rect,emphasized&&!highContrast?0x151619:enabled?palette.foreground:palette.muted);
  }
 }

@@ -242,26 +242,8 @@ const wchar_t* remoteStatusText(){
 const wchar_t* updateActionName(int i){
  const wchar_t* names[]={L"Back",L"Check updates",L"Download and install",L"Automatic UI updates",L"Restore previous UI",L"Open GitHub Releases"};return tr(names[i]);
 }
-struct UpdateGeometry {
- float left,right,top,cardTop,cardBottom,buttonTop,row;
- UpdateGeometry(float w,float h){
-   left=(std::max)(16.f,(w-720.f)/2);right=w-left;
-   top=dk::PanelGeometry(w,h).cardTop;
-   cardTop=top+30;
-   cardBottom=cardTop+(std::max)(45.f,(std::min)(68.f,h-top-96.f));
-   buttonTop=cardBottom+8;
-   row=(std::max)(20.f,(std::min)(32.f,(h-buttonTop-14.f)/2));
- }
- dk::PanelRect action(int i)const{
-   if(i==0)return {right-76,top,right,top+25};
-   const int columns=i<=2?2:3,index=i<=2?i-1:i-3;
-   const float width=(right-left-8*(columns-1))/columns;
-   const float x=left+index*(width+8),y=buttonTop+(i<=2?0:row+6);
-   return {x,y,x+width,y+row};
- }
-};
-dk::PanelRect updateActionRect(float w,float h,int i){return UpdateGeometry(w,h).action(i);}
-void updateCenter(HWND hwnd){updateView=true;updateSelection=nativeAvailable>dk::programVersion?2:1;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+dk::PanelRect updateActionRect(float w,float h,int i){return dk::UpdateGeometry(w,h).action(i);}
+void updateCenter(HWND hwnd){updateView=true;updateKeyboard=false;updateSelection=nativeAvailable>dk::programVersion?2:1;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void updateAction(HWND hwnd,int i){
  if(i<0||i>5)return;
  if(nativeUpdate.running()&&i!=0&&i!=5)return;
