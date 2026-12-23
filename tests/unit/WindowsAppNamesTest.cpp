@@ -113,7 +113,12 @@ int main(){
 
  // The real catalog builds in the background and never blocks a lookup.
  auto first=Catalog::get().current();
- auto built=Catalog::get().current(std::chrono::milliseconds(60000));
+ // Lookups run on the capture thread: copies made during a wait would be lost.
+ const auto asked=std::chrono::steady_clock::now();
+ Catalog::get().current();Catalog::get().current(true);
+ assert(std::chrono::steady_clock::now()-asked<std::chrono::milliseconds(100));
+ auto built=Catalog::get().current();
+ for(int i=0;i<1200&&!built;++i){Sleep(50);built=Catalog::get().current();}
  assert(built);(void)first;
 
  assert(RegDeleteTreeW(HKEY_CURRENT_USER,regBase.c_str())==ERROR_SUCCESS);

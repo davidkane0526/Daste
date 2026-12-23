@@ -76,10 +76,14 @@ public:
   image.resize(size);for(auto& c:image)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+32);
   const auto key=image+L"|"+aumid;
   {std::lock_guard guard(namesLock_);if(auto it=names_.find(key);it!=names_.end())return it->second;}
-  auto index=dk::appnames::Catalog::get().current(std::chrono::milliseconds(2500));
-  std::wstring name=index?dk::appnames::nameForProcess(*index,image,aumid):std::wstring{};
-  if(name.empty()&&index){ // newly installed software: rebuild once, in the background
-   if(auto fresh=dk::appnames::Catalog::get().current(std::chrono::milliseconds(0),true);fresh&&fresh!=index)name=dk::appnames::nameForProcess(*fresh,image,aumid);
+  // Never wait here: this is the thread that reads the clipboard, and copies
+  // made during a wait are lost. Until the catalog is ready, leave the name
+  // out, which also keeps the name already stored for this program.
+  const auto index=dk::appnames::Catalog::get().current();
+  if(!index)return {};
+  std::wstring name=dk::appnames::nameForProcess(*index,image,aumid);
+  if(name.empty()){ // newly installed software: rebuild once, in the background
+   if(auto fresh=dk::appnames::Catalog::get().current(true);fresh&&fresh!=index)name=dk::appnames::nameForProcess(*fresh,image,aumid);
   }
   const bool known=!name.empty();
   if(!known)name=dk::executableDisplayName(image.c_str());

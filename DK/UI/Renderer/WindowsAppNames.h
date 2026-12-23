@@ -14,7 +14,6 @@
 #include <appmodel.h>
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -309,9 +308,9 @@ inline std::wstring nameForFile(const Index& index,const std::wstring& exe){
 }
 
 // Process-wide catalog, built once in the background and refreshed after
-// software changes. Lookups never block the UI; capture may wait briefly.
+// software changes. Lookups never wait for it.
 class Catalog{
- std::mutex lock_;std::condition_variable ready_;
+ std::mutex lock_;
  std::shared_ptr<const Index> index_;bool building_=false;
  std::chrono::steady_clock::time_point built_{};
  void start(){
@@ -323,18 +322,17 @@ class Catalog{
     try{next=std::make_shared<Index>(buildIndex(defaultRoots()));}catch(...){next=std::make_shared<Index>();}
     if(SUCCEEDED(com))CoUninitialize();
     {std::lock_guard guard(lock_);index_=std::move(next);building_=false;built_=std::chrono::steady_clock::now();}
-    ready_.notify_all();
    }).detach();
   }catch(...){building_=false;}
  }
 public:
  // Never destroyed: the builder thread may outlive static destruction.
  static Catalog& get(){static Catalog* catalog=new Catalog;return *catalog;}
- std::shared_ptr<const Index> current(std::chrono::milliseconds wait=std::chrono::milliseconds(0),bool refreshIfOld=false){
-  std::unique_lock guard(lock_);
+ // Null until the first build finishes; callers must not wait for it.
+ std::shared_ptr<const Index> current(bool refreshIfOld=false){
+  std::lock_guard guard(lock_);
   if(!index_)start();
   else if(refreshIfOld&&std::chrono::steady_clock::now()-built_>std::chrono::minutes(3))start();
-  if(!index_&&wait.count()>0)ready_.wait_for(guard,wait,[&]{return index_!=nullptr;});
   return index_;
  }
 };
