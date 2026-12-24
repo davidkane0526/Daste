@@ -195,6 +195,16 @@ class ProtocolTest(unittest.TestCase):
         probe.ask_status(link, self.sync)
         self.assertEqual(self.clipboard.texts, ["once"])
 
+    def test_catch_up_drops_only_what_the_phone_already_had(self):
+        for text, flags, expected in (("a", 0, ["a"]), ("a", 2, ["a"]), ("b", 2, ["a", "b"]), ("b", 0, ["a", "b", "b"])):
+            self.sync.handle(probe.CLIP, bytes([flags]) + text.encode())
+            self.assertEqual(self.clipboard.texts, expected)
+        self.connect()
+        self.sync.pc_copied("c")
+        self.assertTrue(until(lambda: self.sync.sent == 1))
+        self.sync.handle(probe.CLIP, b"\2c")
+        self.assertEqual(self.clipboard.texts, ["a", "b", "b"])
+
     def test_new_connection_replaces_the_old_one(self):
         _, first = self.connect()
         self.connect()
@@ -225,7 +235,7 @@ elif args[0] == "shell":
 '''
 GETPROP = '#!/bin/sh\ncase "$1" in *sdk) echo ${FAKE_SDK:-34} ;; *) echo SERIAL ;; esac\n'
 # Keeps the arguments a real app_process shows in /proc, so stopping it is tested too.
-APP_PROCESS = '#!/bin/sh\nunset JAVA_TOOL_OPTIONS  # its notice would come before the port\nexec java -cp "$FAKE_CLASSES" daste.clip.FakeHelperMain "$FAKE_PHONE/daste" daste.clip.Main "$2"\n'
+APP_PROCESS = '#!/bin/sh\nunset JAVA_TOOL_OPTIONS  # its notice would come before the port\nexec java -cp "$FAKE_CLASSES" daste.clip.FakeHelperMain "$FAKE_PHONE/daste" "$4" daste.clip.Main\n'
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in phone needs a POSIX shell")
@@ -246,7 +256,7 @@ class CommandTest(unittest.TestCase):
                 java.nio.file.Files.write(d.resolve("pid"), (ProcessHandle.current().pid() + "").getBytes());
                 System.setIn(new java.io.InputStream() { public int read() throws java.io.IOException {
                     try { Thread.sleep(60000); } catch (InterruptedException e) { } return -1; } });
-                FakeHelper.main(new String[] { secret }); } }""")
+                FakeHelper.main(new String[] { secret, a[1] }); } }""")
         subprocess.run(["javac", "-cp", CLASSES, "-d", CLASSES, str(main)], check=True, stderr=subprocess.DEVNULL)
         self.phone_dir = self.root / "daste"
         environment = {"FAKE_PHONE": str(self.root), "FAKE_CLASSES": CLASSES}
@@ -296,6 +306,22 @@ class CommandTest(unittest.TestCase):
         code, out, err = self.command("stress", "--count", "10")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("10 of 10 stored", out)
+
+    def test_killed_helper_is_started_again(self):
+        phone = probe.Phone(str(self.root / "adb"))
+        phone.start_helper()
+        self.addCleanup(phone.clean)
+        first = phone.connect_new()
+        first.close()
+        pid = int((self.phone_dir / "pid").read_text())
+        self.assertTrue(phone.helper_alive())
+        phone.resume().close()
+        self.assertEqual(int((self.phone_dir / "pid").read_text()), pid)
+        os.kill(pid, 9)
+        self.assertTrue(until(lambda: not self.running(pid)))
+        self.assertFalse(phone.helper_alive())
+        phone.resume().close()
+        self.assertNotEqual(int((self.phone_dir / "pid").read_text()), pid)
 
     def test_old_android(self):
         with mock.patch.dict(os.environ, FAKE_SDK="29"):

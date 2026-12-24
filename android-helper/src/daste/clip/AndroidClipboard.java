@@ -18,9 +18,12 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
     private final Context context;
     private final ClipboardManager manager;
 
-    private Listener listener;
+    // Held over a whole write, so read() never sees half of one.
+    private final Object writing = new Object();
     private String lastWritten;
     private long lastWrittenMs;
+
+    private Listener listener;
     private int events;
     private int ownEvents;
     private int emptyReads;
@@ -49,32 +52,24 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
             ++events;
             target = listener;
         }
-        if (isOwnClip()) {
-            synchronized (this) {
-                ++ownEvents;
-            }
-            return;
-        }
         target.changed();
     }
 
-    /** True when the clipboard still holds what write() put there. */
-    private boolean isOwnClip() {
-        String expected;
-        long age;
-        synchronized (this) {
-            expected = lastWritten;
-            age = System.currentTimeMillis() - lastWrittenMs;
-        }
-        ClipData clip = expected == null ? null : get();
-        if (clip == null || clip.getItemCount() != 1
-                || !expected.contentEquals(String.valueOf(clip.getItemAt(0).getText()))) {
-            return false;
-        }
-        // The same words copied by hand later are a new clip. Some builds may
-        // drop the label, so shortly after a write the text alone is enough.
+    /**
+     * True for text that came from the PC. Events arrive late, so the clip may
+     * already be a newer write than the one that caused the event. A copy by
+     * hand has another label. Some builds may drop labels, so shortly after a
+     * write the same text is enough.
+     */
+    private boolean isOwn(ClipData clip) {
         ClipDescription description = clip.getDescription();
-        return age < 2000 || (description != null && LABEL.contentEquals(String.valueOf(description.getLabel())));
+        return description != null && LABEL.contentEquals(String.valueOf(description.getLabel()))
+                || holds(clip, lastWritten) && System.currentTimeMillis() - lastWrittenMs < 2000;
+    }
+
+    private static boolean holds(ClipData clip, String text) {
+        return clip != null && text != null && clip.getItemCount() == 1
+                && text.contentEquals(String.valueOf(clip.getItemAt(0).getText()));
     }
 
     private ClipData get() {
@@ -88,7 +83,18 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
 
     @Override
     public Clip read() {
-        ClipData clip = get();
+        ClipData clip;
+        boolean own;
+        synchronized (writing) {
+            clip = get();
+            own = clip != null && isOwn(clip);
+        }
+        if (own) {
+            synchronized (this) {
+                ++ownEvents;
+            }
+            return Clip.OWN;
+        }
         if (clip == null || clip.getItemCount() == 0) {
             synchronized (this) {
                 ++emptyReads;
@@ -117,17 +123,17 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
             extras.putBoolean(EXTRA_IS_SENSITIVE, true);
             clip.getDescription().setExtras(extras);
         }
-        synchronized (this) {
+        synchronized (writing) {
             lastWritten = text;
             lastWrittenMs = System.currentTimeMillis();
+            try {
+                manager.setPrimaryClip(clip);
+            } catch (RuntimeException e) {
+                failed("write", e);
+                return Wire.SET_REFUSED;
+            }
+            return holds(get(), text) ? Wire.SET_OK : Wire.SET_NOT_STORED;
         }
-        try {
-            manager.setPrimaryClip(clip);
-        } catch (RuntimeException e) {
-            failed("write", e);
-            return Wire.SET_REFUSED;
-        }
-        return isOwnClip() ? Wire.SET_OK : Wire.SET_NOT_STORED;
     }
 
     private synchronized void failed(String what, RuntimeException e) {

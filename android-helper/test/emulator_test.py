@@ -100,7 +100,7 @@ class Emulator:
             self.expect(lambda: self.sync.sent == before + 1, f"text {index} was not stored")
             slowest = max(slowest, time.monotonic() - begin)
         time.sleep(3)
-        assert len(self.clipboard.texts) == seen and not self.sync.echoes, "the phone sent our own text back"
+        assert len(self.clipboard.texts) == seen and not self.sync.echoes, f"the phone sent our own text back: {len(self.clipboard.texts) - seen} old, {self.sync.echoes} latest"
         return f"slowest {slowest * 1000:.0f} ms"
 
     def sensitive(self):
@@ -132,27 +132,45 @@ class Emulator:
             self.phone.shell("dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP")
         return f"{awake.strip()}, deep {idle}"
 
-    def adbd_restart(self):
-        """same helper process after adbd restarts"""
+    def copy_later(self, seconds, text):
+        """Copy on the phone without keeping an adb connection."""
+        self.phone.shell(f"(sleep {seconds}; CLASSPATH={OTHER} app_process /system/bin daste.clip.OtherProgram copy "
+                         f"{text.encode().hex()}) </dev/null >/dev/null 2>&1 &")
+
+    def missed(self, text):
+        count = len(self.clipboard.texts)
         pid = self.link.info["pid"]
+        self.link = self.phone.resume()
+        self.thread = probe.start_pump(self.link, self.sync)
+        self.expect(lambda: self.clipboard.texts[count:] == [text], "the missed copy did not arrive")
+        self.both_ways()
+        return self.link.info["pid"] == pid
+
+    def connection_lost(self):
+        """connection lost while copying: same helper, copy arrives later"""
+        self.copy_later(4, "copied while away 1")
+        subprocess.run(["adb", "kill-server"], check=True)
+        self.thread.join(20)
+        assert not self.thread.is_alive(), "the connection is still there"
+        time.sleep(8)
+        subprocess.run(["adb", "wait-for-device"], check=True, timeout=60)
+        assert self.missed("copied while away 1"), "the helper was started again"
+
+    def adbd_restart(self):
+        """adbd restarted: helper started again if needed, copy arrives later"""
+        print("cgroups:", self.phone.shell(f"cat /proc/{self.link.info['pid']}/cgroup /proc/$(pidof adbd)/cgroup 2>&1; true"))
         if "cannot run as root" in self.phone.run("root"):
             raise Skip("this image has no adb root, which is how the test restarts adbd")
         self.thread.join(20)
         assert not self.thread.is_alive(), "the connection survived, so adbd did not restart"
         self.phone.run("wait-for-device", timeout=60)
-        self.other_while_away = "copied while away"
         time.sleep(2)
         self.phone.run("unroot")
         time.sleep(3)
         self.phone.run("wait-for-device", timeout=60)
-        user = self.phone.shell("id -u")
-        self.other("copy", self.other_while_away.encode().hex())
-        count = len(self.clipboard.texts)
-        self.connect()
-        assert self.link.info["pid"] == pid, "the helper was killed"
-        self.expect(lambda: self.clipboard.texts[count:] == [self.other_while_away], "the missed copy did not arrive")
-        self.both_ways()
-        return f"adb shell uid {user}"
+        self.other("copy", b"copied while away 2".hex())
+        same = self.missed("copied while away 2")
+        return f"adb shell uid {self.phone.shell('id -u')}, " + ("helper survived" if same else "helper was killed and started again")
 
     def cleans_up(self):
         """stops and leaves nothing behind"""
@@ -180,7 +198,8 @@ def main():
     emulator = Emulator(phone)
     rows, failed = [], False
     for check in (emulator.starts, emulator.phone_to_pc, emulator.pc_to_phone, emulator.fifty, emulator.sensitive,
-                  emulator.image, emulator.app_in_front, emulator.screen_off, emulator.adbd_restart, emulator.cleans_up):
+                  emulator.image, emulator.app_in_front, emulator.screen_off, emulator.connection_lost,
+                  emulator.adbd_restart, emulator.cleans_up):
         try:
             result, detail = "PASS", check() or ""
         except Skip as reason:

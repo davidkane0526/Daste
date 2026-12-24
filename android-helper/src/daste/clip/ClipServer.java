@@ -45,10 +45,12 @@ final class ClipServer implements ClipboardPort.Listener {
     private long lastClipMs;
     private long lastSeenMs = System.currentTimeMillis();
 
-    ClipServer(byte[] secret, ClipboardPort clipboard, Control control) {
+    /** catchUp: this process replaces one that was killed, so a copy may have been missed. */
+    ClipServer(byte[] secret, ClipboardPort clipboard, Control control, boolean catchUp) {
         this.secret = secret.clone();
         this.clipboard = clipboard;
         this.control = control;
+        this.changedWhileAway = catchUp;
         clipboard.listen(this);
     }
 
@@ -66,11 +68,14 @@ final class ClipServer implements ClipboardPort.Listener {
                 return;
             }
         }
-        sendCurrentClip(session);
+        sendCurrentClip(session, 0);
     }
 
-    private void sendCurrentClip(Session session) {
+    private void sendCurrentClip(Session session, int flags) {
         ClipboardPort.Clip clip = clipboard.read();
+        if (clip == ClipboardPort.Clip.OWN) {
+            return;
+        }
         if (clip.text == null) {
             session.queue(Wire.NOTE, ascii(clip.reason));
             return;
@@ -81,7 +86,7 @@ final class ClipServer implements ClipboardPort.Listener {
             return;
         }
         byte[] body = new byte[1 + text.length];
-        body[0] = (byte) (clip.sensitive ? Wire.FLAG_SENSITIVE : 0);
+        body[0] = (byte) (flags | (clip.sensitive ? Wire.FLAG_SENSITIVE : 0));
         System.arraycopy(text, 0, body, 1, text.length);
         synchronized (this) {
             lastClipMs = System.currentTimeMillis();
@@ -139,7 +144,7 @@ final class ClipServer implements ClipboardPort.Listener {
                 old.close();
             }
             if (catchUp) {
-                sendCurrentClip(session);
+                sendCurrentClip(session, Wire.FLAG_CATCH_UP);
             }
             while (handle(session, Wire.read(in))) {
                 // handled

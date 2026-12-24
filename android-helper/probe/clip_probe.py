@@ -33,6 +33,7 @@ import time
 HELLO, AUTH, READY, CLIP, SET, ACK, PING, PONG, QUIT, NOTE, REENABLE, STATUS = range(1, 13)
 VERSION = 1
 FLAG_SENSITIVE = 1
+FLAG_CATCH_UP = 2
 MAX_TEXT = 64 * 1024
 MAX_FRAME = MAX_TEXT + 64
 SET_RESULTS = {0: "ok", 1: "refused by the phone", 2: "accepted but not stored", 3: "invalid text"}
@@ -117,6 +118,7 @@ class Sync:
         self.lock = threading.Lock()
         self.from_phone = (b"", 0.0)
         self.to_phone = (b"", 0.0)
+        self.phone_holds = b""  # hash of the last text known to be on the phone
         self.sequence = 0
         self.waiting = {}  # sequence -> (hash, sent at)
         self.unsent = None  # newest PC text while the phone is away
@@ -181,8 +183,9 @@ class Sync:
                 if self.fresh(self.to_phone, digest):
                     self.echoes += 1
                     return
-                if self.fresh(self.from_phone, digest):
-                    return  # sent again after a reconnect
+                if body[0] & FLAG_CATCH_UP and digest == self.phone_holds:
+                    return  # nothing was copied while the phone was away
+                self.phone_holds = digest
                 self.from_phone = (digest, time.monotonic())
                 self.to_phone = (b"", 0.0)
             text = data.decode("utf-8", "replace")
@@ -194,6 +197,8 @@ class Sync:
             sequence, result = struct.unpack(">IB", body)
             with self.lock:
                 sent = self.waiting.pop(sequence, None)
+                if sent and result == 0:
+                    self.phone_holds = sent[0]
             if sent:
                 self.sent += result == 0
                 ms = (time.monotonic() - sent[1]) * 1000
@@ -386,7 +391,17 @@ class Phone:
                    "if tr '\\0' ' ' </proc/$p/cmdline 2>/dev/null | grep -q daste.clip.Main; then kill $p; fi ;; esac; "
                    f"rm -f {PHONE_DIR}/pid")
 
-    def start_helper(self):
+    def helper_alive(self):
+        return self.shell(f"tr '\\0' ' ' </proc/$(cat {PHONE_DIR}/pid)/cmdline 2>/dev/null | grep -c daste.clip.Main; true") == "1"
+
+    def resume(self):
+        """Connect again. Android kills the helper when it restarts adbd, so it may need a new start."""
+        if self.helper_alive():
+            return self.connect()
+        self.start_helper(catch_up=True)
+        return self.connect_new()
+
+    def start_helper(self, catch_up=False):
         if not JAR.is_file():
             raise ProbeError(f"{JAR} is missing; run build.py")
         digest = hashlib.sha256(JAR.read_bytes()).hexdigest()
@@ -404,7 +419,7 @@ class Phone:
         # Through stdin: other shell processes can read command lines.
         self.shell(f"umask 077; rm -f {PHONE_DIR}/secret; cat > {PHONE_DIR}/secret", data=self.secret.hex().encode())
         self.shell(f"cd {PHONE_DIR}; CLASSPATH={remote} setsid app_process /system/bin daste.clip.Main {self.name} "
-                   f"</dev/null >{PHONE_DIR}/log 2>&1 &")
+                   f"{'catchup' if catch_up else ''} </dev/null >{PHONE_DIR}/log 2>&1 &")
 
     def connect(self):
         if self.port:
@@ -527,7 +542,9 @@ def command_stress(phone, args):
 def command_sync(phone, _args):
     clipboard = WindowsClipboard()
     sync = Sync(clipboard, report=lambda line: print(time.strftime("%H:%M:%S ") + line, flush=True))
-    thread = start_pump(phone.connect_new(), sync)
+    link = phone.connect_new()
+    pid = link.info.get("pid")
+    thread = start_pump(link, sync)
     print("Connected. Copy text on either side. Ctrl+C stops.")
     lost, retry = None, 0.0
     while True:
@@ -542,9 +559,11 @@ def command_sync(phone, _args):
             elif now >= retry:
                 try:
                     if phone.find_again():
-                        link = phone.connect()
+                        link = phone.resume()
+                        again = "same helper" if link.info.get("pid") == pid else "helper started again"
+                        pid = link.info.get("pid")
                         thread = start_pump(link, sync)
-                        sync.report(f"reconnected after {now - lost:.0f} s, same helper process {link.info.get('pid')}")
+                        sync.report(f"reconnected after {time.monotonic() - lost:.0f} s, {again}")
                         lost = None
                 except IdentityError:
                     raise
@@ -571,6 +590,10 @@ def command_reenable(phone, _args):
         try:
             if not phone.find_again():
                 continue
+            if not phone.helper_alive():
+                print("The phone stopped the helper together with wireless debugging, so it could not switch it on again.\n"
+                      "Try once more with USB debugging also on; that may keep the helper running.")
+                return
             link = phone.connect()
         except IdentityError:
             raise

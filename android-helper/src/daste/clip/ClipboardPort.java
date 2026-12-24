@@ -6,7 +6,10 @@ interface ClipboardPort {
     final class Clip {
         final String text;      // null when there is nothing Daste can sync
         final boolean sensitive;
-        final String reason;    // why text is null, never clipboard content
+        final String reason;    // why text is null, never clipboard content; null for OWN
+
+        /** The PC's own text, still there. */
+        static final Clip OWN = new Clip(null, false, null);
 
         Clip(String text, boolean sensitive, String reason) {
             this.text = text;
@@ -16,7 +19,7 @@ interface ClipboardPort {
     }
 
     interface Listener {
-        /** Something other than this helper changed the clipboard. */
+        /** The clipboard changed, perhaps by our own write. */
         void changed();
     }
 

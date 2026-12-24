@@ -21,7 +21,7 @@ public final class FakeHelper implements ClipServer.Control, ClipboardPort {
     private volatile Socket client;
 
     public static void main(String[] args) throws Exception {
-        new FakeHelper().run(hex(args[0]));
+        new FakeHelper().run(hex(args[0]), args.length > 1 && args[1].equals("catchup"));
     }
 
     static byte[] hex(String s) {
@@ -32,8 +32,8 @@ public final class FakeHelper implements ClipServer.Control, ClipboardPort {
         return out;
     }
 
-    private void run(byte[] secret) throws Exception {
-        final ClipServer server = new ClipServer(secret, this, this);
+    private void run(byte[] secret, boolean catchUp) throws Exception {
+        final ClipServer server = new ClipServer(secret, this, this, catchUp);
         final ServerSocket listening = new ServerSocket(0, 4, InetAddress.getLoopbackAddress());
         System.out.println(listening.getLocalPort());
         System.out.flush();

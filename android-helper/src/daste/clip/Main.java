@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Started by Daste over adb, never installed:
- *   CLASSPATH=/data/local/tmp/daste/daste-clip.jar app_process /system/bin daste.clip.Main SOCKET
+ *   CLASSPATH=/data/local/tmp/daste/daste-clip.jar app_process /system/bin daste.clip.Main SOCKET [catchup]
  * It listens on an abstract local socket, not on the network.
  */
 public final class Main implements ClipServer.Control {
@@ -49,10 +49,10 @@ public final class Main implements ClipServer.Control {
                 android.system.Os.setgid(SHELL_UID);
                 android.system.Os.setuid(SHELL_UID);
             }
-            if (args.length != 1 || !args[0].matches("daste-clip-[0-9a-f]{16}")) {
+            if (args.length < 1 || !args[0].matches("daste-clip-[0-9a-f]{16}")) {
                 throw new IllegalArgumentException("socket name");
             }
-            new Main().run(args[0]);
+            new Main().run(args[0], args.length > 1 && args[1].equals("catchup"));
             Looper.loop();
         } catch (Throwable e) {
             log("fatal", e);
@@ -60,10 +60,10 @@ public final class Main implements ClipServer.Control {
         }
     }
 
-    private void run(String name) throws Exception {
+    private void run(String name, boolean catchUp) throws Exception {
         byte[] secret = readSecret();
         ShellContext context = ShellContext.create();
-        final ClipServer server = new ClipServer(secret, new AndroidClipboard(context), this);
+        final ClipServer server = new ClipServer(secret, new AndroidClipboard(context), this, catchUp);
         final LocalServerSocket listening = new LocalServerSocket(name);
         writePid();
         log("ready", null);

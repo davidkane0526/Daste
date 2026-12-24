@@ -32,6 +32,7 @@ final class Wire {
     static final int STATUS = 12;   // PC asks (empty); phone answers with info lines
 
     static final int FLAG_SENSITIVE = 1;
+    static final int FLAG_CATCH_UP = 2; // read after a reconnect, maybe already known to the PC
 
     static final int SET_OK = 0;
     static final int SET_REFUSED = 1;    // the system threw
