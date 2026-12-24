@@ -17,6 +17,7 @@ target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads daste_mcp_h
   uxtheme imm32 comdlg32 winmm dxgi d3d11 d3dcompiler shlwapi uuid)
 option(DASTE_ENABLE_PCH "Experimental STL-only PCH for the desktop application" OFF)
 option(DASTE_PROFILE_COMPILE "MSVC compilation timing diagnostics (local experiments)" OFF)
+option(DASTE_ENABLE_LTCG "Whole-program optimization (/GL, /LTCG) of the Release application" ON)
 set(DASTE_MSVC_COMPILE_JOBS "2" CACHE STRING "Parallel MSVC source compilations inside Daste (Visual Studio generator)")
 if(NOT DASTE_MSVC_COMPILE_JOBS MATCHES "^[1-9][0-9]*$")
   message(FATAL_ERROR "DASTE_MSVC_COMPILE_JOBS must be a positive integer")
@@ -40,6 +41,12 @@ if(MSVC)
     target_compile_options(Daste PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Bt+> $<$<COMPILE_LANGUAGE:CXX>:/d2cgsummary>)
   endif()
   target_link_options(Daste PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
+  # Only Daste's own sources: the static libraries are shared with the tests,
+  # which link without /LTCG. Other configurations keep their faster link.
+  if(DASTE_ENABLE_LTCG)
+    target_compile_options(Daste PRIVATE $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>)
+    target_link_options(Daste PRIVATE $<$<CONFIG:Release>:/LTCG> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
+  endif()
   add_custom_command(TARGET Daste POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:Daste>" "${CMAKE_BINARY_DIR}/Testing/Temporary/symbols/Daste.pdb" VERBATIM)
