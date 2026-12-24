@@ -11,6 +11,9 @@ dk::NativeUpdateSession nativeUpdate;
 bool updateView=false,updateKeyboard=false;int updateSelection=0;float updateDisplay=0.f;
 dk::UiRemoteStatus remoteStatus=dk::UiRemoteStatus::idle;
 bool remoteAuto=true,remoteManual=false;int remoteHighwater=0,nativeAvailable=-1;
+// Program channel only; UI bundles are shared by both channels.
+dk::UpdateChannel updateChannel=dk::UpdateChannel::stable;bool nativeBeta=false;
+constexpr int updateActionCount=7;
 HWINEVENTHOOK foregroundHook=nullptr;
 unsigned modalDepth=0;
 unsigned uiRevision=0;std::string uiLastText;

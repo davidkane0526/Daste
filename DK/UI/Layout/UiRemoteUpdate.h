@@ -45,13 +45,16 @@ inline bool getUiHttps(const wchar_t* host,const wchar_t* path,size_t cap,bool r
  output.swap(result);return true;
 }
 enum class UiRemoteStatus{idle,checking,current,ready,error,applied,rolledBack,paused};
-struct UiRemoteResult {UiRemoteStatus status=UiRemoteStatus::error;UiManifest manifest;std::string bytes;int nativeVersion=-1;};
-inline UiRemoteResult fetchUiRemote(int highwater){
- UiRemoteResult result;std::string raw;
+struct UiRemoteResult {UiRemoteStatus status=UiRemoteStatus::error;UiManifest manifest;std::string bytes;int nativeVersion=-1;bool nativeBeta=false;UpdateChannel channel=UpdateChannel::stable;};
+inline UiRemoteResult fetchUiRemote(int highwater,UpdateChannel channel){
+ UiRemoteResult result;result.channel=channel;std::string raw;
  // A failure in one channel must not hide the result from the other.
  std::string nativeRaw;int native=0;
 #ifdef DASTE_STANDALONE_VERSION
- if(getUiHttps(remoteManifestHost,standaloneManifestPath,64,false,nativeRaw)&&parseStandaloneVersion(nativeRaw,native))result.nativeVersion=native;
+ int stable=-1,beta=-1;
+ if(getUiHttps(remoteManifestHost,standaloneManifestPath,64,false,nativeRaw)&&parseStandaloneVersion(nativeRaw,native))stable=native;
+ if(channel==UpdateChannel::beta){std::string betaRaw;if(getUiHttps(remoteManifestHost,betaManifestPath,64,false,betaRaw)&&parseBetaVersion(betaRaw,native))beta=native;}
+ const auto target=programTarget(channel,stable,beta,programVersion);result.nativeVersion=target.version;result.nativeBeta=target.beta;
 #else
  if(getUiHttps(remoteManifestHost,nativeManifestPath,64,false,nativeRaw)&&parseNativeVersion(nativeRaw,native))result.nativeVersion=native;
 #endif
@@ -69,13 +72,14 @@ class UiRemoteWorker {
  ULONGLONG last_=0;
 public:
  bool pending(){std::lock_guard<std::mutex> lock(shared_->mutex);return shared_->running||shared_->done;}
- bool request(int highwater,bool manual=false){
+ bool request(int highwater,UpdateChannel channel,bool manual=false){
   auto s=shared_;std::lock_guard<std::mutex> lock(s->mutex);
   if(s->running||s->done)return false;
   auto now=GetTickCount64();if(!manual&&last_&&now-last_<900000)return false;
   last_=now;s->running=true;
-  try{std::thread([s,highwater]{
-    UiRemoteResult result;try{result=fetchUiRemote(highwater);}catch(...){}
+  try{std::thread([s,highwater,channel]{
+    UiRemoteResult result;try{result=fetchUiRemote(highwater,channel);}catch(...){}
+    result.channel=channel;
     std::lock_guard<std::mutex> guard(s->mutex);s->result=std::move(result);s->running=false;s->done=true;
   }).detach();}catch(...){s->running=false;return false;}
   return true;

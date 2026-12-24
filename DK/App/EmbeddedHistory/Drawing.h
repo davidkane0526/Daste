@@ -83,7 +83,7 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
 void drawUpdate(float w,float h){
  const dk::UpdateGeometry g(w,h);
  const auto left=g.left,right=g.right;
- renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,right-88,g.top+g.header),palette.foreground);
+ renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,g.action(6).left-8,g.top+g.header),palette.foreground);
  auto card=D2D1::RectF(left,g.cardTop,right,g.cardBottom);
  renderer.rounded(card,10,palette.card);
  if(highContrast)renderer.insetOutline(card,10,palette.line,1);
@@ -111,7 +111,7 @@ void drawUpdate(float w,float h){
    }
  }
  const int primary=nativeAvailable>dk::programVersion?2:1;
- for(int i=0;i<6;++i){
+ for(int i=0;i<updateActionCount;++i){
    const auto r=g.action(i);const auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    const bool enabled=(!nativeUpdate.running()||(!nativeUpdate.installing()&&(i==0||i==5)))&&(i!=2||nativeAvailable>dk::programVersion);
    const bool emphasized=enabled&&i==primary;

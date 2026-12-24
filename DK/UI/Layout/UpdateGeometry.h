@@ -4,7 +4,7 @@ namespace dk {
 // Software update page. Paint, pointer dispatch and accessibility share these bounds.
 // Actions: 0 back, 1 check, 2 download, 3 automatic UI updates, 4 restore UI, 5 releases.
 struct UpdateGeometry {
- static constexpr float header=28.f,gap=10.f,pad=16.f,primaryWidth=148.f;
+ static constexpr float header=28.f,gap=10.f,pad=16.f,primaryWidth=148.f,channelWidth=120.f;
  bool wide=false;
  float left=0,right=0,top=0,cardTop=0,cardBottom=0,buttonTop=0,row=0,textRight=0;
  UpdateGeometry(float w,float h)noexcept{
@@ -23,6 +23,8 @@ struct UpdateGeometry {
  }
  PanelRect action(int i)const noexcept{
   if(i==0)return {right-76,top,right,top+header};
+  // Channel selector sits beside Back, in the header, at every width.
+  if(i==6)return {right-84-channelWidth,top,right-84,top+header};
   if(wide&&i<=2){
    const float height=(std::min)(34.f,cardBottom-cardTop-14),y=(cardTop+cardBottom-height)/2;
    const float x=right-pad-primaryWidth*(3-i)-8*(2-i);

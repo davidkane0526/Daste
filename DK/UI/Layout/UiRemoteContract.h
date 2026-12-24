@@ -28,8 +28,12 @@ inline bool parseNativeVersion(std::string_view text,int& out) noexcept{
 // Zero means no independent release has been published. Do not interpret a
 // legacy program manifest as a standalone upgrade.
 inline constexpr wchar_t standaloneManifestPath[]=L"/davidkane0526/Daste/main/ui/daste-release.txt";
-inline bool parseStandaloneVersion(std::string_view text,int& out)noexcept{
- constexpr std::string_view prefix="DASTE-STANDALONE 1 ";
+// Beta builds share the same increasing version numbers, tags and packages, but
+// are advertised only here. Installations that never opted in do not read it.
+inline constexpr wchar_t betaManifestPath[]=L"/davidkane0526/Daste/main/ui/daste-beta.txt";
+enum class UpdateChannel:int{stable=0,beta=1};
+inline constexpr UpdateChannel updateChannelFrom(long value)noexcept{return value==1?UpdateChannel::beta:UpdateChannel::stable;}
+inline bool parseChannelVersion(std::string_view text,std::string_view prefix,int& out)noexcept{
  if(text.substr(0,prefix.size())!=prefix)return false;
  text.remove_prefix(prefix.size());
  if(!text.empty()&&text.back()=='\n')text.remove_suffix(1);
@@ -38,6 +42,18 @@ inline bool parseStandaloneVersion(std::string_view text,int& out)noexcept{
  int n=0;for(char c:text){if(c<'0'||c>'9')return false;n=n*10+c-'0';}
  if(n!=0&&n<167)return false;
  out=n;return true;
+}
+inline bool parseStandaloneVersion(std::string_view text,int& out)noexcept{return parseChannelVersion(text,"DASTE-STANDALONE 1 ",out);}
+inline bool parseBetaVersion(std::string_view text,int& out)noexcept{return parseChannelVersion(text,"DASTE-BETA 1 ",out);}
+struct ProgramTarget {int version=-1;bool beta=false;};
+// Inputs are -1 when a pointer could not be fetched or validated. The beta
+// channel follows whichever pointer is higher, so it never misses a newer
+// stable build. A missing beta pointer is not reported as "up to date".
+inline constexpr ProgramTarget programTarget(UpdateChannel channel,int stable,int beta,int installed)noexcept{
+ if(channel==UpdateChannel::stable)return {stable,false};
+ if(beta<0)return {stable>installed?stable:-1,false};
+ if(beta>stable&&beta>0)return {beta,true};
+ return {stable,false};
 }
 inline std::wstring nativeReleaseUrl(int n){
  if(n<=0||n>9999)return {};

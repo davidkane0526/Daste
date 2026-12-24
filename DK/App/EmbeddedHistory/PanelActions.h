@@ -205,7 +205,7 @@ void reloadUiStyle(HWND hwnd,bool initial=false){
 void requestRemoteUi(HWND hwnd,bool manual=false){
  if(!manual&&!remoteAuto)return;
  if(manual){remoteManual=true;SetPropW(hwnd,L"Daste.RemoteManualRequested",reinterpret_cast<HANDLE>(INT_PTR(1)));}
- if(remoteUi.request(remoteHighwater,manual)||remoteUi.pending()){
+ if(remoteUi.request(remoteHighwater,updateChannel,manual)||remoteUi.pending()){
    remoteStatus=dk::UiRemoteStatus::checking;SetTimer(hwnd,remoteResultTimer,250,nullptr);InvalidateRect(hwnd,nullptr,FALSE);
  }else if(manual){remoteManual=false;remoteStatus=dk::UiRemoteStatus::error;InvalidateRect(hwnd,nullptr,FALSE);}
 }
@@ -214,7 +214,9 @@ void completeRemoteUi(HWND hwnd){
  dk::UiRemoteResult result;if(!remoteUi.take(result)){if(!remoteUi.pending())KillTimer(hwnd,remoteResultTimer);return;}
  KillTimer(hwnd,remoteResultTimer);
  bool allowed=remoteAuto||remoteManual;remoteManual=false;
- if(allowed)nativeAvailable=result.nativeVersion;
+ // The channel changed while this check was in flight: ask the selected one.
+ if(allowed&&result.channel!=updateChannel){requestRemoteUi(hwnd,true);return;}
+ if(allowed){nativeAvailable=result.nativeVersion;nativeBeta=result.nativeBeta;}
  remoteStatus=allowed?result.status:dk::UiRemoteStatus::paused;
  if(allowed&&result.status==dk::UiRemoteStatus::ready&&dk::newerUi(result.manifest,remoteHighwater)){
    dk::UiStyle candidate;
@@ -232,20 +234,22 @@ void completeRemoteUi(HWND hwnd){
  InvalidateRect(hwnd,nullptr,FALSE);refreshAccess(hwnd);
 }
 std::wstring nativeStatusText(){
- if(nativeAvailable>dk::programVersion)return std::wstring(tr(L"Program update available"))+L" Alpha "+std::to_wstring(nativeAvailable);
+ if(nativeAvailable>dk::programVersion)return std::wstring(tr(L"Program update available"))+L" Alpha "+std::to_wstring(nativeAvailable)+(nativeBeta?L" "+std::wstring(tr(L"Beta")):L"");
  if(nativeAvailable<=0)return tr(L"Program version not verified");
+ if(updateChannel==dk::UpdateChannel::stable&&nativeAvailable<dk::programVersion)return tr(L"Newer than stable; waiting for the next stable version");
  return tr(L"Program up to date");
 }
 const wchar_t* remoteStatusText(){
  switch(remoteStatus){case dk::UiRemoteStatus::checking:return tr(L"Checking updates");case dk::UiRemoteStatus::current:return tr(L"UI up to date");case dk::UiRemoteStatus::applied:return tr(L"UI updated");case dk::UiRemoteStatus::error:return tr(L"Update failed");case dk::UiRemoteStatus::rolledBack:return tr(L"Rolled back");case dk::UiRemoteStatus::paused:return tr(L"Paused");default:return tr(L"Check updates");}
 }
 const wchar_t* updateActionName(int i){
+ if(i==6)return tr(updateChannel==dk::UpdateChannel::beta?L"Channel: Beta":L"Channel: Stable");
  const wchar_t* names[]={L"Back",L"Check updates",L"Download and install",L"Automatic UI updates",L"Restore previous UI",L"Open GitHub Releases"};return tr(names[i]);
 }
 dk::PanelRect updateActionRect(float w,float h,int i){return dk::UpdateGeometry(w,h).action(i);}
 void updateCenter(HWND hwnd){updateView=true;updateKeyboard=false;updateSelection=nativeAvailable>dk::programVersion?2:1;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void updateAction(HWND hwnd,int i){
- if(i<0||i>5)return;
+ if(i<0||i>=updateActionCount)return;
  if(nativeUpdate.running()&&i!=0&&i!=5)return;
  if(nativeUpdate.installing())return;
  if(i==0){updateView=false;refreshAccess(hwnd);}
@@ -261,6 +265,16 @@ void updateAction(HWND hwnd,int i){
    if(remoteAuto){SetTimer(hwnd,remoteCheckTimer,900000,nullptr);requestRemoteUi(hwnd);}else{KillTimer(hwnd,remoteCheckTimer);remoteStatus=dk::UiRemoteStatus::paused;}}
  else if(i==4){remoteAuto=remoteManual=false;dk::panel::PanelProfile::SetProfileLong(L"DasteUiAutoUpdate",0);KillTimer(hwnd,remoteCheckTimer);
    if(dk::rollbackUiBundle(dk::uiDirectory())){reloadUiStyle(hwnd);remoteStatus=dk::UiRemoteStatus::rolledBack;}else remoteStatus=dk::UiRemoteStatus::error;}
+ else if(i==6){
+   const bool beta=updateChannel!=dk::UpdateChannel::beta;
+   if(beta&&prompt(hwnd,tr(L"Receive beta versions? They arrive earlier and may be unstable. Switching back does not downgrade: the installed beta stays until a newer stable version is released."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+   if(nativeUpdate.running())return;
+   dk::panel::PanelProfile::SetProfileLong(L"DasteUpdateChannel",beta?1:0);
+   if(dk::panel::PanelProfile::GetProfileLong(L"DasteUpdateChannel",0)!=(beta?1:0)){prompt(hwnd,tr(L"The update channel could not be saved."),L"Daste",MB_OK|MB_ICONWARNING);return;}
+   updateChannel=beta?dk::UpdateChannel::beta:dk::UpdateChannel::stable;
+   // Never offer a version that was found on the previous channel.
+   nativeAvailable=-1;nativeBeta=false;requestRemoteUi(hwnd,true);refreshAccess(hwnd);
+ }
  else if(i==5)ShellExecuteW(hwnd,L"open",L"https://github.com/davidkane0526/Daste/releases",nullptr,nullptr,SW_SHOWNORMAL);
  InvalidateRect(hwnd,nullptr,FALSE);
 }

@@ -25,10 +25,10 @@ int main(){
  // Update page: every action stays inside the panel and none overlap; wide panels put 1 and 2 in the card.
  for(float w:{360.f,631.f,632.f,929.f,930.f,1920.f})for(float h:{300.f,360.f,440.f,600.f}){
   dk::UpdateGeometry g(w,h);assert(g.wide==(w>=632));assert(g.cardBottom-g.cardTop>=44&&g.textRight-g.left-g.pad>=200);
-  for(int i=0;i<6;++i){auto r=g.action(i);assert(r.left>=g.left-.01f&&r.right<=g.right+.01f&&r.right-r.left>=76&&r.bottom-r.top>=20&&r.bottom<=h);
+  for(int i=0;i<7;++i){auto r=g.action(i);assert(r.left>=g.left-.01f&&r.right<=g.right+.01f&&r.right-r.left>=76&&r.bottom-r.top>=20&&r.bottom<=h);
    if(g.wide&&(i==1||i==2))assert(r.top>g.cardTop&&r.bottom<g.cardBottom&&r.left>g.textRight);
    else assert(r.bottom<=g.cardTop||r.top>=g.cardBottom);
-   for(int j=i+1;j<6;++j){auto q=g.action(j);assert(r.right<=q.left||q.right<=r.left||r.bottom<=q.top||q.bottom<=r.top);}}
+   for(int j=i+1;j<7;++j){auto q=g.action(j);assert(r.right<=q.left||q.right<=r.left||r.bottom<=q.top||q.bottom<=r.top);}}
  }
  assert(dk::panelHeightPixels(1040,1080,96,0)==360);assert(dk::panelHeightPixels(1040,1080,120,0)==360);assert(dk::panelHeightPixels(1040,1080,120,360)==450);assert(dk::panelHeightPixels(1040,1080,96,240)==240);
  auto sr=dk::PanelGeometry(1280).search;auto small=dk::searchBounds(sr,0);assert(small.right==sr.right&&small.right-small.left==92);assert(dk::searchBounds(sr,1).left==sr.left);

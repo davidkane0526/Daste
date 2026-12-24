@@ -328,7 +328,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot){auto i=first+slot;add(-1000-static_cast<LONG>(i),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==boardSelection?STATE_SYSTEM_SELECTED:0),grid.tile(slot),boardTitle(i));if(i==boardSelection)result.focused=static_cast<LONG>(result.items.size());}
    add(-206,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.prev(),L"Previous board page");add(-207,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.next(),L"Next board page");
  }else if(settingsOpen){
-   if(updateView){for(int i=0;i<6;++i)add(-401-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeUpdate.installing()||(nativeUpdate.running()&&i!=0&&i!=5)||(i==2&&nativeAvailable<=dk::programVersion))?STATE_SYSTEM_UNAVAILABLE:0),updateActionRect(w,clientHeight(hwnd),i),updateActionName(i));result.focused=updateSelection+1;return result;}
+   if(updateView){for(int i=0;i<updateActionCount;++i)add(-401-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((nativeUpdate.installing()||(nativeUpdate.running()&&i!=0&&i!=5)||(i==2&&nativeAvailable<=dk::programVersion))?STATE_SYSTEM_UNAVAILABLE:0),updateActionRect(w,clientHeight(hwnd),i),updateActionName(i));result.focused=updateSelection+1;return result;}
    if(settingsIndexOpen){
      for(int i=0;i<publicSettingsCount;++i)add(-700-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==settingsIndexSelection?STATE_SYSTEM_SELECTED:0),categoryRect(w,clientHeight(hwnd),i),tr(settingsTabs[publicSettingsPages[i]]));
      add(-305,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[4],tr(L"Settings"));

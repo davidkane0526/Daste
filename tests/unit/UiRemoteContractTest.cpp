@@ -11,6 +11,24 @@ int main(){
  assert(dk::parseStandaloneVersion("DASTE-STANDALONE 1 0\n",v)&&v==0);
  assert(dk::parseStandaloneVersion("DASTE-STANDALONE 1 186\r\n",v)&&v==186);
  for(auto s:{"DASTE-NATIVE 1 167","DASTE-STANDALONE 1 166","DASTE-STANDALONE 1 0167","DASTE-STANDALONE 2 167","DASTE-STANDALONE 1 10000","DASTE-STANDALONE 1 167\nextra"})assert(!dk::parseStandaloneVersion(s,v)&&v==186);
+ // Beta pointer: separate path and prefix, so neither file can stand in for the other.
+ assert(std::wstring(dk::betaManifestPath)==L"/davidkane0526/Daste/main/ui/daste-beta.txt");
+ assert(dk::parseBetaVersion("DASTE-BETA 1 0\n",v)&&v==0);assert(dk::parseBetaVersion("DASTE-BETA 1 231\r\n",v)&&v==231);
+ for(auto s:{"DASTE-STANDALONE 1 232","DASTE-BETA 1 166","DASTE-BETA 1 0232","DASTE-BETA 2 232","DASTE-BETA 1 10000","DASTE-BETA 1 232\nextra","DASTE-BETA 1 "})assert(!dk::parseBetaVersion(s,v)&&v==231);
+ assert(!dk::parseStandaloneVersion("DASTE-BETA 1 232",v)&&v==231);
+ using dk::UpdateChannel;
+ assert(dk::updateChannelFrom(0)==UpdateChannel::stable&&dk::updateChannelFrom(1)==UpdateChannel::beta&&dk::updateChannelFrom(2)==UpdateChannel::stable&&dk::updateChannelFrom(-1)==UpdateChannel::stable);
+ auto target=[](UpdateChannel c,int stable,int beta,int installed,int version,bool isBeta){const auto t=dk::programTarget(c,stable,beta,installed);return t.version==version&&t.beta==isBeta;};
+ assert(target(UpdateChannel::stable,229,231,229,229,false)); // stable never sees a beta
+ assert(target(UpdateChannel::stable,-1,231,229,-1,false));
+ assert(target(UpdateChannel::beta,229,231,229,231,true));
+ assert(target(UpdateChannel::beta,232,231,231,232,false));   // stable overtook the beta
+ assert(target(UpdateChannel::beta,231,231,229,231,false));   // promoted beta
+ assert(target(UpdateChannel::beta,229,0,229,229,false));     // no beta published yet
+ assert(target(UpdateChannel::beta,-1,231,229,231,true));
+ assert(target(UpdateChannel::beta,-1,0,229,-1,false));
+ assert(target(UpdateChannel::beta,230,-1,229,230,false));    // beta pointer unavailable
+ assert(target(UpdateChannel::beta,229,-1,229,-1,false));
  dk::UiManifest m;
  const std::string hash(64,'a');
  auto valid=std::string("{\"version\":1,\"native\":34,\"revision\":2,\"size\":200,\"sha256\":\"")+hash+"\"}";

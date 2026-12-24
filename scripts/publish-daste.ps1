@@ -1,21 +1,35 @@
-param([Parameter(Mandatory=$true)][string]$VerifiedDirectory)
+# stable: publish the packages only; ui/daste-release.txt is promoted separately.
+# beta: publish the packages, then advance ui/daste-beta.txt. Never touches stable.
+param([Parameter(Mandatory=$true)][string]$VerifiedDirectory,[ValidateSet('stable','beta')][string]$Channel='stable')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REPOSITORY -ne 'davidkane0526/Daste' -or $env:GITHUB_REF -ne 'refs/heads/main'){throw 'Only fixed main CI may publish'}
-$tag='v0.1.0-alpha.229'
+$tag='v0.1.0-alpha.230'
+$version=[int]($tag -split '\.')[-1]
 $expected=$env:GITHUB_SHA
 $main=(& gh api "repos/$env:GITHUB_REPOSITORY/branches/main" --jq .commit.sha).Trim()
 if($LASTEXITCODE -or $main -ne $expected -or (& git rev-parse HEAD).Trim() -ne $expected){throw 'main advanced, rerun from verified current source'}
-# Keep the existing channel live until the published assets pass the previous updater.
-function Assert-PreviousChannel {
- $path='ui/daste-release.txt'
- $old=(& gh api "repos/$env:GITHUB_REPOSITORY/contents/$($path)?ref=main" | ConvertFrom-Json)
- if($LASTEXITCODE -or [Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($old.content)).Trim() -ne 'DASTE-STANDALONE 1 228'){throw 'Expected the unchanged Alpha 228 channel'}
+# Both channels share one increasing version sequence. Neither pointer may move
+# while these assets are being published.
+function Read-Pointer([string]$Path,[string]$Prefix){
+ $file=(& gh api "repos/$env:GITHUB_REPOSITORY/contents/$($Path)?ref=main" | ConvertFrom-Json)
+ if($LASTEXITCODE){throw "Cannot read update channel: $Path"}
+ $text=[Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($file.content)).Trim()
+ if($text -cnotmatch ('\A'+[regex]::Escape($Prefix)+' (0|[1-9][0-9]{0,3})\z')){throw "Malformed update channel: $Path"}
+ return [pscustomobject]@{version=[int]$Matches[1];sha=$file.sha}
 }
-Assert-PreviousChannel
+function Read-Channels {
+ return [pscustomobject]@{stable=(Read-Pointer 'ui/daste-release.txt' 'DASTE-STANDALONE 1');beta=(Read-Pointer 'ui/daste-beta.txt' 'DASTE-BETA 1')}
+}
+$before=Read-Channels
+if($before.stable.version -lt 1 -or $version -le $before.stable.version -or $version -le $before.beta.version){throw "Alpha $version must be newer than stable $($before.stable.version) and beta $($before.beta.version)"}
+function Assert-PreviousChannel {
+ $now=Read-Channels
+ if($now.stable.sha -cne $before.stable.sha -or $now.beta.sha -cne $before.beta.sha){throw 'An update channel changed during publication'}
+}
 $refs=(& gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | ConvertFrom-Json)
 if($LASTEXITCODE -or @($refs | Where-Object { $_.ref -eq "refs/tags/$tag" }).Count){throw 'Cannot verify absence of release tag; never overwrite'}
 $out=New-Item -ItemType Directory -Path build/native-release
-foreach($name in @('Daste-alpha229-win-x64.zip','Daste-alpha229-setup-x64.exe')){
+foreach($name in @('Daste-alpha230-win-x64.zip','Daste-alpha230-setup-x64.exe')){
  $files=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter $name)
  $sums=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter "$name.sha256")
  if($files.Count -ne 1 -or $sums.Count -ne 1){throw 'Missing or ambiguous verified files'}
@@ -26,7 +40,7 @@ foreach($name in @('Daste-alpha229-win-x64.zip','Daste-alpha229-setup-x64.exe'))
 # Tie the archive to this run's executable and real live/disabled MCP probes.
 $replay='build/replay'
 $package=(Get-Content -LiteralPath "$replay/candidate-package.json" -Raw | ConvertFrom-Json)
-$archive=Join-Path $out.FullName 'Daste-alpha229-win-x64.zip'
+$archive=Join-Path $out.FullName 'Daste-alpha230-win-x64.zip'
 if($package.sha -ne $expected -or $package.zip_sha256 -ne (Get-FileHash -LiteralPath $archive).Hash){throw 'Replay is not for this exact portable package'}
 foreach($mode in @('live','disabled')){
  $proof=(Get-Content -LiteralPath "$replay/candidate-mcp-$mode.json" -Raw | ConvertFrom-Json)
@@ -65,7 +79,7 @@ try{
     if($entries[0].Length -gt 64){throw 'Invalid version or source marker'}
     $reader=[IO.StreamReader]::new($stream)
     try{$value=$reader.ReadToEnd().Trim()}finally{$reader.Dispose()}
-    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 229'}else{$expected}
+    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 230'}else{$expected}
     if($value -cne $required){throw 'Archive does not match the tested release source/version'}
    }
   }finally{$stream.Dispose()}
@@ -81,7 +95,9 @@ foreach($asset in $assets){
  Write-Host "Staging $(Split-Path $asset -Leaf) SHA256 $($verified[$asset])"
 }
 Assert-PreviousChannel
-& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title 'Daste Alpha 229 (Windows x64)' --notes-file docs/RELEASE_ALPHA229.md
+# refresh_release_index.py reads the Beta title and drops it on promotion.
+$title=if($Channel -eq 'beta'){'Daste Alpha 230 Beta (Windows x64)'}else{'Daste Alpha 230 (Windows x64)'}
+& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title $title --notes-file docs/RELEASE_ALPHA230.md
 if($LASTEXITCODE){throw 'Independent release publication failed'}
 # Verify the new prerelease against the exact tested commit and four files.
 $actual=(& gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json)
@@ -90,4 +106,15 @@ foreach($asset in $assets){$name=Split-Path $asset -Leaf;$digest='sha256:'+$veri
 $tagSha=(& gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
 if($LASTEXITCODE -or $tagSha -ne $expected){throw 'Published tag does not match the tested commit'}
 Assert-PreviousChannel
-Write-Host "Verified $tag at $expected. Alpha 228 to 229 live-updater validation is required before channel promotion."
+if($Channel -eq 'stable'){
+ Write-Host "Verified $tag at $expected. Alpha $($before.stable.version) to $version live-updater validation is required before channel promotion."
+ return
+}
+# The previous blob SHA makes this a compare-and-swap; a concurrent change fails.
+$body=@{message="Advertise Alpha $version on the beta update channel";content=[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("DASTE-BETA 1 $version"+[char]10));sha=$before.beta.sha;branch='main'} | ConvertTo-Json -Compress
+$body | & gh api --method PUT "repos/$env:GITHUB_REPOSITORY/contents/ui/daste-beta.txt" --input - | Out-Null
+if($LASTEXITCODE){throw 'Release published, but the beta channel was not advanced'}
+if((Read-Pointer 'ui/daste-beta.txt' 'DASTE-BETA 1').version -ne $version){throw 'Beta channel verification failed'}
+& python scripts/refresh_release_index.py --published-tag $tag
+if($LASTEXITCODE){throw 'Beta published and advertised; rerun Refresh release index'}
+Write-Host "Alpha $version is live on the beta channel; stable remains Alpha $($before.stable.version)."
