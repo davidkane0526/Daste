@@ -40,6 +40,10 @@ jobs:
           API: ${{ matrix.api }}
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # The runner sets XDG_CONFIG_HOME, which avdmanager follows and the emulator does not.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           "$sdkmanager" --list 2>/dev/null | grep -oE "system-images;android-$API(\.[0-9]+)?;google_apis(_ps16k)?;x86_64" | sort -u | tee images.txt
           image=$(grep -v ps16k images.txt | tail -n 1 || true)
           image=${image:-$(tail -n 1 images.txt)}
@@ -51,7 +55,9 @@ jobs:
       - name: Start the emulator
         run: |
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect >emulator.log 2>&1 &
-          if ! timeout 480 sh -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'; then
+          sleep 5
+          kill -0 $! || { cat emulator.log; exit 1; }
+          if ! timeout 300 sh -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'; then
             tail -n 50 emulator.log
             exit 1
           fi
