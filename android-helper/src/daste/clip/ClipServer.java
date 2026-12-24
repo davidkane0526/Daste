@@ -42,6 +42,7 @@ final class ClipServer implements ClipboardPort.Listener {
 
     private Session current;
     private boolean changedWhileAway;
+    private long lastCopied;
     private long lastClipMs;
     private long lastSeenMs = System.currentTimeMillis();
 
@@ -75,6 +76,14 @@ final class ClipServer implements ClipboardPort.Listener {
         ClipboardPort.Clip clip = clipboard.read();
         if (clip == ClipboardPort.Clip.OWN) {
             return;
+        }
+        synchronized (this) {
+            // Android 12 and newer report one copy twice: again when they have classified the text.
+            boolean repeat = clip.time != 0 && clip.time == lastCopied;
+            lastCopied = clip.time;
+            if (repeat && flags == 0) {
+                return;
+            }
         }
         if (clip.text == null) {
             session.queue(Wire.NOTE, ascii(clip.reason));

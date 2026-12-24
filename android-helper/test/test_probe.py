@@ -136,6 +136,15 @@ class ProtocolTest(unittest.TestCase):
         self.phone("copy", "A")
         self.assertTrue(until(lambda: self.clipboard.texts == ["A", "A"]))
 
+    def test_second_event_for_one_copy(self):
+        self.connect()
+        self.phone("copy", "A")
+        self.phone("again")
+        self.phone("copy", "A")
+        self.phone("copy", "end")
+        self.assertTrue(until(lambda: self.clipboard.texts[-1:] == ["end"]))
+        self.assertEqual(self.clipboard.texts, ["A", "A", "end"])
+
     def test_wrong_pc_secret(self):
         with self.assertRaises((probe.ProbeError, OSError)):
             probe.Link(self.socket(), secrets.token_bytes(32))

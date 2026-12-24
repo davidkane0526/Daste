@@ -8,13 +8,16 @@ interface ClipboardPort {
         final boolean sensitive;
         final String reason;    // why text is null, never clipboard content; null for OWN
 
-        /** The PC's own text, still there. */
-        static final Clip OWN = new Clip(null, false, null);
+        final long time;        // when it was copied, 0 if unknown
 
-        Clip(String text, boolean sensitive, String reason) {
+        /** The PC's own text, still there. */
+        static final Clip OWN = new Clip(null, false, null, 0);
+
+        Clip(String text, boolean sensitive, String reason, long time) {
             this.text = text;
             this.sensitive = sensitive;
             this.reason = reason;
+            this.time = time;
         }
     }
 

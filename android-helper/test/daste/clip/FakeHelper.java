@@ -11,13 +11,15 @@ import java.nio.charset.StandardCharsets;
 /**
  * The real protocol code with an in-memory clipboard on a loopback TCP port,
  * so tests run on a PC. It proves nothing about Android's clipboard.
- * Commands on stdin: "copy HEX", "secret HEX", "image", "drop".
+ * Commands on stdin: "copy HEX", "secret HEX", "image", "drop",
+ * "again" (a second event for the same copy).
  */
 public final class FakeHelper implements ClipServer.Control, ClipboardPort {
     private Listener listener;
     private String text;
     private boolean sensitive;
     private boolean image;
+    private long time;
     private volatile Socket client;
 
     public static void main(String[] args) throws Exception {
@@ -76,6 +78,10 @@ public final class FakeHelper implements ClipServer.Control, ClipboardPort {
         String line;
         while ((line = in.readLine()) != null) {
             String[] words = line.split(" ");
+            if (words[0].equals("again")) {
+                listener.changed();
+                continue;
+            }
             if (words[0].equals("drop")) {
                 client.close();
                 continue;
@@ -83,6 +89,7 @@ public final class FakeHelper implements ClipServer.Control, ClipboardPort {
             synchronized (this) {
                 image = words[0].equals("image");
                 sensitive = words[0].equals("secret");
+                time++;
                 text = image ? null : new String(hex(words[1]), StandardCharsets.UTF_8);
             }
             listener.changed();
@@ -93,9 +100,9 @@ public final class FakeHelper implements ClipServer.Control, ClipboardPort {
     @Override
     public synchronized Clip read() {
         if (text != null) {
-            return new Clip(text, sensitive, null);
+            return new Clip(text, sensitive, null, time);
         }
-        return new Clip(null, false, image ? "not_text image/png" : "empty_or_denied");
+        return new Clip(null, false, image ? "not_text image/png" : "empty_or_denied", time);
     }
 
     @Override

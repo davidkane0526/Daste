@@ -100,9 +100,10 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
                 ++emptyReads;
             }
             // The system gives the same answer for "empty" and "not allowed".
-            return new Clip(null, false, "empty_or_denied");
+            return new Clip(null, false, "empty_or_denied", 0);
         }
         ClipDescription description = clip.getDescription();
+        long time = description == null ? 0 : description.getTimestamp();
         PersistableBundle extras = description == null ? null : description.getExtras();
         boolean sensitive = extras != null && extras.getBoolean(EXTRA_IS_SENSITIVE, false);
         CharSequence text = clip.getItemAt(0).getText();
@@ -110,9 +111,9 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
             String mime = description != null && description.getMimeTypeCount() > 0 ? description.getMimeType(0) : "";
             // The provider chose this string, so only a plain type name is passed on.
             boolean plain = mime != null && mime.matches("[a-z]{1,20}/[A-Za-z0-9.+*-]{1,60}");
-            return new Clip(null, sensitive, "not_text " + (plain ? mime : "unknown"));
+            return new Clip(null, sensitive, "not_text " + (plain ? mime : "unknown"), time);
         }
-        return new Clip(text.toString(), sensitive, null);
+        return new Clip(text.toString(), sensitive, null, time);
     }
 
     @Override

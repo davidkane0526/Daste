@@ -52,7 +52,8 @@ class Emulator:
         end = time.monotonic() + seconds
         while not condition():
             if time.monotonic() > end:
-                status = probe.ask_status(self.link, self.sync) if self.thread.is_alive() else "connection lost"
+                status = probe.ask_status(self.link, self.sync) if self.thread.is_alive() else {}
+                status = {key: status.get(key) for key in ("events", "own_events", "empty_reads", "last_error")}
                 raise AssertionError(f"{what}; {status}; {self.lines[-3:]}")
             time.sleep(0.01)
 
@@ -134,8 +135,8 @@ class Emulator:
 
     def copy_later(self, seconds, text):
         """Copy on the phone without keeping an adb connection."""
-        self.phone.shell(f"(sleep {seconds}; CLASSPATH={OTHER} app_process /system/bin daste.clip.OtherProgram copy "
-                         f"{text.encode().hex()}) </dev/null >/dev/null 2>&1 &")
+        self.phone.shell(f"setsid sh -c 'sleep {seconds}; CLASSPATH={OTHER} app_process /system/bin daste.clip.OtherProgram copy "
+                         f"{text.encode().hex()}' </dev/null >/dev/null 2>&1 &")
 
     def missed(self, text):
         count = len(self.clipboard.texts)
@@ -149,9 +150,11 @@ class Emulator:
     def connection_lost(self):
         """connection lost while copying: same helper, copy arrives later"""
         self.copy_later(4, "copied while away 1")
+        count = len(self.clipboard.texts)
         subprocess.run(["adb", "kill-server"], check=True)
         self.thread.join(20)
         assert not self.thread.is_alive(), "the connection is still there"
+        assert len(self.clipboard.texts) == count, "copied too early for this test"
         time.sleep(8)
         subprocess.run(["adb", "wait-for-device"], check=True, timeout=60)
         assert self.missed("copied while away 1"), "the helper was started again"
