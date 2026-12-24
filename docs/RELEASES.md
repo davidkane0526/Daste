@@ -2,6 +2,11 @@
 
 Windows x64 · [首次升级说明](RELEASE_ALPHA186.md)
 
+## [Alpha 229](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.229)
+
+- [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.229/Daste-alpha229-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.229/Daste-alpha229-setup-x64.exe.sha256)
+- [便携版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.229/Daste-alpha229-win-x64.zip) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.229/Daste-alpha229-win-x64.zip.sha256)
+
 ## [Alpha 228](https://github.com/davidkane0526/Daste/releases/tag/v0.1.0-alpha.228)
 
 - [安装版](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.228/Daste-alpha228-setup-x64.exe) · [SHA256](https://github.com/davidkane0526/Daste/releases/download/v0.1.0-alpha.228/Daste-alpha228-setup-x64.exe.sha256)
