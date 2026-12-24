@@ -42,6 +42,28 @@ def tool(name):
     return found
 
 
+def make_jar(sources, jar, android, d8, dx=None):
+    with tempfile.TemporaryDirectory() as temp:
+        classes = pathlib.Path(temp, "classes")
+        dexed = pathlib.Path(temp, "dex")
+        classes.mkdir()
+        dexed.mkdir()
+        subprocess.run([tool("javac"), "-encoding", "UTF-8", "--release", "8", "-Xlint:-options", "-g:source,lines",
+                        "-cp", str(android), "-d", str(classes), *map(str, sources)], check=True)
+        inputs = [str(p) for p in sorted(classes.rglob("*.class"))]
+        if d8:
+            command = [tool("java"), "-cp", str(d8), "com.android.tools.r8.D8", "--release", "--min-api", str(MIN_API),
+                       "--lib", str(android), "--output", str(dexed), *inputs]
+        else:
+            command = [tool("java"), "-cp", str(dx), "com.android.dx.command.Main", "--dex",
+                       f"--min-sdk-version={MIN_API}", f"--output={dexed / 'classes.dex'}", str(classes)]
+        subprocess.run(command, check=True)
+        with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as out:
+            entry = zipfile.ZipInfo("classes.dex", (1980, 1, 1, 0, 0, 0))  # same input, same jar
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            out.writestr(entry, (dexed / "classes.dex").read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--android-jar", type=pathlib.Path)
@@ -55,28 +77,9 @@ def main():
     if not android or not (d8 or args.dx):
         parser.error("set ANDROID_HOME, or pass --android-jar with --d8 or --dx")
 
-    sources = sorted((ROOT / "src").rglob("*.java"))
-    with tempfile.TemporaryDirectory() as temp:
-        classes = pathlib.Path(temp, "classes")
-        dexed = pathlib.Path(temp, "dex")
-        classes.mkdir()
-        dexed.mkdir()
-        subprocess.run([tool("javac"), "-encoding", "UTF-8", "--release", "8", "-Xlint:-options", "-g:source,lines",
-                        "-cp", str(android), "-d", str(classes), *map(str, sources)], check=True)
-        inputs = [str(p) for p in sorted(classes.rglob("*.class"))]
-        if d8:
-            command = [tool("java"), "-cp", str(d8), "com.android.tools.r8.D8", "--release", "--min-api", str(MIN_API),
-                       "--lib", str(android), "--output", str(dexed), *inputs]
-        else:
-            command = [tool("java"), "-cp", str(args.dx), "com.android.dx.command.Main", "--dex",
-                       f"--min-sdk-version={MIN_API}", f"--output={dexed / 'classes.dex'}", str(classes)]
-        subprocess.run(command, check=True)
-        args.out.mkdir(parents=True, exist_ok=True)
-        jar = args.out / "daste-clip.jar"
-        with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as out:
-            entry = zipfile.ZipInfo("classes.dex", (1980, 1, 1, 0, 0, 0))  # same input, same jar
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            out.writestr(entry, (dexed / "classes.dex").read_bytes())
+    args.out.mkdir(parents=True, exist_ok=True)
+    jar = args.out / "daste-clip.jar"
+    make_jar(sorted((ROOT / "src").rglob("*.java")), jar, android, d8, args.dx)
     digest = hashlib.sha256(jar.read_bytes()).hexdigest()
     (args.out / "daste-clip.jar.sha256").write_text(f"{digest}  daste-clip.jar\n", encoding="ascii", newline="\n")
     print(f"{jar}  {jar.stat().st_size} bytes  {digest}")

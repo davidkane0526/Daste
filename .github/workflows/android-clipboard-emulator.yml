@@ -1,0 +1,60 @@
+name: Android clipboard emulator test
+on:
+  push:
+    branches: [claude/android-adb-clipboard]
+    paths:
+      - 'android-helper/**'
+      - '.github/workflows/android-clipboard-emulator.yml'
+permissions:
+  contents: read
+concurrency:
+  group: android-clipboard-emulator
+  cancel-in-progress: true
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 android-helper/test/test_probe.py
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['30', '31', '33', '34', '35', '36', '37']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the emulator and a system image
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --list 2>/dev/null | grep -oE "system-images;android-$API(\.[0-9]+)?;google_apis(_ps16k)?;x86_64" | sort -u | tee images.txt
+          image=$(grep -v ps16k images.txt | tail -n 1 || true)
+          image=${image:-$(tail -n 1 images.txt)}
+          test -n "$image"
+          # No licence is accepted here: the runner image has already accepted the SDK licences.
+          "$sdkmanager" emulator platform-tools "$image" </dev/null >/dev/null
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name test --package "$image" --device pixel_6
+      - name: Start the emulator
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect >emulator.log 2>&1 &
+          if ! timeout 480 sh -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'; then
+            tail -n 50 emulator.log
+            exit 1
+          fi
+          sleep 20
+      - name: Test the helper on the emulator
+        run: python3 android-helper/test/emulator_test.py
