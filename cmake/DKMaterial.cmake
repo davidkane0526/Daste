@@ -11,7 +11,7 @@ if(NOT TARGET DKMaterial)
   FetchContent_Declare(
     DKMaterial
     GIT_REPOSITORY https://github.com/davidkane0526/DKMaterial.git
-    GIT_TAG        v1.3.3
+    GIT_TAG        v1.3.4
     GIT_SHALLOW    TRUE
   )
   FetchContent_MakeAvailable(DKMaterial)

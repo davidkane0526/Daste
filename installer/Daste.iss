@@ -5,7 +5,7 @@
 #error Output required
 #endif
 #ifndef NativeVersion
-#define NativeVersion "228"
+#define NativeVersion "229"
 #endif
 [Setup]
 AppId={{8B2D26BD-B7F3-4CE0-9C30-40B7E7880D04}

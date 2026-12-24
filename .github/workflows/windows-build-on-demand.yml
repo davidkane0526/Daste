@@ -2,8 +2,8 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha228:
-        description: 'Publish verified Alpha 228 prerelease (keep live update channel unchanged)'
+      publish_alpha229:
+        description: 'Publish verified Alpha 229 prerelease (keep live update channel unchanged)'
         type: boolean
         default: false
   push:
@@ -181,7 +181,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha228-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha229-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -217,21 +217,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 228 package
+      - name: Preserve verified standalone Alpha 229 package
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-alpha228-win-x64
+          name: Daste-alpha229-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/Daste-alpha228-win-x64.zip
-            build/standalone-only/Testing/Temporary/Daste-alpha228-win-x64.zip.sha256
-            build/native-installer/Daste-alpha228-setup-x64.exe
-            build/native-installer/Daste-alpha228-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha229-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha229-win-x64.zip.sha256
+            build/native-installer/Daste-alpha229-setup-x64.exe
+            build/native-installer/Daste-alpha229-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha228-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha229-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -286,15 +286,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha228:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha228]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha228))
+  publish-alpha229:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-alpha229]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_alpha229))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha228-publication
+      group: daste-alpha229-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -303,13 +303,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha228-win-x64
+          name: Daste-alpha229-win-x64
           path: build/verified
       - uses: actions/download-artifact@v4
         with:
           name: native-binary-parity
           path: build/replay
-      - name: Publish tested Alpha 228 assets (manual test prerelease)
+      - name: Publish tested Alpha 229 assets (manual test prerelease)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
