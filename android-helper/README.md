@@ -1,6 +1,6 @@
 # 安卓剪贴板同步：第一步验证（免装 app）
 
-在电脑和安卓手机之间双向传文字，手机上不装 app。这是验证用的小工具，**还没有接进 Daste**，也没有真机结果。
+在电脑和安卓手机之间双向传文字，手机上不装 app。这是验证用的小工具，**还没有接进 Daste**。安卓 11 到 17 的模拟器上测试通过，真手机还没测。
 
 做法：手机打开系统自带的“无线调试”，电脑把一个小程序放进手机的临时目录并启动，它以系统 shell 身份读写剪贴板。停止时会删掉。
 
@@ -40,9 +40,14 @@ python android-helper/probe/clip_probe.py clean      意外中断后清理手机
 
 `check` 里最要紧的几行：
 
-- `read_in_background`：系统是否允许在后台读剪贴板。
-- `suppress_read_toast`：是否能不弹“已粘贴”提示。
-- `write_secure_settings`：是否可能自动重新打开无线调试。
+- `read_in_background`：系统是否允许在后台读剪贴板。模拟器上都是 `yes`。
+- `suppress_read_toast`：是否能不弹“已粘贴”提示。模拟器上都是 `no`，所以安卓 12 起可能每次复制都弹提示。可以在手机的隐私设置里关掉“显示剪贴板访问”（各品牌叫法不同）。
+- `write_secure_settings`：是否可能自动重新打开无线调试。模拟器上都是 `yes`。
+
+## 断线之后
+
+- 只是网络断开：小程序还在手机上运行，重连后会补上断开期间最后一次复制。
+- 系统的调试服务重启：小程序会被系统一起关掉。`sync` 重连时会重新启动它，并补上最后一次复制。
 
 ## 范围与安全
 
@@ -61,9 +66,10 @@ python android-helper/probe/clip_probe.py clean      意外中断后清理手机
 | 编译手机端小程序（安卓 17 类库，最低安卓 11） | 通过 |
 | 协议测试：双向、大小限制、断线重连、防回环、身份核对 | 通过（电脑上，剪贴板和手机是模拟的） |
 | 启动、停止、清理流程 | 通过（模拟的 adb） |
+| 安卓 11、12、13、14、15、16、17 模拟器：双向传文字、连发 50 条不回传、敏感标记、图片提示、前台有应用、息屏并强制休眠 1 分钟、断线补传、调试服务重启、清理 | 通过（2026-12-24，每个版本 10 项） |
 | Windows 剪贴板读写 | NOT RUN（调用参数只用模拟库查过） |
-| 任何真手机或模拟器 | NOT RUN |
-| 息屏、换 Wi-Fi、重启后的恢复 | NOT RUN |
+| 任何真手机、各品牌系统、无线调试配对 | NOT RUN |
+| 真机长时间息屏、换 Wi-Fi、重启后的恢复 | NOT RUN |
 | `reenable` 自动重开 | NOT RUN |
 
 ## 真机要看什么
@@ -80,6 +86,8 @@ python android-helper/probe/clip_probe.py clean      意外中断后清理手机
 python android-helper/build.py             需要 Android SDK 和 JDK，生成 dist/daste-clip.jar
 python android-helper/test/test_probe.py   需要 JDK 9 或更新版本
 ```
+
+推送到这个分支时，`.github/workflows/android-clipboard-emulator.yml` 会自动跑协议测试和 7 个安卓版本的模拟器测试。模拟器是谷歌原版系统，不能代表各品牌手机。
 
 接进 Daste 时，还要改 `docs/PLATFORM_SYNC_CONTRACT.md`：它现在写着安卓不走特权后台读取、收到内容不写系统剪贴板，和这条路线冲突。
 

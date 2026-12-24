@@ -4,6 +4,7 @@ on:
     branches: [claude/android-adb-clipboard]
     paths:
       - 'android-helper/**'
+      - '!android-helper/**.md'
       - '.github/workflows/android-clipboard-emulator.yml'
 permissions:
   contents: read
