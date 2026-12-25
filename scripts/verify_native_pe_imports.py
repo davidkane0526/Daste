@@ -52,5 +52,7 @@ def imports(path):
 if __name__=="__main__":
     names=imports(sys.argv[1])
     print("Direct PE DLL imports:",", ".join(names))
+    if {"winsqlite3.dll", "sqlite3.dll", "sqlite3_d.dll", "sqlite3d.dll"}.intersection(names):
+        raise SystemExit("Daste must link SQLite statically")
     forbidden=[n for n in names if n.startswith(("mfc","mfcm","ditto","microsoft.windowsappruntime","dasteacrylicbridge","microsoft.ui.composition","microsoft.windowsappsdk")) or n in {"focus.dll","icu_loader.dll","dittoutil.dll"}]
     if forbidden: raise SystemExit("Forbidden compatibility/SDK imports: "+", ".join(forbidden))

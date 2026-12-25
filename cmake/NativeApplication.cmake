@@ -10,7 +10,7 @@ add_executable(Daste WIN32
   DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE
-  DASTE_STANDALONE_VERSION=232 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  DASTE_STANDALONE_VERSION=233 DASTE_NATIVE_BACKEND_ONLY=1 UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(Daste PRIVATE SQLite::SQLite3 Threads::Threads daste_mcp_http DKMaterial
   d2d1 dwrite user32 wtsapi32 shell32 gdi32 windowscodecs ole32 oleaut32 oleacc comctl32
   advapi32 crypt32 bcrypt ncrypt secur32 ws2_32 iphlpapi dnsapi winhttp dwmapi
@@ -44,6 +44,9 @@ if(MSVC)
   # Only Daste's own sources: the static libraries are shared with the tests,
   # which link without /LTCG. Other configurations keep their faster link.
   if(DASTE_ENABLE_LTCG)
+    if(daste_compact AND TARGET daste_sqlite)
+      target_compile_options(daste_sqlite PRIVATE $<$<CONFIG:Release>:/GL>)
+    endif()
     target_compile_options(Daste PRIVATE $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>)
     target_link_options(Daste PRIVATE $<$<CONFIG:Release>:/LTCG> $<$<CONFIG:Release>:/INCREMENTAL:NO>)
   endif()
@@ -61,13 +64,14 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llhttp/LICENSE" native_http_l
 file(READ "${dkmaterial_SOURCE_DIR}/LICENSE" native_dkmaterial_license)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" "${native_license}\n\nllhttp\n${native_http_license}\n\nDKMaterial\n${native_dkmaterial_license}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" DESTINATION . COMPONENT Native)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA232.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/RELEASE_ALPHA233.md" DESTINATION . RENAME READ-FIRST.md COMPONENT Native)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME standalone_native_package
     COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
       "-DPACKAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/standalone-package-test" "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
       "-DREQUIRE_NATIVE_PDB=${MSVC}"
+      "-DCOMPACT_RELEASE=$<AND:$<BOOL:${daste_compact}>,$<CONFIG:Release>>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/TestNativePackage.cmake")
   set_tests_properties(standalone_native_package PROPERTIES TIMEOUT 70 RUN_SERIAL TRUE)
 endif()

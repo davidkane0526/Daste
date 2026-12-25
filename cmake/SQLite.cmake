@@ -1,0 +1,20 @@
+# Compile the same SQLite source for the Windows application and its test matrix.
+option(DASTE_BUNDLED_SQLITE "Build the pinned SQLite amalgamation as a static library" ${MSVC})
+if(DASTE_BUNDLED_SQLITE)
+  include(FetchContent)
+  if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+  endif()
+  FetchContent_Declare(daste_sqlite_src
+    URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+    URL_HASH SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214)
+  FetchContent_MakeAvailable(daste_sqlite_src)
+  add_library(daste_sqlite STATIC "${daste_sqlite_src_SOURCE_DIR}/sqlite3.c")
+  target_include_directories(daste_sqlite PUBLIC "${daste_sqlite_src_SOURCE_DIR}")
+  add_library(SQLite::SQLite3 ALIAS daste_sqlite)
+  set(SQLite3_FOUND TRUE)
+elseif(WIN32 AND (DASTE_NATIVE_ONLY OR BUILD_TESTING))
+  find_package(SQLite3 REQUIRED)
+else()
+  find_package(SQLite3 QUIET)
+endif()

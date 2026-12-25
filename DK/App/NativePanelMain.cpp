@@ -1256,6 +1256,10 @@ int selfTest(bool acrylic=false){
  if(!GetTempPathW(MAX_PATH,temp)||!GetTempFileNameW(temp,L"dst",0,name))return 10;
  if(!DeleteFileW(name)||!CreateDirectoryW(name,nullptr))return 11;
  struct Cleanup{std::wstring path;~Cleanup(){std::error_code error;fs::remove_all(path,error);}} cleanup{name};
+ // Scope the smoke-test host lease to its disposable profile so the installed
+ // instance can keep running during local Release verification.
+ if(!dk::win32::setCustomProfileDirectory(name))return 11;
+ dk::win32::setIsolatedHostScope(true);
  const auto path=std::wstring(name)+L"\\History.db";
  if(!dk::win32::createStandaloneProfile(path)||dk::win32::createStandaloneProfile(path))return 12;
  dk::sync::AutoCapturePolicy policy{L"daste-smoke-"+fs::path(name).filename().wstring()+L".exe",{},false};
