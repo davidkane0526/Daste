@@ -31,6 +31,10 @@ dk::VisualProgress pageReveal,selectionReveal;
 std::size_t visualSelection=static_cast<std::size_t>(-1);
 dk::PageSelection selection;
 dk::CardDrag drag;
+// The tile under the pointer, and the clips it stands for.
+dk::CardDragImage dragImage;std::vector<std::int64_t> dragIds;
+// Inside DoDragDrop: its message loop still delivers timers and hotkeys here.
+bool oleDragging=false;
 dk::CardDrop dropTarget=dk::CardDrop::none;
 std::size_t reorderTarget=static_cast<std::size_t>(-1);
 bool reorderBefore=true;
@@ -249,7 +253,10 @@ constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,
 dk::BackgroundTaskGate databaseTaskGate;
 #ifdef DASTE_NATIVE_BACKEND_ONLY
 constexpr UINT_PTR toolTimer=529,dragFileTimer=530;
-dk::BackgroundTaskSlot<std::filesystem::path> dragFileJob{databaseTaskGate};
+// A read-only job of its own: a drop inside the panel must not wait for it.
+dk::BackgroundTaskGate cardDragGate;
+dk::BackgroundTaskSlot<dk::win32::tools::CardDragData> cardDragJob{cardDragGate};
+unsigned cardDragSerial=0,cardDragJobSerial=0;
 dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
 #endif
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};

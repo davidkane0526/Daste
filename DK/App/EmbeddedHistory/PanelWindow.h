@@ -180,6 +180,7 @@ void checkFirstFrame(HWND hwnd){
  beginOpening(hwnd);dropFirstFrame(hwnd);
  if(transition.active()&&!armFrame(hwnd,transitionTimer))settleTransition(hwnd);
 }
+void cancelDrag(HWND hwnd);
 void parkPanel(HWND hwnd){
  openAfterLoad=0;cardPressId=0;
  resetNavigation(hwnd);
@@ -187,12 +188,12 @@ void parkPanel(HWND hwnd){
  searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);dropFirstFrame(hwnd);
 }
 void requestClose(HWND hwnd){
- if(busy||databaseTaskGate.occupied()||transition.closing())return;
+ if(busy||oleDragging||databaseTaskGate.occupied()||transition.closing())return;
  if(previewEditing)return; // Preserve the draft during external focus changes.
  if(firstFrame.pending()){parkPanel(hwnd);return;} // never reached the screen
  if(previewHost)ShowWindow(previewHost,SW_HIDE);
  if(searchHost&&IsWindowVisible(searchHost)){if(GetFocus()==searchBox)SetFocus(hwnd);ShowWindow(searchHost,SW_HIDE);}
- drag.cancel();dropTarget=dk::CardDrop::none;if(GetCapture()==hwnd)ReleaseCapture();
+ cancelDrag(hwnd);
  if(!animationsAllowed()){parkPanel(hwnd);return;}
  if(transition.active())settleTransition(hwnd);
  resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);GetWindowRect(hwnd,&restingRect);
@@ -247,7 +248,7 @@ void checkFocusDismiss(HWND hwnd){
  KillTimer(hwnd,focusDismissTimer);
  if(!IsWindowVisible(hwnd)||pastePending||transition.closing())return;
  if(foregroundBelongsToPanel(hwnd))return;
- if(busy||activeMenu||modalDepth||!IsWindowEnabled(hwnd)||GetCapture()==hwnd){
+ if(busy||oleDragging||activeMenu||modalDepth||!IsWindowEnabled(hwnd)||GetCapture()==hwnd){
    SetTimer(hwnd,focusDismissTimer,100,nullptr);return;
  }
  // Do not fight another application's activation or send a paste.
@@ -269,7 +270,7 @@ void closePreview(HWND hwnd){
  setSearchVisible(hwnd,true);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
-void cancelDrag(HWND hwnd){drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();}
+void cancelDrag(HWND hwnd){drag.cancel();if(!oleDragging)dragImage.hide();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();}
 void refreshAccess(HWND hwnd){if(++accessSerial==0)++accessSerial;SetPropW(hwnd,L"Daste.AccessToken",reinterpret_cast<HANDLE>(accessSerial));NotifyWinEvent(EVENT_OBJECT_REORDER,hwnd,OBJID_CLIENT,CHILDID_SELF);}
 void closeBoards(HWND hwnd){if(!boardsOpen)return;boardsOpen=false;refreshAccess(hwnd);setSearchVisible(hwnd,true);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 std::unique_ptr<Worker> makePanelWorker(HWND hwnd,std::shared_ptr<dk::IHistoryReadSession> repository){

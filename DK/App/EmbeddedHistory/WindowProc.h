@@ -278,18 +278,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case frameMessage: motionFrame(hwnd);return 0;
  case WM_TIMER:
 #ifdef DASTE_NATIVE_BACKEND_ONLY
-   if(wp==dragFileTimer){
-    if(dragFileJob.valid()&&dragFileJob.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
-     KillTimer(hwnd,dragFileTimer);
-     auto file=dragFileJob.get();
-     const bool held=drag.active()&&GetCapture()==hwnd&&(GetAsyncKeyState(VK_LBUTTON)&0x8000);
-     cancelDrag(hwnd);
-     if(file.empty())status=language?L"此条目没有可导出的文本或图片":L"No exportable text or image";
-     else if(held&&sameDatabase()&&!transition.closing())dk::win32::tools::dragCardFile(hwnd,file);
-     busy=false;InvalidateRect(hwnd,nullptr,FALSE);
-    }
-    return 0;
-   }
+   if(wp==dragFileTimer){pollCardDrag(hwnd);return 0;}
    if(wp==toolTimer){
     if(toolJob.valid()&&toolJob.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
      KillTimer(hwnd,toolTimer);busy=false;
@@ -497,44 +486,27 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    if(settingsOpen){int tile=-1,tab=-1;auto w=clientWidth(hwnd);for(int i=0;i<settingCount();++i)if(settingRect(w,i).contains(x,y))tile=i;for(int i=0;i<settingTabCount();++i)if(settingTab(w,i).contains(x,y))tab=i;if(tile!=settingHover||tab!=settingTabHover){settingHover=tile;settingTabHover=tab;beginHover(hwnd);}TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;}
    if(drag.armed()){
      if(!(wp&MK_LBUTTON)){cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-     drag.move(x,y);auto next=drag.target(geometry(hwnd),x,y);
-#ifdef DASTE_NATIVE_BACKEND_ONLY
-     if(dragFileJob.valid())return 0;
-     if(drag.active()&&!busy&&selection.size()==1&&layout.selected<page.rows.size()&&selection.contains(layout.selected)){
-      RECT bounds{};GetClientRect(hwnd,&bounds);
-      if(!PtInRect(&bounds,POINT{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)})&&dk::panel::PanelProfile::GetProfileLong(L"DasteNativeDragExport",0)&&sameDatabase()){
-       const auto& row=page.rows[layout.selected];
-       if(SetTimer(hwnd,dragFileTimer,20,nullptr)){
-        if(dragFileJob.start([db=path,id=row.id,kind=row.kind]{return dk::win32::tools::prepareCardFile(db,id,kind);})){busy=true;return 0;}
-        KillTimer(hwnd,dragFileTimer);
-       }
-      }
+     const bool dragging=drag.active();drag.move(x,y);
+     if(drag.active()){
+      POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&at);
+      if(!dragging){beginCardDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
+      dragImage.move(at);updateDragHover(hwnd,x,y);return 0;
      }
-#endif
-     auto i=cardAt(hwnd,x,y);reorderTarget=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
-     if(reorderTarget<page.rows.size())reorderBefore=x<(i<page.pinned?layout.fixedX(i):motion.x(i,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
-     if(next!=dropTarget||drag.active()){dropTarget=next;InvalidateRect(hwnd,nullptr,FALSE);}
-     if(drag.active())return 0;
    }
    auto next=cardAt(hwnd,x,y);auto tab=geometry(hwnd).tabAt(x,y);
    auto button=quickCardAction(hwnd,next,x,y);if(next!=hovered||tab!=toolbarHover||button!=cardActionHover){hovered=next;toolbarHover=tab;cardActionHover=button;updatePinFront(hwnd);beginHover(hwnd);}
    TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,hwnd,0};TrackMouseEvent(&t);return 0;
  }
  case WM_CANCELMODE: if(activeMenu){activeMenu->cancel();return DefWindowProcW(hwnd,msg,wp,lp);}[[fallthrough]];
- case WM_CAPTURECHANGED: searchDragging=false;if(resizingHeight){endHeightResize(hwnd);return 0;}drag.cancel();dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);InvalidateRect(hwnd,nullptr,FALSE);return 0;
+ case WM_CAPTURECHANGED: if(oleDragging)return 0;searchDragging=false;if(resizingHeight){endHeightResize(hwnd);return 0;}cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_LBUTTONUP: {
    if(searchDragging){searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;}
    if(resizingHeight){endHeightResize(hwnd);return 0;}
    if(!drag.armed())return 0;
    auto scale=96.f/uiDpi(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
-   auto insertion=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
-   const bool before=insertion<page.rows.size()&&x<(insertion<page.pinned?layout.fixedX(insertion):motion.x(insertion,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
-   const bool wasDrag=drag.active();auto destination=drag.release(geometry(hwnd),x,y);dropTarget=dk::CardDrop::none;reorderTarget=static_cast<std::size_t>(-1);if(GetCapture()==hwnd)ReleaseCapture();
-   if(destination==dk::CardDrop::favorites)setFavorite(hwnd,true);
-   else if(destination==dk::CardDrop::boards)moveBoard(hwnd,menuPoint(hwnd,1));
-   else if(wasDrag&&canReorder(insertion)){auto& src=page.rows[layout.selected];const bool pinned=src.stickyOrder!=-2147483647.;insertCard(hwnd,PendingOrder{src.id,board,pinned?src.stickyOrder:src.sortOrder,pinned},insertion,before);}
-   else if(!wasDrag&&selection.size()>1&&layout.selected<page.rows.size())selection.click(layout.selected);
-   InvalidateRect(hwnd,nullptr,FALSE);return 0;
+   POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};RECT client{};GetClientRect(hwnd,&client);
+   if(drag.active()&&!PtInRect(&client,at)){ClientToScreen(hwnd,&at);dropOutside(hwnd,at);return 0;}
+   finishPanelDrop(hwnd,x,y);return 0;
  }
  case WM_MOUSELEAVE: if(previewing){previewHover=-1;InvalidateRect(hwnd,nullptr,FALSE);return 0;}resetHover(hwnd);cardActionHover=0;toolbarHover=-1;hovered=static_cast<std::size_t>(-1);updatePinFront(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
  case WM_CONTEXTMENU: {
@@ -613,7 +585,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      // Preserve an existing multi-selection when starting a plain drag from one of its members.
      if(!modifier&&selection.size()>1&&selection.contains(index)){layout.selected=index;SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
      else if(!pickCard(hwnd,x,y))return 0;
-     if(msg==WM_LBUTTONDOWN&&!modifier&&(index>=page.pinned||(!layout.depthStack()&&orderScope()))){resetMotion(hwnd);drag.arm(x,y);SetCapture(hwnd);if(GetCapture()!=hwnd)cancelDrag(hwnd);}
+     if(msg==WM_LBUTTONDOWN&&!modifier){resetMotion(hwnd);drag.arm(x,y);SetCapture(hwnd);if(GetCapture()!=hwnd)cancelDrag(hwnd);}
    }
    return 0;
  }
@@ -814,7 +786,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(!loading&&historyReady)renderer.centered(query.empty()?tr(L"Copy something to start your history."):tr(L"Try a different search or filter."),D2D1::RectF(20,cy+34,w-20,cy+58),palette.muted);
      }
      // Single footer row: useful page/result status, target status and page controls.
-     const auto footerText=drag.active()?tr(L"Drop before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
+     const auto footerText=drag.active()?tr(L"Drop into any input, before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
      const bool hasHidden=page.pinned>fixed;auto overflow=pinOverflowRect(g);
      renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,hasHidden?(std::max)(g.footerStatus.left,overflow.left-8):g.footerStatus.right,g.footerStatus.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+29,r.top,r.right-5,r.bottom),palette.foreground);}
@@ -857,7 +829,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    KillTimer(hwnd,peerConnectionTimer);if(peerConnectionControl)peerConnectionControl->cancel();peerConnectionTask.drain();peerConnectionControl.reset();peerConnectionLast=dk::sync::PeerConnectionPhase::idle;peerConnectionMode=dk::sync::PeerConnectionMode::probe;peerConnectionPeer={};peerConnectionHistoryPath.clear();
    KillTimer(hwnd,imagePasteTimer);imagePasteTask.drain();imageRequest={};
 #ifdef DASTE_NATIVE_BACKEND_ONLY
-   KillTimer(hwnd,dragFileTimer);dragFileJob.drain();
+   KillTimer(hwnd,dragFileTimer);cardDragJob.drain();
    KillTimer(hwnd,toolTimer);toolJob.drain();
 #endif
    clipMutation.drain();previewSave.drain();syncSettingsTask.drain();syncSettingsLoading=false;

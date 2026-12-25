@@ -463,7 +463,7 @@ const wchar_t* translate(const wchar_t* s,bool chinese){if(!chinese)return s;
 {L" records | PgUp/PgDn",L" \u6761\u8bb0\u5f55 | PgUp/PgDn"},
 {L" selected | ",L" \u9879\u5df2\u9009 | "},
 {L"Filter: ",L"\u7b5b\u9009\uff1a"},
-{L"Drop before / after a card, Favorites or Pinboards | Esc cancels",L"\u62d6\u81f3\u5361\u7247\u524d\u540e\u3001\u6536\u85cf\u6216\u5206\u7ec4 | Esc \u53d6\u6d88"},
+{L"Drop into any input, before / after a card, Favorites or Pinboards | Esc cancels",L"\u62d6\u5230\u4efb\u610f\u8f93\u5165\u6846\uff0c\u6216\u5361\u7247\u524d\u540e\u3001\u6536\u85cf\u6216\u5206\u7ec4 | Esc \u53d6\u6d88"},
 {L"Card picked up: change page and right-click destination | Esc cancels",L"\u5df2\u62fe\u53d6\u5361\u7247\uff1a\u7ffb\u9875\u540e\u53f3\u952e\u9009\u62e9\u76ee\u6807 | Esc \u53d6\u6d88"},
 {L"Pick up card for reordering across pages",L"\u62fe\u53d6\u5361\u7247\u4ee5\u8de8\u9875\u6392\u5e8f"},
 {L"Insert picked card before this",L"\u63d2\u5165\u5230\u6b64\u5361\u7247\u4e4b\u524d"},

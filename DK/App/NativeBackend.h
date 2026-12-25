@@ -71,6 +71,11 @@ public:
   }
   return canvas.finish();
  }
+ std::function<DragPayload()> dragLoader(std::vector<ClipId> ids)override{
+  return [path=path_,ids=std::move(ids),separator=Loader::separator(ports_.settings),reverse=ports_.settings.integer(u"DasteNativeReverseMultiPaste",0)!=0]{
+   NativeHistoryStore source(path,false,true);return loadDragPayload(source,ids,separator,reverse);
+  };
+ }
  bool stageImage(const ClipboardPayload& image)noexcept override{
   return image.formatCount()==1&&image.contains(ClipboardFormatId::dib)&&ports_.writer.write(image).written();
  }

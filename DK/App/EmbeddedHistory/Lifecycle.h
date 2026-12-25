@@ -7,7 +7,7 @@ bool show(HWND owner,bool toggle=true) {
  wchar_t value[8]{};
  if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
  if(panel&&IsWindow(panel)){
-   if(busy||databaseTaskGate.occupied()||nativeUpdate.installing())return true;
+   if(busy||oleDragging||databaseTaskGate.occupied()||nativeUpdate.installing())return true;
    if(previewEditing){activatePanelWindow(panel);if(previewEdit)SetFocus(previewEdit);watchVisiblePanel();return true;}
    if(IsWindowVisible(panel)){
      if(toggle&&dk::panel::hideOnActivation())requestClose(panel);

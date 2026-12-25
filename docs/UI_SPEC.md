@@ -217,3 +217,16 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 - 材质参数按浅色和深色分别保存：背景不透明度 `DasteAcrylicTint`、背景色 `DasteBackgroundColor`、系统 Acrylic 色调/亮度 `DasteSystemAcrylicTint` / `DasteSystemAcrylicLuminosity`、常驻亚克力 `DasteLiveBlur` / `DasteLiveTint` / `DasteLiveSaturation` / `DasteLiveBrightness`。浅色写原键名，深色写同名加 `Dark` 后缀；深色键不存在时沿用原键，第一次只改浅色时会先把原值复制到深色键，所以两边互不影响。材质类型和开关仍是全局一个。切换外观（含跟随系统）时重新读取对应的一组。设置里的参数入口和背景色、不透明度标题会标出当前是“浅色模式”还是“深色模式”。“恢复默认外观”把两组都恢复默认。
 
 Accessible bounds: MSAA card rectangles use the same `cardPaintOffset` as painting (hover lift, page reveal, reflow) and round to the nearest pixel. Favorite and Pin header buttons are nested children of their card and are exposed only while painted; obscured or moving pinned cards expose none. Top-level child IDs are unchanged.
+
+## 拖动条目
+
+- 超过 8 DIP 的拖动会立刻在指针处显示半透明磁贴：图标（来源应用、文件图标或图片预览）、类型角标和单行名称，多选时右上角显示数量。磁贴跟随深浅色、强调色、高对比度和所在显示器的 DPI。
+- 磁贴是 Daste 自己的分层穿透窗口（`CardDragImage`），在面板内、任何程序上方外观都一致，不依赖目标程序是否支持系统拖动图像。移动时只改位置，不重绘。
+- 松手时按顺序处理：
+  1. 在面板内：排序、收藏或分组，与以前相同。Esc 或右键取消。
+  2. 目标接受 OLE 拖放：以“复制”交给目标，内容与粘贴的原始格式相同，不改动剪贴板。
+  3. 目标不接受拖放：普通 `Edit` 插入到指针所指字符处；RichEdit、控制台直接聚焦；其他控件由 UI Automation 确认可编辑后聚焦；都不是时，如果窗口就是唤出面板前的窗口，则使用其中原来选中的输入框。随后走与双击相同的粘贴流程，这一步会写剪贴板。
+  4. 其他位置不做任何事。Daste 不会模拟鼠标点击，所以不会误按按钮或链接。
+- 只提供“复制”，不提供“移动”，避免目标删除文件条目指向的原文件。
+- “拖出单条内容时导出为文件”开启时改为提供文件，且只在目标真正读取时才写入 `Exports`；未放下则删除。
+- 以管理员身份运行的窗口受 Windows 限制，不能接收普通权限的拖放或粘贴。
