@@ -11,6 +11,9 @@ struct PasteTarget final:public dk::IPasteTargetPort {
  DWORD pid=0,tid=0,focusProcess=0,focusThread=0;
  DWORD selectionStart=0,selectionEnd=0;
  bool hasSelection=false;
+ // Set when the application keeps choosing another control of the same window.
+ bool acceptAppFocus=false;ULONGLONG focusRefusedAt=0;
+ static constexpr ULONGLONG focusRefusalMs=250;
  rules::Chord copy=rules::Chord::standard,cutKey=rules::Chord::standard,paste=rules::Chord::standard;
  rules::Chord defaultCopy=rules::Chord::standard,defaultCut=rules::Chord::standard,defaultPaste=rules::Chord::standard;
  DWORD sendPasteKeyDelayMs=0;
@@ -69,15 +72,25 @@ struct PasteTarget final:public dk::IPasteTargetPort {
  }
 bool validTarget() override {
     DWORD actual=0;
-    return hwnd && focus && pid && tid && pid!=GetCurrentProcessId() &&
-        IsWindow(hwnd) && IsWindow(focus) && GetAncestor(focus,GA_ROOT)==hwnd &&
-        GetWindowThreadProcessId(hwnd,&actual)==tid && actual==pid &&
-        GetWindowThreadProcessId(focus,&actual)==focusThread && actual==focusProcess;
+    if(!hwnd || !focus || !pid || !tid || pid==GetCurrentProcessId() || !IsWindow(hwnd) ||
+        GetWindowThreadProcessId(hwnd,&actual)!=tid || actual!=pid)return false;
+    // Applications may recreate their input control while the panel is open.
+    // The top-level window is still the target; it then picks its own focus.
+    if(!IsWindow(focus) || GetAncestor(focus,GA_ROOT)!=hwnd ||
+        GetWindowThreadProcessId(focus,&actual)!=focusThread || actual!=focusProcess){
+        focus=hwnd;focusThread=tid;focusProcess=pid;hasSelection=false;
+    }
+    return true;
 }
 bool focusedTarget() override {
+    if(!validTarget() || GetForegroundWindow()!=hwnd)return false;
     GUITHREADINFO info{}; info.cbSize=sizeof(info);
-    return validTarget() && GetForegroundWindow()==hwnd &&
-        GetGUIThreadInfo(GetWindowThreadProcessId(focus,nullptr),&info) && info.hwndFocus==focus;
+    if(!GetGUIThreadInfo(focusThread,&info))return false;
+    if(info.hwndFocus==focus)return true;
+    // Without a known control, or once the application refused it, any focus
+    // inside the bound top-level window is where its own Ctrl+V would go.
+    if(focus!=hwnd && !acceptAppFocus)return false;
+    return info.hwndFocus ? GetAncestor(info.hwndFocus,GA_ROOT)==hwnd : focus==hwnd;
 }
 bool restoreFocus() override{
     if(!validTarget()||GetForegroundWindow()!=hwnd)return false;
@@ -85,10 +98,17 @@ bool restoreFocus() override{
     DWORD focusPid=0;auto focusTid=GetWindowThreadProcessId(focus,&focusPid);
     if(focusPid!=focusProcess||focusTid!=focusThread)return false;
     auto own=GetCurrentThreadId();bool attached=focusTid!=own;
-    if(attached&&!AttachThreadInput(own,focusTid,TRUE))return false;
+    if(attached&&!AttachThreadInput(own,focusTid,TRUE))return refusedFocus();
     if(validTarget()&&GetForegroundWindow()==hwnd)SetFocus(focus);
     if(attached)AttachThreadInput(own,focusTid,FALSE);
-    return focusedTarget();
+    if(focusedTarget())return true;
+    return refusedFocus();
+}
+bool refusedFocus(){
+    const auto now=GetTickCount64();
+    if(!focusRefusedAt)focusRefusedAt=now;
+    if(now-focusRefusedAt<focusRefusalMs)return false;
+    acceptAppFocus=true;return focusedTarget();
 }
 bool activateBoundTarget() override{
  if(!validTarget())return false;
@@ -96,7 +116,12 @@ bool activateBoundTarget() override{
  SetForegroundWindow(hwnd);
  if(GetForegroundWindow()==hwnd){restoreFocus();return true;}
  auto own=GetCurrentThreadId();bool attached=own!=tid&&AttachThreadInput(own,tid,TRUE)!=FALSE;
- SetForegroundWindow(hwnd);if(attached)AttachThreadInput(own,tid,FALSE);
+ // The foreground lock belongs to whichever thread is in front right now.
+ const DWORD front=GetWindowThreadProcessId(GetForegroundWindow(),nullptr);
+ const bool frontAttached=front&&front!=own&&front!=tid&&AttachThreadInput(own,front,TRUE)!=FALSE;
+ SetForegroundWindow(hwnd);
+ if(frontAttached)AttachThreadInput(own,front,FALSE);
+ if(attached)AttachThreadInput(own,tid,FALSE);
  if(GetForegroundWindow()==hwnd){restoreFocus();return true;}return false;
 }
 bool dispatch(std::uint64_t sequence,rules::Chord chord,WORD letter,DWORD keyHoldMs=0){
@@ -135,7 +160,8 @@ bool sendBoundCopy(std::uint64_t sequence,bool cut){
 bool sendBoundPaste(std::uint64_t sequence) override{
  if(hasSelection && focusedTarget()){
    DWORD_PTR result=0;
-   if(!SendMessageTimeoutW(focus,EM_SETSEL,selectionStart,selectionEnd,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return false;
+   // Best effort: the control keeps its own caret when it answers too late.
+   SendMessageTimeoutW(focus,EM_SETSEL,selectionStart,selectionEnd,SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result);
  }
  return dispatch(sequence,paste,'V',sendPasteKeyDelayMs);
 }

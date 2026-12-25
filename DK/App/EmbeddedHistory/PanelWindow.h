@@ -139,7 +139,7 @@ bool pinMotionAllowed(){
  BOOL enabled=TRUE;
  return animationsAllowed()&&!highContrast&&(!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled);
 }
-void resetPinStack(HWND hwnd){disarmFrame(pinStackTimer);pinStack.reset();pinnedPressId=0;}
+void resetPinStack(HWND hwnd){disarmFrame(pinStackTimer);pinStack.reset();}
 void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.depthStack(),layout.cardGap);}
 void updatePinFront(HWND hwnd){
  syncPinStack(hwnd);
@@ -181,6 +181,7 @@ void checkFirstFrame(HWND hwnd){
  if(transition.active()&&!armFrame(hwnd,transitionTimer))settleTransition(hwnd);
 }
 void parkPanel(HWND hwnd){
+ openAfterLoad=0;cardPressId=0;
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
  searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);dropFirstFrame(hwnd);

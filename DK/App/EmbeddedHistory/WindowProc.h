@@ -33,6 +33,17 @@ bool reflowCards(HWND hwnd,const std::unordered_map<std::int64_t,CardSlot>& befo
  scheduleCardMotion(hwnd);
  return any;
 }
+// Pastes the card pressed by a double-click, found by id because cards may
+// have moved or been reloaded since the first click.
+void openPressedCard(HWND hwnd,std::int64_t id){
+ if(id<=0||transition.closing())return;
+ // Submits a search that is still pending; its result is opened below.
+ if(!loading&&!currentSearchForAction(hwnd)&&!loading)return;
+ if(loading){openAfterLoad=id;openAfterLoadUntil=GetTickCount64()+openAfterLoadMs;return;}
+ for(std::size_t i=0;i<page.rows.size();++i)if(page.rows[i].id==id){
+   cancelDrag(hwnd);selection.click(i);layout.selected=i;action(hwnd,0);return;
+ }
+}
 // After the page changes under a still pointer, hover follows the card that
 // is now under it rather than the stale index.
 void rehover(HWND hwnd){
@@ -235,6 +246,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        if(wasLive){rehover(hwnd);updatePinFront(hwnd);}
        if(!reflowed&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!transition.closing()&&!paginating&&historyReady&&!page.rows.empty()){pageReveal.begin(dk::motion::nowMs(),animationsAllowed(),uiStyle.revealMs);if(pageReveal.active())startVisualTimer(hwnd);}
        InvalidateRect(hwnd,nullptr,FALSE);
+       if(const auto id=std::exchange(openAfterLoad,0);id&&historyReady&&IsWindowVisible(hwnd)&&GetTickCount64()<openAfterLoadUntil)openPressedCard(hwnd,id);
      }
    }
    return 0;
@@ -543,6 +555,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
  case WM_LBUTTONDBLCLK:
  case WM_LBUTTONDOWN: {
    float scale=96.f/uiDpi(hwnd),x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
+   if(msg==WM_LBUTTONDOWN)cardPressId=openAfterLoad=0;
    if(transition.closing()||nativeUpdate.installing())return 0;
    if(msg==WM_LBUTTONDOWN&&y<9&&!busy){
      if(transition.active())settleTransition(hwnd);cancelDrag(hwnd);resizeStart={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(hwnd,&resizeStart);GetWindowRect(hwnd,&resizeRect);
@@ -589,12 +602,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     default:break;
    }
    {auto g=geometry(hwnd);if(page.pinned>layout.fixedVisible(clientWidth(hwnd))&&pinOverflowRect(g).contains(x,y)){showHiddenPins(hwnd);return 0;}if(g.prev.contains(x,y)){navigatePage(hwnd,false);return 0;}if(g.next.contains(x,y)){navigatePage(hwnd,true);return 0;}if(y>=g.footerTop)return 0;}
-   auto index=cardAt(hwnd,x,y);
    bool modifier=(GetKeyState(VK_CONTROL)&0x8000)||(GetKeyState(VK_SHIFT)&0x8000);
-   if(msg==WM_LBUTTONDOWN)pinnedPressId=index<page.pinned&&index<page.rows.size()?page.rows[index].id:0;
+   if(msg==WM_LBUTTONDBLCLK&&!modifier&&cardPressId){openPressedCard(hwnd,std::exchange(cardPressId,0));return 0;}
+   auto index=cardAt(hwnd,x,y);
    if(index<page.rows.size()){
-     if(msg==WM_LBUTTONDBLCLK&&((pinnedPressId&&page.rows[index].id!=pinnedPressId)||(index<page.pinned&&pinStack.active()))){pinnedPressId=0;return 0;}
-     if(auto button=quickCardAction(hwnd,index,x,y)){if(index==hovered||selection.contains(index)||(button==1&&page.rows[index].favorite)||(button==2&&index<page.pinned)){if(msg==WM_LBUTTONDOWN)quickCardToggle(hwnd,index,button);return 0;}}
+     if(msg==WM_LBUTTONDBLCLK&&index<page.pinned&&pinStack.active())return 0;
+     if(auto button=quickCardAction(hwnd,index,x,y)){if(index==hovered||selection.contains(index)||(button==1&&page.rows[index].favorite)||(button==2&&index<page.pinned)){if(msg==WM_LBUTTONDOWN){cardPressId=-1;quickCardToggle(hwnd,index,button);}return 0;}}
+     if(msg==WM_LBUTTONDOWN&&!modifier)cardPressId=page.rows[index].id;
      if(msg==WM_LBUTTONDBLCLK&&!modifier){cancelDrag(hwnd);selection.click(index);layout.selected=index;action(hwnd,0);return 0;}
      // Preserve an existing multi-selection when starting a plain drag from one of its members.
      if(!modifier&&selection.size()>1&&selection.contains(index)){layout.selected=index;SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}

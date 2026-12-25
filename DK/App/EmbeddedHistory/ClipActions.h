@@ -275,9 +275,11 @@ void finishFocusPaste(HWND hwnd){
  const bool released=!dk::win32::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
  if(dk::FocusPastePolicy::mayHidePanel(targetValid,intact,released)&&IsWindowVisible(hwnd)){
    // Keep the second mouse-up in the panel.
-   if(foregroundBelongsToPanel(hwnd)||GetForegroundWindow()==host)pasteTargetPort.activateBoundTarget();
-   ShowWindow(hwnd,SW_HIDE);
+   const auto current=GetForegroundWindow();
+   if(!current||current==host||foregroundBelongsToPanel(hwnd))pasteTargetPort.activateBoundTarget();
+   ShowWindow(hwnd,SW_HIDE);focusPastePolicy.panelHidden(GetTickCount64());
  }
+ if(GetForegroundWindow()==pasteTarget.hwnd)focusPastePolicy.targetReached();
  const auto decision=focusPastePolicy.observe({targetValid&&pasteTargetPort.validTarget(),
    intact&&GetClipboardSequenceNumber()==pasteSequence,
    released&&!dk::win32::modifiersDown()&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000),
@@ -285,7 +287,8 @@ void finishFocusPaste(HWND hwnd){
  if(decision==Decision::wait)return;
  if(decision==Decision::restoreTarget){
    auto foreground=GetForegroundWindow();if(foreground==pasteTarget.hwnd)pasteTargetPort.restoreFocus();
-   else if(!foreground||foreground==hwnd||foreground==host)pasteTargetPort.activateBoundTarget();
+   // Hiding the panel can make Windows activate an unrelated window first.
+   else if(focusPastePolicy.mayActivate(!foreground||foreground==hwnd||foreground==host,GetTickCount64()))pasteTargetPort.activateBoundTarget();
    return;
  }
  KillTimer(hwnd,pasteFocusTimer);pastePending=false;busy=false;
@@ -300,6 +303,7 @@ void finishFocusPaste(HWND hwnd){
    outcome=Outcome::sendFailed;
  }else if(decision==Decision::targetInvalid)outcome=Outcome::targetInvalid;
  else if(decision==Decision::clipboardChanged)outcome=Outcome::clipboardChanged;
+ dk::diagnostics::info("paste_not_sent","outcome=%d target_foreground=%d",static_cast<int>(outcome),GetForegroundWindow()==pasteTarget.hwnd?1:0);
  dk::panel::PanelProfile::SetProfileLong(L"DasteLastPasteResult",static_cast<int>(outcome));
  nativePasteIds.clear();status=tr(L"Target focus not restored; clip copied only");parkPanel(hwnd);
 }

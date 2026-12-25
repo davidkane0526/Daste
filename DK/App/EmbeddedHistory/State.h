@@ -19,7 +19,12 @@ unsigned modalDepth=0;
 unsigned uiRevision=0;std::string uiLastText;
 dk::CardLayout layout;
 dk::PinnedStack pinStack;
-std::int64_t pinnedPressId=0;
+// Card under the last button-down: 0 none, -1 a quick button on a card. The
+// second click of a double-click opens this card even if the cards moved.
+std::int64_t cardPressId=0;
+// A double-click that landed while the page was reloading, opened afterwards.
+std::int64_t openAfterLoad=0;std::uint64_t openAfterLoadUntil=0;
+constexpr std::uint64_t openAfterLoadMs=1500;
 dk::ScrollMotion motion;
 dk::WheelSteps wheelVertical,wheelHorizontal;
 dk::VisualProgress pageReveal,selectionReveal;

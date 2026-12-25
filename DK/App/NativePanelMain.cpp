@@ -984,7 +984,7 @@ public:
  void resolvePasteTarget(HWND& root,HWND& child,DWORD)noexcept override{
   if(external(root)){remember(root);if(!child||GetAncestor(child,GA_ROOT)!=root)child=lastFocus_;return;}
   DWORD pid=0;
-  if(external(lastRoot_)&&GetWindowThreadProcessId(lastRoot_,&pid)==lastTid_&&pid==lastPid_&&IsWindow(lastFocus_)&&GetAncestor(lastFocus_,GA_ROOT)==lastRoot_){root=lastRoot_;child=lastFocus_;}
+  if(external(lastRoot_)&&GetWindowThreadProcessId(lastRoot_,&pid)==lastTid_&&pid==lastPid_&&IsWindow(lastRoot_)){root=lastRoot_;child=IsWindow(lastFocus_)&&GetAncestor(lastFocus_,GA_ROOT)==lastRoot_?lastFocus_:lastRoot_;}
   else root=child=nullptr;
  }
  void notifyHistoryDeleted(std::int64_t)noexcept override{if(backend_)backend_->shortcuts().refreshHistory();}
