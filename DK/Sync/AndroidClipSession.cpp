@@ -155,6 +155,7 @@ std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb,
     const auto started = adb.shell(stopCommand(folder) + "; cd " + folder + "; CLASSPATH=" + jar +
         " setsid app_process /system/bin daste.clip.Main " + name + " " + folder + " catchup </dev/null >" + folder + "/log 2>&1 &");
     if (!started) return fail(SessionFailure::connectionLost);
+    // The phone's own command may end before the helper listens.
     for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15); std::chrono::steady_clock::now() < end && adb.alive();) {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         if (auto session = attach(answered)) return session;

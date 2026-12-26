@@ -18,7 +18,7 @@ constexpr std::uint32_t command(const char (&name)[5]) {
 constexpr std::uint32_t kConnect = command("CNXN"), kStartTls = command("STLS"), kOpen = command("OPEN"),
     kOkay = command("OKAY"), kClose = command("CLSE"), kWrite = command("WRTE");
 constexpr std::uint32_t kProtocol = 0x01000001, kTlsVersion = 0x01000000, kMaxPayload = 256 * 1024;
-constexpr std::size_t kHeader = 24, kMaxOutput = 1024 * 1024;
+constexpr std::size_t kHeader = 24, kMaxOutput = 1024 * 1024, kMaxHeld = 2 * 1024 * 1024;
 
 struct Message {
     std::uint32_t command = 0, arg0 = 0, arg1 = 0;
@@ -82,8 +82,8 @@ std::optional<Message> receive(apple::IByteStream& link, std::optional<Clock::ti
 struct Stream {
     std::uint32_t local = 0, remote = 0;
     bool answered = false, closed = false, mayWrite = false;
-    Bytes data;               // the one unacknowledged block the phone may have sent
-    std::size_t dataAt = 0;
+    std::deque<Bytes> blocks; // received and not yet acknowledged
+    std::size_t blockAt = 0, held = 0;
 };
 } // namespace
 
@@ -122,10 +122,15 @@ struct AdbConnection::Core {
             stream.remote = message.arg0;
             stream.answered = stream.mayWrite = true;
         } else if (message.command == kWrite) {
-            // Without our OKAY the phone must not send another block.
-            if (stream.remote != message.arg0 || stream.dataAt != stream.data.size()) return false;
-            stream.data = std::move(message.body);
-            stream.dataAt = 0;
+            // Normally one block per OKAY, but phones do send the next one early.
+            if (stream.remote != message.arg0) return true;
+            if (message.body.empty()) {
+                lock.unlock();
+                return send(*link, kOkay, message.arg1, message.arg0, {});
+            }
+            stream.held += message.body.size();
+            if (stream.held > kMaxHeld) return false;
+            stream.blocks.push_back(std::move(message.body));
         } else if (message.command == kClose) {
             stream.answered = stream.closed = true;
             streams.erase(found);
@@ -170,15 +175,17 @@ public:
     std::optional<std::size_t> readSome(std::span<std::uint8_t> out, int timeoutMs) override {
         std::unique_lock lock(core_->mutex);
         const bool ready = core_->changed.wait_for(lock, std::chrono::milliseconds(timeoutMs),
-            [&] { return stream_->dataAt < stream_->data.size() || gone(); });
+            [&] { return !stream_->blocks.empty() || gone(); });
         if (!ready) return {};
-        if (stream_->dataAt == stream_->data.size()) return 0;
-        const auto count = std::min(out.size(), stream_->data.size() - stream_->dataAt);
-        std::copy_n(stream_->data.begin() + static_cast<std::ptrdiff_t>(stream_->dataAt), count, out.begin());
-        stream_->dataAt += count;
-        if (stream_->dataAt == stream_->data.size()) {
-            stream_->data.clear();
-            stream_->dataAt = 0;
+        if (stream_->blocks.empty()) return 0;
+        const auto& block = stream_->blocks.front();
+        const auto count = std::min(out.size(), block.size() - stream_->blockAt);
+        std::copy_n(block.begin() + static_cast<std::ptrdiff_t>(stream_->blockAt), count, out.begin());
+        stream_->blockAt += count;
+        if (stream_->blockAt == block.size()) {
+            stream_->held -= block.size();
+            stream_->blocks.pop_front();
+            stream_->blockAt = 0;
             const bool answer = !gone();
             lock.unlock();
             if (answer) send(*core_->link, kOkay, stream_->local, stream_->remote, {});

@@ -372,11 +372,14 @@ void testConnection() {
         reply.insert(reply.end(), {2, 1, 0, 0, 0, '!', 3, 1, 0, 0, 0, 7});
         send("WRTE", 77, open.a, View(reply).first(3));
         assert(adbRead(read).name == "OKAY");
-        send("WRTE", 77, open.a, View(reply).subspan(3));
+        // Real phones do not always wait for the OKAY of the block before.
+        send("WRTE", 77, open.a, View(reply).subspan(3, 4));
+        send("WRTE", 77, open.a, {});
+        send("WRTE", 77, open.a, View(reply).subspan(7));
         send("CLSE", 77, open.a, {});
         for (;;) {
             open = adbRead(read);
-            if (open.name == "OPEN") break;  // a late OKAY for the closed stream may come first
+            if (open.name == "OPEN") break;  // OKAYs for the closed stream may come first
         }
         send("CLSE", 0, open.a, {});
         open = adbRead(read);
