@@ -4,13 +4,14 @@
     wireless_test.py PROBE       PROBE is tests/integration/android_adb_probe.cpp, built
 
 Used by .github/workflows/android-clipboard-emulator.yml. Google's adb only prepares
-the emulator and reaches its ports; the connection under test never uses it. The
+the emulator and drives it; the connection under test never uses it. The
 settings screens, Wi-Fi discovery and Windows are not covered.
 """
 import os
 import pathlib
 import queue
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -66,8 +67,23 @@ def tls_port():
     return port if port.isdigit() and port != "0" else None
 
 
-def forward(port):
-    return adb("forward", "tcp:0", f"tcp:{port}").splitlines()[-1]
+REDIRECTED = {}
+
+
+def reach(port):
+    """A local port that leads to the phone's port through the emulator's network.
+
+    Not `adb forward`: that runs through the same adbd as the connection under
+    test, which then waits for itself when one of the two ends.
+    """
+    if port not in REDIRECTED:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            local = probe.getsockname()[1]
+        answer = adb("emu", "redir", "add", f"tcp:{local}:{port}")
+        assert "OK" in answer, answer
+        REDIRECTED[port] = str(local)
+    return REDIRECTED[port]
 
 
 class Daste:
@@ -135,7 +151,7 @@ def run(program, state):
         print(tool("Wireless", "pair", name, password))
         opened = wait_for(lambda: listening() - before, "no pairing port")
         print("new ports", opened)
-        return daste.once("pair", forward(max(opened)), typed, state)
+        return daste.once("pair", reach(max(opened)), typed, state)
 
     result = pair("synthetic-password-1", "synthetic-password-2")
     assert result == ["failed pairing 1"], result
@@ -155,11 +171,11 @@ def run(program, state):
         shell("settings put global adb_wifi_enabled 0; sleep 2; settings put global adb_wifi_enabled 1")
         port = wait_for(tls_port, "wireless debugging did not come back")
     user = shell("id -u")
-    result = daste.once("enroll", forward(port), state)
+    result = daste.once("enroll", reach(port), state)
     assert result and result[0].startswith("connected ") and len(result) == 1, result
     passed("connects with the paired key", f"{result[0]}, adb shell uid {user}")
 
-    process, lines = daste.sync(forward(port))
+    process, lines = daste.sync(reach(port))
     pid = expect(lines, "info pid").split(" ")[2]
     for text in ("plain", "中文，标点。\n第二行", "😀👨‍👩‍👧", "x" * 20000):
         tool("OtherProgram", "copy", text.encode().hex())
@@ -174,21 +190,21 @@ def run(program, state):
 
     time.sleep(1)
     tool("OtherProgram", "copy", b"while away".hex())
-    process, lines = daste.sync(forward(port))
+    process, lines = daste.sync(reach(port))
     assert expect(lines, "info pid").split(" ")[2] == pid, "the helper was started again"
     expect(lines, "clip 1 " + b"while away".hex())
     passed("reconnects to the running helper and catches up")
     process.kill()
 
-    result = daste.once("wrong", forward(port), state, str(HELPER))
+    result = daste.once("wrong", reach(port), state, str(HELPER))
     assert result[-1].startswith("failed session 3"), result
     passed("a phone without the right secret gets nothing")
 
-    result = daste.once("forget", forward(port), state)
+    result = daste.once("forget", reach(port), state)
     assert len(result) == 1 and result[0].startswith("connected"), result
     left = shell("ls -d /data/local/tmp/daste-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; pidof daste.clip.Main; true")
     assert "No such file" in left, left
-    result = daste.once("sync", forward(port), state, str(HELPER))
+    result = daste.once("sync", reach(port), state, str(HELPER))
     assert result[-1].startswith("failed session 2"), result
     passed("forgetting removes everything from the phone")
 
@@ -209,7 +225,9 @@ def main():
             failed = True
             ROWS.append(("stopped", "FAIL", f"{type(error).__name__}: {error}"[:600]))
             print("FAIL   ", ROWS[-1][2])
-            print(shell("logcat -d -t 400 | grep -iE 'adb|daste' | tail -n 40"))
+            print(shell("logcat -d | grep -iE 'adb|daste' | grep -vE 'service requested|avc:|Access denied' | tail -n 60"))
+            print(shell("settings get global adb_wifi_enabled; getprop | grep -i adb; dumpsys adb | head -n 40; "
+                        "dumpsys wifi | grep -m3 'SSID: '; id -u; su 0 getprop service.adb.tls.port"))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
