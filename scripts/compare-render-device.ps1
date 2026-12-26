@@ -1,7 +1,7 @@
-﻿# 对比 Daste 两种画法的内存和滚动开销：显卡(gpu) 和 软件渲染(默认)。
+﻿# 对比 Daste 的内存和滚动开销：显卡(gpu)、优化前的软件渲染(old) 和 优化后的软件渲染(auto)。
 # 用随包附带的示例历史，在临时目录里跑，不碰你自己的历史、设置和剪贴板。
 [CmdletBinding()]
-param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('gpu','auto','gpu','auto'),[int]$WheelSteps=90)
+param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('gpu','old','auto','gpu','old','auto'),[int]$WheelSteps=90)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $here=Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -9,6 +9,7 @@ if(-not $Executable){$Executable=Join-Path $here 'app\Daste.exe'}
 if(-not $SampleProfile){$SampleProfile=Join-Path $here 'sample-profile'}
 if(-not $Output){$Output=Join-Path $here '对比结果.txt'}
 $exe=(Resolve-Path -LiteralPath $Executable).Path
+$oldExe=Join-Path $here 'app-old\Daste.exe'
 while(Get-Process -Name Daste -ErrorAction SilentlyContinue){
  if($env:GITHUB_ACTIONS){throw 'Another Daste process exists'}
  Write-Host '请先从托盘图标退出正在运行的 Daste，然后按回车继续。' -ForegroundColor Yellow
@@ -65,14 +66,15 @@ public static class RenderCompare {
  public static bool Wheel(IntPtr h,int delta){return PostMessageW(h,0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
 }
 '@
-$names=@{gpu='显卡';auto='软件（新默认）';warp='强制软件'}
+$names=@{gpu='显卡';old='软件（优化前）';auto='软件（优化后）';warp='强制软件'}
 function Mib($v){[Math]::Round($v/1MB,1)}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('DasteCompare-'+[Guid]::NewGuid().ToString('N'))
 $profileDir=Join-Path $work 'Profile';$local=Join-Path $work 'Local'
 New-Item -ItemType Directory -Force $local|Out-Null
 function Start-Daste([string]$mode,[string]$extra){
  $si=New-Object Diagnostics.ProcessStartInfo
- $si.FileName=$exe;$si.WorkingDirectory=Split-Path $exe;$si.UseShellExecute=$false
+ $run=$exe;if($mode -eq 'old'){$run=(Resolve-Path -LiteralPath $oldExe).Path;$mode='auto'}
+ $si.FileName=$run;$si.WorkingDirectory=Split-Path $run;$si.UseShellExecute=$false
  $si.EnvironmentVariables['LOCALAPPDATA']=$local
  $si.EnvironmentVariables['DASTE_RENDER_DEVICE']=$mode
  $si.Arguments='--profile-dir "'+$profileDir+'" --no-consent-prompt'+$extra
@@ -130,7 +132,7 @@ function Measure-Mode([string]$mode,[int]$round){
   }
   $wall=$clock.ElapsedMilliseconds;Start-Sleep -Milliseconds 800
   $app.Refresh();$cpu=$app.TotalProcessorTime.TotalMilliseconds-$cpu0
-  $paints=[RenderCompare]::Prop($panel,'Daste.PaintCount')-$paint0
+  $paints=[RenderCompare]::Prop($panel,'Daste.PaintCount')-$paint0;$frameCost=[RenderCompare]::Prop($panel,'Daste.FrameCostUs')/1000.0
   $sorted=@($costs|Sort-Object);$median=0;$p95=0
   if($sorted.Count){$median=$sorted[[int][Math]::Floor(($sorted.Count-1)*.5)];$p95=$sorted[[int][Math]::Floor(($sorted.Count-1)*.95)]}
   $modules=@($app.Modules|ForEach-Object{$_.ModuleName}|Where-Object{$_ -match '^(nvwgf2um|nvldumd|igd|igc|ati|amdxx|amdxc|amdihk|d3d10warp|vm3dum|d3dref)'}|Sort-Object -Unique)
@@ -141,7 +143,7 @@ function Measure-Mode([string]$mode,[int]$round){
   $app.Refresh();$hidden=$app.PrivateMemorySize64
   $visible=[RenderCompare]::IsWindowVisible($panel)
   return [pscustomobject]@{'画法'=$names[$mode];'实际'=$(if($device -eq 2){'软件'}elseif($device -eq 1){'显卡'}else{'未知'});HDR=$hdr;'面板'=$size;'滚动时可见'=($visibleBefore -and $visibleAfter);'显示时MB'=(Mib $shown);'滚动后MB'=(Mib $scrolled);'隐藏后MB'=(Mib $hidden);'已隐藏'=(-not $visible)
-   '帧数'=$paints;'每帧中位ms'=[Math]::Round($median,1);'每帧95%ms'=[Math]::Round($p95,1);'滚动CPU占单核%'=[Math]::Round(100*$cpu/$wall,0);'图形模块'=($modules -join ' ')}
+   '帧数'=$paints;'每帧中位ms'=[Math]::Round($median,1);'每帧95%ms'=[Math]::Round($p95,1);'每帧处理器ms'=$(if($frameCost){[Math]::Round($frameCost,1)}else{'-'});'滚动CPU占单核%'=[Math]::Round(100*$cpu/$wall,0);'图形模块'=($modules -join ' ')}
  }finally{Stop-Daste $app}
 }
 try{
@@ -150,7 +152,8 @@ $rows=@();$i=0
 foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 35 秒，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
 }finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
 $gpu=(Get-CimInstance Win32_VideoController|ForEach-Object Name) -join ' / '
-$text=("显卡：{0}`r`n处理器：{1}`r`n系统：{2}`r`n`r`n" -f $gpu,(Get-CimInstance Win32_Processor|Select-Object -First 1 -ExpandProperty Name),[Environment]::OSVersion.Version)+(($rows|Format-List|Out-String -Width 200).Trim())+"`r`n"
+$hz=(Get-CimInstance Win32_VideoController|Where-Object CurrentRefreshRate|ForEach-Object CurrentRefreshRate) -join ' / '
+$text=("显卡：{0}`r`n处理器：{1}`r`n系统：{2}`r`n屏幕刷新率：$hz Hz`r`n`r`n" -f $gpu,(Get-CimInstance Win32_Processor|Select-Object -First 1 -ExpandProperty Name),[Environment]::OSVersion.Version)+(($rows|Format-List|Out-String -Width 200).Trim())+"`r`n"
 [IO.File]::WriteAllText($Output,$text,(New-Object Text.UTF8Encoding $true))
 Write-Host $text
 Write-Host "结果已保存：$Output"

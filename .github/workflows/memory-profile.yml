@@ -26,6 +26,20 @@ jobs:
           if ($LASTEXITCODE) { throw 'Build failed' }
           cmake --install build/app --config Release --prefix build/compare/app --component Native
           if ($LASTEXITCODE) { throw 'Install failed' }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 2c939afb393d8af3e190133c924d2280b4ee9408
+          path: build/old-source
+      - name: Build the software renderer before the optimisations
+        shell: pwsh
+        run: |
+          cmake -S build/old-source -B build/app-old -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'Configure failed' }
+          cmake --build build/app-old --config Release --target Daste --parallel 4
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          cmake --install build/app-old --config Release --prefix build/compare/app-old --component Native
+          if ($LASTEXITCODE) { throw 'Install failed' }
       - name: Make a sample history
         shell: pwsh
         run: |
@@ -36,7 +50,7 @@ jobs:
         run: |
           Copy-Item scripts/compare-render-device.ps1 build/compare/compare.ps1
           "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0compare.ps1`"`r`npause`r`n" | Set-Content -LiteralPath 'build/compare/双击开始对比.cmd' -Encoding ascii -NoNewline
-      - name: Run the comparison once (this runner has no GPU, so both modes draw in software)
+      - name: Run the comparison once (this runner has no GPU, so every mode draws in software)
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -Output "$env:RUNNER_TEMP\result.txt"
       - uses: actions/upload-artifact@v4
