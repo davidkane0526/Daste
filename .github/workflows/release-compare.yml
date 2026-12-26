@@ -1,0 +1,69 @@
+name: Hidden release comparison (branch only)
+on:
+  push:
+    branches: ['tmp/release-compare']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: release-compare
+  cancel-in-progress: true
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[reuse ') }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build standalone Daste
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
+          if ($LASTEXITCODE) { throw 'SQLite dependency installation failed' }
+          cmake -S . -B build/app -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'Configure failed' }
+          cmake --build build/app --config Release --target Daste --parallel 4
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          cmake --install build/app --config Release --prefix build/out --component Native
+          if ($LASTEXITCODE) { throw 'Install failed' }
+      - uses: actions/upload-artifact@v4
+        with: { name: build-app, path: build/out, retention-days: 7 }
+  measure:
+    needs: build
+    if: ${{ always() && needs.build.result != 'failure' && needs.build.result != 'cancelled' }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: source
+        shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $run = $env:GITHUB_RUN_ID; if ($env:MESSAGE -match '\[reuse (\d+)\]') { $run = $Matches[1] }
+          "run=$run" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-app
+          path: build/compare/app
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Make a sample history
+        shell: pwsh
+        run: |
+          $env:KEEP_PROFILE = Join-Path $env:GITHUB_WORKSPACE 'build/compare/sample-profile'
+          ./scripts/measure-native-memory.ps1 -Executable build/compare/app/Daste.exe -Label candidate -Output build/memory -Images 12
+      - name: Assemble the comparison package
+        shell: pwsh
+        run: |
+          Copy-Item scripts/compare-release.ps1 build/compare/compare.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: Daste-release-compare, path: build/compare, retention-days: 14 }
+      - name: Run the comparison once
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -Output "$env:RUNNER_TEMP\result.txt" -Shots build/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: build/shots, retention-days: 7 }
