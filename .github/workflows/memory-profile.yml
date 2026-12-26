@@ -21,7 +21,15 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           cl /nologo /std:c++17 /utf-8 /EHsc /O2 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /IDK\UI\Renderer tests\unit\WindowsCompositionSurfaceTest.cpp /Fe:halo.exe d2d1.lib d3d11.lib dxgi.lib dcomp.lib user32.lib
           halo.exe
+          set CL=/nologo /std:c++17 /utf-8 /EHsc /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00
+          mkdir build\eight
+          cl /IDK\UI\Renderer tests\bench\HaloBench.cpp /Fe:bench16.exe d2d1.lib d3d11.lib dxgi.lib user32.lib
+          powershell -NoProfile -Command "(Get-Content DK/UI/Renderer/HaloCache.h -Raw).Replace('DXGI_FORMAT_R16G16B16A16_FLOAT,','') | Set-Content build/eight/HaloCache.h"
+          cl /Ibuild\eight tests\bench\HaloBench.cpp /Fe:bench8.exe d2d1.lib d3d11.lib dxgi.lib user32.lib
+          echo sixteen bit & bench16.exe
+          echo eight bit & bench8.exe
   build:
+    if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 40
     strategy:
