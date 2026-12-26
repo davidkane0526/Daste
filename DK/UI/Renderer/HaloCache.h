@@ -9,7 +9,7 @@ namespace dk {
 // The halo behind a card (shadow, selection glow) is a stack of translucent
 // rounded rectangles. They are drawn once into a small nine-part picture that
 // fits every card of any size; later frames only place its parts. The pictures
-// take some tens of KiB each and go with the render target that made them.
+// take a few KiB each and go with the render target that made them.
 class HaloCache {
     using Bitmap=Microsoft::WRL::ComPtr<ID2D1Bitmap>;
     struct Halo {unsigned long long key;Bitmap picture;float corner,pad;};
@@ -58,16 +58,22 @@ private:
     template<class Layers> static Bitmap make(ID2D1RenderTarget* target,float side,float pad,float pixel,Layers&& layers){
         const auto size=D2D1::SizeF(side,side);
         const auto pixels=static_cast<UINT32>(std::lround(side/pixel));const auto count=D2D1::SizeU(pixels,pixels);
-        // One layer is about a level of 255: eight bits would round each away.
-        for(const auto channels:{DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_B8G8R8A8_UNORM}){
+        // One layer is about a level of 255, so eight bits would round each one
+        // away: add them up in sixteen bits. The kept picture is eight bits
+        // again, because WARP samples those several times faster.
+        auto paper=[&](DXGI_FORMAT channels,auto&& content){
             const auto format=D2D1::PixelFormat(channels,D2D1_ALPHA_MODE_PREMULTIPLIED);
-            Microsoft::WRL::ComPtr<ID2D1BitmapRenderTarget> paper;Bitmap picture;
-            if(FAILED(target->CreateCompatibleRenderTarget(&size,&count,&format,D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,paper.GetAddressOf())))continue;
-            paper->BeginDraw();paper->Clear(D2D1::ColorF(0,0.f));
-            layers(static_cast<ID2D1RenderTarget*>(paper.Get()),D2D1::RectF(pad,pad,side-pad,side-pad),1.f);
-            if(SUCCEEDED(paper->EndDraw())&&SUCCEEDED(paper->GetBitmap(picture.GetAddressOf())))return picture;
-        }
-        return {};
+            Microsoft::WRL::ComPtr<ID2D1BitmapRenderTarget> sheet;Bitmap picture;
+            if(FAILED(target->CreateCompatibleRenderTarget(&size,&count,&format,D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,sheet.GetAddressOf())))return picture;
+            sheet->BeginDraw();sheet->Clear(D2D1::ColorF(0,0.f));content(static_cast<ID2D1RenderTarget*>(sheet.Get()));
+            if(FAILED(sheet->EndDraw())||FAILED(sheet->GetBitmap(picture.GetAddressOf())))picture.Reset();
+            return picture;
+        };
+        auto all=[&](ID2D1RenderTarget* on){layers(on,D2D1::RectF(pad,pad,side-pad,side-pad),1.f);};
+        const auto fine=paper(DXGI_FORMAT_R16G16B16A16_FLOAT,all);
+        return paper(DXGI_FORMAT_B8G8R8A8_UNORM,[&](ID2D1RenderTarget* on){
+            if(fine)on->DrawBitmap(fine.Get(),D2D1::RectF(0,0,side,side),1.f,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);else all(on);
+        });
     }
 };
 }
