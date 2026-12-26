@@ -203,6 +203,8 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 ### 统一原生动画模块（DK/UI/Motion）
 - `MotionCurves.h`：Fluent 三次贝塞尔曲线（standard / decelerate / accelerate）、`Tween`，以及临界阻尼弹簧 `Spring`（无回弹，重新设定目标时保留当前速度，可随时打断）。
 - `FrameClock.h`：用 QueryPerformanceCounter 计时；全进程一个出帧线程按 DWM 合成节奏（DwmFlush，按显示器刷新率 30–250 Hz 限速）向已登记的窗口投递合并后的帧消息，取代原来 6 个 16 ms 的 `SetTimer`。没有动画时不登记、线程休眠、不出帧；出帧线程不可用时退回 `USER_TIMER_MINIMUM` 计时器。面板隐藏（park）时释放全部动画通道。
+- `FramePacer.h`：只在软件渲染（处理器绘制）时启用的动态刷新率。单帧占用不超过一个处理器核心时跟随显示器刷新率，超过时降到刷新率的整数分之一但不低于约 60 Hz；滚动位移不足 1 个像素的帧合并，最低约 30 帧/秒；动画最后一帧总会绘制。显卡绘制时行为不变。
+- 卡片阴影和选中辉光由 `Renderer/HaloCache.h` 画一次存成九宫格小图后重复使用，随渲染目标、DPI 和缓存清理一起释放；每帧都在变的值和 HDR 输出仍直接绘制。
 - `CardMotion.h`：按条目 id 的卡片动画状态：悬停辉光交叉淡入淡出（入 110 ms / 出 190 ms），收藏、置顶、移动分组后原地刷新并用 FLIP 位移（约 300 ms，无回弹），新出现的条目淡入并上移 8 DIP（240 ms）。移动中的卡片不走原生 HDR 叠加通道。
 - 搜索框获得焦点时只放大胶囊外框（130 ms decelerate），原生 EDIT/TSF 宿主直接放在最终位置，不影响输入法候选窗和光标。
 - 图片预览从卡片中的图片位置放大到预览区（220 ms decelerate），动画期间不启用原生 HDR 输出，结束后恢复。

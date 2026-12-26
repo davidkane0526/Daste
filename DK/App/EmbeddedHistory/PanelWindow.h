@@ -92,6 +92,8 @@ bool animationsAllowed(){return animationPreference;}
 // only while at least one channel is moving and is released when the panel
 // is parked, so an idle or hidden panel requests no frames at all.
 dk::motion::FrameClock frameClock;HWND frameHost=nullptr;
+// Dynamic refresh rate while the processor draws the panel (FramePacer.h).
+dk::motion::FramePacer framePacer;dk::motion::ProcessCost frameCost;float pacedScroll=0.f;
 constexpr UINT frameMessage=WM_APP+175;
 constexpr UINT_PTR frameFallbackTimer=531,cardMotionTimer=532;
 constexpr UINT_PTR motionChannels[]={transitionTimer,animationTimer,pinStackTimer,cardMotionTimer,visualTimer,navigationTimer,hoverTimer};

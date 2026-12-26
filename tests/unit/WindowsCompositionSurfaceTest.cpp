@@ -1,10 +1,15 @@
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
 #include "LowPowerDevice.h"
+#include "HaloCache.h"
 #include <dcomp.h>
 #include <cassert>
 #include <iostream>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
 #include <cstdint>
 using Microsoft::WRL::ComPtr;
 using namespace dk::display;
@@ -45,8 +50,45 @@ static void renderDeviceChoice(){
  // Runners without a GPU fall back to software here.
  assert(SUCCEEDED(createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,true,hdr.GetAddressOf())));
 }
+// Card halos: the kept nine-part picture looks like drawing every layer.
+static void haloPictures(){
+ ComPtr<ID3D11Device> device;assert(SUCCEEDED(dk::display::createSoftwareDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,device.GetAddressOf())));
+ ComPtr<ID2D1Factory> factory;assert(SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf())));
+ constexpr UINT W=480,H=300;
+ for(float dpi:{96.f,144.f,192.f}){
+  D3D11_TEXTURE2D_DESC d{};d.Width=W;d.Height=H;d.MipLevels=d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_RENDER_TARGET;
+  ComPtr<ID3D11Texture2D> texture,copy;assert(SUCCEEDED(device->CreateTexture2D(&d,nullptr,texture.GetAddressOf())));
+  d.BindFlags=0;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;assert(SUCCEEDED(device->CreateTexture2D(&d,nullptr,copy.GetAddressOf())));
+  ComPtr<IDXGISurface> surface;assert(SUCCEEDED(texture.As(&surface)));
+  ComPtr<ID2D1RenderTarget> target;const auto properties=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
+  assert(SUCCEEDED(factory->CreateDxgiSurfaceRenderTarget(surface.Get(),&properties,target.GetAddressOf())));
+  ComPtr<ID2D1SolidColorBrush> brush;assert(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(0),brush.GetAddressOf())));
+  int calls=0;
+  auto layers=[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float opacity){++calls;for(int i=5;i>=1;--i){const float s=i*.75f,t=(6-i)/5.f;brush->SetColor(D2D1::ColorF(0x2f6fe0,.065f*t*t*opacity));on->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left-s,r.top-s,r.right+s,r.bottom+s),12+s,12+s),brush.Get());}};
+  auto frame=[&](auto&& body){target->BeginDraw();target->Clear(D2D1::ColorF(0xf0f0f0));body();assert(SUCCEEDED(target->EndDraw()));
+   ComPtr<ID3D11DeviceContext> immediate;device->GetImmediateContext(immediate.GetAddressOf());immediate->CopyResource(copy.Get(),texture.Get());
+   D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(immediate->Map(copy.Get(),0,D3D11_MAP_READ,0,&m)));std::vector<BYTE> out(W*H*4);for(UINT y=0;y<H;++y)std::memcpy(out.data()+y*W*4,static_cast<BYTE*>(m.pData)+y*m.RowPitch,W*4);immediate->Unmap(copy.Get(),0);return out;};
+  dk::HaloCache halos;const auto key=dk::HaloCache::key(1,12.f,0x2f6fe0,false);
+  for(float shift:{0.f,.37f}){
+   const auto card=D2D1::RectF(16+shift,16,16+shift+180,16+110);
+   const auto direct=frame([&]{layers(target.Get(),card,.8f);});
+   for(int i=0;i<2;++i)frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,true,layers);});
+   calls=0;const auto kept=frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,true,layers);});
+   assert(calls==0&&halos.size()==1);
+   int worst=0;for(std::size_t i=0;i<direct.size();++i)worst=(std::max)(worst,std::abs(int(direct[i])-int(kept[i])));
+   std::printf("halo dpi=%.0f shift=%.2f largest difference=%d of 255\n",dpi,shift,worst);assert(worst<=3);
+   // Only the part under the card is left out for an opaque card.
+   const auto open=frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,false,layers);});
+   const float scale=dpi/96.f;for(UINT y=0;y<H;++y)for(UINT x=0;x<W;++x)if(std::memcmp(&open[(y*W+x)*4],&kept[(y*W+x)*4],4)){const float dx=x/scale,dy=y/scale;assert(dx>card.left+4&&dx<card.right-4&&dy>card.top+4&&dy<card.bottom-4);}
+  }
+  // Values that change every frame are drawn directly and not kept.
+  frame([&]{for(int i=0;i<60;++i)halos.draw(target.Get(),D2D1::RectF(16,16,196,126),12.f,5*.75f,dk::HaloCache::key(3,12.f,1000+i,false),1.f,true,layers);});assert(halos.size()==1);
+  halos.clear();assert(!halos.size());
+ }
+}
 int main(){
  renderDeviceChoice();
+ haloPictures();
  // Real D3D/D2D and DXGI composition resources; no fake HDR monitor.
  ComPtr<ID3D11Device> d3d;
  HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d.GetAddressOf(),nullptr,nullptr);

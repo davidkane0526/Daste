@@ -10,6 +10,7 @@
 // never blocks clipboard capture, focus restore, IME or keyboard handling.
 #include <windows.h>
 #include <dwmapi.h>
+#include <intrin.h>
 #pragma comment(lib,"dwmapi.lib")
 #include <algorithm>
 #include <atomic>
@@ -20,6 +21,7 @@
 #include <thread>
 #include <vector>
 #include "MotionCurves.h"
+#include "FramePacer.h"
 namespace dk::motion {
 // Millisecond wall clock from the performance counter. GetTickCount64
 // advances in about 15.6 ms steps, which made every animation step unevenly.
@@ -62,10 +64,12 @@ public:
  static void disarm(Client& client) noexcept{client.armed=false;}
  // Frames delivered since start; diagnostics only.
  std::uint64_t frames() const noexcept{return frames_.load();}
+ // Milliseconds between display refreshes, as last seen by the pump.
+ double periodMs() const noexcept{return periodUs_.load()/1000.;}
 private:
  std::mutex mutex_;std::condition_variable wake_;
  std::vector<std::shared_ptr<Client>> clients_;
- bool started_=false;std::atomic<std::uint64_t> frames_{0};
+ bool started_=false;std::atomic<std::uint64_t> frames_{0};std::atomic<std::uint32_t> periodUs_{16667};
  std::int64_t lastFrame_=0,period_=0,frequency_=0,periodChecked_=0;
  HANDLE timer_=nullptr;
  static std::int64_t counter() noexcept{LARGE_INTEGER c{};QueryPerformanceCounter(&c);return c.QuadPart;}
@@ -77,7 +81,7 @@ private:
   if(SUCCEEDED(DwmGetCompositionTimingInfo(nullptr,&info))&&info.qpcRefreshPeriod>0)period=static_cast<std::int64_t>(info.qpcRefreshPeriod);
   // Accept 30..250 Hz; anything else is treated as 60 Hz.
   if(period<frequency_/250||period>frequency_/30)period=frequency_/60;
-  period_=period;
+  period_=period;periodUs_=static_cast<std::uint32_t>(period*1000000/frequency_);
  }
  void sleepUntil(std::int64_t due) noexcept{
   const auto now=counter();if(due<=now)return;
@@ -115,6 +119,21 @@ private:
    }
    ++frames_;due.clear();
   }
+ }
+};
+// Processor time of this process between two calls, all threads together.
+class ProcessCost {
+ ULONG64 cycles_=0,stamp_=0;std::int64_t at_=0;
+public:
+ // Milliseconds of work since the last call; negative when unknown or when
+ // the last call is too long ago to describe one frame.
+ double sample() noexcept{
+  ULONG64 cycles=0;LARGE_INTEGER now{},frequency{};
+  if(!QueryProcessCycleTime(GetCurrentProcess(),&cycles)||!QueryPerformanceCounter(&now)||!QueryPerformanceFrequency(&frequency))return -1;
+  const ULONG64 stamp=__rdtsc();
+  const double wall=at_?double(now.QuadPart-at_)*1000./double(frequency.QuadPart):-1;
+  const double work=wall>0&&wall<100&&stamp>stamp_?double(cycles-cycles_)/double(stamp-stamp_)*wall:-1;
+  cycles_=cycles;stamp_=stamp;at_=now.QuadPart;return work;
  }
 };
 // A window's handle on the shared frame source. Owned and used only on the
