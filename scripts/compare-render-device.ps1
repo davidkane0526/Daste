@@ -39,6 +39,18 @@ public static class RenderCompare {
  // Ctrl+`: Daste's default hotkey. Opening it this way gives the panel the focus it needs to stay open.
  public static void Hotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
  public static bool Key(IntPtr h,int vk){return PostMessageW(h,0x100,(IntPtr)vk,(IntPtr)1)&&PostMessageW(h,0x101,(IntPtr)vk,(IntPtr)unchecked((int)0xc0000001));}
+ // Windows' own SQLite. Fills the throwaway profile with the sample clips.
+ [DllImport("winsqlite3.dll",CharSet=CharSet.Unicode)] static extern int sqlite3_open16(string file,out IntPtr db);
+ [DllImport("winsqlite3.dll")] static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr cb,IntPtr arg,IntPtr err);
+ [DllImport("winsqlite3.dll")] static extern int sqlite3_close(IntPtr db);
+ [DllImport("winsqlite3.dll")] static extern IntPtr sqlite3_errmsg16(IntPtr db);
+ public static void Fill(string target,string sample){
+  IntPtr db;if(sqlite3_open16(target,out db)!=0)throw new Exception("open failed");
+  try{
+   string q="ATTACH DATABASE '"+sample.Replace("'","''")+"' AS s;BEGIN;INSERT INTO main.clips SELECT * FROM s.clips;INSERT INTO main.imported_formats SELECT * FROM s.imported_formats;COMMIT;DETACH DATABASE s;";
+   if(sqlite3_exec(db,System.Text.Encoding.UTF8.GetBytes(q+"\0"),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=0)throw new Exception(Marshal.PtrToStringUni(sqlite3_errmsg16(db)));
+  }finally{sqlite3_close(db);}
+ }
  delegate bool EnumProc(IntPtr h,IntPtr l);
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p,IntPtr l);
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc p,IntPtr l);
@@ -55,17 +67,38 @@ public static class RenderCompare {
 '@
 $names=@{gpu='显卡';auto='软件（新默认）';warp='强制软件'}
 function Mib($v){[Math]::Round($v/1MB,1)}
-function Measure-Mode([string]$mode,[int]$round){
- $work=Join-Path ([IO.Path]::GetTempPath()) ('DasteCompare-'+[Guid]::NewGuid().ToString('N'))
- $profileDir=Join-Path $work 'Profile';$local=Join-Path $work 'Local'
- New-Item -ItemType Directory -Force $local|Out-Null
- Copy-Item -LiteralPath $SampleProfile -Destination $profileDir -Recurse
+$work=Join-Path ([IO.Path]::GetTempPath()) ('DasteCompare-'+[Guid]::NewGuid().ToString('N'))
+$profileDir=Join-Path $work 'Profile';$local=Join-Path $work 'Local'
+New-Item -ItemType Directory -Force $local|Out-Null
+function Start-Daste([string]$mode,[string]$extra){
  $si=New-Object Diagnostics.ProcessStartInfo
  $si.FileName=$exe;$si.WorkingDirectory=Split-Path $exe;$si.UseShellExecute=$false
  $si.EnvironmentVariables['LOCALAPPDATA']=$local
  $si.EnvironmentVariables['DASTE_RENDER_DEVICE']=$mode
- $si.Arguments='--profile-dir "'+$profileDir+'" --no-consent-prompt'
- $app=[Diagnostics.Process]::Start($si)
+ $si.Arguments='--profile-dir "'+$profileDir+'" --no-consent-prompt'+$extra
+ return [Diagnostics.Process]::Start($si)
+}
+function Stop-Daste($app){
+ if($app.HasExited){return}
+ $owner=[RenderCompare]::Window([uint32]$app.Id,'Daste.NativePanel.Owner.1',$false)
+ if($owner -ne [IntPtr]::Zero){[void][RenderCompare]::PostMessageW($owner,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
+ if(-not $app.WaitForExit(15000)){Stop-Process -Id $app.Id -Force;[void]$app.WaitForExit(5000)}
+}
+function New-SampleProfile{
+ # Capture is limited to a program that does not exist, so the clipboard is left alone.
+ $app=Start-Daste 'auto' ' --fresh --local-formats --allow daste-compare-none.exe'
+ try{
+  $end=[DateTime]::UtcNow.AddSeconds(60)
+  while([RenderCompare]::Window([uint32]$app.Id,'Daste.NativePanel.Owner.1',$false) -eq [IntPtr]::Zero){
+   if($app.HasExited -or [DateTime]::UtcNow -gt $end){Write-Host ([RenderCompare]::Describe([uint32]$app.Id));throw 'Fresh profile did not start'}
+   Start-Sleep -Milliseconds 100
+  }
+  Start-Sleep -Seconds 3
+ }finally{Stop-Daste $app}
+ [RenderCompare]::Fill((Join-Path $profileDir 'History.db'),(Resolve-Path -LiteralPath (Join-Path $SampleProfile 'History.db')).Path)
+}
+function Measure-Mode([string]$mode,[int]$round){
+ $app=Start-Daste $mode ''
  try{
   $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(60);$next=[DateTime]::UtcNow.AddSeconds(5)
   while([DateTime]::UtcNow -lt $end){
@@ -109,17 +142,13 @@ function Measure-Mode([string]$mode,[int]$round){
   $visible=[RenderCompare]::IsWindowVisible($panel)
   return [pscustomobject]@{'画法'=$names[$mode];'实际'=$(if($device -eq 2){'软件'}elseif($device -eq 1){'显卡'}else{'未知'});HDR=$hdr;'面板'=$size;'滚动时可见'=($visibleBefore -and $visibleAfter);'显示时MB'=(Mib $shown);'滚动后MB'=(Mib $scrolled);'隐藏后MB'=(Mib $hidden);'已隐藏'=(-not $visible)
    '帧数'=$paints;'每帧中位ms'=[Math]::Round($median,1);'每帧95%ms'=[Math]::Round($p95,1);'滚动CPU占单核%'=[Math]::Round(100*$cpu/$wall,0);'图形模块'=($modules -join ' ')}
- }finally{
-  if(-not $app.HasExited){
-   $owner=[RenderCompare]::Window([uint32]$app.Id,'Daste.NativePanel.Owner.1',$false)
-   if($owner -ne [IntPtr]::Zero){[void][RenderCompare]::PostMessageW($owner,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
-   if(-not $app.WaitForExit(15000)){Stop-Process -Id $app.Id -Force;[void]$app.WaitForExit(5000)}
-  }
-  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
- }
+ }finally{Stop-Daste $app}
 }
+try{
+Write-Host '正在准备示例历史……';New-SampleProfile
 $rows=@();$i=0
 foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 35 秒，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
+}finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
 $gpu=(Get-CimInstance Win32_VideoController|ForEach-Object Name) -join ' / '
 $text=("显卡：{0}`r`n处理器：{1}`r`n系统：{2}`r`n`r`n" -f $gpu,(Get-CimInstance Win32_Processor|Select-Object -First 1 -ExpandProperty Name),[Environment]::OSVersion.Version)+(($rows|Format-List|Out-String -Width 200).Trim())+"`r`n"
 [IO.File]::WriteAllText($Output,$text,(New-Object Text.UTF8Encoding $true))
