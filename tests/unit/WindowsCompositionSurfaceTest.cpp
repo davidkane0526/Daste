@@ -47,6 +47,10 @@ static void renderDeviceChoice(){
  // An SDR surface must not bring a GPU driver into the process.
  ComPtr<ID3D11Device> sdr,hdr;
  assert(SUCCEEDED(createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,false,sdr.GetAddressOf()))&&isSoftwareAdapter(adapterOf(sdr.Get()).Get()));
+ // The Settings choice applies to surfaces created afterwards.
+ assert(renderDevicePreference()==RenderDevice::automatic&&legacyTargetType()==D2D1_RENDER_TARGET_TYPE_SOFTWARE);
+ chooseRenderDevice(true);assert(renderDevicePreference()==RenderDevice::gpu&&legacyTargetType()==D2D1_RENDER_TARGET_TYPE_DEFAULT);
+ chooseRenderDevice(false);assert(renderDevicePreference()==RenderDevice::automatic);
  // Runners without a GPU fall back to software here.
  assert(SUCCEEDED(createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,true,hdr.GetAddressOf())));
 }

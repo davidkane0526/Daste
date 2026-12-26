@@ -4,22 +4,27 @@
 #include <d2d1.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <cwchar>
 namespace dk::display {
-// Which device draws the panel, menus and dialogs. DASTE_RENDER_DEVICE overrides
-// the default for comparisons: "gpu" always asks for hardware, "warp" never does.
+// Which device draws the panel, menus and dialogs. The user chooses automatic or
+// gpu in Settings > Layout; DASTE_RENDER_DEVICE overrides that for comparisons:
+// "gpu" always asks for hardware, "warp" never does.
 enum class RenderDevice { automatic, gpu, warp };
 inline RenderDevice parseRenderDevice(const wchar_t* value)noexcept{
  if(value&&_wcsicmp(value,L"gpu")==0)return RenderDevice::gpu;
  if(value&&_wcsicmp(value,L"warp")==0)return RenderDevice::warp;
  return RenderDevice::automatic;
 }
+inline std::atomic<RenderDevice> chosenRenderDevice{RenderDevice::automatic};
+// Surfaces created from now on follow the choice; existing ones keep theirs.
+inline void chooseRenderDevice(bool gpu)noexcept{chosenRenderDevice=gpu?RenderDevice::gpu:RenderDevice::automatic;}
 inline RenderDevice renderDevicePreference()noexcept{
- static const RenderDevice preference=[]{
+ static const RenderDevice override_=[]{
   wchar_t value[8]{};const DWORD n=GetEnvironmentVariableW(L"DASTE_RENDER_DEVICE",value,8);
   return parseRenderDevice(n&&n<8?value:nullptr);
  }();
- return preference;
+ return override_==RenderDevice::automatic?chosenRenderDevice.load():override_;
 }
 // Painting is event-driven and small, and DWM does the blur and the composition
 // on the GPU either way. A hardware device loads the whole GPU driver into the
