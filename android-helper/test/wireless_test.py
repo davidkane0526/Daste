@@ -64,6 +64,9 @@ def listening():
 def tls_port():
     port = shell("su 0 getprop service.adb.tls.port").splitlines()[-1:]
     port = port[0].strip() if port else ""
+    if port in ("", "0"):  # Android 17 no longer sets the property
+        logged = re.findall(r"adb wifi started on port (\d+)", shell("logcat -d -s adbd:I"))
+        port = logged[-1] if logged and int(logged[-1]) in listening() else ""
     return port if port.isdigit() and port != "0" else None
 
 
@@ -226,8 +229,9 @@ def main():
             ROWS.append(("stopped", "FAIL", f"{type(error).__name__}: {error}"[:600]))
             print("FAIL   ", ROWS[-1][2])
             print(shell("logcat -d | grep -iE 'adb|daste' | grep -vE 'service requested|avc:|Access denied' | tail -n 60"))
-            print(shell("settings get global adb_wifi_enabled; getprop | grep -i adb; dumpsys adb | head -n 40; "
-                        "dumpsys wifi | grep -m3 'SSID: '; id -u; su 0 getprop service.adb.tls.port"))
+            print(shell("settings get global adb_wifi_enabled; id -u; cat /data/local/tmp/daste-*/log; ps -A -o PID,ARGS | grep app_process; "
+                        "for p in $(pidof app_process app_process64); do su 0 debuggerd $p | grep -A24 -E '^\"main\"|name: main|name: Binder|^\"Bind|^\"daste'; done "
+                        "| head -n 150"))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:

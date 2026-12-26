@@ -300,7 +300,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,8,18,17,9,10,3)
+ $order=@(1,2,4,5,11,14,15,8,18,20,17,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -1003,6 +1003,8 @@ try{
  Test-McpSettings
  Select-Tray 18
  [void](Settings-Page 19 'iPhone settings')
+ Select-Tray 20
+ [void](Settings-Page 20 'Android settings')
  Select-Tray 9
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.UpdateView') -eq [IntPtr]2){$true}} 'update page')
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
