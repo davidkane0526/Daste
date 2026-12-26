@@ -4,7 +4,7 @@ package daste.clip;
 import java.lang.reflect.Method;
 
 /**
- * Does on an emulator, as root, what a person does in Settings: "allow BSSID"
+ * Does on an emulator, as root, what a person does in Settings: "allow BSSID SSID"
  * trusts the current Wi-Fi for wireless debugging, "pair NAME PASSWORD" opens
  * pairing as if a QR code with these values had been scanned.
  */
@@ -18,7 +18,12 @@ public final class Wireless {
             if (method.getName().equals(wanted)) {
                 System.out.println(method);
                 if (args[0].equals("allow")) {
-                    method.invoke(adb, true, args[1]);
+                    // Android 17 also takes the network name.
+                    if (method.getParameterCount() == 3) {
+                        method.invoke(adb, true, args[1], args[2]);
+                    } else {
+                        method.invoke(adb, true, args[1]);
+                    }
                 } else {
                     method.invoke(adb, args[1], args[2]);
                 }

@@ -61,7 +61,8 @@ def listening():
 
 
 def tls_port():
-    port = shell("getprop service.adb.tls.port")
+    port = shell("su 0 getprop service.adb.tls.port").splitlines()[-1:]
+    port = port[0].strip() if port else ""
     return port if port.isdigit() and port != "0" else None
 
 
@@ -124,7 +125,7 @@ def run(program, state):
     bssid = wait_for(lambda: re.search(r"BSSID: ([0-9a-f:]{17})", shell("dumpsys wifi | grep -m5 'BSSID: '")), "no Wi-Fi").group(1)
     shell("settings put global adb_wifi_enabled 1")
     time.sleep(2)
-    print(tool("Wireless", "allow", bssid))
+    print(tool("Wireless", "allow", bssid, "AndroidWifi"))
     port = wait_for(tls_port, "wireless debugging did not start")
     daste = Daste(program, state)
 
@@ -148,7 +149,11 @@ def run(program, state):
     adb("unroot")
     time.sleep(4)
     adb("wait-for-device")
-    port = wait_for(tls_port, "wireless debugging did not come back", 40)
+    try:
+        port = wait_for(tls_port, "wireless debugging did not come back", 15)
+    except AssertionError:  # the network is trusted now, so the switch alone is enough
+        shell("settings put global adb_wifi_enabled 0; sleep 2; settings put global adb_wifi_enabled 1")
+        port = wait_for(tls_port, "wireless debugging did not come back")
     user = shell("id -u")
     result = daste.once("enroll", forward(port), state)
     assert result and result[0].startswith("connected ") and len(result) == 1, result
