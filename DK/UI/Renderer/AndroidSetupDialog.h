@@ -122,8 +122,8 @@ struct AndroidSetupDialog {
             L"已连接。在手机上复制一段文字，电脑上就能直接粘贴，反过来也一样。\n手机重启后要重新打开“无线调试”，不用重新配对。");
         case R::cancelled: return L"";
         case R::noNetwork: return tx(L"This PC has no network connection that a phone could reach.", L"这台电脑没有可用的局域网连接。");
-        case R::phoneNotFound: return tx(L"No phone found. Keep its pairing screen open, and use the same Wi-Fi. If the network keeps devices apart, fill in both addresses shown on the phone.",
-            L"没有找到手机。请让手机停在配对画面，并和电脑连同一个 Wi-Fi。如果网络把设备互相隔开（校园网常见），把手机上显示的两个地址都填上再试。");
+        case R::phoneNotFound: return tx(L"No phone found. Keep its pairing screen open, and use the same Wi-Fi. If the network blocks the automatic search, fill in both addresses shown on the phone.",
+            L"没有找到手机。请让手机停在配对画面，并和电脑连同一个 Wi-Fi。如果网络不让自动查找（校园网常见），把手机上显示的两个地址都填上再试。");
         case R::severalPhones: return tx(L"More than one phone is waiting to pair. Close the pairing screen on the others.", L"有不止一台手机在等待配对，请先关掉其他手机的配对画面。");
         case R::wrongCode: return tx(L"The code was not accepted. Open the pairing screen on the phone again and use its new code.", L"配对码不对。请在手机上重新打开配对画面，用新的配对码。");
         case R::connectionLost: return tx(L"The connection broke off. Open the pairing screen on the phone again.", L"连接中断了。请在手机上重新打开配对画面再试。");
