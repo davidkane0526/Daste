@@ -19,11 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Started by Daste over adb, never installed:
- *   CLASSPATH=/data/local/tmp/daste/daste-clip.jar app_process /system/bin daste.clip.Main SOCKET [catchup]
+ *   CLASSPATH=FOLDER/daste-clip.jar app_process /system/bin daste.clip.Main SOCKET FOLDER [catchup]
+ * FOLDER belongs to one PC and holds "secret", which that PC wrote.
  * It listens on an abstract local socket, not on the network.
  */
 public final class Main implements ClipServer.Control {
-    private static final File DIRECTORY = new File("/data/local/tmp/daste");
     private static final int ROOT_UID = 0;
     private static final int SHELL_UID = 2000;
     private static final int AUTH_TIMEOUT_MS = 5_000;
@@ -32,9 +32,11 @@ public final class Main implements ClipServer.Control {
     private static final long MAX_IDLE_MS = 24L * 60 * 60 * 1000;
     private static final long REENABLE_WINDOW_MS = 5L * 60 * 1000;
 
+    private final File folder;
     private volatile String reenable = "not_run";
 
-    private Main() {
+    private Main(File folder) {
+        this.folder = folder;
     }
 
     /** Never pass clipboard text or an exception message that may contain it. */
@@ -49,10 +51,11 @@ public final class Main implements ClipServer.Control {
                 android.system.Os.setgid(SHELL_UID);
                 android.system.Os.setuid(SHELL_UID);
             }
-            if (args.length < 1 || !args[0].matches("daste-clip-[0-9a-f]{16}")) {
-                throw new IllegalArgumentException("socket name");
+            if (args.length < 2 || !args[0].matches("daste-clip-[0-9a-f]{16}")
+                    || !args[1].matches("/data/local/tmp/daste(-[0-9a-f]{8})?")) {
+                throw new IllegalArgumentException("arguments");
             }
-            new Main().run(args[0], args.length > 1 && args[1].equals("catchup"));
+            new Main(new File(args[1])).run(args[0], args.length > 2 && args[2].equals("catchup"));
             Looper.loop();
         } catch (Throwable e) {
             log("fatal", e);
@@ -150,9 +153,9 @@ public final class Main implements ClipServer.Control {
         }
     }
 
-    private static byte[] readSecret() throws IOException {
+    private byte[] readSecret() throws IOException {
         byte[] text = new byte[64];
-        try (FileInputStream in = new FileInputStream(new File(DIRECTORY, "secret"))) {
+        try (FileInputStream in = new FileInputStream(new File(folder, "secret"))) {
             int at = 0;
             while (at < text.length) {
                 int n = in.read(text, at, text.length - at);
@@ -174,8 +177,8 @@ public final class Main implements ClipServer.Control {
         return secret;
     }
 
-    private static void writePid() throws IOException {
-        try (FileOutputStream out = new FileOutputStream(new File(DIRECTORY, "pid"))) {
+    private void writePid() throws IOException {
+        try (FileOutputStream out = new FileOutputStream(new File(folder, "pid"))) {
             out.write(Integer.toString(Process.myPid()).getBytes(StandardCharsets.US_ASCII));
         }
     }

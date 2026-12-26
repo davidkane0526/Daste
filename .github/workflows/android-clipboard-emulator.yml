@@ -5,6 +5,11 @@ on:
     paths:
       - 'android-helper/**'
       - '!android-helper/**.md'
+      - 'DK/Sync/A[dn]*'
+      - 'DK/Sync/AppleCrypto.*'
+      - 'tests/support/bcrypt_openssl/**'
+      - 'tests/unit/AndroidAdbProtocolTest.cpp'
+      - 'tests/integration/android_adb_probe.cpp'
       - '.github/workflows/android-clipboard-emulator.yml'
 permissions:
   contents: read
@@ -20,6 +25,10 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 android-helper/test/test_probe.py
+      - name: Test the wireless-debugging client against OpenSSL
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -Itests/support/bcrypt_openssl -IDK/Sync tests/unit/AndroidAdbProtocolTest.cpp DK/Sync/{AppleCrypto,AdbKey,AdbTls,AdbPairing,AdbConnection}.cpp -lssl -lcrypto -lpthread -o adb-protocol-test
+          ./adb-protocol-test
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -65,3 +74,8 @@ jobs:
           sleep 20
       - name: Test the helper on the emulator
         run: python3 android-helper/test/emulator_test.py
+      - name: Pair and sync with Daste's own wireless-debugging code
+        if: success() || failure()
+        run: |
+          g++ -std=c++20 -O1 -g -Itests/support/bcrypt_openssl -IDK/Sync tests/integration/android_adb_probe.cpp DK/Sync/{AppleCrypto,AdbKey,AdbTls,AdbPairing,AdbConnection,AndroidClipSession}.cpp -lcrypto -lpthread -o android-adb-probe
+          python3 android-helper/test/wireless_test.py ./android-adb-probe

@@ -244,7 +244,7 @@ elif args[0] == "shell":
 '''
 GETPROP = '#!/bin/sh\ncase "$1" in *sdk) echo ${FAKE_SDK:-34} ;; *) echo SERIAL ;; esac\n'
 # Keeps the arguments a real app_process shows in /proc, so stopping it is tested too.
-APP_PROCESS = '#!/bin/sh\nunset JAVA_TOOL_OPTIONS  # its notice would come before the port\nexec java -cp "$FAKE_CLASSES" daste.clip.FakeHelperMain "$FAKE_PHONE/daste" "$4" daste.clip.Main\n'
+APP_PROCESS = '#!/bin/sh\nunset JAVA_TOOL_OPTIONS  # its notice would come before the port\nexec java -cp "$FAKE_CLASSES" daste.clip.FakeHelperMain "$FAKE_PHONE/daste" "$5" daste.clip.Main\n'
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in phone needs a POSIX shell")

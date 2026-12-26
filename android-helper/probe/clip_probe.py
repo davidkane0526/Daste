@@ -418,7 +418,7 @@ class Phone:
         self.name = "daste-clip-" + secrets.token_hex(8)
         # Through stdin: other shell processes can read command lines.
         self.shell(f"umask 077; rm -f {PHONE_DIR}/secret; cat > {PHONE_DIR}/secret", data=self.secret.hex().encode())
-        self.shell(f"cd {PHONE_DIR}; CLASSPATH={remote} setsid app_process /system/bin daste.clip.Main {self.name} "
+        self.shell(f"cd {PHONE_DIR}; CLASSPATH={remote} setsid app_process /system/bin daste.clip.Main {self.name} {PHONE_DIR} "
                    f"{'catchup' if catch_up else ''} </dev/null >{PHONE_DIR}/log 2>&1 &")
 
     def connect(self):
