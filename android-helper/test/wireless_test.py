@@ -42,19 +42,20 @@ def tool(name, *arguments):
     return shell(f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.{name} " + " ".join(arguments))
 
 
-def copy_while_away(text):
-    """Copies with no PC connected. On the Android 11 emulator this test program
-    often dies here before it has copied anything and its shell never returns.
-    What happened is shown, and the copy is made once more."""
-    command = f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.OtherProgram copy {text.encode().hex()}"
-    for attempt in (1, 2):
-        try:
-            subprocess.run(["adb", "shell", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, text=True)
-            return "" if attempt == 1 else "the test's own copy program hung once"
-        except subprocess.TimeoutExpired:
-            print(shell("su 0 sh -c 'ps -A -o PID,PPID,S,WCHAN,USER,ARGS | tail -n 12; dmesg | tail -n 15'; "
-                        "logcat -d -b all | grep -A60 'main entry daste.clip.OtherProgram' | tail -n 60"))
-    raise AssertionError("the test could not copy")
+def show_blocked_copy():
+    """Android 11's emulator hands every clip to the host PC from inside the
+    clipboard service. After a large text the next copy by any program can wait
+    there for good. Real phones have no such link; this shows where it waits."""
+    copy = subprocess.Popen(["adb", "shell", f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.OtherProgram copy 61"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        copy.wait(8)
+        print("Android 11 emulator: the copy after a large text went through")
+    except subprocess.TimeoutExpired:
+        print("Android 11 emulator: the copy after a large text is waiting in")
+        print(shell("su 0 sh -c 'debuggerd -j $(pidof system_server)' | grep -i -B12 -A14 'clipboard' | grep -E '^\"|  at |waiting|locked|- ' | head -n 60"))
+    finally:
+        copy.kill()
 
 
 def wait_for(value, what, seconds=20):
@@ -154,6 +155,12 @@ def passed(what, detail=""):
     print(f"PASS    {what}  {detail}", flush=True)
 
 
+def send_large(process, lines):
+    process.stdin.write(("x" * 65536).encode().hex() + "\n")
+    assert expect(lines, "stored").endswith(" 0")
+    passed("text both ways, up to 64 KiB")
+
+
 def run(program, state):
     adb("root")
     time.sleep(3)
@@ -207,17 +214,19 @@ def run(program, state):
         process.stdin.write((text + "!").encode().hex() + "\n")
         assert expect(lines, "stored").endswith(" 0")
         assert f"clip:{(text + '!').encode().hex()}" in tool("OtherProgram", "read").splitlines()
-    process.stdin.write(("x" * 65536).encode().hex() + "\n")
-    assert expect(lines, "stored").endswith(" 0")
-    passed("text both ways, up to 64 KiB")
+    large_last = shell("getprop ro.build.version.sdk") == "30"  # see show_blocked_copy
+    if not large_last:
+        send_large(process, lines)
     process.kill()
 
     time.sleep(1)
-    note = copy_while_away("while away")
+    tool("OtherProgram", "copy", b"while away".hex())
     process, lines = daste.sync(reach(port))
     assert expect(lines, "info pid").split(" ")[2] == pid, "the helper was started again"
     expect(lines, "clip 1 " + b"while away".hex())
-    passed("reconnects to the running helper and catches up", note)
+    passed("reconnects to the running helper and catches up")
+    if large_last:
+        send_large(process, lines)
     process.kill()
 
     result = daste.once("wrong", reach(port), state, str(HELPER))
@@ -231,6 +240,8 @@ def run(program, state):
     result = daste.once("sync", reach(port), state, str(HELPER))
     assert result[-1].startswith("failed session 2"), result
     passed("forgetting removes everything from the phone")
+    if large_last:
+        show_blocked_copy()
 
 
 def main():
