@@ -17,6 +17,10 @@ namespace dk {
 struct AndroidSetupDialog {
     enum : int { guideText = 2950, qrBox, codeLabel, statusText, codeEdit = 2960, pairAddressEdit, connectAddressEdit, codeButton = 2970 };
 
+    static constexpr const wchar_t* kCodeHint[2]{L"Code", L"配对码"};
+    static constexpr const wchar_t* kPairHint[2]{L"Pairing address", L"配对画面上的地址"};
+    static constexpr const wchar_t* kConnectHint[2]{L"Main screen address", L"无线调试页上的地址"};
+
     bool zh = true, dark = false, high = false;
     int materialMode = 0;
     PanelTheme theme{};
@@ -60,6 +64,34 @@ struct AndroidSetupDialog {
         std::string out;
         for (wchar_t c : text) out.push_back(c > 32 && c < 127 ? static_cast<char>(c) : '?');
         return out;
+    }
+
+    // Height that wrapped text needs, in 96-dpi units: what the labels draw with,
+    // or plain GDI in high contrast.
+    static int textHeight(const wchar_t* text, int width) {
+        int needed = 0;
+        auto& cache = dialogChrome::dwCache();
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        DWRITE_TEXT_METRICS size{};
+        if (cache.ensure() &&
+            SUCCEEDED(cache.dwrite->CreateTextFormat(cache.family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                     DWRITE_FONT_STRETCH_NORMAL, 13.f, L"zh-CN", format.GetAddressOf())) &&
+            SUCCEEDED(cache.dwrite->CreateTextLayout(text, static_cast<UINT32>(lstrlenW(text)), format.Get(), static_cast<float>(width), 10000.f, layout.GetAddressOf())) &&
+            SUCCEEDED(layout->GetMetrics(&size)))
+            needed = static_cast<int>(size.height) + 1;
+        const HDC dc = GetDC(nullptr);
+        const HFONT plain = dialogChrome::font(96);
+        if (dc && plain) {
+            const HGDIOBJ old = SelectObject(dc, plain);
+            RECT box{0, 0, width, 0};
+            DrawTextW(dc, text, -1, &box, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, old);
+            needed = (std::max)(needed, static_cast<int>(box.bottom));
+        }
+        if (plain) DeleteObject(plain);
+        if (dc) ReleaseDC(nullptr, dc);
+        return needed + 2;
     }
 
     void cancelRun() {
@@ -194,7 +226,28 @@ struct AndroidSetupDialog {
         const HWND owner = GetWindow(h, GW_OWNER);
         MONITORINFO monitor{sizeof(monitor)};
         if (!GetMonitorInfoW(MonitorFromWindow(owner ? owner : h, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
-        RECT frame{0, 0, px(620), px(top + 420)};
+        const wchar_t* guide = tx(
+            L"1. Put the phone and this PC on the same Wi-Fi.\n\n"
+            L"2. On the phone, open Settings > About phone and tap Build number seven times. This opens Developer options.\n\n"
+            L"3. In Developer options, turn on Wireless debugging and tap its name.\n\n"
+            L"4. Tap “Pair device with QR code” and scan the code on the right.\n\n"
+            L"Needs Android 11 or newer. Nothing is installed on the phone.",
+            L"1. 手机和电脑连同一个 Wi-Fi。\n\n"
+            L"2. 在手机上打开 设置 > 关于手机，连点 7 次“版本号”，打开开发者选项。\n\n"
+            L"3. 在开发者选项里打开“无线调试”，再点它的名字进去。\n\n"
+            L"4. 点“使用二维码配对设备”，扫右边的码。\n\n"
+            L"需要安卓 11 或更高版本，手机上不用装任何 app。");
+        const wchar_t* unable = tx(
+            L"Cannot scan? Tap “Pair device with pairing code” on the phone and type the code. The addresses are only needed when the phone is not found.",
+            L"扫不了码？在手机上点“使用配对码配对设备”，把配对码填在下面。两个地址只有找不到手机时才要填。");
+        // The texts decide the height: English needs more lines than Chinese.
+        const int guideTall = (std::max)(208, textHeight(guide, 350)), labelTall = textHeight(unable, 580);
+        int statusTall = 56;
+        for (int one = 0; one <= static_cast<int>(win32::AndroidPairResult::saveFailed); ++one)
+            statusTall = (std::max)(statusTall, textHeight(explain(static_cast<win32::AndroidPairResult>(one)), 460));
+        const int labelAt = 10 + guideTall + 12, fieldsAt = labelAt + labelTall + 6, statusAt = fieldsAt + 42;
+        const int tall = statusAt + statusTall + 14;
+        RECT frame{0, 0, px(620), px(top + tall)};
         if (!AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE)), FALSE,
                                       static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE)), dpi)) return false;
         const int w = frame.right - frame.left, height = frame.bottom - frame.top;
@@ -208,27 +261,14 @@ struct AndroidSetupDialog {
             else valid = false;
             return c;
         };
-        child(L"STATIC", guideText, tx(
-            L"1. Put the phone and this PC on the same Wi-Fi.\n\n"
-            L"2. On the phone, open Settings > About phone and tap Build number seven times. This opens Developer options.\n\n"
-            L"3. In Developer options, turn on Wireless debugging and tap its name.\n\n"
-            L"4. Tap “Pair device with QR code” and scan the code on the right.\n\n"
-            L"Needs Android 11 or newer. Nothing is installed on the phone.",
-            L"1. 手机和电脑连同一个 Wi-Fi。\n\n"
-            L"2. 在手机上打开 设置 > 关于手机，连点 7 次“版本号”，打开开发者选项。\n\n"
-            L"3. 在开发者选项里打开“无线调试”，再点它的名字进去。\n\n"
-            L"4. 点“使用二维码配对设备”，扫右边的码。\n\n"
-            L"需要安卓 11 或更高版本，手机上不用装任何 app。"),
-            SS_LEFT | SS_NOPREFIX, 20, 10, 350, 208);
-        child(L"STATIC", codeLabel, tx(L"Cannot scan? Tap “Pair device with pairing code” on the phone and type the code. The addresses are only needed when the phone is not found.",
-                                       L"扫不了码？在手机上点“使用配对码配对设备”，把配对码填在下面。两个地址只有找不到手机时才要填。"),
-              SS_LEFT | SS_NOPREFIX, 20, 230, 580, 38);
-        const HWND digits = child(L"EDIT", codeEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 20, 274, 96, 28);
-        const HWND first = child(L"EDIT", pairAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 124, 274, 170, 28);
-        const HWND second = child(L"EDIT", connectAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 302, 274, 170, 28);
-        child(L"BUTTON", codeButton, tx(L"Use code", L"用配对码连接"), WS_TABSTOP | BS_OWNERDRAW, 482, 272, 118, 32);
-        child(L"STATIC", statusText, tx(L"Waiting for the phone to scan the code.", L"等待手机扫码。"), SS_LEFT | SS_NOPREFIX, 20, 318, 460, 90);
-        child(L"BUTTON", IDCANCEL, tx(L"Close", L"关闭"), WS_TABSTOP | BS_OWNERDRAW, 488, 374, 112, 32);
+        child(L"STATIC", guideText, guide, SS_LEFT | SS_NOPREFIX, 20, 10, 350, guideTall);
+        child(L"STATIC", codeLabel, unable, SS_LEFT | SS_NOPREFIX, 20, labelAt, 580, labelTall);
+        const HWND digits = child(L"EDIT", codeEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 20, fieldsAt, 96, 28);
+        const HWND first = child(L"EDIT", pairAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 124, fieldsAt, 170, 28);
+        const HWND second = child(L"EDIT", connectAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 302, fieldsAt, 170, 28);
+        child(L"BUTTON", codeButton, tx(L"Use code", L"用配对码连接"), WS_TABSTOP | BS_OWNERDRAW, 482, fieldsAt - 2, 118, 32);
+        child(L"STATIC", statusText, tx(L"Waiting for the phone to scan the code.", L"等待手机扫码。"), SS_LEFT | SS_NOPREFIX, 20, statusAt, 460, statusTall);
+        child(L"BUTTON", IDCANCEL, tx(L"Close", L"关闭"), WS_TABSTOP | BS_OWNERDRAW, 488, tall - 46, 112, 32);
         if (!valid || !dialogChrome::header(h, theme, high)) return false;
         dialogChrome::styleButtons(h);
         dialogChrome::styleLabels(h, theme, high);
@@ -238,9 +278,9 @@ struct AndroidSetupDialog {
         SendMessageW(digits, EM_SETLIMITTEXT, 8, 0);
         SendMessageW(first, EM_SETLIMITTEXT, 64, 0);
         SendMessageW(second, EM_SETLIMITTEXT, 64, 0);
-        SendMessageW(digits, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(L"Code", L"配对码")));
-        SendMessageW(first, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(L"Pairing address", L"配对画面上的地址")));
-        SendMessageW(second, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(L"Main screen address", L"无线调试页上的地址")));
+        SendMessageW(digits, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(kCodeHint[0], kCodeHint[1])));
+        SendMessageW(first, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(kPairHint[0], kPairHint[1])));
+        SendMessageW(second, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(tx(kConnectHint[0], kConnectHint[1])));
         SendMessageW(h, DM_SETDEFID, IDCANCEL, 0);
         if (!SetTimer(h, 1, 250, nullptr)) return false;
         showInvitation(h, true);

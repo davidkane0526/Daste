@@ -160,13 +160,19 @@ if(BUILD_TESTING)
       DK/Sync/AppleUserspaceTcp.cpp DK/Sync/AppleUsbCoreDevice.cpp)
     add_executable(android_adb_protocol_test tests/unit/AndroidAdbProtocolTest.cpp ${android_link})
     add_test(NAME android_adb_protocol COMMAND android_adb_protocol_test)
-    add_executable(windows_android_services_test tests/unit/WindowsAndroidServicesTest.cpp ${android_services}
+    set(android_windows ${android_services}
       DK/Services/WindowsAndroidClipboard.cpp DK/Services/WindowsAndroidDiscovery.cpp DK/Services/AndroidPairingStore.cpp
       DK/Services/PhoneClipText.cpp DK/Services/WindowsIPhoneClipboard.cpp DK/Services/IPhonePasteboardContent.cpp
       DK/Services/WindowsImageTranscode.cpp)
+    add_executable(windows_android_services_test tests/unit/WindowsAndroidServicesTest.cpp ${android_windows})
     add_test(NAME windows_android_services COMMAND windows_android_services_test)
+    add_executable(android_setup_window_test tests/unit/AndroidSetupWindowTest.cpp ${android_windows} DK/UI/Renderer/LiquidGlass.cpp)
+    target_include_directories(android_setup_window_test PRIVATE DK/UI/Renderer)
+    target_link_libraries(android_setup_window_test PRIVATE DKMaterial d2d1 dwrite dwmapi comctl32 gdi32 user32 uxtheme msimg32)
+    add_test(NAME android_setup_window COMMAND android_setup_window_test)
+    set_tests_properties(android_setup_window PROPERTIES TIMEOUT 120)
     add_executable(android_link_probe tests/integration/android_adb_probe.cpp ${android_services})
-    foreach(target android_adb_protocol_test windows_android_services_test android_link_probe)
+    foreach(target android_adb_protocol_test windows_android_services_test android_setup_window_test android_link_probe)
       target_include_directories(${target} PRIVATE DK/Services DK/Sync DK/Core)
       target_compile_features(${target} PRIVATE cxx_std_20)
       target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
