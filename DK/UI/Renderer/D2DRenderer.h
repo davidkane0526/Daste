@@ -7,11 +7,14 @@
 #include <string>
 #include <deque>
 #include <vector>
+#include <cmath>
+#include <algorithm>
 #include <utility>
 #include "DibThumbnail.h"
 #include "PreviewContent.h"
 #include "AcrylicLayer.h"
 #include "FirstFrame.h"
+#include "HaloCache.h"
 #include "WindowsDisplayCapability.h"
 #include "../Layout/VisualMetrics.h"
 #include "../Layout/UiStyle.h"
@@ -42,6 +45,7 @@ class D2DRenderer {
     std::size_t bitmapBytes_=0;
     std::size_t bitmapBudget=4*1024*1024;
     struct HeaderLayout {std::wstring text;float width;bool bottom;DWRITE_OVERHANG_METRICS ink;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;};
+    HaloCache halos_;
     std::deque<HeaderLayout> headerLayouts_;
     static constexpr std::size_t headerBudget_=128;
     UINT_PTR headerHits_=0,headerMisses_=0;
@@ -82,7 +86,7 @@ public:
         text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
-    void clearBitmaps(){bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();acrylic_.clearHdrImage();}
+    void clearBitmaps(){halos_.clear();bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();acrylic_.clearHdrImage();}
     UINT_PTR headerCacheHits()const noexcept{return headerHits_;}
     UINT_PTR headerCacheMisses()const noexcept{return headerMisses_;}
     std::size_t headerCacheSize()const noexcept{return headerLayouts_.size();}
@@ -337,25 +341,40 @@ public:
     // Rounded bottom corners only; the upper edge is a straight seam.
     void bottomRounded(D2D1_RECT_F rect,float radius,UINT32 rgb){if(rect.right<=rect.left||rect.bottom<=rect.top)return;radius=(std::min)(radius,(std::min)((rect.right-rect.left)/2,(rect.bottom-rect.top)/2));rounded(rect,radius,rgb);fill(D2D1::RectF(rect.left,rect.top,rect.right,rect.bottom-radius),rgb);}
     void outline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get(),stroke);}
-    // Layered translucent fills produce a smooth, gap-free halo behind the
-    // opaque card body with no blur surface or bitmap allocation.
+    // HDR output keeps drawing each layer directly in its own number format.
+    template<class Layers> void halo(D2D1_RECT_F rect,float radius,float extent,unsigned long long key,float opacity,bool middle,Layers&& layers){
+        if(hdrActive())layers(target_.Get(),rect,opacity);
+        else halos_.draw(target_.Get(),rect,radius,extent,key,opacity,middle,layers);
+    }
+    void layer(ID2D1RenderTarget* on,D2D1_RECT_F rect,float radius,UINT32 rgb,float alpha){
+        brush_->SetColor(D2D1::ColorF(rgb,(std::min)(1.f,alpha)));
+        on->FillRoundedRectangle(D2D1::RoundedRect(rect,radius,radius),brush_.Get());
+    }
     void hoverGlow(D2D1_RECT_F rect,float radius,UINT32 rgb,float strength,bool dark){
         if(strength<=0.f)return;
-        const float peak=strength*(dark?.065f:.048f);
-        for(int i=5;i>=1;--i){
-            const float spread=float(i)*.75f;
-            const float t=float(6-i)/5.f;
-            const auto outer=D2D1::RectF(rect.left-spread,rect.top-spread,rect.right+spread,rect.bottom+spread);
-            brush_->SetColor(D2D1::ColorF(rgb,(std::min)(1.f,peak*t*t)));
-            target_->FillRoundedRectangle(D2D1::RoundedRect(outer,radius+spread,radius+spread),brush_.Get());
-        }
+        const float peak=dark?.065f:.048f;
+        halo(rect,radius,5*.75f,HaloCache::key(1,radius,rgb,dark),(std::min)(1.f,strength),false,[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float opacity){
+            for(int i=5;i>=1;--i){
+                const float spread=float(i)*.75f,t=float(6-i)/5.f;
+                layer(on,D2D1::RectF(r.left-spread,r.top-spread,r.right+spread,r.bottom+spread),radius+spread,rgb,peak*t*t*opacity);
+            }
+        });
     }
     void insetOutline(D2D1_RECT_F rect,float radius,UINT32 rgb,float stroke){
       float half=stroke*.5f;rect.left+=half;rect.top+=half;rect.right-=half;rect.bottom-=half;
       if(rect.right>rect.left&&rect.bottom>rect.top)outline(rect,(std::max)(0.f,radius-half),rgb,stroke);
     }
     void shadow(D2D1_RECT_F rect,float radius,bool dark){
-      for(int i=3;i>=1;--i){float d=float(i)*.65f;brush_->SetColor(D2D1::ColorF(0x000000,dark?.012f:.008f));target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rect.left-d,rect.top+d*.35f,rect.right+d,rect.bottom+d*1.3f),radius+d,radius+d),brush_.Get());}
+      halo(rect,radius,3*.65f*1.3f,HaloCache::key(2,radius,0,dark),1.f,false,[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float){
+        for(int i=3;i>=1;--i){const float d=float(i)*.65f;layer(on,D2D1::RectF(r.left-d,r.top+d*.35f,r.right+d,r.bottom+d*1.3f),radius+d,0x000000,dark?.012f:.008f);}
+      });
+    }
+    // Contact shadow of a card in the pinned stack; `depth` is constant at rest.
+    void contactShadow(D2D1_RECT_F rect,float radius,bool dark,float depth){
+      const float reach=.45f+.35f*depth,alpha=(dark?.022f:.013f)*(.65f+.55f*depth);
+      halo(rect,radius,5*reach,HaloCache::key(3,radius,static_cast<UINT32>(std::lround(depth*4096.f)),dark),1.f,true,[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float){
+        for(int j=5;j>=1;--j){const float spread=j*reach;layer(on,D2D1::RectF(r.left-spread,r.top+spread*.18f,r.right+spread,r.bottom+spread),radius+spread,0x000000,alpha);}
+      });
     }
     void line(float x,float y,float x2,float y2,UINT32 rgb,float stroke=1.f){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(x2,y2),brush_.Get(),stroke);}
     void chevron(float x,float y,bool down,UINT32 rgb){const float dy=down?3.f:-3.f;line(x-5,y-dy,x,y+dy,rgb,1.7f);line(x,y+dy,x+5,y-dy,rgb,1.7f);}
