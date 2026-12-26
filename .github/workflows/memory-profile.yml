@@ -8,13 +8,19 @@ concurrency:
   group: memory-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  measure:
+  build:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { folder: app, ref: '' }
+          - { folder: app-old, ref: 2c939afb393d8af3e190133c924d2280b4ee9408 }
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ matrix.ref || github.sha }}
       - name: Build standalone Daste
         shell: pwsh
         run: |
@@ -24,22 +30,25 @@ jobs:
           if ($LASTEXITCODE) { throw 'Configure failed' }
           cmake --build build/app --config Release --target Daste --parallel 4
           if ($LASTEXITCODE) { throw 'Build failed' }
-          cmake --install build/app --config Release --prefix build/compare/app --component Native
+          cmake --install build/app --config Release --prefix build/out --component Native
           if ($LASTEXITCODE) { throw 'Install failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.folder }}
+          path: build/out
+          retention-days: 3
+  measure:
+    needs: build
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 2c939afb393d8af3e190133c924d2280b4ee9408
-          path: build/old-source
-      - name: Build the software renderer before the optimisations
-        shell: pwsh
-        run: |
-          cmake -S build/old-source -B build/app-old -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-          if ($LASTEXITCODE) { throw 'Configure failed' }
-          cmake --build build/app-old --config Release --target Daste --parallel 4
-          if ($LASTEXITCODE) { throw 'Build failed' }
-          cmake --install build/app-old --config Release --prefix build/compare/app-old --component Native
-          if ($LASTEXITCODE) { throw 'Install failed' }
+      - uses: actions/download-artifact@v4
+        with: { name: build-app, path: build/compare/app }
+      - uses: actions/download-artifact@v4
+        with: { name: build-app-old, path: build/compare/app-old }
       - name: Make a sample history
         shell: pwsh
         run: |
@@ -59,3 +68,13 @@ jobs:
           name: Daste-render-compare
           path: build/compare
           retention-days: 14
+      - name: Change the drawing method in the real settings page
+        if: always()
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -CheckSetting build/setting-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setting-check
+          path: build/setting-check
+          retention-days: 7

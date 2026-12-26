@@ -1,7 +1,7 @@
 ﻿# 对比 Daste 的内存和滚动开销：显卡(gpu)、优化前的软件渲染(old) 和 优化后的软件渲染(auto)。
 # 用随包附带的示例历史，在临时目录里跑，不碰你自己的历史、设置和剪贴板。
 [CmdletBinding()]
-param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('gpu','old','auto','gpu','old','auto'),[int]$WheelSteps=90)
+param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('gpu','old','auto','gpu','old','auto'),[int]$WheelSteps=90,[string]$CheckSetting='')
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $here=Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -63,6 +63,7 @@ public static class RenderCompare {
   EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p!=pid)return true;o.Append(One(h));if(IsWindowVisible(h))EnumChildWindows(h,delegate(IntPtr c,IntPtr m){o.Append("   "+One(c));return true;},IntPtr.Zero);return true;},IntPtr.Zero);
   return o.ToString();
  }
+ public static void Click(IntPtr h,double x,double y){double k=GetDpiForWindow(h)/96.0;IntPtr p=(IntPtr)(((int)(y*k)<<16)|((int)(x*k)&65535));PostMessageW(h,0x200,IntPtr.Zero,p);PostMessageW(h,0x201,(IntPtr)1,p);PostMessageW(h,0x202,IntPtr.Zero,p);}
  public static bool Wheel(IntPtr h,int delta){return PostMessageW(h,0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
 }
 '@
@@ -98,6 +99,42 @@ function New-SampleProfile{
   Start-Sleep -Seconds 3
  }finally{Stop-Daste $app}
  [RenderCompare]::Fill((Join-Path $profileDir 'History.db'),(Resolve-Path -LiteralPath (Join-Path $SampleProfile 'History.db')).Path)
+}
+# Test runner only: use the real settings page to change the drawing method.
+function Test-Setting([string]$folder){
+ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+ New-Item -ItemType Directory -Force $folder|Out-Null
+ function Shot([string]$name){Start-Sleep -Milliseconds 900;$b=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$i=New-Object Drawing.Bitmap $b.Width,$b.Height;$g=[Drawing.Graphics]::FromImage($i);$g.CopyFromScreen(0,0,0,0,$i.Size);$i.Save((Join-Path $folder "$name.png"));$g.Dispose();$i.Dispose()}
+ $app=Start-Daste '' ''
+ try{
+  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(40);$next=[DateTime]::UtcNow.AddSeconds(5)
+  while($panel -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $end){
+   if([DateTime]::UtcNow -gt $next){[RenderCompare]::Hotkey();$next=[DateTime]::UtcNow.AddSeconds(4)}
+   Start-Sleep -Milliseconds 200;$panel=[RenderCompare]::Window([uint32]$app.Id,'DasteEmbeddedHistory',$true)
+  }
+  if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
+  Start-Sleep -Seconds 3
+  $r=New-Object RenderCompare+RECT;[void][RenderCompare]::GetClientRect($panel,[ref]$r);$k=[RenderCompare]::GetDpiForWindow($panel)/96.0;$w=$r.Right/$k;$h=$r.Bottom/$k
+  Write-Host "Panel $w x $h DIP"
+  [RenderCompare]::Click($panel,595,30);Start-Sleep -Seconds 1
+  if([RenderCompare]::Prop($panel,'Daste.SettingsPage') -ne 1){Shot 'failed';throw 'Settings did not open'}
+  $tab=[Math]::Min(46,[Math]::Max(28,($h-125)/4));[RenderCompare]::Click($panel,96,77+$tab+($tab-8)/2);Start-Sleep -Seconds 1
+  if([RenderCompare]::Prop($panel,'Daste.SettingsPage') -ne 2){Shot 'failed';throw 'Layout page did not open'}
+  $row=[Math]::Min(58,[Math]::Max(24,($h-77-20-15)/4));Shot 'layout-before'
+  foreach($pick in @(@(0x23,'gpu'),@(0x24,'automatic'),@(0x23,'gpu-again'))){
+   $before=[RenderCompare]::Prop($panel,'Daste.PaintCount')
+   [RenderCompare]::Click($panel,196+($w-228)/4,77+3*($row+5)+$row/2);Start-Sleep -Seconds 1
+   Shot "menu-$($pick[1])"
+   $menu=[RenderCompare]::Window([uint32]$app.Id,'DasteModernMenu',$true)
+   if($menu -eq [IntPtr]::Zero){Write-Host ([RenderCompare]::Describe([uint32]$app.Id));throw 'Menu did not open'}
+   [void][RenderCompare]::Key($menu,$pick[0]);[void][RenderCompare]::Key($menu,0x0D);Shot "after-$($pick[1])"
+   $app.Refresh();if($app.HasExited){throw 'Daste exited'}
+   $after=[RenderCompare]::Prop($panel,'Daste.PaintCount');Write-Host "$($pick[1]): painted $before -> $after, device $([RenderCompare]::Prop($panel,'Daste.RenderDevice'))"
+   if($after -le $before -or -not [RenderCompare]::IsWindowVisible($panel)){throw 'Panel stopped painting'}
+  }
+ }finally{Stop-Daste $app}
+ $saved=@(Get-ChildItem $profileDir -Recurse -File|Where-Object{$_.Length -lt 1MB}|Where-Object{$t=[IO.File]::ReadAllText($_.FullName);$t -match 'DasteRenderDevice' -or [IO.File]::ReadAllText($_.FullName,[Text.Encoding]::Unicode) -match 'DasteRenderDevice'}|ForEach-Object Name)
+ Write-Host "Saved in: $($saved -join ', ')";if(-not $saved.Count){throw 'Choice was not saved'}
 }
 function Measure-Mode([string]$mode,[int]$round){
  $app=Start-Daste $mode ''
@@ -148,6 +185,7 @@ function Measure-Mode([string]$mode,[int]$round){
 }
 try{
 Write-Host '正在准备示例历史……';New-SampleProfile
+if($CheckSetting){Test-Setting $CheckSetting;return}
 $rows=@();$i=0
 foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 35 秒，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
 }finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
