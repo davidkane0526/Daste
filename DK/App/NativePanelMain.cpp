@@ -958,7 +958,7 @@ public:
    HIGHCONTRASTW hc{sizeof(hc)};BOOL screenReader=FALSE;
    const bool accessible=(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))||(SystemParametersInfoW(SPI_GETSCREENREADER,0,&screenReader,0)&&screenReader);
    if(!accessible&&!dk_native::activeMenu){
-    try{dk_native::loadPersistentGlassParameters(dark);const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
+    try{dk_native::loadPersistentGlassParameters(dark);dk::display::chooseRenderDevice(backend_->settings().integer(u"DasteRenderDevice",0)==1);const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
      if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity,dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1)!=0)){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
     }catch(...){dk_native::activeMenu=nullptr;}
    }
@@ -984,7 +984,7 @@ public:
  void resolvePasteTarget(HWND& root,HWND& child,DWORD)noexcept override{
   if(external(root)){remember(root);if(!child||GetAncestor(child,GA_ROOT)!=root)child=lastFocus_;return;}
   DWORD pid=0;
-  if(external(lastRoot_)&&GetWindowThreadProcessId(lastRoot_,&pid)==lastTid_&&pid==lastPid_&&IsWindow(lastFocus_)&&GetAncestor(lastFocus_,GA_ROOT)==lastRoot_){root=lastRoot_;child=lastFocus_;}
+  if(external(lastRoot_)&&GetWindowThreadProcessId(lastRoot_,&pid)==lastTid_&&pid==lastPid_&&IsWindow(lastRoot_)){root=lastRoot_;child=IsWindow(lastFocus_)&&GetAncestor(lastFocus_,GA_ROOT)==lastRoot_?lastFocus_:lastRoot_;}
   else root=child=nullptr;
  }
  void notifyHistoryDeleted(std::int64_t)noexcept override{if(backend_)backend_->shortcuts().refreshHistory();}
@@ -1256,6 +1256,10 @@ int selfTest(bool acrylic=false){
  if(!GetTempPathW(MAX_PATH,temp)||!GetTempFileNameW(temp,L"dst",0,name))return 10;
  if(!DeleteFileW(name)||!CreateDirectoryW(name,nullptr))return 11;
  struct Cleanup{std::wstring path;~Cleanup(){std::error_code error;fs::remove_all(path,error);}} cleanup{name};
+ // Scope the smoke-test host lease to its disposable profile so the installed
+ // instance can keep running during local Release verification.
+ if(!dk::win32::setCustomProfileDirectory(name))return 11;
+ dk::win32::setIsolatedHostScope(true);
  const auto path=std::wstring(name)+L"\\History.db";
  if(!dk::win32::createStandaloneProfile(path)||dk::win32::createStandaloneProfile(path))return 12;
  dk::sync::AutoCapturePolicy policy{L"daste-smoke-"+fs::path(name).filename().wstring()+L".exe",{},false};

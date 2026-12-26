@@ -11,13 +11,21 @@ struct PasteObservation {
 };
 class FocusPastePolicy {
  std::uint64_t started_=0,focusedSince_=0,activeSettleMs_=settleMs;
- bool focused_=false;
+ bool focused_=false,reached_=false;std::uint64_t hiddenAt_=0;
 public:
- static constexpr std::uint64_t timeoutMs=2500,settleMs=45,maxSettleMs=5000;
+ static constexpr std::uint64_t timeoutMs=2500,settleMs=45,maxSettleMs=5000,reclaimMs=500;
  void setSettleMs(std::uint64_t ms)noexcept{activeSettleMs_=ms>maxSettleMs?maxSettleMs:ms;}
  std::uint64_t configuredSettleMs()const noexcept{return activeSettleMs_;}
- void begin(std::uint64_t now)noexcept{started_=now;focusedSince_=0;focused_=false;}
+ void begin(std::uint64_t now)noexcept{started_=now;focusedSince_=0;focused_=reached_=false;hiddenAt_=0;}
  void begin(std::uint64_t now,std::uint64_t customSettleMs)noexcept{setSettleMs(customSettleMs);begin(now);}
+ void panelHidden(std::uint64_t now)noexcept{hiddenAt_=now;}
+ void targetReached()noexcept{reached_=true;}
+ // A foreign foreground window is replaced only just after the panel hid and
+ // before the target was ever in front: that window was picked by the system.
+ // Once the target was reached, a later switch is the user's and is respected.
+ bool mayActivate(bool ownForeground,std::uint64_t now)const noexcept{
+  return ownForeground||(!reached_&&hiddenAt_&&now-hiddenAt_<reclaimMs);
+ }
  static bool mayHidePanel(bool targetValid,bool clipboardIntact,bool inputReleased)noexcept{
   return targetValid&&clipboardIntact&&inputReleased;
  }

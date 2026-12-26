@@ -19,13 +19,22 @@ unsigned modalDepth=0;
 unsigned uiRevision=0;std::string uiLastText;
 dk::CardLayout layout;
 dk::PinnedStack pinStack;
-std::int64_t pinnedPressId=0;
+// Card under the last button-down: 0 none, -1 a quick button on a card. The
+// second click of a double-click opens this card even if the cards moved.
+std::int64_t cardPressId=0;
+// A double-click that landed while the page was reloading, opened afterwards.
+std::int64_t openAfterLoad=0;std::uint64_t openAfterLoadUntil=0;
+constexpr std::uint64_t openAfterLoadMs=1500;
 dk::ScrollMotion motion;
 dk::WheelSteps wheelVertical,wheelHorizontal;
 dk::VisualProgress pageReveal,selectionReveal;
 std::size_t visualSelection=static_cast<std::size_t>(-1);
 dk::PageSelection selection;
 dk::CardDrag drag;
+// The tile under the pointer, and the clips it stands for.
+dk::CardDragImage dragImage;std::vector<std::int64_t> dragIds;
+// Inside DoDragDrop: its message loop still delivers timers and hotkeys here.
+bool oleDragging=false;
 dk::CardDrop dropTarget=dk::CardDrop::none;
 std::size_t reorderTarget=static_cast<std::size_t>(-1);
 bool reorderBefore=true;
@@ -36,7 +45,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
  // Two hidden stages share one timer. After 10 s: disposable render caches
  // and a parked preview image. After 60 s: decoded card previews, which the
- // next show() decodes again with its page query.
+ // next show() decodes again with its page query, and the drawing device with
+ // its frames, which it makes again behind the first-frame cloak.
  constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000;
  ULONGLONG idleCacheSince=0;
  bool idlePreviewStage=false,idlePreviewsTrimmed=false;
@@ -52,6 +62,16 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    (void)HeapSetInformation(nullptr,HeapOptimizeResources,&info,sizeof(info));
 #endif
  }
+ // DASTE_IDLE_RELEASE=off keeps the device, for comparisons.
+ bool idleReleaseAllowed(){
+   static const bool allowed=[]{
+     wchar_t value[8]{};const DWORD n=GetEnvironmentVariableW(L"DASTE_IDLE_RELEASE",value,8);
+     return !(n&&n<8&&_wcsicmp(value,L"off")==0);
+   }();
+   return allowed;
+ }
+ // A draft keeps its panel as it is: show() brings it back without a rebuild.
+ void releaseHiddenDrawing(HWND hwnd);
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
    if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=false;return;}
@@ -61,6 +81,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    if(idlePreviewStage){
      idleCacheSince=0;idlePreviewStage=false;
      trimIdlePagePreviews();
+     releaseHiddenDrawing(hwnd);
      optimizeHeapResources();
      auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
      SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
@@ -70,8 +91,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    // Keep idleCacheSince: the preview stage counts from the same hide.
    idlePreviewStage=SetTimer(hwnd,idleCacheTimer,idlePreviewDelayMs-idleCacheDelayMs,nullptr)!=0;
    if(!idlePreviewStage)idleCacheSince=0;
-   // Keep the swap chain, material host, window and page. Only disposable
-   // render caches are released after a genuinely hidden interval.
+   // Keep the swap chain, material host, window and page for a quick reopening.
+   // Only disposable render caches are released at this stage.
    renderer.clearBitmaps();
    // A preview left open behind a hidden panel is always closed by the next
    // show(); its decoded pixels are not needed until then. Drafts never park.
@@ -188,7 +209,9 @@ constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Vio
 // 1..6 reuse accentColors. Glow strength scales both card halos.
 int hoverAccentIndex=0,glowPercent=100;
 constexpr const wchar_t* hoverAccentNames[]={L"White",L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
-int settingCount(){return settingsPage==layoutPage?6:8;}
+int settingCount(){return settingsPage==layoutPage?7:8;}
+// 0 automatic: software drawing for SDR, the GPU for HDR; 1 always the GPU.
+bool renderDeviceGpu(){return dk::panel::PanelProfile::GetProfileLong(L"DasteRenderDevice",0)==1;}
 dk::app::McpSharing mcpState()noexcept{
  const auto* session=dk::panel::boundHost?dk::panel::boundHost->mcpSession():nullptr;
  return session?session->state():dk::app::McpSharing::restricted;
@@ -244,7 +267,10 @@ constexpr UINT_PTR aiResultTimer=518,previewSaveTimer=521,clipMutationTimer=522,
 dk::BackgroundTaskGate databaseTaskGate;
 #ifdef DASTE_NATIVE_BACKEND_ONLY
 constexpr UINT_PTR toolTimer=529,dragFileTimer=530;
-dk::BackgroundTaskSlot<std::filesystem::path> dragFileJob{databaseTaskGate};
+// A read-only job of its own: a drop inside the panel must not wait for it.
+dk::BackgroundTaskGate cardDragGate;
+dk::BackgroundTaskSlot<dk::win32::tools::CardDragData> cardDragJob{cardDragGate};
+unsigned cardDragSerial=0,cardDragJobSerial=0;
 dk::BackgroundTaskSlot<bool> toolJob{databaseTaskGate};
 #endif
 dk::BackgroundTaskSlot<dk::ClipMutationResult> clipMutation{databaseTaskGate};

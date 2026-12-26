@@ -178,3 +178,7 @@ Production CopyThread continues to call Ditto's existing `CClip::LoadFromClipboa
 图片拼接通过 IApplicationBackend 的 composeImages 和 stageImage 分离。后台只读连接取得本地格式，Windows WIC 负责 PNG，Core/DibPixels.h 读取 RGB24/32 的未压缩 DIB，Core/ImageComposition.h 输出 32 位 CF_DIB。单边上限 8192 像素，含白边及头部不超过 16 MiB，PNG 输入不超过 8 MiB。面板校验前台窗口、目标代次、查询代次、选中 ID、数据库和剪贴板序号后，由 OLE 所属线程写入并复用焦点恢复流程。
 
 独立原生的自动捕获在 OLE 线程完成来源、隐私和快照校验。CaptureWriter 在专用线程打开独立 SQLite 连接，用条件变量等待保存请求，最多一笔待完成写入。新一代剪贴板可先读取到自有内存，再等待上一笔提交后执行格式筛选和入队。超过 16 MiB 的命名格式、手动保存与分组快捷键保留顺序同步写入。queued 只表示交给写线程，提交结果回到捕获线程后才能发布通知或提交同步。关闭时等待在途写入，保留 SQLite FULL 持久化。此机制不保证能捕获任意速度的连续覆盖。
+
+## 条目拖放
+
+`IApplicationBackend::dragLoader` 在 UI 线程取设置，返回的只读任务在工作线程用普通粘贴加载器读取格式（`DragPayload`），不发布到剪贴板。`Win32CardDrag.h` 在 UI STA 运行 `DoDragDrop`；面板不注册为 OLE 目标，由 `CardDropSource` 判断指针是否在面板上。`Win32DropInput.h` 识别目标输入控件，UI Automation 只在拖动期间的工作线程上调用，超时 250 毫秒，拖动结束即退出。`oleDragging` 期间定时器和热键仍会到达面板，因此关闭、唤出和失焦收起都要检查它。磁贴、载荷和工作线程在每次拖动结束时释放。

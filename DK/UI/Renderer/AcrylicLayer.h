@@ -80,9 +80,9 @@ class AcrylicLayer {
  bool dwmSessionActive()const{return !nativeComposing_&&nativeSession_.active();}
  bool nativeWanted_=false;UINT32 nativeRgb_=0xf4f7fa;int nativeTint_=12,nativeLuminosity_=65;
  bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;GlassStyleSetting style_{};UINT32 styleAccent_=0;
- HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;
+ HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;bool glassKept_=false;
  float customCornerDip_=0.f;bool menuSurface_=false;
- Ptr<ID3D11Device> d3d_;
+ Ptr<ID3D11Device> d3d_;bool softwareDevice_=false;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
  Ptr<ID2D1DeviceContext> context_;
@@ -157,11 +157,7 @@ public:
   nativeComposing_=false;nativeRequestedMode_=0;
   if(hwnd_){RemovePropW(hwnd_,L"Daste.AcrylicBackend");RemovePropW(hwnd_,L"Daste.AcrylicTintApplied");RemovePropW(hwnd_,L"Daste.AcrylicLuminosityApplied");RemovePropW(hwnd_,L"Daste.AcrylicRuntimePath");RemovePropW(hwnd_,L"Daste.PanelCornerAA");RemovePropW(hwnd_,L"Daste.PanelCornerTipAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferBGRA");RemovePropW(hwnd_,L"Daste.LensBackbufferAlpha");RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");RemovePropW(hwnd_,L"Daste.MaterialBackend");RemovePropW(hwnd_,L"Daste.MaterialRequestedMode");RemovePropW(hwnd_,L"Daste.MaterialFallbackReason");RemovePropW(hwnd_,L"Daste.MaterialHResult");RemovePropW(hwnd_,L"Daste.BackdropState");RemovePropW(hwnd_,L"Daste.GlassStyle");}
   alphaProbeDone_=false;
-  if(context_)context_->SetTarget(nullptr);
-  clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
-  if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
-  if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
-  visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
+  dropSurface();glassKept_=false;
   if(hwnd_&&IsWindow(hwnd_)){
    liveGlassAlpha::disable(hwnd_);
    DWORD none=1;DwmSetWindowAttribute(hwnd_,38,&none,sizeof(none));
@@ -170,7 +166,16 @@ public:
   }
   hwnd_=nullptr;mainPanel_=false;
  }
+ // For a hidden window: gives back the drawing device and its frames, keeps the glass.
+ // The next start() with the same material draws into the glass that is still there.
+ void releaseSurface(){
+  if(!context_)return;
+  const bool hdr=whiteLevel_!=0;
+  dropSurface();
+  if(hdr)reset();else glassKept_=true;
+ }
  ID2D1DeviceContext* context()const{return context_.Get();}
+ bool softwareDevice()const noexcept{return softwareDevice_;}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
  std::uint32_t hdrWhiteLevel()const noexcept{return hdrActive()?whiteLevel_:0;}
  void clearHdrImage()noexcept{hdrImages_.clear();hdrImagePresented_=false;}
@@ -294,7 +299,9 @@ public:
   return false;
  }
  bool start(HWND hwnd,UINT width,UINT height,float dpi,bool dark,int mode=3,bool topmost=true,bool mainPanel=false,std::uint32_t hdrWhiteLevel=0){
-  reset();if(!width||!height||mode==0||mode==5||!allowed())return false;
+  const bool keepGlass=glassKept_&&hwnd_==hwnd&&mainPanel_==mainPanel&&nativeRequestedMode_==mode&&nativeDark_==dark&&!hdrWhiteLevel&&width&&height&&allowed();
+  glassKept_=false;
+  if(!keepGlass){reset();if(!width||!height||mode==0||mode==5||!allowed())return false;}
   hwnd_=hwnd;mainPanel_=mainPanel;
   // Opt-in only for alpha transparency or persistent live glass main panel.
   if(hdrWhiteLevel){if(!display::hdrMaterial(mode)||!display::validWhiteLevel(hdrWhiteLevel)){reset();return false;}
@@ -302,13 +309,19 @@ public:
   }
   // Desktop Acrylic extends the DWM frame into the redirection surface.
   // Liquid Glass also needs that surface for its per-pixel alpha policy.
-  redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
-  if(!backdrop(dark,mode)){reset();return false;}
+  if(!keepGlass){
+   redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
+   if(!backdrop(dark,mode)){reset();return false;}
+  }else{ // The window may have changed size or display meanwhile.
+   lens_.resize(width,height,GetDpiForWindow(hwnd));
+   if(nativeSession_.active())nativeSession_.resize(width,height,GetDpiForWindow(hwnd));
+  }
   auto fail=[&](){reset();return false;};
-  if(FAILED(display::createLowPowerDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,d3d_.GetAddressOf())))return fail();
+  if(FAILED(display::createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,whiteLevel_!=0,d3d_.GetAddressOf())))return fail();
   // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
+  softwareDevice_=display::isSoftwareAdapter(adapter.Get());
   if(FAILED(display::createCompositionSwapChain(dxFactory.Get(),d3d_.Get(),width,height,encoding_,swap_)))return fail();
   if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory_.GetAddressOf()))||
      FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||
@@ -391,6 +404,14 @@ public:
    else{RemovePropW(hwnd_,L"Daste.LensBackbufferFP16");SetPropW(hwnd_,L"Daste.LensBackbufferBGRA",reinterpret_cast<HANDLE>(UINT_PTR(packed)));}
    SetPropW(hwnd_,L"Daste.LensBackbufferAlpha",reinterpret_cast<HANDLE>(UINT_PTR(alpha)));
   }
+ }
+ // The drawing device, the swap chain and the visual that shows it.
+ void dropSurface(){
+  if(context_)context_->SetTarget(nullptr);
+  clearHdrImage();hdrFrame_.reset();surface_.Reset();context_.Reset();encoding_=display::SurfaceEncoding::Bgra8;whiteLevel_=0;
+  if(compositionTarget_)compositionTarget_->SetRoot(nullptr);
+  if(composition_&&SUCCEEDED(composition_->Commit()))composition_->WaitForCommitCompletion();
+  visual_.Reset();compositionTarget_.Reset();composition_.Reset();swap_.Reset();device_.Reset();factory_.Reset();d3d_.Reset();
  }
  HRESULT present(){
   hdrImagePresented_=false;if(!swap_)return E_FAIL;

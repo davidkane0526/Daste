@@ -730,6 +730,9 @@ int main(int argc,char** argv) {
     for(char16_t c:std::u16string(u"C:\\sample.txt")){drop.push_back(static_cast<std::uint8_t>(c));drop.push_back(static_cast<std::uint8_t>(c>>8));}drop.insert(drop.end(),{0,0,0,0});
     assert(files.add(ClipboardFormatId::fileDrop,std::move(drop))==ClipboardPayloadStatus::ok&&writer.write(files).written());
     FORMATETC fileFormat{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};assert(writtenObject->QueryGetData(&fileFormat)==S_OK);
+    static int busyCalls=0;
+    Win32ClipboardPayloadWriter busy([](IDataObject*)->HRESULT{return ++busyCalls<3?CLIPBRD_E_CANT_OPEN:S_OK;});
+    assert(busy.write(good.payload).written()&&busyCalls==3);
     Win32ClipboardPayloadWriter denied(failSet);assert(denied.write(good.payload).status==ClipboardWriteStatus::permissionDenied);
     writtenObject->Release();writtenObject=nullptr;
     Win32ClipboardChangeSource source;assert(!source.start(nullptr)&&!source.accepts(WM_CLIPBOARDUPDATE)&&!source.snapshot().captured());

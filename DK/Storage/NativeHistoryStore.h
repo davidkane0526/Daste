@@ -245,23 +245,26 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    if(!validGroup(db,record.destinationGroup))return {R::rejected};
    std::optional<std::vector<std::uint8_t>> envelope;
    if(!record.partial&&!record.localOnly&&record.namedSyncEligible&&!record.payload.empty())envelope=sync::encodeClip(record.payload);
-   auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? AND EXISTS(SELECT 1 FROM native_partial_clips pc WHERE pc.clip_id=c.id)=? ORDER BY c.id DESC");
-   integer(candidates.get(),1,envelope?0:1);text(candidates.get(),2,record.named.front().name);blob(candidates.get(),3,record.named.front().bytes);integer(candidates.get(),4,record.named.size());integer(candidates.get(),5,record.partial);
-   int rc=0;
-   while((rc=sqlite3_step(candidates.get()))==SQLITE_ROW){
-    const auto id=sqlite3_column_int64(candidates.get(),0);
-    auto q=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(q.get(),1,id);
-    bool same=true;std::size_t index=0;int row=0;
-    while((row=sqlite3_step(q.get()))==SQLITE_ROW){
-     if(index>=record.named.size()){same=false;continue;}
-     ++index;const auto name=columnText(q.get(),0);const auto found=std::find_if(record.named.begin(),record.named.end(),[&](const auto& f){return f.name==name;});if(found==record.named.end()){same=false;continue;}const auto& expected=*found;
-     const auto n=sqlite3_column_bytes(q.get(),1);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
-     if(!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
+   // Explicit group captures always insert a new entry.
+   if(!record.destinationGroup){
+    auto candidates=prepare(db,"SELECT c.id FROM clips c JOIN imported_formats f ON f.clip_id=c.id WHERE c.origin=? AND c.legacy_id IS NULL AND f.format_name=? AND f.bytes=? AND (SELECT count(*) FROM imported_formats WHERE clip_id=c.id)=? AND EXISTS(SELECT 1 FROM native_partial_clips pc WHERE pc.clip_id=c.id)=? ORDER BY c.id DESC");
+    integer(candidates.get(),1,envelope?0:1);text(candidates.get(),2,record.named.front().name);blob(candidates.get(),3,record.named.front().bytes);integer(candidates.get(),4,record.named.size());integer(candidates.get(),5,record.partial);
+    int rc=0;
+    while((rc=sqlite3_step(candidates.get()))==SQLITE_ROW){
+     const auto id=sqlite3_column_int64(candidates.get(),0);
+     auto q=prepare(db,"SELECT format_name,bytes FROM imported_formats WHERE clip_id=? ORDER BY ordinal");integer(q.get(),1,id);
+     bool same=true;std::size_t index=0;int row=0;
+     while((row=sqlite3_step(q.get()))==SQLITE_ROW){
+      if(index>=record.named.size()){same=false;continue;}
+      ++index;const auto name=columnText(q.get(),0);const auto found=std::find_if(record.named.begin(),record.named.end(),[&](const auto& f){return f.name==name;});if(found==record.named.end()){same=false;continue;}const auto& expected=*found;
+      const auto n=sqlite3_column_bytes(q.get(),1);const auto* p=static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),1));
+      if(!p||n<0||static_cast<std::size_t>(n)!=expected.bytes.size()||!std::equal(expected.bytes.begin(),expected.bytes.end(),p))same=false;
+     }
+     require(row==SQLITE_DONE);q.reset();
+     if(same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}
     }
-    require(row==SQLITE_DONE);q.reset();
-    if(!record.destinationGroup&&same&&index==record.named.size()&&duplicateCandidate(db,id)){candidates.reset();const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}
+    require(rc==SQLITE_DONE);candidates.reset();
    }
-   require(rc==SQLITE_DONE);candidates.reset();
    auto ins=prepare(db,"INSERT INTO clips(origin,source,captured_ms,title,payload,rank,kind,legacy_crc) VALUES(?,?,?,?,?,?,?,1)");
    integer(ins.get(),1,envelope?0:1);text(ins.get(),2,record.source);integer(ins.get(),3,record.capturedAt);
    int displayKind=kind(record.payload);auto title=description(record.payload);
@@ -293,7 +296,18 @@ class NativeHistoryStore final:public ILocalClipboardStore,public IHistoryPayloa
    require(sqlite3_bind_double(ins.get(),6,nextRank(db,"SELECT coalesce(max(rank),0) FROM clips"))==SQLITE_OK);integer(ins.get(),7,displayKind);changed(db,ins.get(),1);ins.reset();
    const auto id=sqlite3_last_insert_rowid(db);
    if(record.partial)partial_capture::mark(db,id);
-   for(std::size_t i=0;i<record.named.size();++i){auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");integer(q.get(),1,id);integer(q.get(),2,i);text(q.get(),3,record.named[i].name);blob(q.get(),4,record.named[i].bytes);changed(db,q.get(),1);}
+   {
+    auto q=prepare(db,"INSERT INTO imported_formats VALUES(?,?,?,?)");
+    integer(q.get(),1,id);
+    for(std::size_t i=0;i<record.named.size();++i){
+     const auto& format=record.named[i];
+     integer(q.get(),2,i);text(q.get(),3,format.name);
+     // The immutable record outlives this statement, including on rollback.
+     require(sqlite3_bind_blob(q.get(),4,format.bytes.data(),static_cast<int>(format.bytes.size()),SQLITE_STATIC)==SQLITE_OK);
+     changed(db,q.get(),1);
+     require(sqlite3_reset(q.get())==SQLITE_OK);
+    }
+   }
    placeGroup(db,id,record.destinationGroup);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {R::inserted,id,1};
   }catch(...){return {R::failed};}
  }
@@ -678,12 +692,15 @@ public:
   try{
    auto* db=db_.get();Tx tx(db);
    if(!validGroup(db,record.destinationGroup))return {S::rejected};
-   // Exact envelope equality, not hash/CRC. Scope only to local records;
-   // imported clips never become fresh local observations.
-   auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
-   const int rc=sqlite3_step(q.get());
-   if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(!record.destinationGroup&&duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}}
-   else require(rc==SQLITE_DONE);q.reset();
+   // Explicit group captures always insert a new entry.
+   if(!record.destinationGroup){
+    // Exact envelope equality, not hash/CRC. Scope only to local records;
+    // imported clips never become fresh local observations.
+    auto q=prepare(db,"SELECT id FROM clips WHERE origin=0 AND payload=? AND NOT EXISTS(SELECT 1 FROM imported_formats WHERE clip_id=clips.id) ORDER BY id DESC LIMIT 1");blob(q.get(),1,*encoded);
+    const int rc=sqlite3_step(q.get());
+    if(rc==SQLITE_ROW){auto id=sqlite3_column_int64(q.get(),0);q.reset();if(duplicateCandidate(db,id)){const bool moved=bumpCopyOrder(db,id,record);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::duplicate,id,(moved||!record.sourceIcon.empty())?1:0};}}
+    else require(rc==SQLITE_DONE);q.reset();
+   }
    const auto id=insertPayload(db,canonical,*encoded,0,record.source,static_cast<std::int64_t>(record.capturedAt));placeGroup(db,id,record.destinationGroup);rememberSourceIcon(db,record);captured(db,id,record.capturedAt);tx.commit();return {S::inserted,id,1};
   }catch(...){return {S::failed};}
  }

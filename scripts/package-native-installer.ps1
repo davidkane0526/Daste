@@ -5,7 +5,7 @@ $Payload=(Resolve-Path -LiteralPath $Payload).Path
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Output=(Resolve-Path -LiteralPath $Output).Path
 $marker=(Get-Content (Join-Path $Payload 'Daste-version.txt') -Raw).Trim()
-if($marker -ne 'DASTE-STANDALONE 230'){throw 'Wrong native package version'}
+if($marker -ne 'DASTE-STANDALONE 235'){throw 'Wrong native package version'}
 $source=(Get-Content (Join-Path $Payload 'source-commit.txt') -Raw).Trim()
 if($source -ne (& git -C $root rev-parse HEAD).Trim()){throw 'Native package source mismatch'}
 $exe=Join-Path $Payload 'Daste.exe'
@@ -14,7 +14,7 @@ if(Test-Path (Join-Path $Payload 'AcrylicRuntime')){throw 'Legacy AcrylicRuntime
 if($LASTEXITCODE){throw 'Independent PE check failed'}
 $compiler=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Inno Setup 6/ISCC.exe'
 if(-not (Test-Path $compiler)){throw 'Install Inno Setup 6 before packaging'}
-$setup=Join-Path $Output 'Daste-alpha230-setup-x64.exe'
+$setup=Join-Path $Output 'Daste-alpha235-setup-x64.exe'
 if(Test-Path $setup){throw 'Refusing to overwrite installer'}
 Set-Content -LiteralPath (Join-Path $Payload "Daste-installed.txt") -Value "DASTE-STANDALONE-INSTALLED 1" -Encoding ascii
 # The immutable manifest goes into setup, not the public release asset list. The same
@@ -22,7 +22,7 @@ Set-Content -LiteralPath (Join-Path $Payload "Daste-installed.txt") -Value "DAST
 $inventory= & (Join-Path $Payload 'DasteUpdate.ps1') -PackageManifest -Target ([int]($marker.Split(' ')[1]))
 $manifest=Join-Path $Output 'Daste-update-payload.json'
 [IO.File]::WriteAllText($manifest,$inventory,[Text.UTF8Encoding]::new($false))
-& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=230' (Join-Path $root 'installer/Daste.iss')
+& $compiler "/DPayload=$Payload" "/DOutput=$Output" '/DNativeVersion=235' (Join-Path $root 'installer/Daste.iss')
 if($LASTEXITCODE -or -not (Test-Path $setup)){throw 'Native setup failed'}
 if($Verify){
   if($env:GITHUB_ACTIONS -ne 'true'){throw 'Installer smoke is restricted to disposable CI'}
@@ -49,7 +49,7 @@ if($Verify){
     $oldUiHash=(Get-FileHash $oldUi).Hash
   }
   Run-Setup $setup $setupArgs
-  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '180 to 230 upgrade overwrote UI preferences'}
+  if($PreviousPayload -and (Get-FileHash (Join-Path $dir 'ui/Daste.ui.json')).Hash -ne $oldUiHash){throw '180 to 235 upgrade overwrote UI preferences'}
   if(Test-Path -LiteralPath (Join-Path $dir '.daste-update-manual')){throw 'Manual setup created a transaction'}
   $installed=Join-Path $dir 'Daste.exe'
   if((Get-FileHash $installed).Hash -ne (Get-FileHash $exe).Hash){throw 'Installed bytes differ'}
@@ -85,4 +85,4 @@ if($size -gt 536870912){throw 'Installer exceeds independent updater download li
 $expanded=(Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host "Native payload: $expanded expanded bytes; installer: $size bytes"
 $hash=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  Daste-alpha230-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii
+"$hash  Daste-alpha235-setup-x64.exe" | Set-Content "$setup.sha256" -Encoding ascii

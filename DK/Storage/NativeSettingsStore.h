@@ -42,7 +42,7 @@ public:
    {u"DasteSystemAcrylicTint",u"DasteSystemAcrylicTint",0,100},{u"DasteSystemAcrylicLuminosity",u"DasteSystemAcrylicLuminosity",0,100},
    {u"DasteAccentColor",u"DasteAccentColor",0,5},{u"DasteHoverAccent",u"DasteHoverAccent",0,6},{u"DasteGlowPercent",u"DasteGlowPercent",0,200},{u"DastePanelWidth",u"DastePanelWidth",72,100},
    {u"DastePanelHeight",u"DastePanelHeight",0,1200},{u"DasteCardWidth",u"DasteCardWidth",184,268},
-   {u"DasteUiScale",u"DasteUiScale",80,125},{u"DastePinnedStack",u"DastePinnedStack",0,1},
+   {u"DasteUiScale",u"DasteUiScale",80,125},{u"DastePinnedStack",u"DastePinnedStack",0,1},{u"DasteRenderDevice",u"DasteRenderDevice",0,1},
    {u"DasteNativeRestoreClipboardDelay",u"DasteNativeRestoreClipboardDelay",0,600000},
    {u"RestoreClipboardDelay",u"DasteNativeRestoreClipboardDelay",0,600000},
    {u"DasteNativeFirstPosition",u"DasteNativeFirstPosition",1,1000000},

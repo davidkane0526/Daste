@@ -5,9 +5,11 @@
 #include "ApplicationHost.h"
 #include "EngineCompatibility.h"
 #include "ClipboardLoadPort.h"
+#include "DragPayload.h"
 #include "../Core/ClipboardPayload.h"
 #include "../Storage/HistoryViewRepository.h"
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 namespace dk {
@@ -41,6 +43,8 @@ public:
  virtual BackendCapabilities capabilities()const noexcept{return {};}
  // Worker prepares owned bytes. Only the clipboard owner may stage the result.
  virtual ClipboardPayload composeImages(const std::vector<ClipId>&,bool){return {};}
+ // Call on the UI thread; the returned read-only task runs on a worker.
+ virtual std::function<DragPayload()> dragLoader(std::vector<ClipId>){return {};}
  virtual bool stageImage(const ClipboardPayload&)noexcept{return false;}
  virtual bool stagePayload(const ClipboardPayload&)noexcept{return false;}
  virtual rules::Book* applicationRules()noexcept{return nullptr;}

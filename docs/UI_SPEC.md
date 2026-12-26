@@ -37,7 +37,7 @@
 | 分类 | Ctrl+Tab |
 | 关闭 | Esc |
 
-输入法组合态优先处理，避免 Enter/Esc 被截获。默认记录呼出前目标 HWND/焦点，再激活面板；选择粘贴后隐藏、恢复焦点、调用 Ditto 原生粘贴，失败时提示而非误粘贴到其他应用。仅复制不主动发送 Ctrl+V。兼容高权限程序，不能绕过 UIPI；沿用已有合法提权机制或提示限制。
+输入法组合态优先处理，避免 Enter/Esc 被截获。默认记录呼出前目标 HWND/焦点，再激活面板；选择粘贴后隐藏、恢复焦点、调用 Ditto 原生粘贴，失败时提示而非误粘贴到其他应用。仅复制不主动发送 Ctrl+V。双击始终粘贴第一击按下的条目，动画或刷新期间也不丢弃。原输入控件已重建，或应用在 250 ms 内一直拒绝它时，接受同一顶层窗口内由应用自行选择的焦点，不会转向其他窗口。面板隐藏后系统误激活其他窗口时，500 ms 内可重新激活目标；目标到过前台后用户再切换窗口则不抢回。兼容高权限程序，不能绕过 UIPI；沿用已有合法提权机制或提示限制。
 
 ## 渲染技术
 
@@ -203,6 +203,9 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 ### 统一原生动画模块（DK/UI/Motion）
 - `MotionCurves.h`：Fluent 三次贝塞尔曲线（standard / decelerate / accelerate）、`Tween`，以及临界阻尼弹簧 `Spring`（无回弹，重新设定目标时保留当前速度，可随时打断）。
 - `FrameClock.h`：用 QueryPerformanceCounter 计时；全进程一个出帧线程按 DWM 合成节奏（DwmFlush，按显示器刷新率 30–250 Hz 限速）向已登记的窗口投递合并后的帧消息，取代原来 6 个 16 ms 的 `SetTimer`。没有动画时不登记、线程休眠、不出帧；出帧线程不可用时退回 `USER_TIMER_MINIMUM` 计时器。面板隐藏（park）时释放全部动画通道。
+- `FramePacer.h`：只在软件渲染（处理器绘制）时启用的动态刷新率。单帧占用不超过一个处理器核心时跟随显示器刷新率，超过时降到刷新率的整数分之一但不低于约 60 Hz；滚动位移不足 1 个像素的帧合并，最低约 30 帧/秒；动画最后一帧总会绘制。显卡绘制时行为不变。
+- 绘制方式：设置 › 布局 › 绘制方式，可选“自动：省内存（推荐）”或“显卡：滚动时省处理器”（保存在 `DasteRenderDevice`，默认 0 自动）。自动时 SDR 用软件绘制、HDR 用显卡；切换后面板立即改用新的绘制设备，菜单和对话框从下次打开起生效。从显卡切回自动后，已载入的显卡驱动要到 Daste 重启才会释放内存。
+- 卡片阴影和选中辉光由 `Renderer/HaloCache.h` 画一次存成九宫格小图后重复使用，随渲染目标、DPI 和缓存清理一起释放；每帧都在变的值和 HDR 输出仍直接绘制。
 - `CardMotion.h`：按条目 id 的卡片动画状态：悬停辉光交叉淡入淡出（入 110 ms / 出 190 ms），收藏、置顶、移动分组后原地刷新并用 FLIP 位移（约 300 ms，无回弹），新出现的条目淡入并上移 8 DIP（240 ms）。移动中的卡片不走原生 HDR 叠加通道。
 - 搜索框获得焦点时只放大胶囊外框（130 ms decelerate），原生 EDIT/TSF 宿主直接放在最终位置，不影响输入法候选窗和光标。
 - 图片预览从卡片中的图片位置放大到预览区（220 ms decelerate），动画期间不启用原生 HDR 输出，结束后恢复。
@@ -217,3 +220,16 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 - 材质参数按浅色和深色分别保存：背景不透明度 `DasteAcrylicTint`、背景色 `DasteBackgroundColor`、系统 Acrylic 色调/亮度 `DasteSystemAcrylicTint` / `DasteSystemAcrylicLuminosity`、常驻亚克力 `DasteLiveBlur` / `DasteLiveTint` / `DasteLiveSaturation` / `DasteLiveBrightness`。浅色写原键名，深色写同名加 `Dark` 后缀；深色键不存在时沿用原键，第一次只改浅色时会先把原值复制到深色键，所以两边互不影响。材质类型和开关仍是全局一个。切换外观（含跟随系统）时重新读取对应的一组。设置里的参数入口和背景色、不透明度标题会标出当前是“浅色模式”还是“深色模式”。“恢复默认外观”把两组都恢复默认。
 
 Accessible bounds: MSAA card rectangles use the same `cardPaintOffset` as painting (hover lift, page reveal, reflow) and round to the nearest pixel. Favorite and Pin header buttons are nested children of their card and are exposed only while painted; obscured or moving pinned cards expose none. Top-level child IDs are unchanged.
+
+## 拖动条目
+
+- 超过 8 DIP 的拖动会立刻在指针处显示半透明磁贴：图标（来源应用、文件图标或图片预览）、类型角标和单行名称，多选时右上角显示数量。磁贴跟随深浅色、强调色、高对比度和所在显示器的 DPI。
+- 磁贴是 Daste 自己的分层穿透窗口（`CardDragImage`），在面板内、任何程序上方外观都一致，不依赖目标程序是否支持系统拖动图像。移动时只改位置，不重绘。
+- 松手时按顺序处理：
+  1. 在面板内：排序、收藏或分组，与以前相同。Esc 或右键取消。
+  2. 目标接受 OLE 拖放：以“复制”交给目标，内容与粘贴的原始格式相同，不改动剪贴板。
+  3. 目标不接受拖放：普通 `Edit` 插入到指针所指字符处；RichEdit、控制台直接聚焦；其他控件由 UI Automation 确认可编辑后聚焦；都不是时，如果窗口就是唤出面板前的窗口，则使用其中原来选中的输入框。随后走与双击相同的粘贴流程，这一步会写剪贴板。
+  4. 其他位置不做任何事。Daste 不会模拟鼠标点击，所以不会误按按钮或链接。
+- 只提供“复制”，不提供“移动”，避免目标删除文件条目指向的原文件。
+- “拖出单条内容时导出为文件”开启时改为提供文件，且只在目标真正读取时才写入 `Exports`；未放下则删除。
+- 以管理员身份运行的窗口受 Windows 限制，不能接收普通权限的拖放或粘贴。

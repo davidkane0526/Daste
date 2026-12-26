@@ -42,16 +42,13 @@ if($Jobs -eq 0){
 }
 Push-Location $root
 try{
-  if(!$env:VCPKG_INSTALLATION_ROOT){throw 'Set VCPKG_INSTALLATION_ROOT to your vcpkg installation.'}
-  $toolchain=Join-Path $env:VCPKG_INSTALLATION_ROOT 'scripts/buildsystems/vcpkg.cmake'
-  $vcpkg=Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
-  if(!(Test-Path -LiteralPath $toolchain -PathType Leaf)){throw 'Missing vcpkg toolchain'}
-  $sqlite=Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows-static'
-  if($RefreshDependencies -or !(Test-Path -LiteralPath (Join-Path $sqlite 'include/sqlite3.h')) -or
-    !(Test-Path -LiteralPath (Join-Path $sqlite 'lib/sqlite3.lib')) -or
-    !(Test-Path -LiteralPath (Join-Path $sqlite 'debug/lib/sqlite3.lib'))){
+  # Normal builds compile the pinned SQLite source. Keep explicit refresh for
+  # developers who also maintain the external static package.
+  if($RefreshDependencies){
+    if(!$env:VCPKG_INSTALLATION_ROOT){throw 'Set VCPKG_INSTALLATION_ROOT to refresh external dependencies.'}
+    $vcpkg=Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
     Invoke-Checked $vcpkg @('install','sqlite3:x64-windows-static')
-  }else{Write-Host 'Reusing installed x64-windows-static SQLite'}
+  }
   $mode=if($Target -ne 'Daste'){'tests'}elseif($dev){'dev'}else{'native'}
   $suffix=if($Generator -eq 'Ninja'){'-ninja'}else{''}
   if($Sccache){$suffix+='-cache'}
@@ -68,7 +65,7 @@ try{
   $testMatrix=$Target -ne 'Daste'
   $nativeOnly=if($testMatrix){'OFF'}else{'ON'}
   $testing=if($testMatrix -or !$dev){'ON'}else{'OFF'}
-  $argsCmake+=@("-DCMAKE_TOOLCHAIN_FILE=$toolchain",'-DVCPKG_TARGET_TRIPLET=x64-windows-static',
+  $argsCmake+=@('-DDASTE_BUNDLED_SQLITE=ON',
     '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',"-DDASTE_NATIVE_ONLY=$nativeOnly","-DBUILD_TESTING=$testing","-DDASTE_TEST_MATRIX_ONLY=$([int][bool]$testMatrix)",
     "-DDASTE_ENABLE_PCH=$([int][bool]($Pch -and !$testMatrix))",
     "-DDASTE_ENABLE_TEST_PCH=$([int][bool]($Pch -and $testMatrix))", "-DDASTE_MSVC_COMPILE_JOBS=$([Math]::Min($Jobs,2))",
@@ -88,11 +85,11 @@ try{
   $package=Join-Path $out 'package'
   if(Test-Path $package){throw "Package already exists; remove the old output explicitly: $package"}
   Invoke-Checked cmake @('--install',$out,'--config','Release','--prefix',$package,'--component','Native')
-  Set-Content -LiteralPath (Join-Path $package 'Daste-version.txt') -Value 'DASTE-STANDALONE 230' -Encoding ascii
+  Set-Content -LiteralPath (Join-Path $package 'Daste-version.txt') -Value 'DASTE-STANDALONE 235' -Encoding ascii
   $sha=(& git rev-parse HEAD).Trim()
   if($LASTEXITCODE -ne 0){throw 'Source commit unavailable'}
   Set-Content -LiteralPath (Join-Path $package 'source-commit.txt') -Value $sha -Encoding ascii
-  $zip=Join-Path $out 'Daste-alpha230-win-x64.zip'
+  $zip=Join-Path $out 'Daste-alpha235-win-x64.zip'
   if(Test-Path $zip){throw "Refusing to overwrite $zip"}
   Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
   Get-FileHash -Algorithm SHA256 -LiteralPath $zip | Format-List

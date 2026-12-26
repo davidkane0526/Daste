@@ -22,6 +22,10 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 默认构建 Daste，无需检出 Ditto 子模块。使用 Visual Studio C++ 工具链、CMake、Python 3 和 SQLite（建议将源码置于纯 ASCII 路径以获得完整增量头文件依赖支持）。打包步骤见 [Windows 构建流程](.github/workflows/windows-build-on-demand.yml)。
 
+MSVC 默认从 [SQLite 官方源](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip) 获取 SQLite 3.55.0，核对 SHA3-256 后静态编译。应用和 Windows 测试使用同一份源码。离线构建可用 `-DFETCHCONTENT_SOURCE_DIR_DASTE_SQLITE_SRC=<已校验的解压目录>` 指定本地源码。使用外部静态开发包时可设置 `-DDASTE_BUNDLED_SQLITE=OFF`。
+
+独立版 MSVC Release 默认启用 `DASTE_COMPACT_RELEASE`，按体积优化编译并单独保存调试符号。在构建目录运行 `ctest -C Release -R standalone_native_package` 会检查安装目录中的 `Daste.exe` 小于 5,000,000 字节，并检查是否意外依赖 SQLite DLL。
+
 - [DK/Core](DK/Core) 和 [DK/Services](DK/Services) 包含核心算法和服务接口。
 - [DK/Storage](DK/Storage) 负责持久化、历史查询和数据迁移。
 - [DK/Adapters](DK/Adapters) 封装平台接口。[DK/App](DK/App) 负责应用装配，[DK/UI](DK/UI) 负责界面。

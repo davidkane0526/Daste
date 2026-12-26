@@ -539,9 +539,17 @@ int main(int argc,char** argv){
    assert(store.readPayload(original.id).payload==text&&store.readPayload(first.id).payload==text);
    record.named={{"CF_UNICODETEXT",{65,0,0,0}},{"Daste.Test.Group",{0,255,1}}};record.localOnly=true;
    auto named=store.saveLocal(record);assert(named.status==LocalSaveStatus::inserted&&store.count()==5);
-   assert(repo.queryLayers("",0,48,0,group.createdId).second.rows.size()==3);
-   record.destinationGroup=original.id;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==5);
-   record.destinationGroup=999;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==5);
+   auto again=store.saveLocal(record);
+   assert(again.status==LocalSaveStatus::inserted&&again.id!=named.id);
+   assert(repo.queryLayers("",0,48,0,group.createdId).second.rows.size()==4);
+   for(auto id:{named.id,again.id}){
+    auto formats=store.readLocalNamed(id);
+    assert(formats&&formats->size()==record.named.size());
+    for(std::size_t i=0;i<formats->size();++i)
+     assert((*formats)[i].name==record.named[i].name&&(*formats)[i].bytes==record.named[i].bytes);
+   }
+   record.destinationGroup=original.id;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==6);
+   record.destinationGroup=999;assert(store.saveLocal(record).status==LocalSaveStatus::rejected&&store.count()==6);
   }std::filesystem::remove(fixture);
  }
  {NativeHistoryStore reopened(local);assert(reopened.count()==2&&reopened.readPayload(1).payload==text);assert(reopened.saveLocal({text,"win32:notepad.exe",500}).status==LocalSaveStatus::duplicate);}

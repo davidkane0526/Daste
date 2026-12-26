@@ -43,6 +43,7 @@
 #include "../UI/Motion/CardMotion.h"
 #include "../UI/Layout/PageSelection.h"
 #include "../UI/Layout/CardDrag.h"
+#include "../UI/Renderer/CardDragImage.h"
 #include "../Services/NativeTrialArchiveContract.h"
 #include "../Adapters/WindowsNativeTrialArchiveContract.h"
 #include "../UI/Layout/BoardGrid.h"
@@ -61,6 +62,7 @@
 #include <commdlg.h>
 #pragma comment(lib,"Comdlg32.lib")
 #include "../Adapters/Win32PasteTarget.h"
+#include "../Adapters/Win32DropInput.h"
 #include "../Services/SearchSyntax.h"
 #include "../Adapters/Win32TrayCommandPort.h"
 // The host supplies the selected backend and native shell capabilities.
@@ -108,5 +110,6 @@
 #include "EmbeddedHistory/SettingsDispatch.h"
 #include "EmbeddedHistory/Drawing.h"
 #include "EmbeddedHistory/BoardsAndCards.h"
+#include "EmbeddedHistory/CardDragOut.h"
 #include "EmbeddedHistory/WindowProc.h"
 #include "EmbeddedHistory/Lifecycle.h"

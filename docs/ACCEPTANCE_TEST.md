@@ -475,5 +475,21 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 连续捕获测试保留 250 毫秒间隔的三条真实复制，第二条延迟渲染。NativeHistoryStoreTest 另用受控慢写入，让第一笔提交等待第二次剪贴板读取，验证所有权、重入去重、按序通知和精确快捷键复用。Windows 实测仍要求三轮全部成功，提交前不可报告已保存。
 
 
+## 条目拖放验收（2026-12-25，本机 Release 构建，随 Alpha 232 发布）
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 拖放单元测试 `windows_card_drag` | PASS | 200 次完整循环：GDI 42→42、USER 2→2、句柄 337→337、私有内存 +2080 KB |
+| 真实进程面板内拖动，隐藏桌面，窗口消息驱动 | PASS | 预热后 900 次，每次都出现磁贴，结束无残留；GDI 160 不变、USER 114→112、句柄 1110→1064；私有内存预热后 129.0 MB，之后在 130.7–133.3 MB 间波动，末次 132.7 MB |
+| 同条件只点击不拖动的对照 | PASS | 私有内存 121.4→120.7 MB；拖动的常驻开销约 10 MB，不随次数累积 |
+| 目标控件识别（原生 Edit 含光标位置、RichEdit、WPF TextBox；按钮、标签、空白窗口不误判） | PASS | 隐藏桌面中的真实控件，只验证识别，不含实际写入 |
+| 全量 ctest（98 项） | 分次通过 | 最新代码同一轮 95 项通过。`windows_clipboard_data_object` 因系统剪贴板带隐私标记而失败，在独立窗口站（空剪贴板）重跑通过。`native_backend_composition`、`standalone_native_package` 因正在运行的 Daste 占用宿主租约而失败；最后一次修改 `Win32DropInput.h` 之前，停用该实例时两项均通过，之后未重跑 |
+| 真实鼠标拖到独立测试进程的接受拖放控件（文本、文件） | PASS | 文本与文件路径均正确；分步跟踪确认剪贴板序号不变（2449→2449） |
+| 真实鼠标拖到拒绝拖放的控件，经剪贴板粘贴 | PASS | 原生 Edit 按指针位置插入（`HELE2E-ALPHALO WORLD`）；WPF TextBox 经 UI Automation 写入；落在同窗口按钮上时写入原选定输入框，按钮点击 0 次；非输入窗口不写入 |
+| WinForms RichTextBox | PASS（走粘贴） | 该控件只接受 MOVE，而 Daste 只提供 COPY，因此被拒绝后改用粘贴，文字正确。测试脚本原断言“此步剪贴板不变”为 FAIL，原因是断言有误 |
+| 真实鼠标 30 次拖动资源（半数投递到其他进程） | PASS | GDI 133→133、USER 85→84、句柄 1018→1010、私有内存 126136→128432→128996 KB；无残留磁贴 |
+| 拖到 Word、浏览器、VS Code、资源管理器、聊天软件 | NOT RUN | 以上均为测试窗口，未在这些软件中验证 |
+| 多显示器、混合 DPI、高权限窗口、RDP | NOT RUN | |
+
 ## Physical HDR / cross-network follow-up
 Use docs/PHYSICAL_ACCEPTANCE.md and scripts/Collect-DasteAcceptance.ps1 for numeric, privacy-preserving live evidence plus the manual data equality checks. Status remains NOT RUN until actual devices are tested.

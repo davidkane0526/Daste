@@ -27,5 +27,13 @@ int main(){
  policy.begin(0);
  assert(policy.observe({true,true,true,true,0})==D::wait);
  assert(policy.observe({true,true,true,true,45})==D::send);
+ // Windows may activate an unrelated window when the panel hides.
+ policy.begin(5000);
+ assert(policy.mayActivate(true,5000)&&!policy.mayActivate(false,5000));
+ policy.panelHidden(5010);
+ assert(policy.mayActivate(false,5011)&&policy.mayActivate(false,5509)&&!policy.mayActivate(false,5510));
+ policy.targetReached(); // from here a switch is the user's own
+ assert(!policy.mayActivate(false,5020)&&policy.mayActivate(true,5020));
+ policy.begin(6000);assert(!policy.mayActivate(false,6001));
  static_assert(static_cast<int>(PasteOutcome::sent)==1&&static_cast<int>(PasteOutcome::sendFailed)==5);
 }

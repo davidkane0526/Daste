@@ -2,12 +2,12 @@ name: Windows build validation
 on:
   workflow_dispatch:
     inputs:
-      publish_alpha230:
-        description: 'Publish verified Alpha 230 prerelease (keep live update channel unchanged)'
+      publish_alpha235:
+        description: 'Publish verified Alpha 235 prerelease (keep live update channel unchanged)'
         type: boolean
         default: false
-      publish_beta230:
-        description: 'Publish verified Alpha 230 as a beta and advance only the beta update channel'
+      publish_beta235:
+        description: 'Publish verified Alpha 235 as a beta and advance only the beta update channel'
         type: boolean
         default: false
   push:
@@ -185,7 +185,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha230-win-x64.zip -Output build/binary-parity
+        run: .\scripts\compare-native-binaries.ps1 -Producer build/native-tests/Release/windows_clipboard_data_object_test.exe -CandidateZip build/standalone-only/Testing/Temporary/Daste-alpha235-win-x64.zip -Output build/binary-parity
       - name: Preserve binary replay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -221,21 +221,21 @@ jobs:
             Set-Content -LiteralPath (Join-Path $previousPayload 'DasteNative-version.txt') -Value 'DASTE-STANDALONE 180' -Encoding ascii
             .\scripts\package-native-installer.ps1 -Payload build/standalone-only/standalone-package-test -Output build/native-installer -Verify -PreviousPayload $previousPayload
           } finally { git worktree remove --force $previousRoot }
-      - name: Preserve verified standalone Alpha 230 package
+      - name: Preserve verified standalone Alpha 235 package
         uses: actions/upload-artifact@v4
         with:
-          name: Daste-alpha230-win-x64
+          name: Daste-alpha235-win-x64
           path: |
-            build/standalone-only/Testing/Temporary/Daste-alpha230-win-x64.zip
-            build/standalone-only/Testing/Temporary/Daste-alpha230-win-x64.zip.sha256
-            build/native-installer/Daste-alpha230-setup-x64.exe
-            build/native-installer/Daste-alpha230-setup-x64.exe.sha256
+            build/standalone-only/Testing/Temporary/Daste-alpha235-win-x64.zip
+            build/standalone-only/Testing/Temporary/Daste-alpha235-win-x64.zip.sha256
+            build/native-installer/Daste-alpha235-setup-x64.exe
+            build/native-installer/Daste-alpha235-setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Actual browser and installed Office application clipboard round trip
         shell: pwsh
         run: |
-          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha230-win-x64.zip --output build/application-clipboard
+          python scripts/test-native-application-clipboard.py --producer build/native-tests/Release/windows_clipboard_data_object_test.exe --candidate-zip build/standalone-only/Testing/Temporary/Daste-alpha235-win-x64.zip --output build/application-clipboard
           if ($LASTEXITCODE) { throw 'Application clipboard acceptance failed' }
       - name: Preserve real application clipboard evidence
         if: always()
@@ -290,15 +290,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish-alpha230:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha230]') || contains(github.event.head_commit.message, '[publish-beta230]'))) || (github.event_name == 'workflow_dispatch' && (inputs.publish_alpha230 || inputs.publish_beta230)))
+  publish-alpha235:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && (contains(github.event.head_commit.message, '[publish-alpha235]') || contains(github.event.head_commit.message, '[publish-beta235]'))) || (github.event_name == 'workflow_dispatch' && (inputs.publish_alpha235 || inputs.publish_beta235)))
     needs: [portable-core, native-tests]
     runs-on: windows-2025-vs2026
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: daste-alpha230-publication
+      group: daste-alpha235-publication
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -307,18 +307,33 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Daste-alpha230-win-x64
+          name: Daste-alpha235-win-x64
           path: build/verified
       - uses: actions/download-artifact@v4
         with:
           name: native-binary-parity
           path: build/replay
-      - name: Publish tested Alpha 230 assets (manual test prerelease)
+      - name: Publish tested Alpha 235 assets (manual test prerelease)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_CHANNEL: ${{ (inputs.publish_beta230 || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-beta230]'))) && 'beta' || 'stable' }}
+          UPDATE_CHANNEL: ${{ (inputs.publish_beta235 || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-beta235]'))) && 'beta' || 'stable' }}
         run: .\scripts\publish-daste.ps1 -VerifiedDirectory build/verified -Channel $env:UPDATE_CHANNEL
+
+  verify-stable-upgrade:
+    needs: publish-alpha235
+    if: ${{ !inputs.publish_beta235 && !contains(github.event.head_commit.message, '[publish-beta235]') }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the published update before promoting the stable channel
+        shell: powershell
+        run: .\scripts\test-stable-upgrade.ps1
 
   # A single follow-up from the exact release source may exercise the
   # existing immutable binaries. Fail closed for any production source diff.

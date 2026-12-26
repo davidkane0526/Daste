@@ -9,7 +9,7 @@ void closeSettings(HWND hwnd){
 const wchar_t* settingName(int i){
  static const wchar_t* names[][8]={
  {L"Theme",L"Language",L"Smooth animations",L"Backdrop material",L"Panel width",L"Thumbnail cache",L"Accent color",L"Background opacity"},
- {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Pinned card style"},
+ {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Pinned card style",L"Drawing method"},
  {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Application capture rules",L"Capture settings",L"Statistics"},
  {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database management",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins",L"More settings"},
  {L"Supported clipboard formats",L"Allow duplicate clips",L"Allow consecutive duplicates",L"Maximum clip size (bytes)",L"Ignore rapid copies (ms)",L"Clipboard save delay (ms)",L"Advanced settings",L"Back to basic settings"},

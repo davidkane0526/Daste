@@ -213,7 +213,9 @@ private:
   using S=ClipboardWriteStatus;
   struct Release{void operator()(IDataObject* p)const noexcept{p->Release();}};
   std::unique_ptr<IDataObject,Release> owned(object);
-  const auto rc=set_(object);
+  auto rc=set_(object);
+  // Another program may hold the clipboard for a few milliseconds.
+  for(int retry=0;rc==CLIPBRD_E_CANT_OPEN&&retry<5;++retry){Sleep(15);rc=set_(object);}
   if(SUCCEEDED(rc)){if(watch_){object->AddRef();publication_.reset(object);watch_=false;}return {S::written};}
   if(rc==E_ACCESSDENIED)return {S::permissionDenied};
   if(rc==CLIPBRD_E_CANT_OPEN||rc==CO_E_NOTINITIALIZED)return {S::unavailable};

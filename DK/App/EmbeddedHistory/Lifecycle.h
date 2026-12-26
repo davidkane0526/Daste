@@ -2,12 +2,26 @@
 // Include only from EmbeddedHistory.h, in the order listed there.
 #pragma once
 namespace dk_native {
+// Before showing a panel without a drawing target: makes it while still hidden, so cold
+// creation cannot consume the slide, and hides the panel until its glass is compiled.
+// Shown at once, the panel was see-through until then, which looked like a light theme
+// over a white window.
+bool prepareFirstShow(HWND hwnd){
+ if(materialPreference&&(materialMode==3||materialMode==6||materialMode==8))renderer.ensure(hwnd);
+ beginOpening(hwnd);
+ return firstFrame.hide(hwnd,renderer.glassWindow());
+}
+void finishFirstShow(HWND hwnd,bool waiting){
+ firstFrameUntil=GetTickCount64()+firstFrameLimitMs;
+ if(waiting&&!SetTimer(hwnd,firstFrameTimer,USER_TIMER_MINIMUM,nullptr))dropFirstFrame(hwnd);
+ if(!firstFrame.pending()&&transition.active()&&!armFrame(hwnd,transitionTimer))settleTransition(hwnd);
+}
 bool show(HWND owner,bool toggle=true) {
  // Legacy core UI is only an explicit diagnostic launch mode.
  wchar_t value[8]{};
  if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",value,8)==1 && value[0]==L'0') return false;
  if(panel&&IsWindow(panel)){
-   if(busy||databaseTaskGate.occupied()||nativeUpdate.installing())return true;
+   if(busy||oleDragging||databaseTaskGate.occupied()||nativeUpdate.installing())return true;
    if(previewEditing){activatePanelWindow(panel);if(previewEdit)SetFocus(previewEdit);watchVisiblePanel();return true;}
    if(IsWindowVisible(panel)){
      if(toggle&&dk::panel::hideOnActivation())requestClose(panel);
@@ -45,10 +59,13 @@ bool show(HWND owner,bool toggle=true) {
        restingRect={x,area.bottom-height,x+width,area.bottom};
        transition.begin(MulDiv(uiStyle.travel,dpi,96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
        SetWindowPos(panel,HWND_TOPMOST,x,restingRect.top+transition.offset(dk::motion::nowMs()),width,height,SWP_NOACTIVATE);
-       if(transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
+       if(renderer.hasTarget()&&transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
      }
      SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
-     setSearchVisible(panel,true);ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);return true;
+     setSearchVisible(panel,true);
+     // The drawing device was given back while the panel was hidden.
+     const bool rebuild=!renderer.hasTarget(),waiting=rebuild&&prepareFirstShow(panel);
+     ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));refreshAccess(panel);InvalidateRect(panel,nullptr,FALSE);if(rebuild)finishFirstShow(panel,waiting);return true;
    }
    if(panel&&IsWindow(panel))DestroyWindow(panel);
    startActivationSample(false);
@@ -74,17 +91,9 @@ bool show(HWND owner,bool toggle=true) {
    if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),w,h,SWP_NOACTIVATE)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
-   // Prepare the live companion at its real dimensions while still hidden.
-   // Start the slide clock after GPU setup so cold creation cannot consume it.
-   if(materialPreference&&(materialMode==3||materialMode==6||materialMode==8))renderer.ensure(panel);
-   beginOpening(panel);
-   // Windows compiles the glass effects after the first frame. Shown at once, the panel
-   // was see-through until then, which looked like a light theme over a white window.
-   const bool waiting=firstFrame.hide(panel,renderer.glassWindow());
+   const bool waiting=prepareFirstShow(panel);
    ShowWindow(panel,SW_SHOW);refreshVisibleMaterial(panel);activatePanelWindow(panel);focusSearchInput(panel);watchVisiblePanel();SetPropW(panel,L"Daste.WindowReused",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0)));UpdateWindow(panel);
-   firstFrameUntil=GetTickCount64()+firstFrameLimitMs;
-   if(waiting&&!SetTimer(panel,firstFrameTimer,USER_TIMER_MINIMUM,nullptr))dropFirstFrame(panel);
-   if(!firstFrame.pending()&&transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
+   finishFirstShow(panel,waiting);
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(IsWindowVisible(panel)?4:5)));
    return true;
  } catch(...) { if(panel) DestroyWindow(panel); MessageBoxW(owner,L"Daste panel failed to initialize.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
