@@ -135,15 +135,16 @@ float navigationPosition(HWND hwnd,int target){
 }
 
 float clientWidth(HWND hwnd);
+float layoutExtent(HWND hwnd);
 bool pinMotionAllowed(){
  BOOL enabled=TRUE;
  return animationsAllowed()&&!highContrast&&(!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)||enabled);
 }
 void resetPinStack(HWND hwnd){disarmFrame(pinStackTimer);pinStack.reset();}
-void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(clientWidth(hwnd)),layout.depthStack(),layout.cardGap);}
+void syncPinStack(HWND hwnd){pinStack.sync(layout.fixedVisible(layoutExtent(hwnd)),layout.depthStack(),layout.cardGap);}
 void updatePinFront(HWND hwnd){
  syncPinStack(hwnd);
- const auto fixed=layout.fixedVisible(clientWidth(hwnd));
+ const auto fixed=layout.fixedVisible(layoutExtent(hwnd));
  const auto target=hovered<fixed?hovered:layout.selected<fixed?layout.selected:0;
  pinStack.retarget(target,dk::motion::nowMs(),pinMotionAllowed());
  if(pinStack.active()&&!armFrame(hwnd,pinStackTimer))pinStack.advance(dk::motion::nowMs(),false);
@@ -167,10 +168,17 @@ void animateMotion(HWND hwnd){
  InvalidateRect(hwnd,nullptr,FALSE);
 }
 void stopTransition(HWND hwnd){disarmFrame(transitionTimer);transition.cancel();}
+// Window position while sliding: along the vertical axis for the bottom panel,
+// away from the docked edge for a side panel.
+POINT slidePosition(int offset){
+ if(panelDock==static_cast<int>(dk::PanelDock::left))return {restingRect.left-offset,restingRect.top};
+ if(panelDock==static_cast<int>(dk::PanelDock::right))return {restingRect.left+offset,restingRect.top};
+ return {restingRect.left,restingRect.top+offset};
+}
 void settleTransition(HWND hwnd){stopTransition(hwnd);SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);}
 void beginOpening(HWND hwnd){
  transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(hwnd),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
- SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+ const auto at=slidePosition(transition.offset(dk::motion::nowMs()));SetWindowPos(hwnd,nullptr,at.x,at.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
 }
 void dropFirstFrame(HWND hwnd){if(firstFrame.pending()){KillTimer(hwnd,firstFrameTimer);firstFrame.reveal();}}
 void checkFirstFrame(HWND hwnd){
@@ -262,11 +270,14 @@ void destroyPreviewSurface(HWND hwnd){
  previewEdit=nullptr;previewKeyed=false;previewKey=CLR_INVALID;
  RemovePropW(hwnd,L"Daste.ReadingMode");RemovePropW(hwnd,L"Daste.PreviewKey");RemovePropW(hwnd,L"Daste.PreviewEdit");RemovePropW(hwnd,L"Daste.PreviewHost");RemovePropW(hwnd,L"Daste.PreviewTransparency");
 }
-void closePreview(HWND hwnd){
+void placePanel(HWND hwnd);
+// resize=false keeps a widened side panel while another preview opens at once.
+void closePreview(HWND hwnd,bool resize=true){
  if(!previewing)return;
  aiSource=0; // Never deliver an earlier preview's AI result to another clip.
  previewing=detailLoading=false;previewZoom.reset();previewOriginValid=false;readingMode=0;previewRich=previewEditing=previewCanOverwrite=false;previewScroll=0.f;previewHover=-1;previewWheel.reset();RemovePropW(hwnd,L"Daste.PreviewSaveFailed");RemovePropW(hwnd,L"Daste.PreviewEditing");RemovePropW(hwnd,L"Daste.PreviewCanOverwrite");detail={};activeGeneration=0;refreshAccess(hwnd);renderer.clearBitmaps();resetMotion(hwnd);
  destroyPreviewSurface(hwnd);if(previewFont){DeleteObject(previewFont);previewFont=nullptr;}if(previewBrush){DeleteObject(previewBrush);previewBrush=nullptr;previewBrushColor=CLR_INVALID;}
+ if(resize&&sideDock())placePanel(hwnd);
  setSearchVisible(hwnd,true);
  SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -290,7 +301,7 @@ dk::PanelGeometry geometry(HWND hwnd);
 // for hover and motion. Never above the previous 512 px first tier.
 void updateCardPreviewEdge(HWND hwnd){
  const auto g=geometry(hwnd);
- const float dip=(std::max)(layout.cardWidth-16.f,g.cardBottom-g.cardTop-94.f);
+ const float dip=g.vertical?114.f:(std::max)(layout.cardWidth-16.f,g.cardBottom-g.cardTop-94.f);
  const float px=dip*static_cast<float>(uiDpi(hwnd))/96.f*1.25f;
  dk::cardPreviewEdge.store(static_cast<unsigned>((std::min)(512.f,(std::max)(160.f,std::ceil(px)))),std::memory_order_relaxed);
 }
@@ -386,7 +397,56 @@ float clientWidth(HWND hwnd) {
  auto dpi=uiDpi(hwnd);return (r.right-r.left)*96.f/(dpi?dpi:96);
 }
 float clientHeight(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);auto dpi=uiDpi(hwnd);return (r.bottom-r.top)*96.f/(dpi?dpi:96);}
-dk::PanelGeometry geometry(HWND hwnd){return dk::PanelGeometry(clientWidth(hwnd),clientHeight(hwnd));}
+// History column and preview pane of a side panel. The pane exists only while
+// a preview is open and always lies on the inner side, away from the edge.
+struct SideColumns {float listLeft=0,listWidth=0,paneLeft=0,paneWidth=0;};
+SideColumns sideColumns(HWND hwnd){
+ const float w=clientWidth(hwnd);SideColumns c{0,w,0,0};
+ if(!sideDock()||!previewing)return c;
+ c.listWidth=(std::min)(w,(std::max)(200.f,(std::min)(float(sideWidthDip),w-280.f)));c.paneWidth=w-c.listWidth;
+ if(panelDock==static_cast<int>(dk::PanelDock::right))c.listLeft=c.paneWidth;else c.paneLeft=c.listWidth;
+ return c;
+}
+// Preview pane bounds inside the client area; the whole panel at the bottom.
+dk::PanelRect previewPane(HWND hwnd){
+ if(!sideDock())return {0,0,clientWidth(hwnd),clientHeight(hwnd)};
+ const auto c=sideColumns(hwnd);return {c.paneLeft,0,c.paneLeft+c.paneWidth,clientHeight(hwnd)};
+}
+dk::PanelGeometry geometry(HWND hwnd){
+ if(!sideDock())return dk::PanelGeometry(clientWidth(hwnd),clientHeight(hwnd));
+ const auto c=sideColumns(hwnd);return dk::PanelGeometry::side(c.listLeft,c.listWidth,clientHeight(hwnd));
+}
+// Length of the axis that cards are laid out on.
+float layoutExtent(HWND hwnd){if(!sideDock())return clientWidth(hwnd);const auto g=geometry(hwnd);return g.cardBottom-g.cardTop;}
+void applyPanelLayout(){
+ layout.vertical=sideDock();
+ layout.cardWidth=!sideDock()?static_cast<float>(cardWidthDip):cardDensity?56.f:112.f;
+ layout.outerInset=sideDock()?0.f:static_cast<float>(uiStyle.cardInset);
+ layout.cardGap=sideDock()?8.f:static_cast<float>(uiStyle.cardGap);
+}
+// Resting window rectangle on the given monitor for the current position.
+RECT panelBounds(const MONITORINFO& mi,UINT dpi){
+ const auto area=mi.rcWork;
+ if(sideDock()){
+  const auto r=dk::sidePanelBounds({area.left,area.top,area.right,area.bottom},static_cast<unsigned>(MulDiv(dpi?dpi:96,uiScalePercent,100)),sideWidthDip,previewing?int(dk::sidePreviewWidth):0,panelDock==static_cast<int>(dk::PanelDock::left));
+  return {r.left,r.top,r.right,r.bottom};
+ }
+ const int width=(std::min)(int(area.right-area.left),(std::max)(int((area.right-area.left)*panelWidthPercent/100),MulDiv(320,dpi,96)));
+ const int height=panelPixels(area,mi.rcMonitor,dpi);const LONG x=area.left+(area.right-area.left-width)/2;
+ return {x,area.bottom-height,x+width,area.bottom};
+}
+void placePanel(HWND hwnd){
+ if(transition.closing())return;
+ if(transition.active())settleTransition(hwnd);
+ MONITORINFO mi{};mi.cbSize=sizeof(mi);if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return;
+ const auto r=panelBounds(mi,GetDpiForWindow(hwnd));
+ if(SetWindowPos(hwnd,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE))GetWindowRect(hwnd,&restingRect);
+}
+// Strip on the free edge that resizes the panel. Fixed while a preview is open.
+bool resizeEdgeAt(HWND hwnd,float x,float y){
+ if(!sideDock())return y<9;
+ return !previewing&&(panelDock==static_cast<int>(dk::PanelDock::right)?x<9:x>=clientWidth(hwnd)-9);
+}
 POINT menuPoint(HWND hwnd,std::size_t tab){
  auto r=geometry(hwnd).tabs[tab];auto dpi=uiDpi(hwnd);if(!dpi)dpi=96;
  POINT pt{MulDiv(static_cast<int>(r.left),dpi,96),MulDiv(static_cast<int>(r.bottom+4),dpi,96)};ClientToScreen(hwnd,&pt);return pt;

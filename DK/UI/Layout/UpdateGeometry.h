@@ -7,11 +7,11 @@ struct UpdateGeometry {
  static constexpr float header=28.f,gap=10.f,pad=16.f,primaryWidth=148.f,channelWidth=120.f;
  bool wide=false;
  float left=0,right=0,top=0,cardTop=0,cardBottom=0,buttonTop=0,row=0,textRight=0;
- UpdateGeometry(float w,float h)noexcept{
+ UpdateGeometry(float w,float h,bool side=false)noexcept{
   left=(std::max)(16.f,(w-720.f)/2);right=(std::max)(left,w-left);
   // Wide panels keep the primary actions inside the version card.
   wide=right-left>=600.f;
-  const float base=PanelGeometry(w,h).cardTop,available=(std::max)(0.f,h-base-14.f);
+  const float base=side?PanelGeometry::side(0,w,h).cardTop:PanelGeometry(w,h).cardTop,available=(std::max)(0.f,h-base-14.f);
   const int rows=wide?1:2;
   const float body=available-header-gap*(1+rows);
   row=(std::max)(20.f,(std::min)(36.f,body*.28f));

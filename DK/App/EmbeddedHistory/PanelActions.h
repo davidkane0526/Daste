@@ -195,8 +195,8 @@ void reloadUiStyle(HWND hwnd,bool initial=false){
    if(uiRevision&&text==uiLastText){SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(2));return;}
    if(!renderer.typography(language==1,candidate)){SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(3));return;}
    uiStyle=candidate;uiLastText.swap(text);if(++uiRevision==0)++uiRevision;
-   layout.outerInset=static_cast<float>(uiStyle.cardInset);layout.cardGap=static_cast<float>(uiStyle.cardGap);
-   layout.normalize(clientWidth(hwnd));resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);
+   applyPanelLayout();
+   layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);
    rebuildEditFont(hwnd,GetDpiForWindow(hwnd));applyTheme(hwnd);placeSearch(hwnd);placePreview(hwnd);refreshAccess(hwnd);
    SetPropW(hwnd,L"Daste.UiConfigState",reinterpret_cast<HANDLE>(2));
    InvalidateRect(hwnd,nullptr,FALSE);
@@ -246,7 +246,7 @@ const wchar_t* updateActionName(int i){
  if(i==6)return tr(updateChannel==dk::UpdateChannel::beta?L"Channel: Beta":L"Channel: Stable");
  const wchar_t* names[]={L"Back",L"Check updates",L"Download and install",L"Automatic UI updates",L"Restore previous UI",L"Open GitHub Releases"};return tr(names[i]);
 }
-dk::PanelRect updateActionRect(float w,float h,int i){return dk::UpdateGeometry(w,h).action(i);}
+dk::PanelRect updateActionRect(float w,float h,int i){return dk::UpdateGeometry(w,h,sideDock()).action(i);}
 void updateCenter(HWND hwnd){updateView=true;updateKeyboard=false;updateSelection=nativeAvailable>dk::programVersion?2:1;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void updateAction(HWND hwnd,int i){
  if(i<0||i>=updateActionCount)return;

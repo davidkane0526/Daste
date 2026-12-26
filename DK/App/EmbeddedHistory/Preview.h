@@ -17,8 +17,10 @@ void applyPreviewColors(HWND hwnd){
 }
 void placePreview(HWND hwnd){
  if(!previewEdit||!previewHost)return;auto dpi=uiDpi(hwnd);RECT rc{};GetClientRect(hwnd,&rc);
+ const auto pane=previewPane(hwnd);const int left=MulDiv(int(pane.left),dpi,96);
+ if(sideDock())rc.right=MulDiv(int(pane.right-pane.left),dpi,96);
  const int width=(std::max)(1,int(rc.right)-MulDiv(60,dpi,96)),height=(std::max)(1,int(rc.bottom)-MulDiv(120,dpi,96));
- POINT origin{MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
+ POINT origin{left+MulDiv(30,dpi,96),MulDiv(72,dpi,96)};ClientToScreen(hwnd,&origin);
  const auto change=previewSurface.sync(hwnd,previewEdit,origin,width,height);if(!change.valid)return;
  const int margin=MulDiv(6,dpi,96);
  const DWORD margins=static_cast<DWORD>(SendMessageW(previewEdit,EM_GETMARGINS,0,0));

@@ -9,4 +9,9 @@ int main(){
   assert(g.first(g.capacity())==g.capacity()&&g.first(g.capacity()-1)==0);
   assert(g.step(0,-1,101)==0&&g.step(100,1,101)==100&&g.step(0,static_cast<int>(g.capacity()),101)==g.capacity());
  }
+ for(float w:{320.f,380.f,480.f})for(float h:{400.f,836.f,1300.f}){
+  dk::BoardGrid g(w,h,true);assert(g.columns==1&&g.capacity()==g.rows&&g.rows>=1);
+  for(std::size_t i=0;i<g.capacity();++i){auto r=g.tile(i);assert(r.left==12&&r.right==w-12&&r.bottom<=h-40);if(i)assert(g.tile(i-1).bottom<r.top);}
+  assert(g.toolbar(4).right<=w-11.9f&&g.toolbar(0).top>=dk::PanelGeometry::side(0,w,h).tabs[0].bottom&&g.toolbar(0).bottom<g.tile(0).top);
+ }
 }

@@ -491,5 +491,27 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 | 拖到 Word、浏览器、VS Code、资源管理器、聊天软件 | NOT RUN | 以上均为测试窗口，未在这些软件中验证 |
 | 多显示器、混合 DPI、高权限窗口、RDP | NOT RUN | |
 
+## 纵向侧边面板验收（2026-12-26，本机 Release 构建，未发布）
+
+运行方式：`--isolated-peer` 独立目录、合成数据、采集白名单为空的真实 `Daste.exe` 窗口，窗口消息驱动，150% 缩放单显示器。为不抢占使用者的前台窗口，界面检查使用的测试副本只关闭了“失去焦点后自动收起”，其余源码相同。
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 单元测试矩阵（95 项） | PASS | 最终源码同一轮 95 项全部通过 |
+| `standalone_native_package` | PASS | 仓库源码构建的程序自检通过 |
+| 停靠位置和尺寸 | PASS | 右侧、左侧均占满工作区高度，边距 8 DIP；320、380、480 DIP 宽度正确 |
+| 设置中切换左侧、右侧、底部 | PASS | 立即生效并写入配置 |
+| 滑入动画 | PASS | 右侧从屏幕边缘方向滑入并停在目标位置；左侧动画 NOT RUN |
+| 列表、置顶组、舒适与紧凑、浅色与深色 | PASS | 截图检查，无重叠 |
+| ↑/↓、Home/End、滚轮 | PASS | 选择与滚动位置正确 |
+| 图片、文本、代码预览，预览中点选另一条 | PASS | 面板向内扩展，关闭后恢复宽度；预览中收起再打开，宽度正确 |
+| 搜索输入 | PASS | 输入后结果和计数更新；输入法组合态 NOT RUN |
+| 收藏、置顶、拖动置顶排序、置顶溢出 | PASS | 与数据库内容一致 |
+| 拖动内侧边缘调宽 | PASS | 到 480 DIP 上限停止并保存 |
+| 底部布局 | PASS | 历史列表、预览、布局设置截图检查；完整底部交互回归 NOT RUN |
+| 真实焦点下的粘贴、失焦自动收起、Ctrl+1–9 粘贴 | NOT RUN | |
+| 在侧边面板内编辑并保存、拖到其他程序 | NOT RUN | |
+| 多显示器、运行中切换 DPI、高对比度、屏幕阅读器 | NOT RUN | |
+
 ## Physical HDR / cross-network follow-up
 Use docs/PHYSICAL_ACCEPTANCE.md and scripts/Collect-DasteAcceptance.ps1 for numeric, privacy-preserving live evidence plus the manual data equality checks. Status remains NOT RUN until actual devices are tested.
