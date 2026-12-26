@@ -14,7 +14,7 @@ namespace dk {
 struct MaterialSliderDialog {
  struct Row{const wchar_t* name=L"";const wchar_t* unit=L"";int minimum=0,maximum=100,page=10,initial=0;int* value=nullptr;};
  const wchar_t* title=L"";const wchar_t* hint=L"";
- Row rows[3];bool firstRowGates=false; // first row at 0 disables the others
+ Row rows[3];
  HWND owner=nullptr;
  bool chinese=false,dark=false,high=false;int materialMode=0;
  PanelTheme theme{};
@@ -30,7 +30,6 @@ struct MaterialSliderDialog {
   syncing=true;
   for(int i=0;i<3;++i){*field(i)=static_cast<int>(SendMessageW(sliders[i],TBM_GETPOS,0,0));auto s=std::to_wstring(*field(i));wchar_t old[16]{};GetWindowTextW(values[i],old,16);if(values[i]!=preserveEdit&&s!=old)SetWindowTextW(values[i],s.c_str());}
   syncing=false;
-  if(firstRowGates)for(int i=1;i<3;++i){EnableWindow(sliders[i],*field(0)>0);EnableWindow(values[i],*field(0)>0);}
   if(apply&&preview)preview();
  }
  static INT_PTR CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){

@@ -6,6 +6,7 @@
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"dwrite.lib")
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 #include <memory>
@@ -344,13 +345,17 @@ class NativeMenu {
    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
    auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;
    const float corner=(std::min)({static_cast<float>(radius_),size.width*.5f,size.height*.5f});
+   // The elevation outline lies on the outermost pixels of the glass: the tint starts
+   // inside it and the menu's own hairline, which would cover it, is left out.
+   const float outline=std::floor(acrylic_.outlineDip()*dpi_/96.f+.5f)*96.f/dpi_;
+   const float inner=(std::max)(0.f,corner-outline);
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush;
    if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(theme_.card,(static_cast<float>(overlayAlpha_)/255.f)*opacity),bgBrush.GetAddressOf()))){
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.f,0.f,size.width,size.height),corner,corner),bgBrush.Get());
+    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(outline,outline,size.width-outline,size.height-outline),inner,inner),bgBrush.Get());
    }
    static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
    if(!gdiLabels_)drawOverlay(target,opacity);
-   if(bgBrush&&corner>0.f){
+   if(bgBrush&&corner>0.f&&outline<=0.f){
     bgBrush->SetColor(D2D1::ColorF(dark_?0xffffffu:0x000000u,(dark_?.12f:.10f)*opacity));
     const float strokeR=(std::max)(0.f,corner-.5f);
     target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,size.width-.5f,size.height-.5f),strokeR,strokeR),bgBrush.Get(),1.f);

@@ -78,7 +78,8 @@ HRESULT presentPanel(HWND hwnd){
  scheduleMaterialRetry(hwnd);
  return hr;
 }
-// Glass thickness of menus and dialogs (one value for both appearances).
+// Menus and dialogs: the floating look, and the older lit glass edge that shows without
+// it (one value for both appearances; the edge has no controls any more).
 void loadPopupGlassEdge(){
  using P=dk::panel::PanelProfile;
  const dk::PopupGlassEdge d{};dk::PopupGlassEdge e;
@@ -86,6 +87,10 @@ void loadPopupGlassEdge(){
  e.light=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeLight",d.light));
  e.intensity=static_cast<int>(P::GetProfileLong(L"DastePopupEdgeIntensity",d.intensity));
  dk::LiquidGlass::setPopupEdge(e);
+ dk::LiquidGlass::setPopupElevation(P::GetProfileLong(L"DastePopupElevation",1)!=0);
+}
+void savePopupElevation(bool on){
+ dk::panel::PanelProfile::SetProfileLong(L"DastePopupElevation",on?1:0);dk::LiquidGlass::setPopupElevation(on);
 }
 void savePopupGlassEdge(dk::PopupGlassEdge e){
  using P=dk::panel::PanelProfile;e.normalize();
@@ -145,7 +150,7 @@ void resetThemeMaterial(){
  P::SetBothThemesLong(L"DasteLiveSaturation",100);P::SetBothThemesLong(L"DasteLiveBrightness",100);
  P::SetBothThemesLong(L"DasteAcrylicTint",12);P::SetBothThemesLong(L"DasteBackgroundColor",-1);
  P::SetBothThemesLong(L"DasteSystemAcrylicTint",12);P::SetThemedLong(L"DasteSystemAcrylicLuminosity",false,dk::defaultAcrylicLuminosity(false),dk::defaultAcrylicLuminosity(false));P::SetThemedLong(L"DasteSystemAcrylicLuminosity",true,dk::defaultAcrylicLuminosity(true),dk::defaultAcrylicLuminosity(true));
- savePopupGlassEdge({});
+ savePopupGlassEdge({});savePopupElevation(true);
  const dk::GlassStyleSetting style{};
  P::SetBothThemesLong(L"DasteGlassStyleThickness",style.thickness);
  P::SetBothThemesLong(L"DasteGlassStyleAccent",style.accent);P::SetBothThemesLong(L"DasteGlassStyleFill",style.fill);

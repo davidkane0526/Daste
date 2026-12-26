@@ -55,14 +55,15 @@
 - `DasteSystemAcrylicTint` / `DasteSystemAcrylicTintDark` (0..100，默认 `12`，模式 3 系统色调不透明度)
 - `DasteSystemAcrylicLuminosity` / `DasteSystemAcrylicLuminosityDark` (0..100，默认浅色 `80`、深色 `65`，模式 3 系统亮度不透明度；浅色原来是 65，黑色窗口透上来会发灰)
 - `DasteGlassTone` / `DasteGlassToneDark`（已停用：现在的玻璃本身就防发灰；旧值保留但不读取）
-- `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的玻璃厚度，DIP；0 = 不画；主界面不加)
+- `DastePopupElevation` (0/1，默认 `1`，设置里的“浮起效果”；开 = 菜单和对话框用 DKMaterial 1.4 的 Windows 菜单描边和阴影，跟随深浅主题；关 = 传空的 `ElevationV1{}`，恢复下面的立体边)
+- `DastePopupEdgeThickness` (0..16，默认 `4`，菜单和对话框的立体边，DIP；0 = 不画；主界面不加；只在“浮起效果”关闭时使用，设置里不再提供)
 - `DastePopupEdgeLayers`（已停用：DKMaterial 1.3 起立体边逐像素绘制，不再有层数；旧值保留在注册表里但不读取）
 - `DasteGlassStyle` / `DasteGlassStyleDark`（已停用的开关：DKMaterial 1.3 的玻璃样式已并入模式 3、8 和所有实时玻璃弹窗，始终使用；旧值保留但不读取）。这两种材质由下面三个值决定，「亚克力参数」/「常驻亚克力参数」里调；主界面不再另叠底色，设置里的「背景不透明度」改为调 `DasteGlassStyleFill`。经典的模糊、色调、饱和度、明暗、亮度和背景色只在合成器拒绝该样式时作为回退使用
 - `DasteGlassStyleThickness` / `…Dark` (0..100，默认 `67`；0 超薄、33 薄、67 标准、100 厚)
 - `DasteGlassStyleAccent` / `…Dark` (0..100，默认 `0`，强调色浓度，颜色取 `DasteAccentColor`；100 也只是淡淡一层，占色相的 18%)
 - `DasteGlassStyleFill` / `…Dark` (0..100，默认 `0`，底色浓度)
-- `DastePopupEdgeLight` (0..359，默认 `315`，光照方向：0 上、90 右，315 = 左上)
-- `DastePopupEdgeIntensity` (0..200，默认 `100`，边缘高光 %)
+- `DastePopupEdgeLight` (0..359，默认 `315`，光照方向：0 上、90 右，315 = 左上；同上)
+- `DastePopupEdgeIntensity` (0..200，默认 `100`，边缘高光 %；同上)
 - `DasteLiveBlur` / `DasteLiveBlurDark` (0..100，默认 `26`)
 - `DasteLiveTint` / `DasteLiveTintDark` (0..100，默认 `12`)
 - `DasteLiveSaturation` / `DasteLiveSaturationDark` (0..200，默认 `100`)
