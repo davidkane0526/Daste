@@ -3,7 +3,7 @@
 param([Parameter(Mandatory=$true)][string]$VerifiedDirectory,[ValidateSet('stable','beta')][string]$Channel='stable')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REPOSITORY -ne 'davidkane0526/Daste' -or $env:GITHUB_REF -ne 'refs/heads/main'){throw 'Only fixed main CI may publish'}
-$tag='v0.1.0-alpha.234'
+$tag='v0.1.0-alpha.235'
 $version=[int]($tag -split '\.')[-1]
 $expected=$env:GITHUB_SHA
 $main=(& gh api "repos/$env:GITHUB_REPOSITORY/branches/main" --jq .commit.sha).Trim()
@@ -29,7 +29,7 @@ function Assert-PreviousChannel {
 $refs=(& gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | ConvertFrom-Json)
 if($LASTEXITCODE -or @($refs | Where-Object { $_.ref -eq "refs/tags/$tag" }).Count){throw 'Cannot verify absence of release tag; never overwrite'}
 $out=New-Item -ItemType Directory -Path build/native-release
-foreach($name in @('Daste-alpha234-win-x64.zip','Daste-alpha234-setup-x64.exe')){
+foreach($name in @('Daste-alpha235-win-x64.zip','Daste-alpha235-setup-x64.exe')){
  $files=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter $name)
  $sums=@(Get-ChildItem -LiteralPath $VerifiedDirectory -Recurse -File -Filter "$name.sha256")
  if($files.Count -ne 1 -or $sums.Count -ne 1){throw 'Missing or ambiguous verified files'}
@@ -40,7 +40,7 @@ foreach($name in @('Daste-alpha234-win-x64.zip','Daste-alpha234-setup-x64.exe'))
 # Tie the archive to this run's executable and real live/disabled MCP probes.
 $replay='build/replay'
 $package=(Get-Content -LiteralPath "$replay/candidate-package.json" -Raw | ConvertFrom-Json)
-$archive=Join-Path $out.FullName 'Daste-alpha234-win-x64.zip'
+$archive=Join-Path $out.FullName 'Daste-alpha235-win-x64.zip'
 if($package.sha -ne $expected -or $package.zip_sha256 -ne (Get-FileHash -LiteralPath $archive).Hash){throw 'Replay is not for this exact portable package'}
 foreach($mode in @('live','disabled')){
  $proof=(Get-Content -LiteralPath "$replay/candidate-mcp-$mode.json" -Raw | ConvertFrom-Json)
@@ -79,7 +79,7 @@ try{
     if($entries[0].Length -gt 64){throw 'Invalid version or source marker'}
     $reader=[IO.StreamReader]::new($stream)
     try{$value=$reader.ReadToEnd().Trim()}finally{$reader.Dispose()}
-    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 234'}else{$expected}
+    $required=if($part -eq 'Daste-version.txt'){'DASTE-STANDALONE 235'}else{$expected}
     if($value -cne $required){throw 'Archive does not match the tested release source/version'}
    }
   }finally{$stream.Dispose()}
@@ -96,8 +96,8 @@ foreach($asset in $assets){
 }
 Assert-PreviousChannel
 # refresh_release_index.py reads the Beta title and drops it on promotion.
-$title=if($Channel -eq 'beta'){'Daste Alpha 234 Beta (Windows x64)'}else{'Daste Alpha 234 (Windows x64)'}
-& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title $title --notes-file docs/RELEASE_ALPHA234.md
+$title=if($Channel -eq 'beta'){'Daste Alpha 235 Beta (Windows x64)'}else{'Daste Alpha 235 (Windows x64)'}
+& gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $expected --prerelease --latest=false --title $title --notes-file docs/RELEASE_ALPHA235.md
 if($LASTEXITCODE){throw 'Independent release publication failed'}
 # Verify the new prerelease against the exact tested commit and four files.
 $actual=(& gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json)
