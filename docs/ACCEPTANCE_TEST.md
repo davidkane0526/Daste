@@ -523,6 +523,16 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 | 布局设置（含“绘制方式”），右侧、左侧、底部切换 | PASS | 显卡绘制，立即生效并写入配置 |
 | 上表其余界面项目 | NOT RUN | 合并后未重跑 |
 
+### 菜单透明度（随 Alpha 238 发布，2026-12-27）
+
+测试副本关闭了菜单的失焦收起，便于截图。
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 右键菜单，浅色和深色，白、黑、花色背景 | PASS | 截图对比 237：更通透，文字清楚；浅色菜单压在纯黑背景上偏灰 |
+| 单元测试（97 项） | PASS | `windows_clipboard_data_object`、`daste_hotkey`、`native_backend_composition` 未在本地跑，由发布流程执行 |
+| 子菜单、托盘菜单、HDR、高对比度 | NOT RUN | |
+
 ### 浮起效果（DKMaterial 1.4.0）、体积和内存（2026-12-27）
 
 测试副本另外关闭了菜单的失焦收起，便于截图。
