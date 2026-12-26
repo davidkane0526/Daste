@@ -42,6 +42,19 @@ def tool(name, *arguments):
     return shell(f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.{name} " + " ".join(arguments))
 
 
+def copy_while_away(text):
+    """Copies with no PC connected. On the Android 11 emulator this test program
+    has twice not come back; that is shown, and the clip must still arrive."""
+    try:
+        subprocess.run(["adb", "shell", f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.OtherProgram copy {text.encode().hex()}"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
+        return ""
+    except subprocess.TimeoutExpired:
+        print(shell("su 0 sh -c 'ps -A -o PID,PPID,S,WCHAN,USER,ARGS | tail -n 40; for p in $(ps -A -o PID,ARGS | grep [O]therProgram | "
+                    "while read a b; do echo $a; done); do grep -E \"State|Sig|Shd\" /proc/$p/status; cat /proc/$p/stack; done'"))
+        return "the test's copy program did not exit"
+
+
 def wait_for(value, what, seconds=20):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -192,11 +205,11 @@ def run(program, state):
     process.kill()
 
     time.sleep(1)
-    tool("OtherProgram", "copy", b"while away".hex())
+    note = copy_while_away("while away")
     process, lines = daste.sync(reach(port))
     assert expect(lines, "info pid").split(" ")[2] == pid, "the helper was started again"
     expect(lines, "clip 1 " + b"while away".hex())
-    passed("reconnects to the running helper and catches up")
+    passed("reconnects to the running helper and catches up", note)
     process.kill()
 
     result = daste.once("wrong", reach(port), state, str(HELPER))
