@@ -58,7 +58,7 @@ static void renderDeviceChoice(){
 static void haloPictures(){
  ComPtr<ID3D11Device> device;assert(SUCCEEDED(dk::display::createSoftwareDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,device.GetAddressOf())));
  ComPtr<ID2D1Factory> factory;assert(SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf())));
- constexpr UINT W=480,H=300;
+ constexpr UINT W=480,H=300;int largest=0;
  for(float dpi:{96.f,144.f,192.f}){
   D3D11_TEXTURE2D_DESC d{};d.Width=W;d.Height=H;d.MipLevels=d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_RENDER_TARGET;
   ComPtr<ID3D11Texture2D> texture,copy;assert(SUCCEEDED(device->CreateTexture2D(&d,nullptr,texture.GetAddressOf())));
@@ -79,8 +79,10 @@ static void haloPictures(){
    for(int i=0;i<2;++i)frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,true,layers);});
    calls=0;const auto kept=frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,true,layers);});
    assert(calls==0&&halos.size()==1);
-   int worst=0;for(std::size_t i=0;i<direct.size();++i)worst=(std::max)(worst,std::abs(int(direct[i])-int(kept[i])));
-   std::printf("halo dpi=%.0f shift=%.2f largest difference=%d of 255\n",dpi,shift,worst);assert(worst<=3);
+   // Differences in levels of 255: how many bytes differ by 1, 2, 3...
+   int worst=0,levels[8]={};UINT at=0;for(std::size_t i=0;i<direct.size();++i){const int d=std::abs(int(direct[i])-int(kept[i]));++levels[(std::min)(d,7)];if(d>worst){worst=d;at=UINT(i/4);}}
+   std::fprintf(stderr,"halo dpi=%.0f shift=%.2f largest difference=%d at %u,%u; counts 1:%d 2:%d 3:%d 4:%d 5:%d 6:%d 7+:%d\n",dpi,shift,worst,at%W,at/W,levels[1],levels[2],levels[3],levels[4],levels[5],levels[6],levels[7]);
+   largest=(std::max)(largest,worst);
    // Only the part under the card is left out for an opaque card.
    const auto open=frame([&]{halos.draw(target.Get(),card,12.f,5*.75f,key,.8f,false,layers);});
    const float scale=dpi/96.f;for(UINT y=0;y<H;++y)for(UINT x=0;x<W;++x)if(std::memcmp(&open[(y*W+x)*4],&kept[(y*W+x)*4],4)){const float dx=x/scale,dy=y/scale;assert(dx>card.left+4&&dx<card.right-4&&dy>card.top+4&&dy<card.bottom-4);}
@@ -89,6 +91,7 @@ static void haloPictures(){
   frame([&]{for(int i=0;i<60;++i)halos.draw(target.Get(),D2D1::RectF(16,16,196,126),12.f,5*.75f,dk::HaloCache::key(3,12.f,1000+i,false),1.f,true,layers);});assert(halos.size()==1);
   halos.clear();assert(!halos.size());
  }
+ assert(largest<=3);
 }
 int main(){
  renderDeviceChoice();
