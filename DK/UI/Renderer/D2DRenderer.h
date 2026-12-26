@@ -105,10 +105,9 @@ public:
     UINT_PTR dpiCalls()const noexcept{return dpiCalls_;}
     UINT_PTR dpiSkipped()const noexcept{return dpiSkipped_;}
     void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);dropDrawing();acrylic_.reset(); }
-    // For a hidden window: ensure() makes the target again on the next show.
-    void releaseHidden(bool keepGlass){
+    // For a hidden window: the glass stays, ensure() makes the target again on the next show.
+    void releaseHidden(){
         if(targetTransitionActive()||!target_)return;
-        if(!keepGlass){discard();return;}
         TargetGuard guard(releasingTarget_);dropDrawing();acrylic_.releaseSurface();
     }
     bool hasTarget()const noexcept{return target_!=nullptr;}

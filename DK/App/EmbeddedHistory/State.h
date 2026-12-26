@@ -62,16 +62,13 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    (void)HeapSetInformation(nullptr,HeapOptimizeResources,&info,sizeof(info));
 #endif
  }
- // DASTE_IDLE_RELEASE, for comparisons: "off" keeps the device, "all" gives back
- // the glass as well.
- enum class IdleRelease { off, surface, all };
- IdleRelease idleRelease(){
-   static const IdleRelease choice=[]{
+ // DASTE_IDLE_RELEASE=off keeps the device, for comparisons.
+ bool idleReleaseAllowed(){
+   static const bool allowed=[]{
      wchar_t value[8]{};const DWORD n=GetEnvironmentVariableW(L"DASTE_IDLE_RELEASE",value,8);
-     if(n&&n<8&&_wcsicmp(value,L"off")==0)return IdleRelease::off;
-     return n&&n<8&&_wcsicmp(value,L"all")==0?IdleRelease::all:IdleRelease::surface;
+     return !(n&&n<8&&_wcsicmp(value,L"off")==0);
    }();
-   return choice;
+   return allowed;
  }
  // A draft keeps its panel as it is: show() brings it back without a rebuild.
  void releaseHiddenDrawing(HWND hwnd);
