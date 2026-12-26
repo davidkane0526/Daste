@@ -2168,6 +2168,17 @@ try {
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 1 } 'Appearance settings opens from pinned history'
    Click-SettingsTab $hwnd 1
    Await-State { [DasteCapture]::GetProp($hwnd,'Daste.SettingsPage').ToInt64() -eq 2 } 'Layout settings opens'
+   # Drawing method: the panel changes device while open and keeps presenting.
+   foreach($method in @(@{key=0x23;value=1},@{key=0x24;value=0})){
+     $painted=[DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64()
+     Click-Setting $hwnd 6
+     Await-State { [DasteCapture]::FindMenu([uint32]$script:proc.Id) -ne [IntPtr]::Zero } 'Drawing method menu opens'
+     $methodMenu=[DasteCapture]::FindMenu([uint32]$script:proc.Id)
+     Send-Key $methodMenu $method.key
+     Send-Key $methodMenu 0x0D
+     Await-State { [DasteCapture]::Visible($hwnd) -and [DasteCapture]::GetPrivateProfileInt('Daste','DasteRenderDevice',0,$profile) -eq $method.value -and [DasteCapture]::GetProp($hwnd,'Daste.PaintCount').ToInt64() -gt $painted -and [DasteCapture]::GetProp($hwnd,'Daste.RenderDevice').ToInt64() -gt 0 } "Drawing method $($method.value) is saved and painted"
+     if($CaptureVariants){Save-Window $hwnd (Join-Path (Split-Path -Parent $Output) "native-drawing-method-$($method.value).png")}
+   }
    Click-Setting $hwnd 5
    Await-State { [DasteCapture]::GetPrivateProfileInt('Daste','DastePinnedStack',99,$profile) -eq 0 } 'Layout switch saves classic tiles'
    Send-Key $hwnd 0x1B

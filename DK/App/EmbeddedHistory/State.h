@@ -197,7 +197,9 @@ constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Vio
 // 1..6 reuse accentColors. Glow strength scales both card halos.
 int hoverAccentIndex=0,glowPercent=100;
 constexpr const wchar_t* hoverAccentNames[]={L"White",L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
-int settingCount(){return settingsPage==layoutPage?6:8;}
+int settingCount(){return settingsPage==layoutPage?7:8;}
+// 0 automatic: software drawing for SDR, the GPU for HDR; 1 always the GPU.
+bool renderDeviceGpu(){return dk::panel::PanelProfile::GetProfileLong(L"DasteRenderDevice",0)==1;}
 dk::app::McpSharing mcpState()noexcept{
  const auto* session=dk::panel::boundHost?dk::panel::boundHost->mcpSession():nullptr;
  return session?session->state():dk::app::McpSharing::restricted;

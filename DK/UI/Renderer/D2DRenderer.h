@@ -126,6 +126,8 @@ public:
     void invalidateHdrDisplay()noexcept{hdrDirty_=true;}
     void resetHdrDisplay()noexcept{hdrPolicy_.displayReset();invalidateHdrDisplay();}
     void syncBackdrop(){acrylic_.syncBackdrop();}
+    // The choice of drawing device changed: the next frame makes a new target.
+    void renderDeviceChanged(){discard();acrylicFailed_=false;}
     void requestHdr(bool enabled){
         if(!hdrPolicy_.request(enabled))return;
         hdrDirty_=true;
