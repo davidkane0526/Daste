@@ -45,6 +45,11 @@ public static class RenderCompare {
  [DllImport("winsqlite3.dll")] static extern int sqlite3_exec(IntPtr db,byte[] sql,IntPtr cb,IntPtr arg,IntPtr err);
  [DllImport("winsqlite3.dll")] static extern int sqlite3_close(IntPtr db);
  [DllImport("winsqlite3.dll")] static extern IntPtr sqlite3_errmsg16(IntPtr db);
+ public static bool GpuSaved(string target){
+  IntPtr db;if(sqlite3_open16(target,out db)!=0)return false;
+  string q="CREATE TEMP TABLE c(n CHECK(n=1));INSERT INTO c SELECT count(*) FROM main.native_settings WHERE key='DasteRenderDevice' AND number=1;";
+  try{return sqlite3_exec(db,System.Text.Encoding.UTF8.GetBytes(q+"\0"),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)==0;}finally{sqlite3_close(db);}
+ }
  public static void Fill(string target,string sample){
   IntPtr db;if(sqlite3_open16(target,out db)!=0)throw new Exception("open failed");
   try{
@@ -121,6 +126,9 @@ function Test-Setting([string]$folder){
   $tab=[Math]::Min(46,[Math]::Max(28,($h-125)/4));[RenderCompare]::Click($panel,96,77+$tab+($tab-8)/2);Start-Sleep -Seconds 1
   if([RenderCompare]::Prop($panel,'Daste.SettingsPage') -ne 2){Shot 'failed';throw 'Layout page did not open'}
   $row=[Math]::Min(58,[Math]::Max(24,($h-77-20-15)/4));Shot 'layout-before'
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $names2=@([Windows.Automation.AutomationElement]::FromHandle($panel).FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object{$_.Current.Name})
+  Write-Host "Settings read aloud: $($names2 -join ' | ')"
   foreach($pick in @(@(0x23,'gpu'),@(0x24,'automatic'),@(0x23,'gpu-again'))){
    $before=[RenderCompare]::Prop($panel,'Daste.PaintCount')
    [RenderCompare]::Click($panel,196+($w-228)/4,77+3*($row+5)+$row/2);Start-Sleep -Seconds 1
@@ -133,8 +141,8 @@ function Test-Setting([string]$folder){
    if($after -le $before -or -not [RenderCompare]::IsWindowVisible($panel)){throw 'Panel stopped painting'}
   }
  }finally{Stop-Daste $app}
- $saved=@(Get-ChildItem $profileDir -Recurse -File|Where-Object{$_.Length -lt 1MB}|Where-Object{$t=[IO.File]::ReadAllText($_.FullName);$t -match 'DasteRenderDevice' -or [IO.File]::ReadAllText($_.FullName,[Text.Encoding]::Unicode) -match 'DasteRenderDevice'}|ForEach-Object Name)
- Write-Host "Saved in: $($saved -join ', ')";if(-not $saved.Count){throw 'Choice was not saved'}
+ if(-not [RenderCompare]::GpuSaved((Join-Path $profileDir 'History.db'))){throw 'Choice was not saved'}
+ Write-Host 'Saved: graphics card'
 }
 function Measure-Mode([string]$mode,[int]$round){
  $app=Start-Daste $mode ''

@@ -59,6 +59,15 @@ jobs:
         run: |
           Copy-Item scripts/compare-render-device.ps1 build/compare/compare.ps1
           "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0compare.ps1`"`r`npause`r`n" | Set-Content -LiteralPath 'build/compare/双击开始对比.cmd' -Encoding ascii -NoNewline
+      - name: Change the drawing method in the real settings page
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -CheckSetting build/setting-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setting-check
+          path: build/setting-check
+          retention-days: 7
       - name: Run the comparison once (this runner has no GPU, so every mode draws in software)
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -Output "$env:RUNNER_TEMP\result.txt"
@@ -68,13 +77,3 @@ jobs:
           name: Daste-render-compare
           path: build/compare
           retention-days: 14
-      - name: Change the drawing method in the real settings page
-        if: always()
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -CheckSetting build/setting-check
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: setting-check
-          path: build/setting-check
-          retention-days: 7
