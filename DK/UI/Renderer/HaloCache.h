@@ -19,8 +19,8 @@ class HaloCache {
 public:
     void clear(){halos_.clear();asked_.clear();}
     std::size_t size()const noexcept{return halos_.size();}
-    static unsigned long long key(unsigned kind,float radius,UINT32 rgb,bool dark)noexcept{
-        return (static_cast<unsigned long long>(kind)<<44)|(static_cast<unsigned long long>(dark)<<43)|((static_cast<unsigned long long>(radius*4.f)&0xffff)<<24)|(rgb&0xffffff);
+    static unsigned long long key(unsigned kind,float radius,UINT32 rgb,bool dark,float gain=1.f)noexcept{
+        return (static_cast<unsigned long long>(kind)<<44)|(static_cast<unsigned long long>(dark)<<43)|((static_cast<unsigned long long>(gain*128.f)&0x7ff)<<32)|((static_cast<unsigned long long>(radius*4.f)&0xff)<<24)|(rgb&0xffffff);
     }
     // `layers(target,rect,opacity)` draws the halo itself; it reaches at most
     // `extent` beyond the card. Without `middle` the part that an opaque card

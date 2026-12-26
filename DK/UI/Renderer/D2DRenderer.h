@@ -352,8 +352,9 @@ public:
     }
     void hoverGlow(D2D1_RECT_F rect,float radius,UINT32 rgb,float strength,bool dark){
         if(strength<=0.f)return;
-        const float peak=dark?.065f:.048f;
-        halo(rect,radius,5*.75f,HaloCache::key(1,radius,rgb,dark),(std::min)(1.f,strength),false,[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float opacity){
+        // Up to full strength the kept picture is faded; a stronger glow is its own picture.
+        const float gain=(std::max)(1.f,strength),peak=(dark?.065f:.048f)*gain;
+        halo(rect,radius,5*.75f,HaloCache::key(1,radius,rgb,dark,gain),(std::min)(1.f,strength),false,[&](ID2D1RenderTarget* on,D2D1_RECT_F r,float opacity){
             for(int i=5;i>=1;--i){
                 const float spread=float(i)*.75f,t=float(6-i)/5.f;
                 layer(on,D2D1::RectF(r.left-spread,r.top-spread,r.right+spread,r.bottom+spread),radius+spread,rgb,peak*t*t*opacity);
