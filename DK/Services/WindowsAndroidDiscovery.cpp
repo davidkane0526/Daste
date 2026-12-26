@@ -148,6 +148,7 @@ std::optional<IPhoneEndpoint> endpointOf(const in6_addr& address, std::uint16_t 
 
 struct AndroidBrowser::Impl {
     explicit Impl(std::string_view wanted) : service(wanted), suffix("." + service) {}
+    ~Impl() { if (wake) CloseHandle(wake); }
 
     const std::string service, suffix;
     mutable std::mutex mutex;
@@ -159,6 +160,7 @@ struct AndroidBrowser::Impl {
     std::atomic_bool stopping{false}, asked{false}, alive{false};
     std::thread thread;
     std::weak_ptr<void> owner;
+    std::mutex notifying; // held while onChange runs, so that it never runs after the browser
     std::function<void()> onChange;
     in_addr host{};
 
@@ -178,6 +180,7 @@ struct AndroidBrowser::Impl {
         ++version;
         changed.notify_all();
         lock.unlock();
+        const std::lock_guard running(notifying);
         if (onChange && !stopping.load()) onChange();
     }
 
@@ -433,6 +436,9 @@ AndroidBrowser::~AndroidBrowser() {
     impl_->stopping = true;
     if (impl_->wake) SetEvent(impl_->wake);
     if (impl_->thread.joinable()) impl_->thread.join();
+    // Windows' resolver may still be in a callback.
+    const std::lock_guard running(impl_->notifying);
+    impl_->onChange = {};
 }
 
 bool AndroidBrowser::running() const noexcept { return impl_->alive.load(); }
@@ -445,7 +451,10 @@ void AndroidBrowser::refresh() noexcept {
 std::vector<AndroidAnnouncement> AndroidBrowser::found() const {
     std::lock_guard lock(impl_->mutex);
     std::vector<AndroidAnnouncement> out;
-    for (const auto& [name, endpoints] : impl_->instances) out.push_back({name, endpoints});
+    for (const auto& [name, endpoints] : impl_->instances) {
+        out.push_back({name, endpoints});
+        std::stable_sort(out.back().endpoints.begin(), out.back().endpoints.end(), [](const auto& a, const auto& b) { return a.isIpv4 && !b.isIpv4; });
+    }
     return out;
 }
 

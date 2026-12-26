@@ -166,6 +166,8 @@ void WindowsAndroidClipboard::reconnectNow() noexcept {
         std::lock_guard lock(mutex_);
         now_ = true;
         ++signals_;
+        // After sleep a connection can look alive for most of a minute.
+        if (session_) session_->close();
     }
     wake_.notify_all();
 }
@@ -217,7 +219,7 @@ std::vector<IPhoneEndpoint> WindowsAndroidClipboard::candidates(const AndroidBro
 
 void WindowsAndroidClipboard::run() {
     std::unique_ptr<AndroidBrowser> browser;
-    unsigned failures = 0;
+    unsigned failures = 0, refusals = 0;
     bool giveUp = false;
     while (!stopping_.load()) {
         std::uint64_t seen = 0;
@@ -230,7 +232,7 @@ void WindowsAndroidClipboard::run() {
             }
             if (now_) {
                 now_ = giveUp = false;
-                failures = 0;
+                failures = refusals = 0;
             }
             seen = signals_;
             host = record_.lastHost;
@@ -272,12 +274,15 @@ void WindowsAndroidClipboard::run() {
         const auto outcome = attempt(endpoints);
         if (stopping_.load()) break;
         if (outcome == Outcome::lost) {
-            failures = 0;
+            failures = refusals = 0;
             // The phone announces a new port when wireless debugging restarts.
             until(1s);
             continue;
         }
-        giveUp = outcome == Outcome::giveUp;
+        // A connection that breaks at the wrong moment looks like a refusal, so
+        // it has to happen three times in a row.
+        giveUp = outcome == Outcome::giveUp && ++refusals >= 3;
+        if (outcome == Outcome::giveUp && !giveUp) phase(AndroidSyncPhase::searching);
         constexpr std::array<int, 6> pauses{2, 5, 10, 30, 60, 300};
         until(std::chrono::seconds(giveUp ? 3600 : pauses[(std::min)(failures++, static_cast<unsigned>(pauses.size() - 1))]));
         // The same phone announcing itself again is no reason to try a refused key again.
@@ -400,16 +405,16 @@ void WindowsAndroidClipboard::pump(adb::AndroidClipSession& session) {
 void WindowsAndroidClipboard::receive(const adb::ClipEvent& event) {
     using Kind = adb::ClipEvent::Kind;
     if (event.kind == Kind::stored) {
-        std::lock_guard lock(mutex_);
+        std::unique_lock lock(mutex_);
         const auto sent = waiting_.find(event.sequence);
         if (sent == waiting_.end()) return;
         if (event.result == 0) {
             echo_.stored(sent->second);
             ++state_.sent;
-        } else {
-            state_.events.push_back("phone_refused_text_" + std::to_string(event.result));
         }
         waiting_.erase(sent);
+        lock.unlock();
+        if (event.result) note("phone_refused_text_" + std::to_string(event.result));
         return;
     }
     if (event.kind == Kind::note) {
@@ -523,8 +528,10 @@ AndroidPairResult pairAndroidPhone(const AndroidPairRequest& request, const std:
                 if (cancel.load()) return Result::cancelled;
                 if (left <= 0) return Result::phoneNotFound;
                 browser.wait(seen, static_cast<int>(left), &cancel);
-                const auto found = browser.found();
+                auto found = browser.found();
                 if (request.instance.empty()) {
+                    // Left over from an earlier QR code of ours.
+                    std::erase_if(found, [](const auto& one) { return one.instance.starts_with("daste-"); });
                     if (found.size() > 1) return Result::severalPhones;
                     if (!found.empty()) targets = found.front().endpoints;
                 } else {

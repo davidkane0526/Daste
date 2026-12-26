@@ -12,7 +12,7 @@ inline constexpr std::string_view kAndroidConnectService = "_adb-tls-connect._tc
 
 struct AndroidAnnouncement {
     std::string instance;                  // lower case, without the service name
-    std::vector<IPhoneEndpoint> endpoints; // most recently heard first
+    std::vector<IPhoneEndpoint> endpoints; // IPv4 first, then the most recently heard
 };
 
 // Asks for one service on every active network card and keeps listening until
