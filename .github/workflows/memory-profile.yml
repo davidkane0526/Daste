@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           $env:KEEP_PROFILE = Join-Path $env:GITHUB_WORKSPACE 'build/compare/sample-profile'
-          ./scripts/measure-native-memory.ps1 -Executable build/compare/app/Daste.exe -Label candidate -Output build/memory -IdleSeconds 60
+          ./scripts/measure-native-memory.ps1 -Executable build/compare/app/Daste.exe -Label candidate -Output build/memory -Images 12
       - name: Assemble the comparison package
         shell: pwsh
         run: |

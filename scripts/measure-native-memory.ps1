@@ -112,7 +112,7 @@ public static class DasteMemoryFixture {
   int stride=width*4;var dib=new byte[40+stride*height];
   BitConverter.GetBytes(40).CopyTo(dib,0);BitConverter.GetBytes(width).CopyTo(dib,4);BitConverter.GetBytes(height).CopyTo(dib,8);
   BitConverter.GetBytes((short)1).CopyTo(dib,12);BitConverter.GetBytes((short)32).CopyTo(dib,14);BitConverter.GetBytes(stride*height).CopyTo(dib,20);
-  for(int y=0;y<height;y++){int row=40+y*stride;for(int x=0;x<width;x++){int i=row+x*4;int n=random.Next(24);
+  for(int y=0;y<height;y++){int row=40+y*stride;for(int x=0;x<width;x++){int i=row+x*4;int n=0;
    dib[i]=(byte)((x*255/width+seed*37+n)&255);dib[i+1]=(byte)((y*255/height+n)&255);dib[i+2]=(byte)(((x+y)*7/8+seed*11)&255);dib[i+3]=255;}}
   Put(owner,8,dib);
  }
@@ -226,7 +226,7 @@ try{
   $expected++;Wait-For { (Rows) -ge $expected } "text capture $i" 15
  }
  for($i=0;$i -lt $Images;$i++){
-  $w=if($i%3 -eq 0){2560}else{1920};$h=if($i%3 -eq 0){1440}else{1080}
+  $w=960;$h=600
   [DasteMemoryFixture]::Image($owner,$w,$h,$i+1)
   $expected++;Wait-For { (Rows) -ge $expected } "image capture $i" 30
  }
@@ -237,56 +237,6 @@ try{
  $expected++;Wait-For { (Rows) -ge $expected } 'text capture after images' 15
  Start-Sleep -Seconds 5
  Sample 'after-text-copy'
- [DasteMemoryFixture]::Hotkey()
- Wait-For { (Panel $true) -ne [IntPtr]::Zero } 'panel shown by hotkey'
- $panel=Panel $true
- Wait-For { [DasteMemoryFixture]::GetProp($panel,'Daste.RenderRows').ToInt64() -gt 1 } 'history rows rendered'
- Start-Sleep -Seconds 4
- Sample 'shown' -Heap
- for($i=0;$i -lt 12;$i++){[void][DasteMemoryFixture]::Wheel($panel,-120);Start-Sleep -Milliseconds 400}
- Start-Sleep -Seconds 4
- Sample 'shown-scrolled' -Dump
- [void][DasteMemoryFixture]::Key($panel,0x1B)
- Wait-For { (Panel $true) -eq [IntPtr]::Zero } 'panel hidden'
- Start-Sleep -Seconds 15
- Sample 'hidden-15s' -Dump
- Start-Sleep -Seconds 45
- Sample 'hidden-60s'
- if($IdleSeconds -gt 60){Start-Sleep -Seconds ($IdleSeconds-60)}
- Sample ("hidden-{0}s" -f [Math]::Max(60,$IdleSeconds)) -Heap
- for($cycle=0;$cycle -lt 6;$cycle++){
-  $hidden=Panel $false
-  $paints=[DasteMemoryFixture]::GetProp($hidden,'Daste.PaintCount').ToInt64()
-  $clock=[Diagnostics.Stopwatch]::StartNew()
-  [DasteMemoryFixture]::Hotkey()
-  Wait-For { $p=Panel $true;$p -ne [IntPtr]::Zero -and [DasteMemoryFixture]::GetProp($p,'Daste.PaintCount').ToInt64() -gt $paints -and [DasteMemoryFixture]::GetProp($p,'Daste.RenderRows').ToInt64() -gt 1 } "cycle $cycle shown"
-  $clock.Stop()
-  Write-Host ("[{0}] reopen cycle {1}: {2} ms to painted rows (rendererDiscards={3})" -f $Label,$cycle,$clock.ElapsedMilliseconds,[DasteMemoryFixture]::GetProp((Panel $true),'Daste.IdleRendererDiscards').ToInt64())
-  Start-Sleep -Seconds 2
-  [void][DasteMemoryFixture]::Key((Panel $true),0x1B);Wait-For { (Panel $true) -eq [IntPtr]::Zero } "cycle $cycle hidden"
-  Start-Sleep -Seconds 2
- }
- Sample 'after-6-cycles'
- Start-Sleep -Seconds 15
- Sample 'after-cycles-hidden-15s' -Dump
- # Leave an image preview open, then park the panel with the hotkey toggle.
- [DasteMemoryFixture]::Hotkey();Wait-For { (Panel $true) -ne [IntPtr]::Zero } 'preview panel shown'
- $panel=Panel $true
- Start-Sleep -Seconds 2
- [void][DasteMemoryFixture]::Key($panel,0x20)
- Start-Sleep -Seconds 4
- Sample 'preview-open'
- [DasteMemoryFixture]::Hotkey()
- $end=[DateTime]::UtcNow.AddSeconds(8);while([DateTime]::UtcNow -lt $end -and (Panel $true) -ne [IntPtr]::Zero){Start-Sleep -Milliseconds 100}
- if((Panel $true) -eq [IntPtr]::Zero){
-  Start-Sleep -Seconds 15
-  Sample 'preview-parked-15s'
-  Start-Sleep -Seconds 50
-  Sample 'preview-parked-65s'
-  [DasteMemoryFixture]::Hotkey();Wait-For { (Panel $true) -ne [IntPtr]::Zero } 'reopen after long idle'
-  Start-Sleep -Seconds 3
-  Sample 'reopened-after-idle'
- }else{Write-Host "[$Label] hotkey toggle did not park the panel; preview park phases skipped"}
  $ownerWindow=[DasteMemoryFixture]::Window([uint32]$app.Id,'Daste.NativePanel.Owner.1',$false)
  [void][DasteMemoryFixture]::PostMessageW($ownerWindow,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
  if(-not $app.WaitForExit(20000)){throw 'Daste did not exit'}

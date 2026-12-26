@@ -35,6 +35,9 @@ public static class RenderCompare {
   }
   return IntPtr.Zero;
  }
+ [DllImport("user32.dll")] static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ // Ctrl+`: Daste's default hotkey. Opening it this way gives the panel the focus it needs to stay open.
+ public static void Hotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
  public static bool Key(IntPtr h,int vk){return PostMessageW(h,0x100,(IntPtr)vk,(IntPtr)1)&&PostMessageW(h,0x101,(IntPtr)vk,(IntPtr)unchecked((int)0xc0000001));}
  public static bool Wheel(IntPtr h,int delta){return PostMessageW(h,0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
 }
@@ -53,15 +56,19 @@ function Measure-Mode([string]$mode,[int]$round){
  $si.Arguments='--profile-dir "'+$profileDir+'" --isolated-peer --allow daste-compare-none.exe --no-consent-prompt'
  $app=[Diagnostics.Process]::Start($si)
  try{
-  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(60)
+  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(60);$next=[DateTime]::UtcNow.AddSeconds(5)
   while([DateTime]::UtcNow -lt $end){
    $app.Refresh();if($app.HasExited){throw "Daste exited early, code $($app.ExitCode)"}
    $panel=[RenderCompare]::Window([uint32]$app.Id,'DasteEmbeddedHistory',$true)
    if($panel -ne [IntPtr]::Zero -and [RenderCompare]::Prop($panel,'Daste.RenderRows') -gt 1){break}
+   if($panel -eq [IntPtr]::Zero -and [DateTime]::UtcNow -gt $next){[RenderCompare]::Hotkey();$next=[DateTime]::UtcNow.AddSeconds(4)}
    Start-Sleep -Milliseconds 100
   }
   if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
-  Start-Sleep -Seconds 5
+  Start-Sleep -Seconds 3
+  if(-not [RenderCompare]::IsWindowVisible($panel)){[RenderCompare]::Hotkey()}
+  Start-Sleep -Seconds 3
+  $visibleBefore=[RenderCompare]::IsWindowVisible($panel)
   $app.Refresh();$shown=$app.PrivateMemorySize64
   $r=New-Object RenderCompare+RECT;[void][RenderCompare]::GetClientRect($panel,[ref]$r)
   $size="$($r.Right)x$($r.Bottom)";$device=[RenderCompare]::Prop($panel,'Daste.RenderDevice');$hdr=[RenderCompare]::Prop($panel,'Daste.HdrOutput') -eq 2
@@ -84,11 +91,12 @@ function Measure-Mode([string]$mode,[int]$round){
   if($sorted.Count){$median=$sorted[[int][Math]::Floor(($sorted.Count-1)*.5)];$p95=$sorted[[int][Math]::Floor(($sorted.Count-1)*.95)]}
   $modules=@($app.Modules|ForEach-Object{$_.ModuleName}|Where-Object{$_ -match '^(nvwgf2um|nvldumd|igd|igc|ati|amdxx|amdxc|amdihk|d3d10warp|vm3dum|d3dref)'}|Sort-Object -Unique)
   $scrolled=$app.PrivateMemorySize64
-  if([RenderCompare]::IsWindowVisible($panel)){[void][RenderCompare]::Key($panel,0x1B)}
+  $visibleAfter=[RenderCompare]::IsWindowVisible($panel)
+  if($visibleAfter){[void][RenderCompare]::Key($panel,0x1B)}
   Start-Sleep -Seconds 20
   $app.Refresh();$hidden=$app.PrivateMemorySize64
   $visible=[RenderCompare]::IsWindowVisible($panel)
-  return [pscustomobject]@{'画法'=$names[$mode];'实际'=$(if($device -eq 2){'软件'}elseif($device -eq 1){'显卡'}else{'未知'});HDR=$hdr;'面板'=$size;'显示时MB'=(Mib $shown);'滚动后MB'=(Mib $scrolled);'隐藏后MB'=(Mib $hidden);'已隐藏'=(-not $visible)
+  return [pscustomobject]@{'画法'=$names[$mode];'实际'=$(if($device -eq 2){'软件'}elseif($device -eq 1){'显卡'}else{'未知'});HDR=$hdr;'面板'=$size;'滚动时可见'=($visibleBefore -and $visibleAfter);'显示时MB'=(Mib $shown);'滚动后MB'=(Mib $scrolled);'隐藏后MB'=(Mib $hidden);'已隐藏'=(-not $visible)
    '帧数'=$paints;'每帧中位ms'=[Math]::Round($median,1);'每帧95%ms'=[Math]::Round($p95,1);'滚动CPU占单核%'=[Math]::Round(100*$cpu/$wall,0);'图形模块'=($modules -join ' ')}
  }finally{
   if(-not $app.HasExited){
