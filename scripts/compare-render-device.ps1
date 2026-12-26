@@ -1,0 +1,108 @@
+﻿# 对比 Daste 两种画法的内存和滚动开销：显卡(gpu) 和 软件渲染(默认)。
+# 用随包附带的示例历史，在临时目录里跑，不碰你自己的历史、设置和剪贴板。
+[CmdletBinding()]
+param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('gpu','auto','gpu','auto'),[int]$WheelSteps=90)
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$here=Split-Path -Parent $MyInvocation.MyCommand.Path
+if(-not $Executable){$Executable=Join-Path $here 'app\Daste.exe'}
+if(-not $SampleProfile){$SampleProfile=Join-Path $here 'sample-profile'}
+if(-not $Output){$Output=Join-Path $here '对比结果.txt'}
+$exe=(Resolve-Path -LiteralPath $Executable).Path
+while(Get-Process -Name Daste -ErrorAction SilentlyContinue){
+ if($env:GITHUB_ACTIONS){throw 'Another Daste process exists'}
+ Write-Host '请先从托盘图标退出正在运行的 Daste，然后按回车继续。' -ForegroundColor Yellow
+ [void](Read-Host)
+}
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RenderCompare {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr root,IntPtr after,string name,string title);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint msg,IntPtr w,IntPtr l);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetPropW(IntPtr hwnd,string name);
+ [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
+ [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+ public static long Prop(IntPtr h,string n){return GetPropW(h,n).ToInt64();}
+ public static IntPtr Window(uint pid,string name,bool visible){
+  IntPtr h=IntPtr.Zero;
+  while((h=FindWindowExW(IntPtr.Zero,h,name,null))!=IntPtr.Zero){
+   uint owner;if(GetWindowThreadProcessId(h,out owner)==0||owner!=pid)continue;
+   if(visible&&!IsWindowVisible(h))continue;return h;
+  }
+  return IntPtr.Zero;
+ }
+ public static bool Key(IntPtr h,int vk){return PostMessageW(h,0x100,(IntPtr)vk,(IntPtr)1)&&PostMessageW(h,0x101,(IntPtr)vk,(IntPtr)unchecked((int)0xc0000001));}
+ public static bool Wheel(IntPtr h,int delta){return PostMessageW(h,0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
+}
+'@
+$names=@{gpu='显卡';auto='软件（新默认）';warp='强制软件'}
+function Mib($v){[Math]::Round($v/1MB,1)}
+function Measure-Mode([string]$mode,[int]$round){
+ $work=Join-Path ([IO.Path]::GetTempPath()) ('DasteCompare-'+[Guid]::NewGuid().ToString('N'))
+ $profileDir=Join-Path $work 'Profile';$local=Join-Path $work 'Local'
+ New-Item -ItemType Directory -Force $local|Out-Null
+ Copy-Item -LiteralPath $SampleProfile -Destination $profileDir -Recurse
+ $si=New-Object Diagnostics.ProcessStartInfo
+ $si.FileName=$exe;$si.WorkingDirectory=Split-Path $exe;$si.UseShellExecute=$false
+ $si.EnvironmentVariables['LOCALAPPDATA']=$local
+ $si.EnvironmentVariables['DASTE_RENDER_DEVICE']=$mode
+ $si.Arguments='--profile-dir "'+$profileDir+'" --isolated-peer --allow daste-compare-none.exe --no-consent-prompt'
+ $app=[Diagnostics.Process]::Start($si)
+ try{
+  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(60)
+  while([DateTime]::UtcNow -lt $end){
+   $app.Refresh();if($app.HasExited){throw "Daste exited early, code $($app.ExitCode)"}
+   $panel=[RenderCompare]::Window([uint32]$app.Id,'DasteEmbeddedHistory',$true)
+   if($panel -ne [IntPtr]::Zero -and [RenderCompare]::Prop($panel,'Daste.RenderRows') -gt 1){break}
+   Start-Sleep -Milliseconds 100
+  }
+  if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
+  Start-Sleep -Seconds 5
+  $app.Refresh();$shown=$app.PrivateMemorySize64
+  $r=New-Object RenderCompare+RECT;[void][RenderCompare]::GetClientRect($panel,[ref]$r)
+  $size="$($r.Right)x$($r.Bottom)";$device=[RenderCompare]::Prop($panel,'Daste.RenderDevice');$hdr=[RenderCompare]::Prop($panel,'Daste.HdrOutput') -eq 2
+  $paint0=[RenderCompare]::Prop($panel,'Daste.PaintCount');$cpu0=$app.TotalProcessorTime.TotalMilliseconds
+  $clock=[Diagnostics.Stopwatch]::StartNew();$costs=New-Object Collections.Generic.List[double];$seen=$paint0
+  for($i=0;$i -lt $WheelSteps;$i++){
+   $delta=-120;if([int][Math]::Floor($i/15)%2){$delta=120}
+   [void][RenderCompare]::Wheel($panel,$delta)
+   $until=$clock.ElapsedMilliseconds+50
+   while($clock.ElapsedMilliseconds -lt $until){
+    $n=[RenderCompare]::Prop($panel,'Daste.PaintCount')
+    if($n -ne $seen){$seen=$n;$costs.Add([RenderCompare]::Prop($panel,'Daste.PaintLastUs')/1000.0)}
+    [Threading.Thread]::Sleep(1)
+   }
+  }
+  $wall=$clock.ElapsedMilliseconds;Start-Sleep -Milliseconds 800
+  $app.Refresh();$cpu=$app.TotalProcessorTime.TotalMilliseconds-$cpu0
+  $paints=[RenderCompare]::Prop($panel,'Daste.PaintCount')-$paint0
+  $sorted=@($costs|Sort-Object);$median=0;$p95=0
+  if($sorted.Count){$median=$sorted[[int][Math]::Floor(($sorted.Count-1)*.5)];$p95=$sorted[[int][Math]::Floor(($sorted.Count-1)*.95)]}
+  $modules=@($app.Modules|ForEach-Object{$_.ModuleName}|Where-Object{$_ -match '^(nvwgf2um|nvldumd|igd|igc|ati|amdxx|amdxc|amdihk|d3d10warp|vm3dum|d3dref)'}|Sort-Object -Unique)
+  $scrolled=$app.PrivateMemorySize64
+  if([RenderCompare]::IsWindowVisible($panel)){[void][RenderCompare]::Key($panel,0x1B)}
+  Start-Sleep -Seconds 20
+  $app.Refresh();$hidden=$app.PrivateMemorySize64
+  $visible=[RenderCompare]::IsWindowVisible($panel)
+  return [pscustomobject]@{'画法'=$names[$mode];'实际'=$(if($device -eq 2){'软件'}elseif($device -eq 1){'显卡'}else{'未知'});HDR=$hdr;'面板'=$size;'显示时MB'=(Mib $shown);'滚动后MB'=(Mib $scrolled);'隐藏后MB'=(Mib $hidden);'已隐藏'=(-not $visible)
+   '帧数'=$paints;'每帧中位ms'=[Math]::Round($median,1);'每帧95%ms'=[Math]::Round($p95,1);'滚动CPU占单核%'=[Math]::Round(100*$cpu/$wall,0);'图形模块'=($modules -join ' ')}
+ }finally{
+  if(-not $app.HasExited){
+   $owner=[RenderCompare]::Window([uint32]$app.Id,'Daste.NativePanel.Owner.1',$false)
+   if($owner -ne [IntPtr]::Zero){[void][RenderCompare]::PostMessageW($owner,0x10,[IntPtr]::Zero,[IntPtr]::Zero)}
+   if(-not $app.WaitForExit(15000)){Stop-Process -Id $app.Id -Force;[void]$app.WaitForExit(5000)}
+  }
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+ }
+}
+$rows=@();$i=0
+foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 35 秒，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
+$gpu=(Get-CimInstance Win32_VideoController|ForEach-Object Name) -join ' / '
+$text=("显卡：{0}`r`n处理器：{1}`r`n系统：{2}`r`n`r`n" -f $gpu,(Get-CimInstance Win32_Processor|Select-Object -First 1 -ExpandProperty Name),[Environment]::OSVersion.Version)+(($rows|Format-List|Out-String -Width 200).Trim())+"`r`n"
+[IO.File]::WriteAllText($Output,$text,(New-Object Text.UTF8Encoding $true))
+Write-Host $text
+Write-Host "结果已保存：$Output"

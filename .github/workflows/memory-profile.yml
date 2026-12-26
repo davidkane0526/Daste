@@ -1,0 +1,47 @@
+name: Render device comparison (branch only)
+on:
+  push:
+    branches: ['claude/memory-software-render']
+permissions:
+  contents: read
+concurrency:
+  group: memory-profile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build standalone Daste
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install sqlite3:x64-windows-static
+          if ($LASTEXITCODE) { throw 'SQLite dependency installation failed' }
+          cmake -S . -B build/app -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DBUILD_TESTING=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'Configure failed' }
+          cmake --build build/app --config Release --target Daste --parallel 4
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          cmake --install build/app --config Release --prefix build/compare/app --component Native
+          if ($LASTEXITCODE) { throw 'Install failed' }
+      - name: Make a sample history
+        shell: pwsh
+        run: |
+          $env:KEEP_PROFILE = Join-Path $env:GITHUB_WORKSPACE 'build/compare/sample-profile'
+          ./scripts/measure-native-memory.ps1 -Executable build/compare/app/Daste.exe -Label candidate -Output build/memory -IdleSeconds 60
+      - name: Assemble the comparison package
+        shell: pwsh
+        run: |
+          Copy-Item scripts/compare-render-device.ps1 build/compare/compare.ps1
+          "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0compare.ps1`"`r`npause`r`n" | Set-Content -LiteralPath 'build/compare/双击开始对比.cmd' -Encoding ascii -NoNewline
+      - name: Run the comparison once (this runner has no GPU, so both modes draw in software)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -Output "$env:RUNNER_TEMP\result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Daste-render-compare
+          path: build/compare
+          retention-days: 14
