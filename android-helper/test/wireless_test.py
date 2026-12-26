@@ -44,15 +44,17 @@ def tool(name, *arguments):
 
 def copy_while_away(text):
     """Copies with no PC connected. On the Android 11 emulator this test program
-    has twice not come back; that is shown, and the clip must still arrive."""
-    try:
-        subprocess.run(["adb", "shell", f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.OtherProgram copy {text.encode().hex()}"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
-        return ""
-    except subprocess.TimeoutExpired:
-        print(shell("su 0 sh -c 'ps -A -o PID,PPID,S,WCHAN,USER,ARGS | tail -n 40; for p in $(ps -A -o PID,ARGS | grep [O]therProgram | "
-                    "while read a b; do echo $a; done); do grep -E \"State|Sig|Shd\" /proc/$p/status; cat /proc/$p/stack; done'"))
-        return "the test's copy program did not exit"
+    often dies here before it has copied anything and its shell never returns.
+    What happened is shown, and the copy is made once more."""
+    command = f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.OtherProgram copy {text.encode().hex()}"
+    for attempt in (1, 2):
+        try:
+            subprocess.run(["adb", "shell", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, text=True)
+            return "" if attempt == 1 else "the test's own copy program hung once"
+        except subprocess.TimeoutExpired:
+            print(shell("su 0 sh -c 'ps -A -o PID,PPID,S,WCHAN,USER,ARGS | tail -n 12; dmesg | tail -n 15'; "
+                        "logcat -d -b all | grep -A60 'main entry daste.clip.OtherProgram' | tail -n 60"))
+    raise AssertionError("the test could not copy")
 
 
 def wait_for(value, what, seconds=20):
@@ -107,9 +109,15 @@ class Daste:
         self.program, self.state = program, state
 
     def once(self, mode, port, *arguments):
-        done = subprocess.run([self.program, mode, "127.0.0.1", port, *arguments], stdout=subprocess.PIPE,
-                              stdin=subprocess.DEVNULL, timeout=60, text=True)
-        return done.stdout.strip().splitlines()
+        # Like Daste, tries again when the connection breaks before anything is decided.
+        for pause in (2, 5, 0):
+            done = subprocess.run([self.program, mode, "127.0.0.1", port, *arguments], stdout=subprocess.PIPE,
+                                  stdin=subprocess.DEVNULL, timeout=60, text=True)
+            result = done.stdout.strip().splitlines()
+            if result != ["failed connect 1"] or not pause:
+                return result
+            print(f"{mode}: connection lost, trying again", flush=True)
+            time.sleep(pause)
 
     def sync(self, port):
         process = subprocess.Popen([self.program, "sync", "127.0.0.1", port, self.state, str(HELPER)],
