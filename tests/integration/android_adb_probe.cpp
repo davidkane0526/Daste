@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
     if (argc < 6) return 2;
     SessionFailure why;
     const auto session = AndroidClipSession::open(*adb, identity, load(argv[5]), &why);
-    if (!session) return fail("session " + std::to_string(static_cast<int>(why)));
+    if (!session) return fail("session " + std::to_string(static_cast<int>(why)) + " " + adb->endedBy());
     for (const auto& [name, value] : session->info()) std::cout << "info " << name << " " << value << std::endl;
     std::thread reader([&] {
         while (const auto event = session->next(60000)) {

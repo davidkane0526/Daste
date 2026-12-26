@@ -20,6 +20,8 @@ public:
 
     const std::string& model() const noexcept { return model_; }
     bool alive() const noexcept;
+    // For diagnostics: which step ended the connection, never any content.
+    const char* endedBy() const noexcept;
     void close() noexcept;
 
     // Streams stay usable only while this connection lives.

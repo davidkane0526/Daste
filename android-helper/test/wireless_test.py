@@ -125,7 +125,7 @@ def run(program, state):
     bssid = wait_for(lambda: re.search(r"BSSID: ([0-9a-f:]{17})", shell("dumpsys wifi | grep -m5 'BSSID: '")), "no Wi-Fi").group(1)
     shell("settings put global adb_wifi_enabled 1")
     time.sleep(2)
-    print(tool("Wireless", "allow", bssid, "AndroidWifi"))
+    print(tool("Wireless", "allow", bssid, "'\"AndroidWifi\"'"))
     port = wait_for(tls_port, "wireless debugging did not start")
     daste = Daste(program, state)
 
@@ -181,15 +181,15 @@ def run(program, state):
     process.kill()
 
     result = daste.once("wrong", forward(port), state, str(HELPER))
-    assert result[-1] == "failed session 3", result
+    assert result[-1].startswith("failed session 3"), result
     passed("a phone without the right secret gets nothing")
 
     result = daste.once("forget", forward(port), state)
     assert len(result) == 1 and result[0].startswith("connected"), result
-    left = shell("ls -d /data/local/tmp/daste-????????; pidof daste.clip.Main; true")
+    left = shell("ls -d /data/local/tmp/daste-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]; pidof daste.clip.Main; true")
     assert "No such file" in left, left
     result = daste.once("sync", forward(port), state, str(HELPER))
-    assert result[-1] == "failed session 2", result
+    assert result[-1].startswith("failed session 2"), result
     passed("forgetting removes everything from the phone")
 
 

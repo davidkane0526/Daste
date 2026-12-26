@@ -65,12 +65,15 @@ bool readFully(apple::IByteStream& link, std::span<std::uint8_t> out, std::optio
     return true;
 }
 
-std::optional<Message> receive(apple::IByteStream& link, std::optional<Clock::time_point> end) {
+std::optional<Message> receive(apple::IByteStream& link, std::optional<Clock::time_point> end, const char** why = nullptr) {
     std::array<std::uint8_t, kHeader> head{};
+    if (why) *why = "read";
     if (!readFully(link, head, end)) return {};
     Message out{get32(&head[0]), get32(&head[4]), get32(&head[8]), {}};
     const auto size = get32(&head[12]);
+    if (why) *why = size > kMaxPayload ? "size" : "header";
     if (get32(&head[20]) != ~out.command || size > kMaxPayload) return {};
+    if (why) *why = "body";
     out.body.resize(size);
     if (size && !readFully(link, out.body, end)) return {};
     return out;
@@ -92,10 +95,12 @@ struct AdbConnection::Core {
     std::map<std::uint32_t, std::shared_ptr<Stream>> streams;
     std::uint32_t nextId = 1;
     bool dead = false;
+    const char* why = "";
 
-    void end() noexcept {
+    void end(const char* reason) noexcept {
         {
             std::lock_guard lock(mutex);
+            if (!dead) why = reason;
             dead = true;
         }
         changed.notify_all();
@@ -131,10 +136,12 @@ struct AdbConnection::Core {
     }
 
     void run() {
-        while (auto message = receive(*link, {})) {
+        const char* reason = "";
+        while (auto message = receive(*link, {}, &reason)) {
+            reason = "order";
             if (!handle(std::move(*message))) break;
         }
-        end();
+        end(reason);
     }
 };
 
@@ -247,7 +254,12 @@ bool AdbConnection::alive() const noexcept {
     return !core_->dead;
 }
 
-void AdbConnection::close() noexcept { core_->end(); }
+const char* AdbConnection::endedBy() const noexcept {
+    std::lock_guard lock(core_->mutex);
+    return core_->why;
+}
+
+void AdbConnection::close() noexcept { core_->end("closed"); }
 
 std::unique_ptr<apple::IByteStream> AdbConnection::open(std::string_view service, int timeoutMs) {
     const auto end = Clock::now() + std::chrono::milliseconds(timeoutMs);
