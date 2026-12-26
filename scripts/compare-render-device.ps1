@@ -39,6 +39,17 @@ public static class RenderCompare {
  // Ctrl+`: Daste's default hotkey. Opening it this way gives the panel the focus it needs to stay open.
  public static void Hotkey(){keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0,0x29,8,UIntPtr.Zero);keybd_event(0,0x29,10,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
  public static bool Key(IntPtr h,int vk){return PostMessageW(h,0x100,(IntPtr)vk,(IntPtr)1)&&PostMessageW(h,0x101,(IntPtr)vk,(IntPtr)unchecked((int)0xc0000001));}
+ delegate bool EnumProc(IntPtr h,IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p,IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc p,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h,System.Text.StringBuilder s,int n);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h,System.Text.StringBuilder s,int n);
+ static string One(IntPtr h){var c=new System.Text.StringBuilder(128);var t=new System.Text.StringBuilder(600);GetClassNameW(h,c,128);GetWindowTextW(h,t,600);return c+" | "+(IsWindowVisible(h)?"visible":"hidden")+" | "+t+"\n";}
+ public static string Describe(uint pid){
+  var o=new System.Text.StringBuilder();
+  EnumWindows(delegate(IntPtr h,IntPtr l){uint p;GetWindowThreadProcessId(h,out p);if(p!=pid)return true;o.Append(One(h));if(IsWindowVisible(h))EnumChildWindows(h,delegate(IntPtr c,IntPtr m){o.Append("   "+One(c));return true;},IntPtr.Zero);return true;},IntPtr.Zero);
+  return o.ToString();
+ }
  public static bool Wheel(IntPtr h,int delta){return PostMessageW(h,0x20A,(IntPtr)((delta&65535L)<<16),IntPtr.Zero);}
 }
 '@
@@ -53,7 +64,7 @@ function Measure-Mode([string]$mode,[int]$round){
  $si.FileName=$exe;$si.WorkingDirectory=Split-Path $exe;$si.UseShellExecute=$false
  $si.EnvironmentVariables['LOCALAPPDATA']=$local
  $si.EnvironmentVariables['DASTE_RENDER_DEVICE']=$mode
- $si.Arguments='--profile-dir "'+$profileDir+'" --isolated-peer --allow daste-compare-none.exe --no-consent-prompt'
+ $si.Arguments='--profile-dir "'+$profileDir+'" --no-consent-prompt'
  $app=[Diagnostics.Process]::Start($si)
  try{
   $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(60);$next=[DateTime]::UtcNow.AddSeconds(5)
@@ -64,7 +75,7 @@ function Measure-Mode([string]$mode,[int]$round){
    if($panel -eq [IntPtr]::Zero -and [DateTime]::UtcNow -gt $next){[RenderCompare]::Hotkey();$next=[DateTime]::UtcNow.AddSeconds(4)}
    Start-Sleep -Milliseconds 100
   }
-  if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
+  if($panel -eq [IntPtr]::Zero){Write-Host ([RenderCompare]::Describe([uint32]$app.Id));Get-ChildItem $local -Recurse -Filter *.log|ForEach-Object{Get-Content $_.FullName -Tail 40}|Out-Host;throw 'Panel did not appear'}
   Start-Sleep -Seconds 3
   if(-not [RenderCompare]::IsWindowVisible($panel)){[RenderCompare]::Hotkey()}
   Start-Sleep -Seconds 3
