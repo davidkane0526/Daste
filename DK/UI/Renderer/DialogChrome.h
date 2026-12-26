@@ -12,6 +12,7 @@
 #pragma comment(lib,"d2d1.lib")
 #pragma comment(lib,"dwrite.lib")
 #include "LiquidGlass.h"
+#include "LowPowerDevice.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
 #include "PopupMaterialPolicy.h"
@@ -46,7 +47,7 @@ struct DwCache {
   if(!d2d&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf())))return false;
   if(!target){
    const auto props=D2D1::RenderTargetProperties(
-    D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    dk::display::legacyTargetType(),
     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),
     0.f,0.f,D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,D2D1_FEATURE_LEVEL_DEFAULT);
    if(FAILED(d2d->CreateDCRenderTarget(&props,target.GetAddressOf())))return false;

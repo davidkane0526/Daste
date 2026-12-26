@@ -111,6 +111,7 @@ public:
     void resetMaterial(){discard();acrylicFailed_=false;}
     void retryMaterialIfNeeded(){if(wantsAcrylic_&&acrylicFailed_){discard();acrylicFailed_=false;}}
     bool acrylicActive()const{return acrylic_.context()!=nullptr;}
+    bool softwareDrawn()const noexcept{return acrylicActive()?acrylic_.softwareDevice():display::legacyTargetType()==D2D1_RENDER_TARGET_TYPE_SOFTWARE;}
     bool hdrActive()const noexcept{return acrylic_.hdrActive();}
     bool hdrRequested()const noexcept{return hdrPolicy_.requested();}
     bool hdrBlocked()const noexcept{return hdrPolicy_.blocked();}
@@ -164,7 +165,7 @@ public:
           }
         }
         if(!target_){
-          if(FAILED(factory_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
+          if(FAILED(factory_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(display::legacyTargetType()),
              D2D1::HwndRenderTargetProperties(hwnd,D2D1::SizeU(rc.right,rc.bottom)),hwndTarget_.ReleaseAndGetAddressOf())))return false;
           target_=hwndTarget_.Get();
         }

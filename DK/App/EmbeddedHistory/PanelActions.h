@@ -37,6 +37,7 @@ HRESULT presentPanel(HWND hwnd){
    SetPropW(hwnd,L"Daste.ResizeSkipped",reinterpret_cast<HANDLE>(renderer.resizeSkipped()+1));
    SetPropW(hwnd,L"Daste.DpiCalls",reinterpret_cast<HANDLE>(renderer.dpiCalls()+1));
    SetPropW(hwnd,L"Daste.DpiSkipped",reinterpret_cast<HANDLE>(renderer.dpiSkipped()+1));
+   SetPropW(hwnd,L"Daste.RenderDevice",reinterpret_cast<HANDLE>(INT_PTR(renderer.softwareDrawn()?2:1)));
    if(IsWindowVisible(hwnd))finishActivationSample(hwnd);
    SetPropW(hwnd,L"Daste.HdrPreference",reinterpret_cast<HANDLE>(INT_PTR(hdrPreference+1)));
    SetPropW(hwnd,L"Daste.HdrRequested",reinterpret_cast<HANDLE>(INT_PTR(renderer.hdrRequested()?2:1)));

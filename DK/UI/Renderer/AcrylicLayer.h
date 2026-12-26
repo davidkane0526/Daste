@@ -82,7 +82,7 @@ class AcrylicLayer {
  bool nativeDark_=true;int nativeRequestedMode_=0;bool nativeComposing_=false;GlassStyleSetting style_{};UINT32 styleAccent_=0;
  HWND hwnd_=nullptr;bool alphaProbeDone_=false;bool mainPanel_=false;
  float customCornerDip_=0.f;bool menuSurface_=false;
- Ptr<ID3D11Device> d3d_;
+ Ptr<ID3D11Device> d3d_;bool softwareDevice_=false;
  Ptr<ID2D1Factory1> factory_;
  Ptr<ID2D1Device> device_;
  Ptr<ID2D1DeviceContext> context_;
@@ -171,6 +171,7 @@ public:
   hwnd_=nullptr;mainPanel_=false;
  }
  ID2D1DeviceContext* context()const{return context_.Get();}
+ bool softwareDevice()const noexcept{return softwareDevice_;}
  bool hdrActive()const noexcept{return encoding_==display::SurfaceEncoding::ScRgbFloat16&&hdrFrame_.active();}
  std::uint32_t hdrWhiteLevel()const noexcept{return hdrActive()?whiteLevel_:0;}
  void clearHdrImage()noexcept{hdrImages_.clear();hdrImagePresented_=false;}
@@ -305,10 +306,11 @@ public:
   redirect(hwnd,mode!=3&&mode!=6&&mode!=8,false);
   if(!backdrop(dark,mode)){reset();return false;}
   auto fail=[&](){reset();return false;};
-  if(FAILED(display::createLowPowerDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,d3d_.GetAddressOf())))return fail();
+  if(FAILED(display::createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,whiteLevel_!=0,d3d_.GetAddressOf())))return fail();
   // Rendering is event-driven on hardware and WARP alike.
   Ptr<IDXGIDevice> dxgi;Ptr<IDXGIAdapter> adapter;Ptr<IDXGIFactory2> dxFactory;
   if(FAILED(d3d_.As(&dxgi))||FAILED(dxgi->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(dxFactory.GetAddressOf()))))return fail();
+  softwareDevice_=display::isSoftwareAdapter(adapter.Get());
   if(FAILED(display::createCompositionSwapChain(dxFactory.Get(),d3d_.Get(),width,height,encoding_,swap_)))return fail();
   if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory_.GetAddressOf()))||
      FAILED(factory_->CreateDevice(dxgi.Get(),device_.GetAddressOf()))||

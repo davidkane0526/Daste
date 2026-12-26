@@ -1,5 +1,6 @@
 #include "CompositionSurface.h"
 #include "HdrFrame.h"
+#include "LowPowerDevice.h"
 #include <dcomp.h>
 #include <cassert>
 #include <iostream>
@@ -27,7 +28,25 @@ static void sample(ID3D11Device* device,ID3D11Texture2D* source,float r,float g,
  std::cerr<<label<<" @ "<<x<<","<<y<<" actual RGBA "<<actual[0]<<","<<actual[1]<<","<<actual[2]<<","<<actual[3]<<" expected "<<r<<","<<g<<","<<b<<","<<a<<std::endl;
  for(int i=0;i<4;++i)assert(std::isfinite(actual[i])&&std::abs(actual[i]-expected[i])<.01f);
 }
+static ComPtr<IDXGIAdapter> adapterOf(ID3D11Device* device){
+ ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;
+ assert(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf())))&&SUCCEEDED(dxgi->GetAdapter(adapter.GetAddressOf())));
+ return adapter;
+}
+static void renderDeviceChoice(){
+ assert(parseRenderDevice(nullptr)==RenderDevice::automatic&&parseRenderDevice(L"")==RenderDevice::automatic&&parseRenderDevice(L"other")==RenderDevice::automatic);
+ assert(parseRenderDevice(L"gpu")==RenderDevice::gpu&&parseRenderDevice(L"WARP")==RenderDevice::warp);
+ assert(softwareFirst(RenderDevice::automatic,false)&&!softwareFirst(RenderDevice::automatic,true));
+ assert(!softwareFirst(RenderDevice::gpu,false)&&!softwareFirst(RenderDevice::gpu,true));
+ assert(softwareFirst(RenderDevice::warp,false)&&softwareFirst(RenderDevice::warp,true));
+ // An SDR surface must not bring a GPU driver into the process.
+ ComPtr<ID3D11Device> sdr,hdr;
+ assert(SUCCEEDED(createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,false,sdr.GetAddressOf()))&&isSoftwareAdapter(adapterOf(sdr.Get()).Get()));
+ // Runners without a GPU fall back to software here.
+ assert(SUCCEEDED(createRenderDevice(D3D11_CREATE_DEVICE_BGRA_SUPPORT,true,hdr.GetAddressOf())));
+}
 int main(){
+ renderDeviceChoice();
  // Real D3D/D2D and DXGI composition resources; no fake HDR monitor.
  ComPtr<ID3D11Device> d3d;
  HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d3d.GetAddressOf(),nullptr,nullptr);
