@@ -5,6 +5,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "Win32StreamReserve.h"
 #include <windows.h>
 #include <objidl.h>
 #include <algorithm>
@@ -122,6 +123,7 @@ private:
         const ClipboardCaptureToken& token,
         const std::atomic_bool* cancellation) noexcept {
         std::array<std::uint8_t, 64 * 1024> chunk{};
+        reserveStreamRemainder(stream, bytes, remaining);
         for (;;) {
             const auto checkpoint = check(capturePort, token, cancellation);
             if (checkpoint != ClipboardMediumReadStatus::ok) return checkpoint;

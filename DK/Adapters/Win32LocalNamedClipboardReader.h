@@ -1,4 +1,5 @@
 #pragma once
+#include "Win32StreamReserve.h"
 #include "Win32ClipboardPayloadReader.h"
 #include "Win32ClipboardPayloadWriter.h"
 #include "Win32AutoCaptureHandoff.h"
@@ -181,6 +182,7 @@ public:
       struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.assign(p,p+size);
      }else if(medium.value.tymed==TYMED_ISTREAM){
       auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))){if(tolerant_){partial=true;continue;}return {S::failed,{}};}
+      reserveStreamRemainder(stream,bytes,budget);
       std::array<std::uint8_t,65536> buffer{};
       for(;;){
        if(!current(port,token,cancel))return {S::stale,{}};
@@ -211,9 +213,10 @@ public:
     if(medium.value.tymed==TYMED_HGLOBAL){
      const auto h=medium.value.hGlobal;const auto n=GlobalSize(h);if(!h||!n||n>budget-1)return S::unsupported;
      const auto* p=static_cast<const std::uint8_t*>(GlobalLock(h));if(!p)return S::failed;
-     struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.insert(bytes.end(),p,p+n);
+     struct Unlock{HGLOBAL h;~Unlock(){GlobalUnlock(h);}} unlock{h};bytes.reserve(n+1);bytes.insert(bytes.end(),p,p+n);
     }else if(medium.value.tymed==TYMED_ISTREAM){
      auto* stream=medium.value.pstm;LARGE_INTEGER zero{};if(!stream||FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr)))return S::failed;
+     reserveStreamRemainder(stream,bytes,budget-1);
      std::array<std::uint8_t,65536> buffer{};
      for(;;){
       if(!current(port,token,cancel))return S::stale;

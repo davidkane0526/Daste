@@ -62,7 +62,8 @@ public:
     auto read=reader.read(port_,observed.token,nullptr);
     if(read.status==ClipboardPayloadReadStatus::stale)continue;
     if(read.status!=ClipboardPayloadReadStatus::ok)return false;
-    std::unique_ptr<IDataObject,Release> saved(prepareNamedClipboard(read.named,true));
+    // Take the read bytes rather than copy them; only the names are used below.
+    std::unique_ptr<IDataObject,Release> saved(prepareNamedClipboard(std::move(read.named),true));
     if(!saved)return false;
     // Indexed virtual file streams and structured OLE compound storages
     // require IDataObject semantics; all other formats use direct Win32 handles.
@@ -79,7 +80,10 @@ public:
     }
     if(port_.validate(observed.token)!=ClipboardCaptureStatus::observed)continue;
     direct_=std::move(native);requiresOle_=requiresOle;
-    original_=std::move(saved);originalToken_=observed.token;ready_=true;
+    // A native restore uses only the handles above. Keeping the data object
+    // too would hold a second full copy of every format until the restore.
+    if(requiresOle)original_=std::move(saved);else saved.reset();
+    originalToken_=observed.token;ready_=true;
     traceClipboardRestore(requiresOle?"snapshot-ole":"snapshot-native",originalSequence(),static_cast<long>(direct_.size()));return true;
    }
   }catch(...){}

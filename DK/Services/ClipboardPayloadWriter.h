@@ -13,6 +13,9 @@ class IClipboardPayloadWriter{
 public:
  virtual ~IClipboardPayloadWriter()=default;
  virtual ClipboardWriteResult writeLocalNamed(const LocalNamedFormats&)noexcept{return {ClipboardWriteStatus::unsupported};}
+ // Same result as writeLocalNamed; a backend may take the bytes instead of
+ // copying them. The caller must not use the formats' bytes afterwards.
+ virtual ClipboardWriteResult consumeLocalNamed(LocalNamedFormats&& formats)noexcept{return writeLocalNamed(formats);}
  ClipboardWriteResult write(const ClipboardPayload& p)noexcept{
   if(p.empty()||!p.valid())return {ClipboardWriteStatus::invalidPayload};
   return writeValid(p);
