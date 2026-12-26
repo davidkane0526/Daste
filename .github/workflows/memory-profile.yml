@@ -8,6 +8,19 @@ concurrency:
   group: memory-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  halo:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare kept and directly drawn card halos
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /utf-8 /EHsc /O2 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /IDK\UI\Renderer tests\unit\WindowsCompositionSurfaceTest.cpp /Fe:halo.exe d2d1.lib d3d11.lib dxgi.lib dcomp.lib user32.lib
+          halo.exe
   build:
     runs-on: windows-2025-vs2026
     timeout-minutes: 40
