@@ -191,9 +191,8 @@ void parkPanel(HWND hwnd){
  searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);dropFirstFrame(hwnd);
 }
 void releaseHiddenDrawing(HWND hwnd){
- const auto release=idleRelease();
- if(release==IdleRelease::off||busy||previewEditing||IsWindowVisible(hwnd)||!renderer.hasTarget())return;
- renderer.releaseHidden(release==IdleRelease::surface);
+ if(!idleReleaseAllowed()||busy||previewEditing||IsWindowVisible(hwnd)||!renderer.hasTarget())return;
+ renderer.releaseHidden();
  if(!renderer.hasTarget())SetPropW(hwnd,L"Daste.IdleReleases",reinterpret_cast<HANDLE>(reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleReleases"))+1));
 }
 void requestClose(HWND hwnd){
