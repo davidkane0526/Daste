@@ -3,6 +3,7 @@
 #pragma once
 #include "../../UI/SyncStatusText.h"
 #include "IPhoneSettings.h"
+#include "AndroidSettings.h"
 namespace dk_native {
 // Native setup and encrypted sync options.
 bool syncReadOnly(int i){
@@ -510,7 +511,7 @@ std::wstring syncSettingValue(int i){
    case 4:return std::wstring(tr(dk::panel::PanelProfile::GetProfileLong(L"DasteNativeSyncReceiveToClipboard",0)?L"On":L"Off"));
    case 5:return liveSyncStatus()+L" · "+std::wstring(tr(L"Received"))+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncReceivedCount())+L" · "+tr(L"Sent")+L" "+std::to_wstring(dk::panel::engineCompatibility().nativeSyncSentCount());
    case 6:return tr(L"Open");
-   case 7:return iphoneSettingValue(0);
+   case 7:return L"iPhone "+iphoneSettingValue(0)+(language?L" · 安卓 ":L" · Android ")+androidSettingValue(0);
   }
  }else if(settingsPage==syncDevicesPage){
   switch(i){
@@ -1113,7 +1114,12 @@ void syncSetupSetting(HWND hwnd,int choice){
    std::wstring ignored;syncInput(hwnd,L"Public pairing code",L"Copy this code to the other device. It is not a secret and does not grant trust.",dk::sync::pairingCode({syncDeviceId,syncCertificatePin}),ignored,210);return;
    }
   }
-  else if(choice==7)goSettingsPage(hwnd,iphoneSyncPage);
+  else if(choice==7){
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   AppendMenuW(menu,MF_STRING,6990,L"iPhone");AppendMenuW(menu,MF_STRING,6991,language?L"安卓手机":L"Android phone");
+   RECT r{};GetWindowRect(hwnd,&r);busy=true;const auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+   if(selected==6990)goSettingsPage(hwnd,iphoneSyncPage);else if(selected==6991)goSettingsPage(hwnd,androidSyncPage);
+  }
   return;
  }
  if(settingsPage==syncDetailsPage){

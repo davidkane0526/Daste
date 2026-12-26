@@ -142,10 +142,10 @@ constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 // SettingsPage is declared in EmbeddedPanelApi.h.
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync"};
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync",L"Android sync"};
 constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage};
 constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));
-int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage||page==iphoneSyncPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
+int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage||page==iphoneSyncPage||page==androidSyncPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
 dk::core::SyncSetup syncSetup;
 std::wstring syncLocalName;
 int settingsSelection=0,settingsPage=appearancePage;
@@ -219,9 +219,11 @@ dk::app::McpSharing mcpState()noexcept{
 bool syncReadOnly(int i);
 bool mcpHttpActive();
 bool iphoneSyncReadOnly(int i);
+bool androidSyncReadOnly(int i);
 bool nativeSettingSupported(int){return true;}
 bool nativeSettingReadOnly(int i){
  if(settingsPage==iphoneSyncPage)return iphoneSyncReadOnly(i);
+ if(settingsPage==androidSyncPage)return androidSyncReadOnly(i);
  if(settingsPage==mcpPage)return (i==6&&mcpHttpActive())||
     ((i==0||i==2||i==3||i==4||i==6)&&mcpState()==dk::app::McpSharing::restricted);
  if(syncReadOnly(i))return true;
@@ -232,7 +234,7 @@ bool nativeSettingReadOnly(int i){
         (settingsPage==systemPage&&i==6&&!dk::panel::services().allowsPersistentNativeSync());
 }
 int settingBank(){return (settingsCategoryIndex(settingsPage)/4)*4;}
-bool privateSyncPage(){return settingsPage==syncDevicesPage||settingsPage==syncDetailsPage||settingsPage==iphoneSyncPage;}
+bool privateSyncPage(){return settingsPage==syncDevicesPage||settingsPage==syncDetailsPage||settingsPage==iphoneSyncPage||settingsPage==androidSyncPage;}
 int settingTabCount(){return privateSyncPage()?1:(std::min)(4,publicSettingsCount-settingBank());}
 int settingTabPage(int i){return privateSyncPage()?settingsPage:publicSettingsPages[settingBank()+i];}
 int activeSettingTab(){return privateSyncPage()?0:settingsCategoryIndex(settingsPage)-settingBank();}

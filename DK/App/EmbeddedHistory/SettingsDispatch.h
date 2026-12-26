@@ -24,6 +24,7 @@ void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==mcpPage)mcpSetting(hwnd,choice);
  else if(settingsPage==iphoneSyncPage)iphoneSetting(hwnd,choice);
+ else if(settingsPage==androidSyncPage)androidSetting(hwnd,choice);
  else if(settingsPage==displayPage){
   if(choice==6){
    HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -133,6 +134,7 @@ std::wstring settingValue(int i){
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage==mcpPage)return mcpSettingValue(i);
  if(settingsPage==iphoneSyncPage)return iphoneSettingValue(i);
+ if(settingsPage==androidSyncPage)return androidSettingValue(i);
  if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
  if(settingsPage==appearancePage){

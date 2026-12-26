@@ -4,6 +4,11 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" CONTENT "#pragma co
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Daste.rc" PROPERTIES OBJECT_DEPENDS "${native_icon}")
 if(TARGET Daste)
   target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")
+  # The clipboard helper for Android phones, built from android-helper/.
+  set(android_helper "${CMAKE_CURRENT_SOURCE_DIR}/android-helper/dist/daste-clip.jar")
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/AndroidHelper.rc" CONTENT "#pragma code_page(65001)\n235 RCDATA \"${android_helper}\"\n")
+  set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/AndroidHelper.rc" PROPERTIES OBJECT_DEPENDS "${android_helper}")
+  target_sources(Daste PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/AndroidHelper.rc")
 endif()
 if(TARGET windows_clipboard_data_object_test)
   target_sources(windows_clipboard_data_object_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Daste.rc")

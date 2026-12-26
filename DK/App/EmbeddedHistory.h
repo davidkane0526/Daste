@@ -106,6 +106,7 @@
 #include "EmbeddedHistory/SyncSettings.h"
 #include "EmbeddedHistory/McpSettings.h"
 #include "EmbeddedHistory/IPhoneSettings.h"
+#include "EmbeddedHistory/AndroidSettings.h"
 #include "EmbeddedHistory/McpSelection.h"
 #include "EmbeddedHistory/SettingsDispatch.h"
 #include "EmbeddedHistory/Drawing.h"

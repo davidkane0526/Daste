@@ -2,11 +2,13 @@
 # legacy build script. The existing Windows CI also compiles this target.
 include(cmake/DKMaterial.cmake)
 add_executable(Daste WIN32
-  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/App/EmbeddedHistory/IPhoneSettings.cpp
+  DK/App/NativePanelMain.cpp DK/App/EmbeddedHistory.cpp DK/App/EmbeddedHistory/McpSettings.cpp DK/App/EmbeddedHistory/IPhoneSettings.cpp DK/App/EmbeddedHistory/AndroidSettings.cpp
   DK/Services/WindowsPeerConnection.cpp DK/Services/WindowsIPhoneProbe.cpp DK/Services/WindowsIPhoneClipboard.cpp DK/Services/IPhonePasteboardContent.cpp DK/Services/WindowsImageTranscode.cpp
+  DK/Services/PhoneClipText.cpp DK/Services/AndroidPairingStore.cpp DK/Services/WindowsAndroidDiscovery.cpp DK/Services/WindowsAndroidClipboard.cpp
   DK/Services/WindowsMcpKernel.cpp
   DK/Sync/AppleCryptexDdi.cpp DK/Sync/AppleCrypto.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp
   DK/Sync/AppleTlsPskTunnel.cpp DK/Sync/AppleUserspaceTcp.cpp DK/Sync/AppleUsbCoreDevice.cpp
+  DK/Sync/AdbKey.cpp DK/Sync/AdbTls.cpp DK/Sync/AdbPairing.cpp DK/Sync/AdbConnection.cpp DK/Sync/AndroidClipSession.cpp
   DK/UI/Renderer/LiquidGlass.cpp DK/UI/Localization.cpp)
 target_compile_features(Daste PRIVATE cxx_std_20)
 target_compile_definitions(Daste PRIVATE

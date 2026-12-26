@@ -41,15 +41,15 @@ class NativeHistoryRepository final:public IHistoryViewRepository{
    return source.empty()?std::string{}:("Sync · "+source);
   }
   if(source=="local:unknown")return "来源未知";
-  const bool phone=source.rfind("iphone:",0)==0;
+  const bool iphone=source.rfind("iphone:",0)==0,phone=iphone||source.rfind("android:",0)==0;
   if(!phone&&source.rfind("win32:",0)!=0)return {};
-  source.erase(0,phone?7:6);if(source.empty())return {};
+  source.erase(0,iphone?7:phone?8:6);if(source.empty())return {};
   if(source.front()=='%'){std::string decoded;auto digit=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};for(std::size_t i=0;i<source.size();i+=3){if(i+2>=source.size()||source[i]!='%'||digit(source[i+1])<0||digit(source[i+2])<0)return {};decoded.push_back(static_cast<char>(digit(source[i+1])*16+digit(source[i+2])));}source=std::move(decoded);}
   for(unsigned char c:source)if(c<32||c==127||c=='/'||c==92||(c==':'&&!phone))return {};
-  return phone?("iPhone · "+source):source;
+  return iphone?"iPhone · "+source:phone?"Android · "+source:source;
  }
  std::shared_ptr<const Thumbnail> applicationIcon(const std::string& source,const std::string& name){
-  if(name.empty()||source=="local:unknown"||source.rfind("sync:",0)==0||source.rfind("iphone:",0)==0)return {};auto it=icons_.find(source);if(it!=icons_.end())return it->second;
+  if(name.empty()||source=="local:unknown"||source.rfind("sync:",0)==0||source.rfind("iphone:",0)==0||source.rfind("android:",0)==0)return {};auto it=icons_.find(source);if(it!=icons_.end())return it->second;
   Thumbnail image;try{auto q=sqlite_write::prepare(db(),"SELECT pixels FROM native_source_icons WHERE source=?");S::text(q.get(),1,source);if(sqlite3_step(q.get())==SQLITE_ROW)image=sharedOwnerIcon(static_cast<const std::uint8_t*>(sqlite3_column_blob(q.get(),0)),sqlite3_column_bytes(q.get(),0));}catch(...){}
 #ifdef _WIN32
   if(image.bgra.empty())image=registeredOwnerIcon(name);

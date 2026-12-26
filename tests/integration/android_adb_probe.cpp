@@ -1,16 +1,22 @@
-// Runs Daste's own wireless-debugging code against a real Android system, used
-// by .github/workflows/android-clipboard-emulator.yml on Linux.
+// Runs Daste's own wireless-debugging code against a real Android system
+// (.github/workflows/android-clipboard-emulator.yml, on Linux) and against
+// AndroidLinkTest.py (on Windows with the Windows sockets and cryptography).
+//   probe new STATE                              a key and identity without a phone
 //   probe pair HOST PORT PASSWORD STATE
 //   probe sync HOST PORT STATE HELPER.jar        texts as hex lines on stdin/stdout
 //   probe forget HOST PORT STATE
 // STATE holds the throwaway key in the clear; the product protects it with DPAPI.
 #include "AdbPairing.h"
 #include "AndroidClipSession.h"
+#ifdef _WIN32
+#include "../../DK/Services/WindowsIPhoneProbe.h"
+#else
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -19,6 +25,12 @@ using namespace dk::sync;
 using namespace dk::sync::adb;
 
 namespace {
+#ifdef _WIN32
+std::unique_ptr<apple::IByteStream> dial(const char* host, const char* port) {
+    const auto endpoint = dk::win32::parseIPhoneEndpoint(std::string(host) + ":" + port, 0);
+    return endpoint ? dk::win32::connectWinsockStream(*endpoint, 4000) : nullptr;
+}
+#else
 class Socket final : public apple::IByteStream {
 public:
     explicit Socket(int fd) : fd_(fd) {}
@@ -55,6 +67,7 @@ std::unique_ptr<apple::IByteStream> dial(const char* host, const char* port) {
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     return std::make_unique<Socket>(fd);
 }
+#endif
 
 Bytes load(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -71,6 +84,12 @@ std::string unhex(const std::string& text) {
     for (std::size_t i = 0; i + 1 < text.size(); i += 2) out += static_cast<char>(std::stoi(text.substr(i, 2), nullptr, 16));
     return out;
 }
+bool save(const char* path, const PhoneIdentity& identity, const AdbKey& key) {
+    const auto blob = key.exportPrivate();
+    std::ofstream out(path, std::ios::binary);
+    if (blob) out << identity.folder << std::string(identity.secret.begin(), identity.secret.end()) << std::string(blob->begin(), blob->end());
+    return blob && out.good();
+}
 int fail(const std::string& why) {
     std::cout << "failed " << why << std::endl;
     return 1;
@@ -78,6 +97,14 @@ int fail(const std::string& why) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "new") {
+        const auto key = AdbKey::generate();
+        const auto identity = PhoneIdentity::create();
+        if (!key || !identity || !save(argv[2], *identity, *key)) return fail("state");
+        std::cout << hex({reinterpret_cast<const char*>(key->certificate().data()), key->certificate().size()}) << " "
+                  << hex({reinterpret_cast<const char*>(identity->secret.data()), identity->secret.size()}) << std::endl;
+        return 0;
+    }
     if (argc < 5) return 2;
     const std::string mode = argv[1];
     auto link = dial(argv[2], argv[3]);
@@ -87,9 +114,7 @@ int main(int argc, char** argv) {
         const auto identity = PhoneIdentity::create();
         const auto result = pairWithPhone(std::move(link), *key, argv[4], "Daste@test");
         if (result.result != PairingResult::paired) return fail("pairing " + std::to_string(static_cast<int>(result.result)));
-        const auto blob = key->exportPrivate();
-        std::ofstream out(argv[5], std::ios::binary);
-        out << identity->folder << std::string(identity->secret.begin(), identity->secret.end()) << std::string(blob->begin(), blob->end());
+        if (!save(argv[5], *identity, *key)) return fail("state");
         std::cout << "paired " << result.deviceId << std::endl;
         return 0;
     }

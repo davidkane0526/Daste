@@ -170,6 +170,7 @@ void drawSettings(float w,float h){
    if(readOnly)toggle=false;
    else if(settingsPage==mcpPage){toggle=i==0||i==6;on=i==0?mcpHttpActive():mcpState()==dk::app::McpSharing::live;}
    else if(settingsPage==iphoneSyncPage)toggle=iphoneSyncToggle(i,on);
+   else if(settingsPage==androidSyncPage)toggle=androidSyncToggle(i,on);
    else if(settingsPage>=syncPage)toggle=syncToggle(i,on);else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
    if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
@@ -242,12 +243,13 @@ void selectFilter(HWND hwnd){
  AppendMenuW(menu,MF_STRING|(source?0:MF_GRAYED),1013,label.c_str());
  AppendMenuW(menu,MF_STRING|(!advanced.app.empty()?0:MF_GRAYED),1014,language?L"\u79fb\u9664\u6765\u6e90\u7b5b\u9009":L"Remove application filter");
  AppendMenuW(menu,MF_STRING|(advanced.active?0:MF_GRAYED),1015,language?L"\u6e05\u9664\u9ad8\u7ea7\u7b5b\u9009":L"Clear advanced filters");
- // Sync source: this PC, the iPhone, every paired PC, or one of them.
+ // Sync source: this PC, a phone, every paired PC, or one of them.
  if(HMENU sources=CreatePopupMenu()){
   const auto& from=advanced.from;
   AppendMenuW(sources,MF_STRING|(from.empty()?MF_CHECKED:0),1030,language?L"\u5168\u90e8\u6765\u6e90":L"All sources");
   AppendMenuW(sources,MF_STRING|(from=="local"?MF_CHECKED:0),1031,language?L"\u672c\u673a":L"This PC");
   AppendMenuW(sources,MF_STRING|(from=="iphone"?MF_CHECKED:0),1032,L"iPhone");
+  AppendMenuW(sources,MF_STRING|(from=="android"?MF_CHECKED:0),1034,language?L"\u5b89\u5353\u624b\u673a":L"Android phone");
   AppendMenuW(sources,MF_STRING|(from=="sync"?MF_CHECKED:0),1033,language?L"\u6240\u6709\u5176\u4ed6\u7535\u8111":L"All other PCs");
   sourceFilterIds.clear();
   for(const auto& peer:syncTrustedPeers){
@@ -269,7 +271,7 @@ void selectFilter(HWND hwnd){
  if(choice>=1000&&choice<1007){filter=static_cast<int>(choice-1000);cursors.assign(1,0);requestPage(hwnd);}
  else if(choice>=1011&&choice<=1015)applyVisualSearch(hwnd,int(choice-1010));
  else if(choice==1030)applyVisualSearch(hwnd,7);
- else if(choice>=1031&&choice<=1033){constexpr const char* v[]={"local","iphone","sync"};applyVisualSearch(hwnd,6,v[choice-1031]);}
+ else if(choice>=1031&&choice<=1034){constexpr const char* v[]={"local","iphone","sync","android"};applyVisualSearch(hwnd,6,v[choice-1031]);}
  else if(choice>=1040&&choice<1040+static_cast<int>(sourceFilterIds.size()))applyVisualSearch(hwnd,6,"sync:"+sourceFilterIds[choice-1040]);
  else if(modes&&choice>=1021&&choice<=1024&&searchBox){
   const auto next=parsed.toggle(static_cast<dk::SearchToggle>(choice-1021));

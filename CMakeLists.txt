@@ -124,6 +124,7 @@ if(BUILD_TESTING)
     DK/Services/WindowsIPhoneProbe.cpp
     DK/Services/IPhonePasteboardContent.cpp
     DK/Services/WindowsImageTranscode.cpp
+    DK/Services/PhoneClipText.cpp
     DK/Sync/AppleCryptexDdi.cpp
     DK/Sync/AppleCrypto.cpp
     DK/Sync/AppleRemoteXpc.cpp
@@ -149,6 +150,30 @@ if(BUILD_TESTING)
   target_link_libraries(apple_cryptex_ddi_test PRIVATE ws2_32 bcrypt crypt32 winhttp Threads::Threads)
   target_compile_options(apple_cryptex_ddi_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME apple_cryptex_ddi COMMAND apple_cryptex_ddi_test)
+  add_executable(android_phone_sync_test tests/unit/AndroidPhoneSyncTest.cpp)
+  target_compile_features(android_phone_sync_test PRIVATE cxx_std_20)
+  add_test(NAME android_phone_sync COMMAND android_phone_sync_test)
+  if(WIN32)
+    set(android_link DK/Sync/AppleCrypto.cpp DK/Sync/AdbKey.cpp DK/Sync/AdbTls.cpp DK/Sync/AdbPairing.cpp DK/Sync/AdbConnection.cpp)
+    set(android_services ${android_link} DK/Sync/AndroidClipSession.cpp DK/Services/WindowsIPhoneProbe.cpp
+      DK/Sync/AppleCryptexDdi.cpp DK/Sync/AppleRemoteXpc.cpp DK/Sync/AppleRemotePairing.cpp DK/Sync/AppleTlsPskTunnel.cpp
+      DK/Sync/AppleUserspaceTcp.cpp DK/Sync/AppleUsbCoreDevice.cpp)
+    add_executable(android_adb_protocol_test tests/unit/AndroidAdbProtocolTest.cpp ${android_link})
+    add_test(NAME android_adb_protocol COMMAND android_adb_protocol_test)
+    add_executable(windows_android_services_test tests/unit/WindowsAndroidServicesTest.cpp ${android_services}
+      DK/Services/WindowsAndroidClipboard.cpp DK/Services/WindowsAndroidDiscovery.cpp DK/Services/AndroidPairingStore.cpp
+      DK/Services/PhoneClipText.cpp DK/Services/WindowsIPhoneClipboard.cpp DK/Services/IPhonePasteboardContent.cpp
+      DK/Services/WindowsImageTranscode.cpp)
+    add_test(NAME windows_android_services COMMAND windows_android_services_test)
+    add_executable(android_link_probe tests/integration/android_adb_probe.cpp ${android_services})
+    foreach(target android_adb_protocol_test windows_android_services_test android_link_probe)
+      target_include_directories(${target} PRIVATE DK/Services DK/Sync DK/Core)
+      target_compile_features(${target} PRIVATE cxx_std_20)
+      target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+      target_link_libraries(${target} PRIVATE ws2_32 iphlpapi dnsapi bcrypt crypt32 ncrypt secur32 winhttp windowscodecs ole32 shell32 Threads::Threads)
+      target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG /utf-8> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+    endforeach()
+  endif()
   add_executable(focus_paste_policy_test tests/unit/FocusPastePolicyTest.cpp)
   target_include_directories(focus_paste_policy_test PRIVATE DK/Services)
   target_compile_features(focus_paste_policy_test PRIVATE cxx_std_17)
@@ -769,6 +794,11 @@ if(BUILD_TESTING)
     add_test(NAME mcp_stdio_protocol COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/McpStdioTest.py" fixture "$<TARGET_FILE:mcp_protocol_fixture>")
     set_tests_properties(mcp_stdio_protocol PROPERTIES TIMEOUT 45)
+    if(TARGET android_link_probe)
+      add_test(NAME android_link COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/AndroidLinkTest.py" "$<TARGET_FILE:android_link_probe>")
+      set_tests_properties(android_link PROPERTIES TIMEOUT 90)
+    endif()
     add_test(NAME verify_native_import COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/VerifyNativeImportTest.py")
     add_test(NAME snapshot_fixture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/SnapshotTest.py" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/migrate_snapshot.py" "${CMAKE_CURRENT_SOURCE_DIR}/DK/Storage/migrations/001.sql")
     add_test(NAME migration_fixture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/MigrationTest.py" "${CMAKE_CURRENT_SOURCE_DIR}/DK/Storage/migrations/001.sql")
