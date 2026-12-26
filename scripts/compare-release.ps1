@@ -1,7 +1,7 @@
 ﻿# 对比 Daste 隐藏一分钟后的内存和再次打开的速度：不释放(off)、释放画面和绘图设备(surface)、连玻璃一起释放(all)。
 # 用随包附带的示例历史，在临时目录里跑，不碰你自己的历史、设置和剪贴板。
 [CmdletBinding()]
-param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('off','surface','all'),[string]$Shots='',[int]$Material=-1)
+param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('off','surface','all'),[string]$Shots='',[int]$Material=-1,[int]$Stress=0)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $here=Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -30,6 +30,10 @@ public static class RenderCompare {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr RemovePropW(IntPtr hwnd,string name);
  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int a,out int v,int n);
  public static bool Cloaked(IntPtr h){int v;return DwmGetWindowAttribute(h,14,out v,4)==0&&v!=0;}
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ public static string Foreground(){IntPtr h=GetForegroundWindow();return h==IntPtr.Zero?"none":One(h).Trim();}
+ [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+ public static string KeysDown(){string o="";foreach(int k in new[]{0x10,0x11,0x12,0x5B,0x5C,0xC0})if(GetAsyncKeyState(k)<0)o+=k.ToString("X")+" ";return o==""?"none":o;}
  public static long Prop(IntPtr h,string n){return GetPropW(h,n).ToInt64();}
  public static IntPtr Window(uint pid,string name,bool visible){
   IntPtr h=IntPtr.Zero;
@@ -131,6 +135,31 @@ function Hide-Panel([IntPtr]$panel){
  while([RenderCompare]::IsWindowVisible($panel)){if([DateTime]::UtcNow -gt $end){throw 'Panel did not hide'};Start-Sleep -Milliseconds 50}
 }
 function Private-Mib($app){$app.Refresh();if($app.HasExited){throw "Daste exited, code $($app.ExitCode)"};Mib $app.PrivateMemorySize64}
+# Test runner only: hide and reopen many times, with different pauses in between.
+function Test-Reopen{
+ $app=Start-Daste 'surface' '';$missed=0;$late=New-Object Collections.Generic.List[double]
+ try{
+  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(40);$next=[DateTime]::UtcNow.AddSeconds(5)
+  while($panel -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $end){
+   if([DateTime]::UtcNow -gt $next){[RenderCompare]::Hotkey();$next=[DateTime]::UtcNow.AddSeconds(4)}
+   Start-Sleep -Milliseconds 100;$panel=[RenderCompare]::Window([uint32]$app.Id,'DasteEmbeddedHistory',$true)
+  }
+  if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
+  $pauses=700,0,50,120,300,1500
+  for($i=1;$i -le $Stress;$i++){
+   if([RenderCompare]::IsWindowVisible($panel)){Hide-Panel $panel}
+   $pause=$pauses[$i % $pauses.Count];Start-Sleep -Milliseconds $pause
+   $clock=[Diagnostics.Stopwatch]::StartNew();[RenderCompare]::Hotkey()
+   while(-not [RenderCompare]::IsWindowVisible($panel) -and $clock.ElapsedMilliseconds -lt 2000){[Threading.Thread]::Sleep(1)}
+   if([RenderCompare]::IsWindowVisible($panel)){$late.Add($clock.ElapsedMilliseconds);Start-Sleep -Milliseconds 350
+    if(-not [RenderCompare]::IsWindowVisible($panel)){$missed++;Write-Host "Reopen $i after $pause ms: shown, then hidden again"}
+   }else{$missed++;Write-Host "Reopen $i after $pause ms: MISSED; foreground $([RenderCompare]::Foreground()); keys down $([RenderCompare]::KeysDown())"
+    [RenderCompare]::Hotkey();Start-Sleep -Milliseconds 800;Write-Host "   second press: visible $([RenderCompare]::IsWindowVisible($panel))"}
+   $app.Refresh();if($app.HasExited){throw "Daste exited, code $($app.ExitCode)"}
+  }
+ }finally{Stop-Daste $app}
+ $o=@($late|Sort-Object);Write-Host "Reopened $($late.Count) of $Stress, problems $missed, median $($o[[int]($o.Count/2)]) ms, slowest $($o[-1]) ms"
+}
 # Test runner only: the panel must look the same after a minute hidden as before.
 function Get-Panel([IntPtr]$panel,[string]$name){
  Start-Sleep -Milliseconds 1500
@@ -198,6 +227,7 @@ function Measure-Mode([string]$mode,[int]$round){
 }
 try{
 Write-Host '正在准备示例历史……';New-SampleProfile
+if($Stress){Test-Reopen;return}
 if($Material -ge 0){[RenderCompare]::Material((Join-Path $profileDir 'History.db'),$Material);Test-Looks;return}
 $rows=@();$i=0
 foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 1 分半，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
