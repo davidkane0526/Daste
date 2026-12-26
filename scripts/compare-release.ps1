@@ -1,7 +1,7 @@
 ﻿# 对比 Daste 隐藏一分钟后的内存和再次打开的速度：不释放(off)、释放画面和绘图设备(surface)、连玻璃一起释放(all)。
 # 用随包附带的示例历史，在临时目录里跑，不碰你自己的历史、设置和剪贴板。
 [CmdletBinding()]
-param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('off','surface','all'),[string]$Shots='')
+param([string]$Executable='',[string]$SampleProfile='',[string]$Output='',[string[]]$Modes=@('off','surface','all'),[string]$Shots='',[int]$Material=-1)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $here=Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -25,6 +25,7 @@ public static class RenderCompare {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetPropW(IntPtr hwnd,string name);
  [StructLayout(LayoutKind.Sequential)] public struct RECT {public int Left,Top,Right,Bottom;}
  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr RemovePropW(IntPtr hwnd,string name);
  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int a,out int v,int n);
@@ -51,6 +52,11 @@ public static class RenderCompare {
   IntPtr db;if(sqlite3_open16(target,out db)!=0)return false;
   string q="CREATE TEMP TABLE c(n CHECK(n=1));INSERT INTO c SELECT count(*) FROM main.native_settings WHERE key='DasteRenderDevice' AND number=1;";
   try{return sqlite3_exec(db,System.Text.Encoding.UTF8.GetBytes(q+"\0"),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)==0;}finally{sqlite3_close(db);}
+ }
+ public static void Material(string target,int mode){
+  IntPtr db;if(sqlite3_open16(target,out db)!=0)throw new Exception("open failed");
+  string q="INSERT OR REPLACE INTO native_settings(key,kind,number,value) VALUES('DasteMaterialMode',0,"+(mode==0?3:mode)+",NULL),('DasteAcrylic',0,"+(mode==0?0:1)+",NULL);";
+  try{if(sqlite3_exec(db,System.Text.Encoding.UTF8.GetBytes(q+"\0"),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=0)throw new Exception(Marshal.PtrToStringUni(sqlite3_errmsg16(db)));}finally{sqlite3_close(db);}
  }
  public static void Fill(string target,string sample){
   IntPtr db;if(sqlite3_open16(target,out db)!=0)throw new Exception("open failed");
@@ -125,6 +131,40 @@ function Hide-Panel([IntPtr]$panel){
  while([RenderCompare]::IsWindowVisible($panel)){if([DateTime]::UtcNow -gt $end){throw 'Panel did not hide'};Start-Sleep -Milliseconds 50}
 }
 function Private-Mib($app){$app.Refresh();if($app.HasExited){throw "Daste exited, code $($app.ExitCode)"};Mib $app.PrivateMemorySize64}
+# Test runner only: the panel must look the same after a minute hidden as before.
+function Get-Panel([IntPtr]$panel,[string]$name){
+ Start-Sleep -Milliseconds 1500
+ $r=New-Object RenderCompare+RECT;[void][RenderCompare]::GetWindowRect($panel,[ref]$r)
+ $i=New-Object Drawing.Bitmap ($r.Right-$r.Left),($r.Bottom-$r.Top);$g=[Drawing.Graphics]::FromImage($i);$g.CopyFromScreen($r.Left,$r.Top,0,0,$i.Size);$g.Dispose()
+ New-Item -ItemType Directory -Force $Shots|Out-Null;$i.Save((Join-Path $Shots "$name.png"));return $i
+}
+function Compare-Panel($a,$b){
+ if($a.Size -ne $b.Size){throw 'Panel changed size'}
+ $n=0;$off=0;$sum=0;for($x=2;$x -lt $a.Width;$x+=4){for($y=2;$y -lt $a.Height;$y+=4){$p=$a.GetPixel($x,$y);$q=$b.GetPixel($x,$y);$d=[Math]::Max([Math]::Abs($p.R-$q.R),[Math]::Max([Math]::Abs($p.G-$q.G),[Math]::Abs($p.B-$q.B)));$n++;$sum+=$d;if($d -gt 12){$off++}}}
+ return "mean difference $([Math]::Round($sum/$n,2)) of 255, $([Math]::Round(100.0*$off/$n,2))% of points clearly different"
+}
+function Test-Looks{
+ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+ $app=Start-Daste 'surface' ''
+ try{
+  $panel=[IntPtr]::Zero;$end=[DateTime]::UtcNow.AddSeconds(40);$next=[DateTime]::UtcNow.AddSeconds(5)
+  while($panel -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $end){
+   if([DateTime]::UtcNow -gt $next){[RenderCompare]::Hotkey();$next=[DateTime]::UtcNow.AddSeconds(4)}
+   Start-Sleep -Milliseconds 200;$panel=[RenderCompare]::Window([uint32]$app.Id,'DasteEmbeddedHistory',$true)
+  }
+  if($panel -eq [IntPtr]::Zero){throw 'Panel did not appear'}
+  Start-Sleep -Seconds 3
+  Hide-Panel $panel;Start-Sleep -Milliseconds 700;[void](Open-Panel $app $panel)
+  $a=Get-Panel $panel "material$Material-before";$backend=[RenderCompare]::Prop($panel,'Daste.MaterialBackend')
+  Hide-Panel $panel;Start-Sleep -Milliseconds 700;[void](Open-Panel $app $panel);$b=Get-Panel $panel "material$Material-quick"
+  Hide-Panel $panel;Start-Sleep -Seconds 14;$m0=Private-Mib $app;Start-Sleep -Seconds 52;$m1=Private-Mib $app
+  if([RenderCompare]::Prop($panel,'Daste.IdleReleases') -ne 1){throw 'Nothing was given back'}
+  $late=Open-Panel $app $panel;$c=Get-Panel $panel "material$Material-after"
+  Write-Host "Material $Material backend $backend -> $([RenderCompare]::Prop($panel,'Daste.MaterialBackend')): hidden $m0 -> $m1 MB, reopened in $late ms"
+  Write-Host "Same session, reopened at once: $(Compare-Panel $a $b)"
+  Write-Host "Reopened after a minute:        $(Compare-Panel $a $c)"
+ }finally{Stop-Daste $app}
+}
 function Measure-Mode([string]$mode,[int]$round){
  $app=Start-Daste $mode ''
  try{
@@ -158,6 +198,7 @@ function Measure-Mode([string]$mode,[int]$round){
 }
 try{
 Write-Host '正在准备示例历史……';New-SampleProfile
+if($Material -ge 0){[RenderCompare]::Material((Join-Path $profileDir 'History.db'),$Material);Test-Looks;return}
 $rows=@();$i=0
 foreach($m in $Modes){$i++;Write-Host "第 $i/$($Modes.Count) 轮：$($names[$m])，约 1 分半，请别动鼠标键盘……";$rows+=Measure-Mode $m $i}
 }finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}

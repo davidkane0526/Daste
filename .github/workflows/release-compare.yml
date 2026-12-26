@@ -31,7 +31,7 @@ jobs:
         with: { name: build-app, path: build/out, retention-days: 7 }
   measure:
     needs: build
-    if: ${{ always() && needs.build.result != 'failure' && needs.build.result != 'cancelled' }}
+    if: ${{ always() && needs.build.result != 'failure' && needs.build.result != 'cancelled' && !contains(github.event.head_commit.message, '[looks]') }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     steps:
@@ -67,3 +67,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: build/shots, retention-days: 7 }
+  looks:
+    needs: build
+    if: ${{ always() && needs.build.result != 'failure' && needs.build.result != 'cancelled' }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { material: [0, 1, 3, 6, 7, 8] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - id: source
+        shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $run = $env:GITHUB_RUN_ID; if ($env:MESSAGE -match '\[reuse (\d+)\]') { $run = $Matches[1] }
+          "run=$run" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-app
+          path: build/compare/app
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Make a sample history
+        shell: pwsh
+        run: |
+          $env:KEEP_PROFILE = Join-Path $env:GITHUB_WORKSPACE 'build/compare/sample-profile'
+          ./scripts/measure-native-memory.ps1 -Executable build/compare/app/Daste.exe -Label candidate -Output build/memory -Images 12
+      - name: Assemble the comparison package
+        shell: pwsh
+        run: |
+          Copy-Item scripts/compare-release.ps1 build/compare/compare.ps1
+      - name: Same look after a minute hidden
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/compare/compare.ps1 -Material ${{ matrix.material }} -Shots build/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'looks-${{ matrix.material }}', path: build/shots, retention-days: 7 }
