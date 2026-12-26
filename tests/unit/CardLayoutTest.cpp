@@ -31,4 +31,11 @@ int main(){
     b.favoritesView=false;assert(!b.depthStack());
     b.stackPins=true;
     assert(b.fixedVisible(400)==0&&b.home(400)==2);b.count=2;b.normalize(400);assert(b.fixedVisible(400)==1);
+    // Side panel: same layout along the vertical axis, pinned clips as rows.
+    dk::CardLayout v;v.vertical=true;v.outerInset=0;v.cardGap=8;v.cardWidth=112;v.count=50;v.pinned=2;v.first=2;v.selected=2;
+    assert(!v.depthStack()&&v.fixedVisible(688)==2&&v.fixedSpan(688)==80&&v.fixedX(1)==40&&v.ordinaryLeft(688)==88);
+    assert(v.ordinaryVisible(688)==5&&v.visible(688)==7);
+    for(int i=0;i<5;++i)v.move(1,688);
+    assert(v.selected==7&&v.first==3&&v.slotOf(7,688)==6);
+    v.pinned=30;v.normalize(688);assert(v.fixedVisible(688)==4&&v.fixedVisible(300)==1&&v.fixedVisible(200)==0);
 }

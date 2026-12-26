@@ -5,7 +5,7 @@ namespace dk_native {
 std::wstring searchText(){
  wchar_t value[1025]{};if(searchBox)GetWindowTextW(searchBox,value,1025);return value;
 }
-dk::PanelRect visibleSearch(dk::PanelRect r){return dk::searchBounds(r,searchFraction);}
+dk::PanelRect visibleSearch(dk::PanelRect r){return sideDock()?r:dk::searchBounds(r,searchFraction);}
 // Shared toolbar icon/text layout. All top-level actions use medium_
 // rather than the smaller metadata label font.
 void drawToolbarText(const dk::PanelRect& r,int icon,std::wstring_view text,std::uint32_t glyphColor){
@@ -44,7 +44,9 @@ void drawSearch(const dk::PanelRect& full){
  if(GetWindowTextLengthW(searchBox)>0)renderer.glyph(6,r.right-23,r.top+10,15,palette.muted);
  else if(!searchImeActive&&!composing(searchBox)&&searchColorKey)renderer.middle(tr(L"Search clipboard history"),D2D1::RectF(r.left+29,r.top,r.right-28,r.bottom),palette.muted);
 }
-void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
+void drawNavigation(float w,float h){
+     if(sideDock()){drawSideNavigation(geometry(panel));return;}
+     const dk::PanelGeometry g(w,h);
      if(panel)SetPropW(panel,L"Daste.ToolbarFontDip",reinterpret_cast<HANDLE>(INT_PTR(renderer.mediumFontSize())));
      if(!brandIcon.width){auto icon=dk::panel::services().ownedBrandIcon();if(!icon)icon=dk::executableIcon(GetCurrentProcessId());auto pixels=dk::renderOwnedIcon(icon);if(!pixels.empty())brandIcon=dk::sharedOwnerIcon(pixels.data(),pixels.size());}
      if(!renderer.thumbnail(brandIcon,D2D1::RectF(16,15,42,41),-1,9))renderer.glyph(13,20,19,18,palette.foreground);
@@ -81,7 +83,7 @@ void drawNavigation(float w,float h){const dk::PanelGeometry g(w,h);
      
 }
 void drawUpdate(float w,float h){
- const dk::UpdateGeometry g(w,h);
+ const dk::UpdateGeometry g(w,h,sideDock());
  const auto left=g.left,right=g.right;
  renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,g.action(6).left-8,g.top+g.header),palette.foreground);
  auto card=D2D1::RectF(left,g.cardTop,right,g.cardBottom);
@@ -150,13 +152,16 @@ void drawSettings(float w,float h){
    if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(settingsTabs[settingTabPage(i)]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
    else renderer.centered(tr(settingsTabs[settingTabPage(i)]),rect,palette.foreground);
  }
- for(int col=0;col<2;++col){auto r=sg.group(col);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);renderer.rounded(rect,12,highContrast?palette.card:dk::blendRgb(palette.bg,palette.card,.75f+.25f*reveal));if(highContrast)renderer.insetOutline(rect,12,palette.line,1);}
+ for(int col=0;col<sg.groups();++col){auto r=sg.group(col);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);renderer.rounded(rect,12,highContrast?palette.card:dk::blendRgb(palette.bg,palette.card,.75f+.25f*reveal));if(highContrast)renderer.insetOutline(rect,12,palette.line,1);}
+ // Narrow rows put the value under the name; the side layout page fits one line.
+ auto oneLineRow=[&](const dk::PanelRect& row){return row.right-row.left>=(sideDock()&&settingsPage!=layoutPage?400.f:300.f)&&(sideDock()||row.right-row.left>=340);};
  auto drawSettingLabel=[&](std::wstring_view text,const dk::PanelRect& row,float left,float right,UINT32 color){
-   if(row.right-row.left>=340)renderer.middle(text,D2D1::RectF(left,row.top,right,row.bottom),color);
+   if(oneLineRow(row))renderer.middle(text,D2D1::RectF(left,row.top,right,row.bottom),color);
    else renderer.medium(text,D2D1::RectF(left,row.top+5,right,row.top+25),color);
  };
  for(int i=0;i<settingCount();++i){auto r=settingRect(w,i);auto rect=D2D1::RectF(r.left+5,r.top+3,r.right-5,r.bottom-3);
-   const bool readOnly=nativeSettingReadOnly(i)||syncReadOnly(i)||(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&i==4)||(settingsPage==statsPage&&i<5);
+   if(sidePickerPage()&&i==panelPositionSetting){drawDockPicker(r);if(settingsSelection==i)renderer.insetOutline(rect,8,palette.selection,1.f);continue;}
+   const bool readOnly=nativeSettingReadOnly(i)||syncReadOnly(i)||(settingsPage==historyPage&&i==4)||(settingsPage==layoutPage&&(i==4||(i==5&&sideDock())))||(settingsPage==statsPage&&i<5);
    const bool hot=i==settingHover&&!readOnly,selected=settingsSelection==i;
    if(hot||selected)renderer.rounded(rect,8,dk::blendRgb(palette.card,palette.active,hot?.35f+.35f*hoverStrength:.32f));
    if(selected&&highContrast)renderer.insetOutline(rect,8,palette.ink,1.f);
@@ -166,14 +171,14 @@ void drawSettings(float w,float h){
     if(settingsPage==historyPage)on=dk::panel::PanelProfile::GetProfileLong(i==0?L"DasteNativeLimitEnabled":L"DasteNativeExpireEnabled",0)!=0;
     else on=i==0?startupState()==1:dk::panel::backend().captureControl().requested();
    }
-   if(settingsPage==layoutPage&&i==5){toggle=true;on=layout.stackPins;}
+   if(settingsPage==layoutPage&&i==5&&!sideDock()){toggle=true;on=layout.stackPins;}
    if(readOnly)toggle=false;
    else if(settingsPage==mcpPage){toggle=i==0||i==6;on=i==0?mcpHttpActive():mcpState()==dk::app::McpSharing::live;}
    else if(settingsPage==iphoneSyncPage)toggle=iphoneSyncToggle(i,on);
    else if(settingsPage==androidSyncPage)toggle=androidSyncToggle(i,on);
    else if(settingsPage>=syncPage)toggle=syncToggle(i,on);else if(settingsPage>=capturePage)toggle=advancedToggle(i,on);
    float middle=r.left+(r.right-r.left)*.52f;
-   if(r.right-r.left>=340){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
+   if(oneLineRow(r)){drawSettingLabel(settingName(i),r,r.left+16,middle,palette.ink);renderer.labelRight(settingValue(i),D2D1::RectF(middle+4,r.top,r.right-(toggle?60:30),r.bottom),palette.cardMuted);}
    else{drawSettingLabel(settingName(i),r,r.left+14,r.right-42,palette.ink);renderer.labelMiddle(settingValue(i),D2D1::RectF(r.left+14,r.top+25,r.right-42,r.bottom-4),palette.cardMuted);}
    if(toggle){float x=r.right-46,y=(r.top+r.bottom-18)/2;renderer.rounded(D2D1::RectF(x,y,x+30,y+18),9,on?palette.selection:palette.toolbar);float knob=x+(on?15.f:2.f);renderer.rounded(D2D1::RectF(knob,y+2,knob+14,y+16),7,on&&!highContrast?0xffffff:palette.ink);}
    else if(!readOnly){float x=r.right-18,y=(r.top+r.bottom)/2;renderer.line(x-3,y-4,x+1,y,muted,1.3f);renderer.line(x+1,y,x-3,y+4,muted,1.3f);}

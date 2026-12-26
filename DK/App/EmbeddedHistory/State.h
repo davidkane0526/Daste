@@ -162,6 +162,9 @@ void refreshDisplayInfo(HWND hwnd,bool force){
 bool settingsIndexOpen=false;int settingsIndexSelection=0;
 dk::VisualProgress settingsReveal;
 int language=0,panelWidthPercent=100,panelHeightDip=0,cardWidthDip=220,cacheMiB=4,uiScalePercent=100;
+// Docked edge (dk::PanelDock), side panel width and card density (0 roomy, 1 compact).
+int panelDock=0,sideWidthDip=dk::sideWidthDefault,cardDensity=0;
+bool sideDock(){return panelDock!=static_cast<int>(dk::PanelDock::bottom);}
 bool resizingHeight=false;POINT resizeStart{};RECT resizeRect{};
 bool highContrast=false,darkAppearance=false,historyReady=false;
 int toolbarHover=-1,settingHover=-1,settingTabHover=-1,acrylicTint=12,materialThemeDark=-1;
@@ -209,7 +212,8 @@ constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Vio
 // 1..6 reuse accentColors. Glow strength scales both card halos.
 int hoverAccentIndex=0,glowPercent=100;
 constexpr const wchar_t* hoverAccentNames[]={L"White",L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
-int settingCount(){return settingsPage==layoutPage?7:8;}
+constexpr int panelPositionSetting=7;
+int settingCount(){return 8;}
 // 0 automatic: software drawing for SDR, the GPU for HDR; 1 always the GPU.
 bool renderDeviceGpu(){return dk::panel::PanelProfile::GetProfileLong(L"DasteRenderDevice",0)==1;}
 dk::app::McpSharing mcpState()noexcept{
@@ -229,7 +233,7 @@ bool nativeSettingReadOnly(int i){
  if(syncReadOnly(i))return true;
  return (settingsPage==enginePage&&i==2)||
         (settingsPage==historyPage&&i==4)||
-        (settingsPage==layoutPage&&i==4)||
+        (settingsPage==layoutPage&&(i==4||(i==5&&sideDock())))||
         (settingsPage==statsPage&&i<5)||
         (settingsPage==systemPage&&i==6&&!dk::panel::services().allowsPersistentNativeSync());
 }

@@ -109,6 +109,7 @@
 #include "EmbeddedHistory/AndroidSettings.h"
 #include "EmbeddedHistory/McpSelection.h"
 #include "EmbeddedHistory/SettingsDispatch.h"
+#include "EmbeddedHistory/SidePanel.h"
 #include "EmbeddedHistory/Drawing.h"
 #include "EmbeddedHistory/BoardsAndCards.h"
 #include "EmbeddedHistory/CardDragOut.h"

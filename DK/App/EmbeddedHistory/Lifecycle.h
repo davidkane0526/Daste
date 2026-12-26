@@ -51,14 +51,13 @@ bool show(HWND owner,bool toggle=true) {
      cancelIdleCache(panel);KillTimer(panel,searchCommitTimer);KillTimer(panel,searchWatchTimer);
      if(searchBox&&GetWindowTextLengthW(searchBox))SetWindowTextW(searchBox,L"");
      if(!clean){idlePreviewsTrimmed=false;query.clear();cursors.assign(1,0);requestPage(panel);}
-     if(clean){layout.selected=layout.newest();layout.first=layout.pinned;selection.reset(page.rows.size());if(!page.rows.empty())selection.click(layout.selected);layout.normalize(clientWidth(panel));resetMotion(panel);}
+     if(clean){layout.selected=layout.newest();layout.first=layout.pinned;selection.reset(page.rows.size());if(!page.rows.empty())selection.click(layout.selected);layout.normalize(layoutExtent(panel));resetMotion(panel);}
      MONITORINFO mi{};mi.cbSize=sizeof(mi);
      if(GetMonitorInfoW(MonitorFromWindow(pasteTarget.hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
-       auto area=mi.rcWork;auto dpi=GetDpiForWindow(panel);int width=(std::min)(int(area.right-area.left),(std::max)(int((area.right-area.left)*panelWidthPercent/100),MulDiv(320,dpi,96)));
-       int height=panelPixels(area,mi.rcMonitor,dpi),x=area.left+(area.right-area.left-width)/2;
-       restingRect={x,area.bottom-height,x+width,area.bottom};
+       const auto dpi=GetDpiForWindow(panel);restingRect=panelBounds(mi,dpi);
        transition.begin(MulDiv(uiStyle.travel,dpi,96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-       SetWindowPos(panel,HWND_TOPMOST,x,restingRect.top+transition.offset(dk::motion::nowMs()),width,height,SWP_NOACTIVATE);
+       const auto at=slidePosition(transition.offset(dk::motion::nowMs()));
+       SetWindowPos(panel,HWND_TOPMOST,at.x,at.y,restingRect.right-restingRect.left,restingRect.bottom-restingRect.top,SWP_NOACTIVATE);
        if(renderer.hasTarget()&&transition.active()&&!armFrame(panel,transitionTimer))settleTransition(panel);
      }
      SetPropW(panel,L"Daste.BoundRoot",reinterpret_cast<HANDLE>(pasteTarget.hwnd));SetPropW(panel,L"Daste.BoundFocus",reinterpret_cast<HANDLE>(pasteTarget.focus));
@@ -84,11 +83,11 @@ bool show(HWND owner,bool toggle=true) {
      rc.left,rc.top,1,1,nullptr,nullptr,instance,nullptr);
    if(!panel) { worker.reset(); MessageBoxW(owner,L"Daste card panel could not be created.",L"Daste",MB_OK|MB_ICONWARNING); return true; }
    if(owner)SetPropW(owner,L"Daste.UiStage",reinterpret_cast<HANDLE>(static_cast<INT_PTR>(3)));
-   int w=(std::min)(static_cast<int>(rc.right-rc.left),(std::max)(static_cast<int>((rc.right-rc.left)*panelWidthPercent/100),MulDiv(320,GetDpiForWindow(panel),96))), h=panelPixels(rc,mi.rcMonitor,GetDpiForWindow(panel));
    DWORD corner=2;DwmSetWindowAttribute(panel,33,&corner,sizeof(corner)); // Windows 11 round-corner hint; best effort.
-   restingRect={rc.left+(rc.right-rc.left-w)/2,rc.bottom-h,rc.left+(rc.right-rc.left-w)/2+w,rc.bottom};
+   restingRect=panelBounds(mi,GetDpiForWindow(panel));
    transition.begin(MulDiv(uiStyle.travel,GetDpiForWindow(panel),96),dk::motion::nowMs(),false,animationsAllowed(),uiStyle.openMs,uiStyle.closeMs);
-   if(!SetWindowPos(panel,HWND_TOPMOST,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),w,h,SWP_NOACTIVATE)){
+   const auto at=slidePosition(transition.offset(dk::motion::nowMs()));
+   if(!SetWindowPos(panel,HWND_TOPMOST,at.x,at.y,restingRect.right-restingRect.left,restingRect.bottom-restingRect.top,SWP_NOACTIVATE)){
        DestroyWindow(panel);MessageBoxW(owner,L"Daste could not position its native panel.",L"Daste",MB_OK|MB_ICONWARNING);return true;
    }
    const bool waiting=prepareFirstShow(panel);

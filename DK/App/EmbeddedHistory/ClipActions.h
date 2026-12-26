@@ -501,6 +501,7 @@ dk::PanelRect cardImageFit(const ViewRow& row,float x,float right,float cardTop,
 // Where the selected image card shows its picture now, so the preview can
 // grow out of it. Not available for the transformed pinned depth stack.
 bool previewSource(HWND hwnd,std::size_t i,dk::PanelRect& out){
+ if(sideDock())return false; // the pane opens beside the list, not over the card
  if(i>=page.rows.size()||page.rows[i].kind!=2||!page.rows[i].preview.width||!page.rows[i].preview.height)return false;
  const float w=clientWidth(hwnd);const dk::PanelGeometry g(w,clientHeight(hwnd));
  float x=0.f;
@@ -516,6 +517,7 @@ void requestPreview(HWND hwnd){
  if(selection.size()!=1||!selection.contains(layout.selected)){status=tr(L"Select one card to preview");InvalidateRect(hwnd,nullptr,FALSE);return;}
  try{previewZoom.reset();previewOriginValid=previewSource(hwnd,layout.selected,previewOrigin);resetMotion(hwnd);previewKind=page.rows[layout.selected].kind;previewing=detailLoading=true;detail={};refreshAccess(hwnd);setSearchVisible(hwnd,false);
      activeGeneration=worker->submit(Request{{},0,0,0,page.rows[layout.selected].id,false});
+     if(sideDock())placePanel(hwnd);
  }catch(...){closePreview(hwnd);return;}
  InvalidateRect(hwnd,nullptr,FALSE);
 }

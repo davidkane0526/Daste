@@ -48,10 +48,10 @@ void boardCommand(HWND hwnd,int command){
  }
 }
 void moveBoardSelection(HWND hwnd,int delta){
- dk::BoardGrid g(clientWidth(hwnd),clientHeight(hwnd));boardSelection=g.step(boardSelection,delta,page.boards.size()+1);refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
+ dk::BoardGrid g(clientWidth(hwnd),clientHeight(hwnd),sideDock());boardSelection=g.step(boardSelection,delta,page.boards.size()+1);refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
 void drawBoards(float w,float h){
- drawNavigation(w,h);dk::BoardGrid g(w,h);
+ drawNavigation(w,h);dk::BoardGrid g(w,h,sideDock());
  const wchar_t* labels[]={tr(L"< Back"),tr(L"+ New"),tr(L"Open"),tr(L"Rename"),tr(L"Delete")};
  for(std::size_t i=0;i<5;++i){
    auto r=g.toolbar(i);bool disabled=i>=3&&boardSelection==0;
@@ -62,7 +62,17 @@ void drawBoards(float w,float h){
  
  const auto first=g.first(boardSelection),total=page.boards.size()+1;
  for(std::size_t slot=0;slot<g.capacity()&&first+slot<total;++slot){
-   auto i=first+slot;auto r=g.tile(slot);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
+   auto i=first+slot;auto r=g.tile(slot);
+   if(sideDock()){
+     const auto row=D2D1::RectF(r.left,r.top,r.right,r.bottom);const float middle=(r.top+r.bottom)/2;const bool current=i&&page.boards[i-1].id==board;
+     if(!highContrast)renderer.shadow(row,12,darkAppearance);
+     renderer.rounded(row,12,palette.card);renderer.insetOutline(row,12,i==boardSelection?palette.selection:palette.line,i==boardSelection?uiStyle.selectionStroke/10.f:.75f);
+     renderer.glyph(i?1:0,r.left+16,middle-10,20,palette.selection);
+     renderer.middle(boardTitle(i),D2D1::RectF(r.left+50,r.top,r.right-(current?96.f:14.f),r.bottom),palette.ink);
+     if(current)renderer.labelRight(tr(L"Current board"),D2D1::RectF(r.right-96,r.top,r.right-14,r.bottom),palette.cardMuted);
+     continue;
+   }
+   auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
    if(!highContrast)renderer.shadow(rect,12,darkAppearance);
    renderer.rounded(rect,12,palette.card);
    renderer.insetOutline(rect,12,palette.line,.75f);renderer.glyph(i?1:0,r.left+12,r.top+8,20,palette.selection);
@@ -80,6 +90,7 @@ void drawBoards(float w,float h){
  
 }
 std::size_t cardAt(HWND hwnd,float x,float y){
+ if(sideDock())return boardsOpen||previewing||settingsOpen||transition.closing()?static_cast<std::size_t>(-1):sideCardAt(hwnd,x,y);
  const auto g=geometry(hwnd);
  if(boardsOpen||previewing||settingsOpen||transition.closing()||loading||x>=clientWidth(hwnd)-layout.outerInset)return static_cast<std::size_t>(-1);
  auto w=clientWidth(hwnd);syncPinStack(hwnd);
@@ -90,6 +101,7 @@ std::size_t cardAt(HWND hwnd,float x,float y){
 // Shared geometry for paint and hit testing; fixed cards use the fixed layer.
 int quickCardAction(HWND hwnd,std::size_t index,float x,float y){
  if(index>=page.rows.size()||loading||busy)return 0;
+ if(sideDock())return sideQuickAction(hwnd,index,x,y);
  auto w=clientWidth(hwnd);auto g=geometry(hwnd);
  syncPinStack(hwnd);
  float right=0.f;
@@ -127,7 +139,7 @@ bool pickCard(HWND hwnd,float x,float y,bool context=false){
  // Ctrl-click may deselect the focused card; preserve a valid action target.
  layout.selected=i;
  if(!selection.contains(i))for(std::size_t j=0;j<page.rows.size();++j)if(selection.contains(j)){layout.selected=j;break;}
- SetFocus(hwnd);layout.normalize(clientWidth(hwnd));animateMotion(hwnd);return true;
+ SetFocus(hwnd);layout.normalize(layoutExtent(hwnd));animateMotion(hwnd);return true;
 }
 bool orderScope(){
  return !boardsOpen&&!loading&&!busy&&!previewing&&!settingsOpen&&!favorites&&!filter&&query.empty()&&selection.size()==1&&layout.selected<page.rows.size();
@@ -292,11 +304,11 @@ void cardMenu(HWND hwnd,POINT pt){
  switch(selected){case 20:if(!multiple)editHistoryKey(hwnd,id);break;case 1:action(hwnd,0);break;case 2:action(hwnd,0,true);break;case 3:action(hwnd,1);break;case 4:requestPreview(hwnd);break;case 5:action(hwnd,2);break;case 6:setFavorite(hwnd);break;case 7:moveBoard(hwnd,pt);break;case 8:editClip(hwnd);break;case 9:showProperties(hwnd);break;case 10:if(!multiple&&textCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendText,row.id,row.crc,row.summary);}break;case 16:if(!multiple&&richCandidate&&sameDatabase()&&selection.size()==1&&selection.contains(layout.selected)){const auto row=page.rows[layout.selected];startPeerConnection(hwnd,dk::sync::PeerConnectionMode::sendPayload,row.id,row.crc,row.summary);}break;case 11:rememberOrder(hwnd);break;case 12:case 13:{auto source=pickedOrder;insertCard(hwnd,source,layout.selected,selected==12);break;}case 14:pickedOrder={};InvalidateRect(hwnd,nullptr,FALSE);break;case 17:case 18:{auto i=layout.selected;if(i<page.pinned&&((selected==17&&i>0)||(selected==18&&i+1<page.pinned))){auto& row=page.rows[i];insertCard(hwnd,{row.id,board,row.stickyOrder,true},selected==17?i-1:i+1,selected==17);}break;}case 19:pinnedOrderMenu(hwnd,pt,layout.selected);break;case 15:if(!multiple&&sameDatabase()){if(!startClipMutation(hwnd,dk::ClipMutationKind::pin,{id},page.rows[layout.selected].stickyOrder==-2147483647.,board)){status=tr(L"Pin change failed");InvalidateRect(hwnd,nullptr,FALSE);}}break;}
 }
 dk::PanelRect pinOverflowRect(const dk::PanelGeometry& g){
- auto right=g.footerStatus.right;return {(std::max)(g.footerStatus.left,right-100),g.footerStatus.top,right,g.footerStatus.bottom};
+ auto right=g.footerStatus.right;return {(std::max)(g.footerStatus.left,right-(g.vertical?62.f:100.f)),g.footerStatus.top,right,g.footerStatus.bottom};
 }
 void showHiddenPins(HWND hwnd){
- if(loading||busy||page.pinned<=layout.fixedVisible(clientWidth(hwnd)))return;
- auto fixed=layout.fixedVisible(clientWidth(hwnd));HMENU menu=CreatePopupMenu();if(!menu)return;
+ if(loading||busy||page.pinned<=layout.fixedVisible(layoutExtent(hwnd)))return;
+ auto fixed=layout.fixedVisible(layoutExtent(hwnd));HMENU menu=CreatePopupMenu();if(!menu)return;
  if(orderScope()&&page.pinned>1){AppendMenuW(menu,MF_STRING,4299,tr(L"Reorder pinned cards..."));AppendMenuW(menu,MF_SEPARATOR,0,nullptr);}
  for(std::size_t i=fixed;i<page.pinned;++i){auto label=page.rows[i].summary.substr(0,64);for(auto& c:label)if(c==L'\r'||c==L'\n'||c==L'\t'||c==L'&')c=L' ';if(label.empty())label=tr(kinds[page.rows[i].kind]);AppendMenuW(menu,MF_STRING,4300+i,label.c_str());}
  if(page.pinsMore)AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tr(L"Refine search for more pinned clips"));
@@ -323,7 +335,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  auto add=[&](LONG action,LONG role,LONG state,dk::PanelRect r,std::wstring name){result.items.push_back({action,role,state,pixels(r),std::move(name)});};
  const auto w=clientWidth(hwnd);const auto g=geometry(hwnd);
  if(boardsOpen){
-   dk::BoardGrid grid(w,clientHeight(hwnd));const wchar_t* names[]={L"Back to history",L"New pinboard",L"Open selected pinboard",L"Rename selected pinboard",L"Delete selected empty pinboard"};
+   dk::BoardGrid grid(w,clientHeight(hwnd),sideDock());const wchar_t* names[]={L"Back to history",L"New pinboard",L"Open selected pinboard",L"Rename selected pinboard",L"Delete selected empty pinboard"};
    for(int i=0;i<5;++i)add(-201-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|((i>=3&&!boardSelection)?STATE_SYSTEM_UNAVAILABLE:0),grid.toolbar(i),names[i]);
    auto first=grid.first(boardSelection);for(std::size_t slot=0;slot<grid.capacity()&&first+slot<=page.boards.size();++slot){auto i=first+slot;add(-1000-static_cast<LONG>(i),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(i==boardSelection?STATE_SYSTEM_SELECTED:0),grid.tile(slot),boardTitle(i));if(i==boardSelection)result.focused=static_cast<LONG>(result.items.size());}
    add(-206,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.prev(),L"Previous board page");add(-207,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,grid.next(),L"Next board page");
@@ -341,11 +353,27 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
  }else if(!previewing){
    const wchar_t* names[]={tr(L"History"),tr(L"Pinboards"),tr(L"Favorites"),tr(L"Filter"),tr(L"Settings")};
    for(int i=0;i<5;++i)add(-1-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,g.tabs[i],tr(names[i]));
-   if(page.pinned>layout.fixedVisible(w))add(-6,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,pinOverflowRect(g),tr(L"Pinned"));
+   if(page.pinned>layout.fixedVisible(layoutExtent(hwnd)))add(-6,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE,pinOverflowRect(g),tr(L"Pinned"));
    // Sample copies: a query must not advance or finish a running animation.
    auto revealing=pageReveal;const float reveal=revealing.value(dk::motion::nowMs());
    std::vector<dk::AccessibleItem> quick;
    if(!loading)for(std::size_t i=0;i<page.rows.size();++i){
+     if(sideDock()){
+       const auto& row=page.rows[i];const bool pinned=i<page.pinned;const float extent=layoutExtent(hwnd);
+       auto r=sideCardRect(hwnd,i);const float shift=pinned?cardMotion.offsetY(row.id):cardPaintOffset(i,reveal).y;r.top+=shift;r.bottom+=shift;
+       const float top=pinned?g.cardTop:g.cardTop+layout.ordinaryLeft(extent);
+       const bool off=(pinned&&i>=layout.fixedVisible(extent))||r.bottom<=top||r.top>=g.cardBottom;
+       LONG state=STATE_SYSTEM_SELECTABLE|STATE_SYSTEM_FOCUSABLE|(selection.contains(i)?STATE_SYSTEM_SELECTED:0)|(off?STATE_SYSTEM_OFFSCREEN:0);
+       const auto card=r;if(!off){r.top=(std::max)(r.top,top);r.bottom=(std::min)(r.bottom,g.cardBottom);}
+       add(static_cast<LONG>(row.id),ROLE_SYSTEM_LISTITEM,state,r,std::wstring(row.partial?(language?L"部分格式未保存 / ":L"Some formats not saved / "):L"")+(pinned?std::wstring(tr(L"Pinned"))+L" / ":L"")+std::wstring(tr(kinds[row.kind]))+L": "+row.summary.substr(0,100));
+       if(!off)for(int button=1;button<=2;++button){
+         const bool on=button==1?row.favorite:pinned;if(!on&&i!=hovered&&!selection.contains(i))continue;
+         const auto b=dk::sideCardButton(card,button,sideTall(i));if(b.top<top||b.bottom>g.cardBottom)continue;
+         quick.push_back({quickAccessAction(i,button),ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(on?STATE_SYSTEM_PRESSED:0),pixels(b),tr(button==1?L"Favorites":L"Pinned"),static_cast<LONG>(result.items.size())});
+       }
+       if(i==layout.selected)result.focused=static_cast<LONG>(result.items.size());
+       continue;
+     }
      syncPinStack(hwnd);
      const auto& row=page.rows[i];const auto exposed=pinStack.exposed(i,layout.outerInset,g.cardTop,layout.cardWidth,g.cardBottom-g.cardTop);
      const bool pinned=i<page.pinned,stacked=pinned&&layout.depthStack();
@@ -374,8 +402,8 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    }
    for(auto& item:quick)result.items.push_back(std::move(item));
  }else {
-   const dk::PreviewToolbar toolbar(w,previewEditing,previewEdit!=nullptr);
-   for(int i=0;i<5;++i)if(toolbar.visible(i))add(-110-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(previewEnabled(i)?0:STATE_SYSTEM_UNAVAILABLE),toolbar.actions[i],previewLabel(i));
+   const auto pane=previewPane(hwnd);const dk::PreviewToolbar toolbar(pane.right-pane.left,previewEditing,previewEdit!=nullptr);
+   for(int i=0;i<5;++i)if(toolbar.visible(i)){auto r=toolbar.actions[i];r.left+=pane.left;r.right+=pane.left;add(-110-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(previewEnabled(i)?0:STATE_SYSTEM_UNAVAILABLE),r,previewLabel(i));}
  }
  return result;
 }

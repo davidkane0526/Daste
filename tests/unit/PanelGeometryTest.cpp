@@ -41,4 +41,25 @@ int main(){
  m.reset(0);m.retarget(1,1000,true);m.update(1075);auto before=m.value();m.retarget(2,1075,true);assert(m.value()==before);float last=before;for(unsigned i=1076;i<=1225;++i){m.update(i);assert(m.value()+1e-6f>=last&&m.value()<=2);last=m.value();}assert(!m.active()&&m.value()==2);
  m.retarget(1,1300,true);m.update(1350);m.retarget(2,1350,true);last=m.value();for(unsigned i=1351;i<=1500;++i){m.update(i);assert(m.value()+1e-6f>=last&&m.value()<=2);last=m.value();}
  m.retarget(40,500,true);assert(m.value()==40&&!m.active());assert(m.hit(16,40,16,232,220)==std::size_t(-1));
+ // Docked side panel: nothing overlaps, at every width and with a shifted column.
+ for(float w:{320.f,380.f,480.f})for(float left:{0.f,520.f}){
+  auto g=dk::PanelGeometry::side(left,w,836);
+  assert(g.vertical&&g.search.left==left+12&&g.search.right<g.tabs[4].left&&g.tabs[4].right==left+w-12);
+  for(int i=0;i<4;++i){assert(g.tabs[i].top>=g.search.bottom&&g.tabs[i].bottom<g.cardTop&&g.tabAt(g.tabs[i].left+1,g.tabs[i].top+1)==i);if(i)assert(g.tabs[i-1].right<g.tabs[i].left);}
+  assert(g.cardBottom<=g.footerTop&&g.footerStatus.right<g.prev.left&&g.prev.right<g.next.left&&g.next.bottom<=836);
+  auto card=g.cardSlot(88,112);assert(card.left==left+12&&card.right==left+w-12&&card.top==192&&card.bottom==304);
+  for(bool tall:{true,false}){auto star=dk::sideCardButton(card,1,tall),pin=dk::sideCardButton(card,2,tall);assert(star.right<=pin.left&&pin.right<=card.right&&star.top>=card.top&&pin.bottom<=card.bottom);}
+  dk::UpdateGeometry u(w,836,true);assert(u.top>=g.cardTop&&u.action(5).bottom<=836&&u.right<=w-16);
+  for(float lead:{0.f,128.f}){
+   dk::SettingsGeometry s(w,1800,58,19,836,8,true,lead);assert(s.columns==1&&s.tab(0).top>=g.tabs[0].bottom&&s.tab(0).bottom<s.top);
+   for(int i=0;i<8;++i){assert(s.tile(i).left==12&&s.tile(i).right==w-12&&s.tile(i).bottom<=836);if(i)assert(s.tile(i-1).bottom<s.tile(i).top);}
+   assert(s.group(s.groups()-1).bottom==s.tile(7).bottom);
+  }
+ }
+ // Attached to its own edge and widened inwards, never beyond the work area.
+ const dk::PixelRect area{-1920,0,0,1032};
+ auto right=dk::sidePanelBounds(area,96,380,0,false),leftDock=dk::sidePanelBounds(area,96,380,0,true);
+ assert(right.left==-388&&right.right==-8&&right.top==8&&right.bottom==1024&&leftDock.left==-1912&&leftDock.right==-1532);
+ auto wide=dk::sidePanelBounds(area,144,380,520,false);assert(wide.right==-12&&wide.right-wide.left==1350);
+ auto tight=dk::sidePanelBounds({0,0,600,400},192,480,520,false);assert(tight.left==16&&tight.right==584);
 }

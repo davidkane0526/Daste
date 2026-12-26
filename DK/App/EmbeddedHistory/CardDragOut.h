@@ -59,7 +59,7 @@ void updateDragHover(HWND hwnd,float x,float y){
  const auto i=cardAt(hwnd,x,y);
  const auto target=drag.active()&&next==dk::CardDrop::none&&canReorder(i)?i:static_cast<std::size_t>(-1);
  bool before=reorderBefore;
- if(target<page.rows.size())before=x<(i<page.pinned?layout.fixedX(i):motion.x(i,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
+ if(target<page.rows.size())before=dropsBefore(hwnd,i,x,y);
  if(next==dropTarget&&target==reorderTarget&&before==reorderBefore)return;
  dropTarget=next;reorderTarget=target;reorderBefore=before;InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -69,7 +69,7 @@ void clearDragHover(HWND hwnd){
 }
 void finishPanelDrop(HWND hwnd,float x,float y){
  auto insertion=drag.active()?cardAt(hwnd,x,y):static_cast<std::size_t>(-1);
- const bool before=insertion<page.rows.size()&&x<(insertion<page.pinned?layout.fixedX(insertion):motion.x(insertion,layout.ordinaryLeft(clientWidth(hwnd)),layout.stride()))+layout.cardWidth/2;
+ const bool before=insertion<page.rows.size()&&dropsBefore(hwnd,insertion,x,y);
  const bool wasDrag=drag.active();auto destination=drag.release(geometry(hwnd),x,y);
  cancelDrag(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
  // The page may have been refreshed while the card was in the air.

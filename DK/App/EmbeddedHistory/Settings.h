@@ -9,7 +9,7 @@ void closeSettings(HWND hwnd){
 const wchar_t* settingName(int i){
  static const wchar_t* names[][8]={
  {L"Theme",L"Language",L"Smooth animations",L"Backdrop material",L"Panel width",L"Thumbnail cache",L"Accent color",L"Background opacity"},
- {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Pinned card style",L"Drawing method"},
+ {L"Panel height",L"Card width",L"Reset layout",L"Display scaling",L"Visible cards",L"Pinned card style",L"Drawing method",L"Panel position"},
  {L"Limit history count",L"Maximum records",L"Expire old clips",L"Retention days",L"Protected favorites",L"Application capture rules",L"Capture settings",L"Statistics"},
  {L"Start with Windows",L"Global hotkeys",L"Clipboard capture",L"Database management",L"Reset appearance",L"Updates",L"Import Ditto favorites and pins",L"More settings"},
  {L"Supported clipboard formats",L"Allow duplicate clips",L"Allow consecutive duplicates",L"Maximum clip size (bytes)",L"Ignore rapid copies (ms)",L"Clipboard save delay (ms)",L"Advanced settings",L"Back to basic settings"},
@@ -29,6 +29,7 @@ const wchar_t* settingName(int i){
  {L"iPhone wireless sync",L"Setup wizard / pair iPhone",L"Send to iPhone",L"Receive from iPhone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect / prepare developer service",L"Back to secure sync"},
  {L"Android clipboard sync",L"Connect an Android phone",L"Send to the phone",L"Receive from the phone",L"Include password manager copies",L"Source app rules & endpoint",L"Reconnect and diagnostics",L"Back to device sync"}};
  static_assert(std::size(names)==std::size(settingsTabs));
+ if(settingsPage==layoutPage&&sideDock()&&i<2)return tr(i==0?L"Panel width":L"Card density");
  // Modes 3 and 8 edit the glass style's own surface color here, so the row has its name.
  if(settingsPage==appearancePage&&i==7&&glassStyleDrawn())return tr(L"Surface color strength");
  if(settingsPage==mcpPage&&i==0&&mcpHttpActive())return L"HTTP + STDIO";
@@ -54,20 +55,12 @@ void toggleStartup(HWND hwnd){
  if(state==dk::StartupState::otherOrUnavailable&&prompt(hwnd,tr(L"Remove the existing Daste startup entry? Ditto is not affected."),L"Daste",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
  if(startup.setEnabled(state==dk::StartupState::disabled)!=dk::StartupChange::changed)prompt(hwnd,tr(L"Could not change startup setting."),L"Daste",MB_OK|MB_ICONWARNING);
 }
-void resizePanelWidth(HWND hwnd){
- if(transition.active())settleTransition(hwnd);
- MONITORINFO mi{};mi.cbSize=sizeof(mi);if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return;
- RECT rc{};GetWindowRect(hwnd,&rc);auto area=mi.rcWork;
- int w=static_cast<int>((area.right-area.left)*panelWidthPercent/100);
- w=(std::min)(static_cast<int>(area.right-area.left),(std::max)(w,MulDiv(320,GetDpiForWindow(hwnd),96)));
- int x=area.left+(area.right-area.left-w)/2;
- int h=panelPixels(area,mi.rcMonitor,GetDpiForWindow(hwnd));
- if(SetWindowPos(hwnd,nullptr,x,area.bottom-h,w,h,SWP_NOZORDER|SWP_NOACTIVATE))GetWindowRect(hwnd,&restingRect);
-}
+void resizePanelWidth(HWND hwnd){placePanel(hwnd);}
 void endHeightResize(HWND hwnd){
  if(!resizingHeight)return;resizingHeight=false;
  GetWindowRect(hwnd,&restingRect);
- dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);
+ if(sideDock())dk::panel::PanelProfile::SetProfileLong(L"DasteSideWidth",sideWidthDip);
+ else dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);
  if(GetCapture()==hwnd)ReleaseCapture();
  InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -210,13 +203,14 @@ void previewPanelWidth(HWND hwnd,int value){
 }
 void previewCardWidth(HWND hwnd,int value){
  if(cardWidthDip==value)return;
- cardWidthDip=value;layout.cardWidth=float(value);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
+ cardWidthDip=value;layout.cardWidth=float(value);layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
  InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
 void previewUiScale(HWND hwnd,int value){
  if(uiScalePercent==value)return;
  uiScalePercent=value;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
- placeSearch(hwnd);placePreview(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
+ if(sideDock())placePanel(hwnd);
+ placeSearch(hwnd);placePreview(hwnd);layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
  InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
 }
 void previewOpacity(HWND hwnd,int value){
@@ -274,12 +268,14 @@ void goSettingsPage(HWND hwnd,int pageIndex){
  refreshAccess(hwnd);animateSettings(hwnd);
 }
 // A compact in-panel index avoids long-popup height and DPI limitations.
+int settingsIndexColumns(){return sideDock()?2:4;}
 dk::PanelRect categoryRect(float w,float h,int i){
- const float left=16.f,top=w<930.f?104.f:77.f,gap=8.f;
- const float width=(std::max)(1.f,(w-2*left-3*gap)/4.f);
- const int rows=(publicSettingsCount+3)/4;
- const float height=(std::max)(1.f,(h-top-20.f-(rows-1)*gap)/rows);
- const float x=left+(i%4)*(width+gap),y=top+(i/4)*(height+gap);
+ const int columns=settingsIndexColumns();
+ const float left=sideDock()?12.f:16.f,top=w<930.f?104.f:77.f,gap=8.f;
+ const float width=(std::max)(1.f,(w-2*left-(columns-1)*gap)/columns);
+ const int rows=(publicSettingsCount+columns-1)/columns;
+ const float room=(std::max)(1.f,(h-top-20.f-(rows-1)*gap)/rows),height=sideDock()?(std::min)(56.f,room):room;
+ const float x=left+(i%columns)*(width+gap),y=top+(i/columns)*(height+gap);
  return {x,y,x+width,y+height};
 }
 void selectSettingsCategory(HWND hwnd){

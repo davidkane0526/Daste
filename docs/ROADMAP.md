@@ -399,6 +399,11 @@
 
 **Alpha 122 publication gate:** automated acceptance passed. The snapshot is not yet persisted or sent; no live sync is enabled and no database migration is performed. Alpha 123 should address durable payload/outbox handoff with explicit privacy and trust gates before any production transport is enabled.
 
+## 纵向侧边面板
+
+- [x] 左侧、右侧停靠，默认仍为底部；宽度、密度、单列设置、内侧预览。
+- [ ] 真实焦点粘贴、多显示器与混合 DPI、高对比度和屏幕阅读器验收（见 ACCEPTANCE_TEST）。
+
 ## Android 调研（备用笔记）
 
 Android 10 及以后，读取系统剪贴板通常要求 App 在前台获得焦点或成为默认输入法。Daste 若做独立 Android 客户端，可先做分享菜单发送和前台收取，再把输入法作为用户单独启用的自动途径。与 iPhone CoreDevice 调试通道思路最接近的是 scrcpy，经用户授权连接后可获取剪贴板变化；Android 11 起可以使用系统的无线调试配对。

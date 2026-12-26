@@ -20,6 +20,11 @@ std::wstring animationSpeedName(int percent,bool menu){
  std::wstring name=language?zh:en;
  return menu?name+L"  "+factor:name;
 }
+void setPanelDock(HWND hwnd,int dock);
+void choosePanelDock(HWND hwnd);
+void chooseSideWidth(HWND hwnd);
+void toggleCardDensity(HWND hwnd);
+const wchar_t* dockName(int dock);
 void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==mcpPage)mcpSetting(hwnd,choice);
@@ -65,7 +70,7 @@ void changeSetting(HWND hwnd,int choice){
     break;
    }
    case 3:chooseMaterial(hwnd);break;
-   case 4:{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",value);break;}
+   case 4:if(sideDock()){chooseSideWidth(hwnd);break;}{const int value=chooseRange(hwnd,tr(L"Panel width"),panelWidthPercent,72,100,L"%",previewPanelWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",value);break;}
    case 5:{const int values[]={2,4,8,16};cacheMiB=nextChoice(cacheMiB,values,4);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",cacheMiB);renderer.cacheBudget(cacheMiB);break;}
    case 6:chooseAccent(hwnd);break;
    case 7:chooseOpacity(hwnd);break;
@@ -90,13 +95,16 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==7)goSettingsPage(hwnd,shortcutsPage);
    else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);hoverAccentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",0);glowPercent=100;dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",100);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});resetThemeMaterial();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);animationSpeedPercent=100;dk::motion::setAnimationSpeed(100);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimationSpeed",100);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
-   if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
+   if(choice==panelPositionSetting)choosePanelDock(hwnd);
+   else if(sideDock()&&choice==0)chooseSideWidth(hwnd);
+   else if(sideDock()&&choice==1)toggleCardDensity(hwnd);
+   else if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
    else if(choice==1){const int value=chooseRange(hwnd,tr(L"Card width"),cardWidthDip,184,268,L"DIP",previewCardWidth);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",value);}
    else if(choice==3){const int value=chooseRange(hwnd,tr(L"Display scaling"),uiScalePercent,80,125,L"%",previewUiScale);if(value>=0)dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",value);}
    else if(choice==5){
      layout.stackPins=!layout.stackPins;
      dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",layout.stackPins?1:0);
-     hovered=std::size_t(-1);cardActionHover=0;resetPinStack(hwnd);layout.normalize(clientWidth(hwnd));resetMotion(hwnd);
+     hovered=std::size_t(-1);cardActionHover=0;resetPinStack(hwnd);layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);
    }
    else if(choice==6){
      HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -109,7 +117,7 @@ void changeSetting(HWND hwnd,int choice){
        dk::display::chooseRenderDevice(selected==7271);renderer.renderDeviceChanged();refreshVisibleMaterial(hwnd);
      }
    }
-   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",1);resetPinStack(hwnd);dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",0);dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",220);layout.cardWidth=220;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
+   else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",1);resetPinStack(hwnd);dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",0);dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",220);sideWidthDip=dk::sideWidthDefault;cardDensity=0;dk::panel::PanelProfile::SetProfileLong(L"DasteSideWidth",sideWidthDip);dk::panel::PanelProfile::SetProfileLong(L"DasteCardDensity",0);applyPanelLayout();renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
  }
  if(IsWindow(hwnd)){refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 }
@@ -121,9 +129,17 @@ void selectSettings(HWND hwnd){
  resetMotion(hwnd);resetHover(hwnd);settingsOpen=true;settingsIndexOpen=false;RemovePropW(hwnd,L"Daste.SettingsIndex");updateView=false;settingsPage=appearancePage;settingsSelection=0;refreshAccess(hwnd);animateSettings(hwnd);
  setSearchVisible(hwnd,false);SetFocus(hwnd);InvalidateRect(hwnd,nullptr,FALSE);
 }
-dk::SettingsGeometry settingsGeometry(float w){return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap),panel?clientHeight(panel):386.f,(settingCount()+1)/2);}
+// The side panel lists settings in one column. Its layout page starts with the
+// position picker, which is the last setting everywhere else.
+bool sidePickerPage(){return sideDock()&&settingsPage==layoutPage;}
+int settingSlot(int i){return !sidePickerPage()?i:i==panelPositionSetting?0:i+1;}
+int settingAtSlot(int slot){return !sidePickerPage()?slot:slot==0?panelPositionSetting:slot-1;}
+dk::SettingsGeometry settingsGeometry(float w){
+ if(sideDock())return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap),panel?clientHeight(panel):836.f,settingCount(),true,sidePickerPage()?128.f:0.f);
+ return dk::SettingsGeometry(w,static_cast<float>(uiStyle.settingsWidth),static_cast<float>(uiStyle.settingsHeight),static_cast<float>(uiStyle.settingsGap),panel?clientHeight(panel):386.f,(settingCount()+1)/2);
+}
 float settingInset(float w){return settingsGeometry(w).edge;}
-dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(i);}
+dk::PanelRect settingRect(float w,int i){return settingsGeometry(w).tile(settingSlot(i));}
 dk::PanelRect settingTab(float w,int i){return settingsGeometry(w).tab(i);}
 std::wstring settingValue(int i){
  if(settingsPage==historyPage&&i<4){const wchar_t* keys[]={L"DasteNativeLimitEnabled",L"DasteNativeMaxEntries",L"DasteNativeExpireEnabled",L"DasteNativeRetentionDays"};const auto v=dk::panel::PanelProfile::GetProfileLong(keys[i],i==1?1000:i==3?30:0);return i==0||i==2?std::wstring(tr(v?L"On":L"Off")):std::to_wstring(v);}
@@ -143,7 +159,7 @@ std::wstring settingValue(int i){
     case 1:return language?L"\u7b80\u4f53\u4e2d\u6587":L"English";
     case 2:return animationPreference?std::wstring(tr(L"On"))+L" \u00b7 "+animationSpeedName(animationSpeedPercent,false):std::wstring(tr(L"Off"));
     case 3:return std::wstring(materialName(materialPreference?materialMode:0))+((materialPreference&&!renderer.acrylicActive())?std::wstring(L" / ")+tr(L"Solid fallback"):L"");
-    case 4:return std::to_wstring(panelWidthPercent)+L"%";
+    case 4:return sideDock()?std::to_wstring(sideWidthDip)+L" DIP":std::to_wstring(panelWidthPercent)+L"%";
     case 5:return std::to_wstring(cacheMiB)+L" MiB";
     case 6:return std::wstring(tr(accentNames[(std::max)(0,(std::min)(5,accentIndex))]))+L" \u00b7 "+tr(hoverAccentNames[(std::max)(0,(std::min)(6,hoverAccentIndex))])+L" \u00b7 "+std::to_wstring(glowPercent)+L"%";
     case 7:return std::to_wstring(glassStyleDrawn()?glassStyle.fill:acrylicTint)+L"%";
@@ -155,7 +171,11 @@ std::wstring settingValue(int i){
    case 2:return dk::panel::backend().captureControl().requested()?tr(dk::panel::backend().captureControl().connected()?L"Capturing":L"Requested / connecting"):tr(L"Paused");
    case 7:return tr(L"Capture / paste / shortcuts / statistics");case 4:return tr(L"Restore visual defaults only");case 5:{auto rev=std::to_wstring(remoteHighwater);rev.insert(0,4-rev.size(),L'0');return nativeAvailable>dk::programVersion?nativeStatusText():std::to_wstring(dk::programVersion)+L" | "+remoteStatusText()+L" | a"+rev;}}
  }else{
-   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(clientWidth(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");case 6:return tr(renderDeviceGpu()?L"Graphics card":L"Automatic");}
+   if(i==panelPositionSetting)return dockName(panelDock);
+   if(sideDock()&&i==0)return std::to_wstring(sideWidthDip)+L" DIP";
+   if(sideDock()&&i==1)return tr(cardDensity?L"Compact cards":L"Roomy cards");
+   if(sideDock()&&i==5)return tr(L"Single-line rows");
+   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(layoutExtent(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");case 6:return tr(renderDeviceGpu()?L"Graphics card":L"Automatic");}
  }
  return {};
 }
