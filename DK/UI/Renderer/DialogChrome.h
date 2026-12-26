@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <memory>
+#include <string>
 #include <algorithm>
 #include <cmath>
 #include <d2d1.h>
