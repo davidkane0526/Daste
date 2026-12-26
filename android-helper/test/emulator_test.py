@@ -167,8 +167,13 @@ class Emulator:
         self.thread.join(20)
         assert not self.thread.is_alive(), "the connection survived, so adbd did not restart"
         self.phone.run("wait-for-device", timeout=60)
-        time.sleep(2)
-        self.phone.run("unroot")
+        time.sleep(5)
+        try:
+            self.phone.run("unroot")
+        except probe.ProbeError:  # adbd may still be starting
+            time.sleep(5)
+            self.phone.run("wait-for-device", timeout=60)
+            self.phone.run("unroot")
         time.sleep(3)
         self.phone.run("wait-for-device", timeout=60)
         self.other("copy", b"copied while away 2".hex())
