@@ -19,7 +19,8 @@ enum class AndroidSyncPhase {
     unreachable,    // announced, but no connection: isolation or a firewall
     pairAgain,      // the phone no longer accepts this PC
     wrongPhone,     // something answered without the shared secret
-    helperFailed    // connected, but the helper does not run on this phone
+    helperFailed,   // connected, but the helper does not run on this phone
+    refused         // the phone is there, but wireless debugging is off or moved to another port
 };
 
 struct AndroidSyncSnapshot {
@@ -28,6 +29,7 @@ struct AndroidSyncSnapshot {
     std::string androidRelease;
     std::uint64_t sent = 0, received = 0;
     std::vector<std::string> events; // newest last; stage names, never content
+    std::vector<std::string> helper; // why the helper last failed to start, as the phone said it
 };
 
 // Text sync with one Android phone and no app on it: the phone's own wireless

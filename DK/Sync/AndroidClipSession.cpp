@@ -37,6 +37,21 @@ std::string stopCommand(const std::string& folder) {
            "rm -f " + folder + "/pid";
 }
 
+// What the phone printed, as short plain lines.
+void addLines(std::vector<std::string>* out, std::string_view label, std::string_view text, std::size_t most) {
+    if (!out) return;
+    for (std::size_t at = 0; at < text.size() && most; ) {
+        const auto end = std::min(text.find('\n', at), text.size());
+        std::string line;
+        for (const char c : text.substr(at, std::min<std::size_t>(end - at, 220))) line.push_back(c >= 32 && c < 127 ? c : '?');
+        if (!line.empty()) {
+            out->push_back(std::string(label) + line);
+            --most;
+        }
+        at = end + 1;
+    }
+}
+
 std::optional<std::array<std::uint8_t, 32>> proof(const PhoneIdentity& identity, std::string_view role, View first, View second) {
     Bytes data;
     for (const auto part : {bytes(role), first, second}) data.insert(data.end(), part.begin(), part.end());
@@ -119,7 +134,7 @@ bool AndroidClipSession::authenticate(const PhoneIdentity& identity, bool& answe
 }
 
 std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb, const PhoneIdentity& identity, View helper,
-                                                             SessionFailure* failure) {
+                                                             SessionFailure* failure, std::vector<std::string>* details) {
     const auto fail = [&](SessionFailure why) -> std::unique_ptr<AndroidClipSession> {
         if (failure) *failure = adb.alive() ? why : SessionFailure::connectionLost;
         return {};
@@ -131,9 +146,11 @@ std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb,
     const auto id = proof(identity, "socket", *helperHash, {});
     if (!id) return fail(SessionFailure::helperFailed);
     const auto name = "daste-clip-" + hex(View(*id).first(8));
+    bool reached = false; // something listens there, whatever it then says
     const auto attach = [&](bool& answered) -> std::unique_ptr<AndroidClipSession> {
         auto stream = adb.open("localabstract:" + name, 8000);
         if (!stream) return {};
+        reached = true;
         std::unique_ptr<AndroidClipSession> session(new AndroidClipSession(std::move(stream)));
         return session->authenticate(identity, answered) ? std::move(session) : nullptr;
     };
@@ -150,17 +167,59 @@ std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb,
     if (state->text.rfind(wanted, 0) != 0) {
         // Newer Android versions refuse to load code from a writable file.
         const auto pushed = adb.shell("rm -f " + jar + "; cat >" + jar + " && chmod 400 " + jar + " && sha256sum " + jar, helper, 30000);
-        if (!pushed || pushed->exitCode != 0 || pushed->text.rfind(wanted, 0) != 0) return fail(SessionFailure::helperFailed);
+        if (!pushed || pushed->exitCode != 0 || pushed->text.rfind(wanted, 0) != 0) {
+            addLines(details, "", !pushed ? "copy: no answer" : "copy: exit " + std::to_string(pushed->exitCode), 1);
+            if (pushed) addLines(details, "copy: ", pushed->errors + pushed->text, 4);
+            return fail(SessionFailure::helperFailed);
+        }
     }
-    const auto started = adb.shell(stopCommand(folder) + "; cd " + folder + "; CLASSPATH=" + jar +
-        " setsid app_process /system/bin daste.clip.Main " + name + " " + folder + " catchup </dev/null >" + folder + "/log 2>&1 &");
+    const auto run = " app_process /system/bin daste.clip.Main " + name + " " + folder + " catchup";
+    const auto log = folder + "/log";
+    const auto waitFor = [&](std::unique_ptr<apple::IByteStream> keeper) -> std::unique_ptr<AndroidClipSession> {
+        int looks = 0;
+        for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12); std::chrono::steady_clock::now() < end && adb.alive();) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            if (auto session = attach(answered)) {
+                session->keeper_ = std::move(keeper);
+                return session;
+            }
+            if (answered) return {};
+            // It says so itself when it cannot start.
+            if (++looks % 5 == 0)
+                if (const auto ended = adb.shell("grep -q 'daste-clip: fatal' " + log); ended && ended->exitCode == 0) return {};
+        }
+        return {};
+    };
+    // In the background it survives a lost connection. The phone's own command
+    // may end before the helper listens.
+    const auto started = adb.shell(stopCommand(folder) + "; cd " + folder + "; CLASSPATH=" + jar + " setsid" + run +
+                                   " </dev/null >" + log + " 2>&1 &");
     if (!started) return fail(SessionFailure::connectionLost);
-    // The phone's own command may end before the helper listens.
-    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15); std::chrono::steady_clock::now() < end && adb.alive();) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        if (auto session = attach(answered)) return session;
-        if (answered) return fail(SessionFailure::wrongPhone);
+    if (auto session = waitFor({})) return session;
+    if (answered) return fail(SessionFailure::wrongPhone);
+    const auto report = [&](std::string_view label) {
+        if (!details || !adb.alive()) return;
+        if (const auto said = adb.shell("p=$(cat " + folder + "/pid 2>/dev/null); if [ -n \"$p\" ] && [ -d /proc/$p ]; then echo running; else echo not running; fi; "
+                                        "tail -n 24 " + log + " 2>&1"))
+            addLines(details, label, said->text, 25);
+        addLines(details, label, reached ? "answers but hangs up" : "does not answer", 1);
+    };
+    report("background: ");
+    // Some systems end what a finished shell leaves behind, so keep the shell.
+    reached = false;
+    if (adb.alive()) {
+        const auto stopped = adb.shell(stopCommand(folder));
+        auto keeper = stopped ? adb.open("shell,v2,raw:cd " + folder + "; export CLASSPATH=" + jar + "; exec" + run + " >" + log + " 2>&1", 8000) : nullptr;
+        if (keeper) {
+            if (auto session = waitFor(std::move(keeper))) return session;
+            if (answered) return fail(SessionFailure::wrongPhone);
+            report("foreground: ");
+        }
     }
+    if (details && adb.alive())
+        if (const auto phone = adb.shell("for k in manufacturer model; do getprop ro.product.$k; done; getprop ro.build.version.release; "
+                                         "getprop ro.build.version.sdk; getprop ro.build.display.id; id"))
+            addLines(details, "phone: ", phone->text, 6);
     return fail(SessionFailure::helperFailed);
 }
 

@@ -195,6 +195,15 @@ void WindowsAndroidClipboard::phase(AndroidSyncPhase value) {
 
 void WindowsAndroidClipboard::note(std::string event) {
     std::lock_guard lock(mutex_);
+    // The same thing again is counted, so that it does not push out the rest.
+    if (!state_.events.empty()) {
+        auto& last = state_.events.back();
+        const auto times = last.find(" x");
+        if (last.substr(0, times) == event) {
+            last = event + " x" + std::to_string(times == std::string::npos ? 2 : std::atoi(last.c_str() + times + 2) + 1);
+            return;
+        }
+    }
     if (state_.events.size() >= 40) state_.events.erase(state_.events.begin());
     state_.events.push_back(std::move(event));
 }
@@ -302,13 +311,14 @@ WindowsAndroidClipboard::Outcome WindowsAndroidClipboard::attempt(const std::vec
         return Outcome::giveUp;
     }
     phase(AndroidSyncPhase::connecting);
-    auto worst = AndroidSyncPhase::unreachable;
+    auto worst = AndroidSyncPhase::refused;
     for (const auto& endpoint : endpoints) {
         if (stopping_.load()) return Outcome::stopped;
         int error = 0;
         auto stream = connectWinsockStreamEx(endpoint, kDialMs, &error, &abort_);
         if (!stream) {
             note("dial_failed_" + std::to_string(error));
+            if (error != WSAECONNREFUSED && worst == AndroidSyncPhase::refused) worst = AndroidSyncPhase::unreachable;
             continue;
         }
         adb::AdbFailure refused{};
@@ -316,15 +326,22 @@ WindowsAndroidClipboard::Outcome WindowsAndroidClipboard::attempt(const std::vec
         if (!link) {
             note("connect_failed_" + std::to_string(static_cast<int>(refused)));
             if (refused == adb::AdbFailure::notPaired) worst = AndroidSyncPhase::pairAgain;
+            else if (worst == AndroidSyncPhase::refused) worst = AndroidSyncPhase::unreachable;
             continue;
         }
         adb::SessionFailure failure{};
-        const auto session = adb::AndroidClipSession::open(*link, record.identity, androidHelperProgram(), &failure);
+        std::vector<std::string> details;
+        const auto session = adb::AndroidClipSession::open(*link, record.identity, androidHelperProgram(), &failure, &details);
+        if (!details.empty()) {
+            std::lock_guard lock(mutex_);
+            state_.helper = std::move(details);
+        }
         if (!session) {
             note("helper_failed_" + std::to_string(static_cast<int>(failure)) + "_" + link->endedBy());
             if (failure == adb::SessionFailure::forgotten) worst = AndroidSyncPhase::pairAgain;
             else if (failure == adb::SessionFailure::wrongPhone) worst = AndroidSyncPhase::wrongPhone;
             else if (failure == adb::SessionFailure::helperFailed) worst = AndroidSyncPhase::helperFailed;
+            else if (worst == AndroidSyncPhase::refused) worst = AndroidSyncPhase::unreachable;
             continue;
         }
         if (const auto host = hostOf(endpoint); !host.empty() && host != record.lastHost) {
@@ -346,6 +363,8 @@ WindowsAndroidClipboard::Outcome WindowsAndroidClipboard::synchronize(adb::AdbCo
         const auto release = session.info().find("release");
         state_.androidRelease = release == session.info().end() ? "" : printable(release->second, 16);
         state_.phase = AndroidSyncPhase::connected;
+        if (const auto hears = session.info().find("listening"); hears != session.info().end() && hears->second != "yes")
+            state_.events.push_back("phone_listener_" + printable(hears->second, 16));
         waiting_.clear();
         session_ = &session;
         identity = record_.identity;

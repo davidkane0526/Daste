@@ -132,7 +132,9 @@ int main(int argc, char** argv) {
     if (mode == "wrong") identity.secret[0] ^= 1;
     if (argc < 6) return 2;
     SessionFailure why;
-    const auto session = AndroidClipSession::open(*adb, identity, load(argv[5]), &why);
+    std::vector<std::string> details;
+    const auto session = AndroidClipSession::open(*adb, identity, load(argv[5]), &why, &details);
+    for (const auto& line : details) std::cout << "detail " << line << std::endl;
     if (!session) return fail("session " + std::to_string(static_cast<int>(why)) + " " + adb->endedBy());
     for (const auto& [name, value] : session->info()) std::cout << "info " << name << " " << value << std::endl;
     std::thread reader([&] {

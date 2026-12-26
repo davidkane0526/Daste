@@ -7,8 +7,12 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.Process;
+
+import java.lang.reflect.Constructor;
 
 /** The real clipboard. Text only; other content is reported by its MIME type. */
 final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimaryClipChangedListener {
@@ -16,7 +20,8 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
     private static final String EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"; // public since API 33
 
     private final Context context;
-    private final ClipboardManager manager;
+    private volatile ClipboardManager manager;
+    private volatile String listening = "no";
 
     // Held over a whole write, so read() never sees half of one.
     private final Object writing = new Object();
@@ -31,9 +36,23 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
 
     AndroidClipboard(Context context) {
         this.context = context;
-        manager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (manager == null) {
-            throw new IllegalStateException("no clipboard service");
+        ClipboardManager found = null;
+        try {
+            found = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        } catch (RuntimeException e) {
+            Main.explain("clipboard service", e);
+        }
+        manager = found != null ? found : direct();
+    }
+
+    /** The same class made by hand, in case a vendor's registry gives us none or one that is not ours. */
+    private ClipboardManager direct() {
+        try {
+            Constructor<ClipboardManager> made = ClipboardManager.class.getDeclaredConstructor(Context.class, Handler.class);
+            made.setAccessible(true);
+            return made.newInstance(context, new Handler(Looper.getMainLooper()));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("no clipboard manager", e);
         }
     }
 
@@ -42,7 +61,22 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
         synchronized (this) {
             this.listener = listener;
         }
-        manager.addPrimaryClipChangedListener(this);
+        try {
+            manager.addPrimaryClipChangedListener(this);
+            listening = "yes";
+            return;
+        } catch (RuntimeException e) {
+            Main.explain("clipboard listener", e);
+        }
+        try {
+            ClipboardManager other = direct();
+            other.addPrimaryClipChangedListener(this);
+            manager = other;
+            listening = "direct";
+        } catch (RuntimeException e) {
+            // Texts from the PC may still arrive, so this does not end the helper.
+            Main.explain("clipboard listener", e);
+        }
     }
 
     @Override
@@ -163,6 +197,7 @@ final class AndroidClipboard implements ClipboardPort, ClipboardManager.OnPrimar
                 + "read_in_background=" + granted("android.permission.READ_CLIPBOARD_IN_BACKGROUND") + "\n"
                 + "suppress_read_toast=" + granted("android.permission.SUPPRESS_CLIPBOARD_ACCESS_NOTIFICATION") + "\n"
                 + "write_secure_settings=" + granted("android.permission.WRITE_SECURE_SETTINGS") + "\n"
+                + "listening=" + listening + "\n"
                 + "events=" + events + "\n"
                 + "own_events=" + ownEvents + "\n"
                 + "empty_reads=" + emptyReads + "\n"

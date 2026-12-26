@@ -58,7 +58,8 @@ std::wstring phaseText(const dk::win32::AndroidSyncSnapshot& now) {
     case P::unreachable: return tx(L"Found, but the network blocks it", L"找到手机但连不上，网络可能隔离了设备");
     case P::pairAgain: return tx(L"The phone forgot this PC: connect it again", L"手机已取消配对，请重新连接");
     case P::wrongPhone: return tx(L"Not the paired phone, stopped", L"不是配对过的手机，已停止");
-    case P::helperFailed: return tx(L"The phone blocks the clipboard helper", L"手机系统拦截了剪贴板小程序");
+    case P::helperFailed: return tx(L"Connected, but the clipboard helper did not start", L"已连上手机，但剪贴板小程序没能启动");
+    case P::refused: return tx(L"Wireless debugging is off on the phone", L"手机的无线调试没打开，请重新打开");
     }
     return {};
 }
@@ -239,6 +240,7 @@ void androidSetting(HWND hwnd, int choice) {
             std::wstring text = L"Daste Android sync\r\nstate=" + phaseText(now) + L"\r\nandroid=" + wideAscii(now.androidRelease) +
                 L"\r\nsent=" + std::to_wstring(now.sent) + L" received=" + std::to_wstring(now.received) + L"\r\n";
             for (const auto& event : now.events) text += wideAscii(event) + L"\r\n";
+            for (const auto& line : now.helper) text += wideAscii(line) + L"\r\n";
             if (copyDiagnosticText(hwnd, text))
                 prompt(hwnd, tx(L"Diagnostics copied. They hold no clipboard text and no keys.", L"已复制诊断信息，不含剪贴板内容和密钥。"), L"Daste", MB_OK | MB_ICONINFORMATION);
         }

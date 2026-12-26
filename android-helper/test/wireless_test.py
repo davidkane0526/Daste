@@ -225,6 +225,9 @@ def run(program, state):
     assert expect(lines, "info pid").split(" ")[2] == pid, "the helper was started again"
     expect(lines, "clip 1 " + b"while away".hex())
     passed("reconnects to the running helper and catches up")
+    said = tool("Fallback")
+    assert "fallback listening=yes stored=0 own=true" in said, said
+    passed("clipboard works without a system context")
     if large_last:
         send_large(process, lines)
     process.kill()
@@ -251,7 +254,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         jar = pathlib.Path(temp, "tools.jar")
         build.make_jar([*sorted((HERE.parent / "src").rglob("*.java")), HERE / "daste/clip/OtherProgram.java",
-                        HERE / "daste/clip/Wireless.java"], jar, android, d8)
+                        HERE / "daste/clip/Wireless.java", HERE / "daste/clip/Fallback.java"], jar, android, d8)
         adb("push", str(jar), TOOLS)
         shell(f"chmod 444 {TOOLS}")
         try:

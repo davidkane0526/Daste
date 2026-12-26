@@ -35,9 +35,18 @@ final class ShellContext extends ContextWrapper {
     }
 
     /** Call once, on the thread that will run the main looper. */
-    static ShellContext create() throws ReflectiveOperationException {
+    static ShellContext create() {
         Looper.prepareMainLooper();
+        try {
+            return prepared();
+        } catch (Throwable e) {
+            // Not fatal: the clipboard can also be reached without a system context.
+            Main.explain("system context", e);
+            return new ShellContext(null);
+        }
+    }
 
+    private static ShellContext prepared() throws ReflectiveOperationException {
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Constructor<?> constructor = threadClass.getDeclaredConstructor();
         constructor.setAccessible(true);
@@ -53,8 +62,8 @@ final class ShellContext extends ContextWrapper {
                 Constructor<?> c = Class.forName("android.app.ConfigurationController").getDeclaredConstructor(internal);
                 c.setAccessible(true);
                 set(threadClass, thread, "mConfigurationController", c.newInstance(thread));
-            } catch (ReflectiveOperationException | RuntimeException e) {
-                Main.log("configuration controller", e);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                Main.explain("configuration controller", e);
             }
         }
 
@@ -73,17 +82,25 @@ final class ShellContext extends ContextWrapper {
             set(threadClass, thread, "mBoundApplication", data);
             Application application = Instrumentation.newApplication(Application.class, context);
             set(threadClass, thread, "mInitialApplication", application);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             // Only some vendor builds look at these.
-            Main.log("application info", e);
+            Main.explain("application info", e);
         }
         return context;
     }
 
     private static void set(Class<?> type, Object target, String name, Object value) throws ReflectiveOperationException {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
+        // Vendors put classes of their own in between, so look at the parents too.
+        for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+            for (Field field : at.getDeclaredFields()) {
+                if (field.getName().equals(name)) {
+                    field.setAccessible(true);
+                    field.set(target, value);
+                    return;
+                }
+            }
+        }
+        throw new NoSuchFieldException(type.getName() + "." + name);
     }
 
     @Override
@@ -99,6 +116,16 @@ final class ShellContext extends ContextWrapper {
     @Override
     public AttributionSource getAttributionSource() {
         return new AttributionSource.Builder(Process.myUid()).setPackageName(PACKAGE).build();
+    }
+
+    /** Hidden in Context, so there is no annotation; works without a system context too. */
+    public int getUserId() {
+        return Process.myUid() / 100_000;
+    }
+
+    @Override
+    public String getAttributionTag() {
+        return null;
     }
 
     @Override
@@ -118,6 +145,9 @@ final class ShellContext extends ContextWrapper {
 
     @Override
     public Object getSystemService(String name) {
+        if (getBaseContext() == null) {
+            return null;
+        }
         Object service = super.getSystemService(name);
         // The manager was built with the system context, whose package name is
         // "android". Samsung has a second clipboard service of its own
@@ -127,7 +157,7 @@ final class ShellContext extends ContextWrapper {
             try {
                 set(service.getClass(), service, "mContext", this);
             } catch (ReflectiveOperationException e) {
-                Main.log("service context", e);
+                Main.explain("service context", e);
             }
         }
         return service;

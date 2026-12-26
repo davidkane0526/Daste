@@ -39,8 +39,11 @@ public:
     // Stops the helper and deletes everything Daste put on the phone.
     static bool remove(AdbConnection& adb, const PhoneIdentity& identity);
 
+    // details: for helperFailed, what the phone said, one line each: its model
+    // and Android version and the helper's own start-up log. Never clipboard text.
     static std::unique_ptr<AndroidClipSession> open(AdbConnection& adb, const PhoneIdentity& identity,
-                                                    std::span<const std::uint8_t> helper, SessionFailure* failure = nullptr);
+                                                    std::span<const std::uint8_t> helper, SessionFailure* failure = nullptr,
+                                                    std::vector<std::string>* details = nullptr);
 
     const std::map<std::string, std::string>& info() const noexcept { return info_; }
     // From any thread. The answer arrives as a `stored` event.
@@ -58,6 +61,7 @@ private:
     bool authenticate(const PhoneIdentity& identity, bool& answered);
 
     std::unique_ptr<apple::IByteStream> stream_;
+    std::unique_ptr<apple::IByteStream> keeper_; // the shell that a helper started in the foreground lives in
     std::map<std::string, std::string> info_;
 };
 } // namespace dk::sync::adb

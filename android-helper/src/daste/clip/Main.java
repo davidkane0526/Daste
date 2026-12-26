@@ -44,7 +44,29 @@ public final class Main implements ClipServer.Control {
         System.err.println("daste-clip: " + what + (error == null ? "" : ": " + error.getClass().getName()));
     }
 
+    /**
+     * For start-up only, when no clipboard has been read: says enough to fix a
+     * phone nobody here has. Daste shows it in its diagnostics.
+     */
+    static void explain(String what, Throwable error) {
+        StringBuilder out = new StringBuilder("daste-clip: " + what);
+        Throwable at = error;
+        for (int depth = 0; at != null && depth < 4; ++depth, at = at.getCause()) {
+            out.append(depth == 0 ? ": " : "\n  cause: ").append(at.getClass().getName());
+            String message = at.getMessage();
+            if (message != null) {
+                out.append(": ").append(message.substring(0, Math.min(message.length(), 160)).replace('\n', ' '));
+            }
+            StackTraceElement[] trace = at.getStackTrace();
+            for (int i = 0; i < Math.min(trace.length, 3); ++i) {
+                out.append("\n  at ").append(trace[i].getClassName()).append('.').append(trace[i].getMethodName());
+            }
+        }
+        System.err.println(out);
+    }
+
     public static void main(String[] args) {
+        boolean started = false;
         try {
             if (Process.myUid() == ROOT_UID) {
                 // The clipboard service refuses root under the shell's package name.
@@ -56,17 +78,24 @@ public final class Main implements ClipServer.Control {
                 throw new IllegalArgumentException("arguments");
             }
             new Main(new File(args[1])).run(args[0], args.length > 2 && args[2].equals("catchup"));
+            started = true;
             Looper.loop();
         } catch (Throwable e) {
-            log("fatal", e);
+            if (started) {
+                log("fatal", e);
+            } else {
+                explain("fatal", e);
+            }
             System.exit(1);
         }
     }
 
     private void run(String name, boolean catchUp) throws Exception {
         byte[] secret = readSecret();
+        log("secret read", null);
         ShellContext context = ShellContext.create();
         final ClipServer server = new ClipServer(secret, new AndroidClipboard(context), this, catchUp);
+        log("clipboard found", null);
         final LocalServerSocket listening = new LocalServerSocket(name);
         writePid();
         log("ready", null);
@@ -101,6 +130,7 @@ public final class Main implements ClipServer.Control {
                 Credentials peer = socket.getPeerCredentials();
                 // Through adb the peer is adbd, which runs as shell (or root on test builds).
                 if ((peer.getUid() != SHELL_UID && peer.getUid() != ROOT_UID) || open.get() >= MAX_CONNECTIONS) {
+                    log("refused a connection from uid " + peer.getUid(), null);
                     socket.close();
                     continue;
                 }

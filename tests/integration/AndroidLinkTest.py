@@ -95,6 +95,7 @@ class Phone:
     def __init__(self, folder, certificate, secret, tls=True):
         self.secret, self.tls = secret, tls
         self.running = self.enrolled = False
+        self.starts = "background"  # or "foreground" alone, or "never"
         self.jar = b""
         self.problems = []
         path = os.path.join(folder, "phone.pem")
@@ -166,6 +167,10 @@ class Phone:
             streams.pop(ours, None)
 
     def shell(self, command):
+        if "; exec app_process" in command:  # lives as long as its shell
+            self.running = self.starts == "foreground"
+            while True:
+                yield b"", False
         data, reply = b"", (b"", False)
         while True:
             data += yield reply
@@ -189,7 +194,14 @@ class Phone:
                 self.jar = given
                 out = hashlib.sha256(given).hexdigest().encode() + b"  helper\n"
             elif "app_process" in command:
-                self.running = True
+                assert " setsid app_process " in command
+                self.running = self.starts == "background"
+            elif command.startswith("grep -q 'daste-clip: fatal'"):
+                code = 0 if self.starts == "never" else 1
+            elif "tail -n 24" in command:
+                out = "not running\ndaste-clip: fatal: Example\n  at 类.start\n".encode()
+            elif command.startswith("for k in manufacturer model"):
+                out = b"Maker\nTest phone\n99\n"
             elif "rm -rf /data/local/tmp/daste-" in command:
                 self.running = self.enrolled = False
                 self.jar = b""
@@ -260,6 +272,17 @@ def main():
         watchdog.cancel()
         with open(helper, "rb") as jar:
             assert phone.jar == jar.read()
+
+        # A phone that ends what a finished shell leaves behind.
+        phone.running, phone.starts = False, "foreground"
+        assert run(probe, "sync", "127.0.0.1", phone.port, state, helper, given="")[1] == "detail background: not running"
+        # A phone where it cannot run says why.
+        phone.running, phone.starts = False, "never"
+        told = run(probe, "sync", "127.0.0.1", phone.port, state, helper)
+        assert told[-1].startswith("failed session 4"), told
+        assert "detail background: daste-clip: fatal: Example" in told and "detail foreground:   at ???.start" in told, told
+        assert "detail phone: Test phone" in told and "detail foreground: does not answer" in told, told
+        phone.running = True
 
         assert run(probe, "wrong", "127.0.0.1", phone.port, state, helper)[-1].startswith("failed session 3")
         assert run(probe, "forget", "127.0.0.1", phone.port, state) == ["connected Test phone"]

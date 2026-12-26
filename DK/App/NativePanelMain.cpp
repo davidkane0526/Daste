@@ -907,7 +907,8 @@ public:
   case P::phoneAway:suffix=chinese?L" · 未发现手机":L" · Away";break;
   case P::unreachable:suffix=chinese?L" · 连接受阻":L" · Unreachable";break;
   case P::pairAgain:case P::wrongPhone:suffix=chinese?L" · 需重新连接手机":L" · Connect again";break;
-  case P::helperFailed:suffix=chinese?L" · 被手机拦截":L" · Blocked";break;
+  case P::helperFailed:suffix=chinese?L" · 手机端没启动":L" · Not started";break;
+  case P::refused:suffix=chinese?L" · 无线调试已关":L" · Wireless debugging off";break;
   default:reconnect=false;
   }
   if(suffix[0]){
