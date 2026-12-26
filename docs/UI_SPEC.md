@@ -231,7 +231,7 @@ Alpha 25: left settings inset 16 DIP, UI scale 80–125% relative to system DPI,
 
 ### 右键菜单文字与浅色/深色材质
 - 右键菜单走 Acrylic/常驻亚克力路径时，菜单文字、子菜单箭头、滚动箭头和悬停底板改用 Direct2D/DirectWrite 绘制在玻璃之上（微软雅黑 Semibold，按菜单字号，灰度抗锯齿），不再把 GDI ClearType 文字烘进半透明位图，因此没有彩色毛边和卡片色光晕，中文字形也不会被 GDI 字形微调压扁。DirectWrite 不可用时退回原来的 GDI 文字。悬停底板：深色用主题 active 色，浅色用正文色 7.5% 叠加。
-- 浅色菜单的卡片层不透明度至少 76%（深色仍至少 30%），避免浅色玻璃发灰发脏、文字看不清；见 `popupOverlayAlpha(opacity,dark)`。
+- 菜单和面板用同一种玻璃，深浅主题都只多盖一层 12% 的底色（深色用面板背景色，浅色用卡片色），比面板略实一点；见 `popupStyledOverlayAlpha`。玻璃样式画不出来或文字退回 GDI 时，才使用原来的下限：浅色至少 76%，深色至少 30%，见 `popupOverlayAlpha(opacity,dark)`。
 - 材质参数按浅色和深色分别保存：背景不透明度 `DasteAcrylicTint`、背景色 `DasteBackgroundColor`、系统 Acrylic 色调/亮度 `DasteSystemAcrylicTint` / `DasteSystemAcrylicLuminosity`、常驻亚克力 `DasteLiveBlur` / `DasteLiveTint` / `DasteLiveSaturation` / `DasteLiveBrightness`。浅色写原键名，深色写同名加 `Dark` 后缀；深色键不存在时沿用原键，第一次只改浅色时会先把原值复制到深色键，所以两边互不影响。材质类型和开关仍是全局一个。切换外观（含跟随系统）时重新读取对应的一组。设置里的参数入口和背景色、不透明度标题会标出当前是“浅色模式”还是“深色模式”。“恢复默认外观”把两组都恢复默认。
 
 Accessible bounds: MSAA card rectangles use the same `cardPaintOffset` as painting (hover lift, page reveal, reflow) and round to the nearest pixel. Favorite and Pin header buttons are nested children of their card and are exposed only while painted; obscured or moving pinned cards expose none. Top-level child IDs are unchanged.

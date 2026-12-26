@@ -350,7 +350,10 @@ class NativeMenu {
    const float outline=std::floor(acrylic_.outlineDip()*dpi_/96.f+.5f)*96.f/dpi_;
    const float inner=(std::max)(0.f,corner-outline);
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush;
-   if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(theme_.card,(static_cast<float>(overlayAlpha_)/255.f)*opacity),bgBrush.GetAddressOf()))){
+   const bool styled=acrylic_.glassStyleDrawn()&&!gdiLabels_;
+   const auto veil=styled&&dark_?theme_.bg:theme_.card;
+   const auto veilAlpha=static_cast<float>(styled?popupStyledOverlayAlpha:overlayAlpha_)/255.f;
+   if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(veil,veilAlpha*opacity),bgBrush.GetAddressOf()))){
     target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(outline,outline,size.width-outline,size.height-outline),inner,inner),bgBrush.Get());
    }
    static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);

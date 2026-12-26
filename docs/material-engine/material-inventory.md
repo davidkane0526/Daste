@@ -23,7 +23,7 @@
 
 | 角色 | 来源文件 | 策略（`popupMaterialMode(enabled, mode)`） | 实际后端 |
 |---|---|---|---|
-| `NativeMenu`（托盘菜单/右键/子菜单） | `DK/UI/Renderer/NativeMenu.h`, `PopupMaterialPolicy.h` | 材质启用且 `mode` 为 1/2/3/4/6/7/8 → 统一走 `mode = 8`；禁用/0/5/非法值 → `0` | `AcrylicLayer` (`mode=8` -> `LiquidGlass` 常驻模糊，无 SDK 依赖)，GDI DIB 绘图 + 像素 Alpha 抠空（`theme_.card` 用 `popupOverlayAlpha(opacity, dark)`：暗底最低 30%，亮底最低 76%，上限 85%）+ D2D/DWrite 灰度文本覆盖 |
+| `NativeMenu`（托盘菜单/右键/子菜单） | `DK/UI/Renderer/NativeMenu.h`, `PopupMaterialPolicy.h` | 材质启用且 `mode` 为 1/2/3/4/6/7/8 → 统一走 `mode = 8`；禁用/0/5/非法值 → `0` | `AcrylicLayer` (`mode=8` -> `LiquidGlass` 常驻模糊，无 SDK 依赖)，GDI DIB 绘图 + 像素 Alpha 抠空（玻璃样式生效时只盖 `popupStyledOverlayAlpha` 12%；否则 `theme_.card` 用 `popupOverlayAlpha(opacity, dark)`：暗底最低 30%，亮底最低 76%，上限 85%）+ D2D/DWrite 灰度文本覆盖 |
 | `NativePrompt`（模态提示框） | `DK/UI/Renderer/NativePrompt.h`, `DialogChrome.h` | 经 `popupMaterialMode` 映射为 `8` 或 `0` | `dialogChrome::KeyedGlass`：`WS_EX_LAYERED` + `LWA_COLORKEY`（暗 `RGB(21,26,33)` / 亮 `RGB(233,238,243)`）+ `LiquidGlass::attach(hwnd, 26.f, ..., popup=true)` + `paintControl` 平滑按钮轮廓；HDR 时启用 `AcrylicLayer` (`mode=8`) + `HdrFrame` |
 | `MaterialSliderDialog` / 其他原生对话框（`NameDialog`、`HotkeyEditor`、`GlobalHotkeyDialog`） | `DK/UI/Renderer/MaterialSliderDialog.h`, `DialogChrome.h` | `popupMaterialMode` 映射为 `8` 或 `0` | 同 `dialogChrome::KeyedGlass` (`LiquidGlass` `popup=true`, `overlay = max(30, p.overlay)`)；原生 `EDIT`/`TRACKBAR`/`HOTKEY` 保留 GDI/Win32 IME 与无障碍 |
 | 搜索框宿主 / 预览编辑框宿主 | `DK/App/EmbeddedHistory/PanelWindow.h`, `DialogChrome` | Color-keyed 子窗口宿主 | 与主面板同背景键值保留原生 RichEdit/Edit 清晰文本与 IME |

@@ -10,7 +10,11 @@ inline constexpr int popupMaterialMode(bool enabled,int mode)noexcept{
 inline constexpr unsigned popupSystemBackdrop(int mode)noexcept{
  return mode==1?2u:mode==2?4u:mode==3?3u:1u;
 }
-// Menus need a minimum surface tint for text contrast against busy desktops.
+// Menus use the same glass as the panel. The glass style keeps the lightness behind the
+// text in range by itself, so a menu only adds this thin veil to be a little denser.
+inline constexpr unsigned popupStyledOverlayAlpha=31; // 12 %
+// Without the glass style (refused by the compositor, or GDI labels) menus need a
+// minimum surface tint for text contrast against busy desktops.
 // A light menu needs far more: a thin white veil over a dark or busy desktop
 // reads as muddy grey and leaves dark text without contrast.
 inline constexpr unsigned popupOverlayAlpha(int opacity,bool dark=true)noexcept{
