@@ -14,6 +14,8 @@ Windows x64 提供安装包和便携 ZIP。安装版支持应用内更新，便�
 
 [iPhone 原生配对、四步向导与无线同步](docs/IPHONE_COREDEVICE.md)说明如何通过设置页中的 `iPhone 同步` 与四步向导检查本机环境、完成 USB 配对、下载校验 Cryptex1 DDI（含 Apple TSS 签名）、以及同一 Wi-Fi 免快捷指令双向同步（含密码管理器纯文本仅投影至手机的开关与说明）。
 
+[安卓手机剪贴板同步](docs/ANDROID_WIRELESS.md)说明如何用手机自带的“无线调试”扫码连接安卓 11 及以上的手机，双向同步文字，手机上不装 app。
+
 ## 开发
 
 [AI 连接 (MCP)](docs/MCP_CLIENT_SETUP.md)：Alpha 194 支持 Streamable HTTP 与本机 STDIO。默认关闭，仅本次运行有效；读取一条选中文本或一张图片预览还需逐次确认。Alpha 193 只提供本机 STDIO 诊断。
