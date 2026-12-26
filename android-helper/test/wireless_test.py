@@ -115,7 +115,7 @@ class Daste:
             done = subprocess.run([self.program, mode, "127.0.0.1", port, *arguments], stdout=subprocess.PIPE,
                                   stdin=subprocess.DEVNULL, timeout=60, text=True)
             result = done.stdout.strip().splitlines()
-            if result != ["failed connect 1"] or not pause:
+            if result not in (["failed connect 1"], ["failed pairing 2"]) or not pause:
                 return result
             print(f"{mode}: connection lost, trying again", flush=True)
             time.sleep(pause)

@@ -541,7 +541,10 @@ AndroidPairResult pairAndroidPhone(const AndroidPairRequest& request, const std:
         }
         progress(AndroidPairStep::pairing);
         adb::PairingOutcome outcome;
-        for (const auto& target : targets) {
+        // A connection that breaks before the phone has judged the code costs
+        // nothing, so each address gets a second chance.
+        for (std::size_t i = 0; i < 2 * targets.size(); ++i) {
+            const auto& target = targets[i % targets.size()];
             if (cancel.load()) return Result::cancelled;
             auto stream = connectWinsockStream(target, kDialMs, &cancel);
             if (!stream) continue;
@@ -564,16 +567,19 @@ AndroidPairResult pairAndroidPhone(const AndroidPairRequest& request, const std:
                     link = adb::AdbConnection::connect(std::move(stream), *key, kConnectMs);
             }
         };
-        if (!request.connectEndpoint.empty())
-            if (const auto typed = parseIPhoneEndpoint(request.connectEndpoint, 0); typed && typed->port) tryAll({*typed});
+        const auto typed = request.connectEndpoint.empty() ? std::nullopt : parseIPhoneEndpoint(request.connectEndpoint, 0);
+        const auto tryTyped = [&] { if (typed && typed->port) tryAll({*typed}); };
+        tryTyped();
         if (!link) {
             AndroidBrowser browser(kAndroidConnectService, {}, host);
             std::uint64_t seen = 0;
             for (const auto end = Clock::now() + 20s; !link && !cancel.load();) {
                 const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count();
                 if (left <= 0) break;
-                if (!browser.wait(seen, static_cast<int>(left), &cancel)) continue;
+                // News is tried at once, and what is known again every two seconds.
+                browser.wait(seen, static_cast<int>((std::min<long long>)(left, 2000)), &cancel);
                 for (const auto& one : browser.found()) if (announces(one, record.deviceId)) tryAll(one.endpoints);
+                tryTyped();
             }
         }
         if (cancel.load()) return Result::cancelled;
