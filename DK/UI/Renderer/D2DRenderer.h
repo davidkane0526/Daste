@@ -54,6 +54,8 @@ class D2DRenderer {
     static constexpr std::size_t bodyBudget_=64;
     UINT_PTR bodyHits_=0,bodyMisses_=0;
 
+    // Everything that belongs to the current target.
+    void dropDrawing(){glassLight_.Reset();for(auto& icon:actionIcons_)icon={};warningIcon_.Reset();roundStroke_.Reset();clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();}
 public:
     bool initialize() {
         if(FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.ReleaseAndGetAddressOf()))) return false;
@@ -102,7 +104,14 @@ public:
     UINT_PTR resizeSkipped()const noexcept{return resizeSkipped_;}
     UINT_PTR dpiCalls()const noexcept{return dpiCalls_;}
     UINT_PTR dpiSkipped()const noexcept{return dpiSkipped_;}
-    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);glassLight_.Reset();for(auto& icon:actionIcons_)icon={};warningIcon_.Reset();roundStroke_.Reset();clearBitmaps();brush_.Reset();target_.Reset();hwndTarget_.Reset();acrylic_.reset(); }
+    void discard() { if(releasingTarget_)return;TargetGuard guard(releasingTarget_);dropDrawing();acrylic_.reset(); }
+    // For a hidden window: ensure() makes the target again on the next show.
+    void releaseHidden(bool keepGlass){
+        if(targetTransitionActive()||!target_)return;
+        if(!keepGlass){discard();return;}
+        TargetGuard guard(releasingTarget_);dropDrawing();acrylic_.releaseSurface();
+    }
+    bool hasTarget()const noexcept{return target_!=nullptr;}
     void material(bool enabled,bool dark,int mode=3){
         if(wantsAcrylic_==enabled&&dark_==dark&&materialMode_==mode)return;
         const bool sameMode=materialMode_==mode;

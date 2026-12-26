@@ -12,6 +12,12 @@ void finishActivationSample(HWND hwnd){
  const auto us=static_cast<UINT_PTR>((std::max)(1LL,(now.QuadPart-activationStart.QuadPart)*1000000/freq.QuadPart));
  SetPropW(hwnd,activationWarm?L"Daste.WarmFirstPresentUs":L"Daste.ColdFirstPresentUs",reinterpret_cast<HANDLE>(us));
 }
+// The moment a panel that opened behind the first-frame cloak reached the screen.
+void recordReveal(HWND hwnd){
+ LARGE_INTEGER now{},freq{};
+ if(!QueryPerformanceCounter(&now)||!QueryPerformanceFrequency(&freq)||freq.QuadPart<=0)return;
+ SetPropW(hwnd,L"Daste.FirstRevealUs",reinterpret_cast<HANDLE>(static_cast<UINT_PTR>((std::max)(1LL,(now.QuadPart-activationStart.QuadPart)*1000000/freq.QuadPart))));
+}
 struct PanelPaintSample {
  HWND hwnd;LARGE_INTEGER begin{},frequency{};
  explicit PanelPaintSample(HWND h):hwnd(h){QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&begin);}

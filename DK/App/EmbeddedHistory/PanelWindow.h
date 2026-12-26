@@ -175,11 +175,12 @@ void beginOpening(HWND hwnd){
  SetWindowPos(hwnd,nullptr,restingRect.left,restingRect.top+transition.offset(dk::motion::nowMs()),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
 }
 void dropFirstFrame(HWND hwnd){if(firstFrame.pending()){KillTimer(hwnd,firstFrameTimer);firstFrame.reveal();}}
+void recordReveal(HWND hwnd);
 void checkFirstFrame(HWND hwnd){
  if(!firstFrame.pending()){KillTimer(hwnd,firstFrameTimer);return;}
  firstFrame.follow(renderer.glassWindow());
  if(!renderer.glassReady()&&GetTickCount64()<firstFrameUntil)return;
- beginOpening(hwnd);dropFirstFrame(hwnd);
+ beginOpening(hwnd);dropFirstFrame(hwnd);recordReveal(hwnd);
  if(transition.active()&&!armFrame(hwnd,transitionTimer))settleTransition(hwnd);
 }
 void cancelDrag(HWND hwnd);
@@ -188,6 +189,12 @@ void parkPanel(HWND hwnd){
  resetNavigation(hwnd);
   cancelMaterialRetry(hwnd);
  searchDragging=false;if(GetCapture()==hwnd)ReleaseCapture();KillTimer(hwnd,focusDismissTimer);stopTransition(hwnd);resetMotion(hwnd);resetVisual(hwnd);resetHover(hwnd);resetCardMotion();renderer.visible(false);if(previewHost)ShowWindow(previewHost,SW_HIDE);ShowWindow(hwnd,SW_HIDE);dropFirstFrame(hwnd);
+}
+void releaseHiddenDrawing(HWND hwnd){
+ const auto release=idleRelease();
+ if(release==IdleRelease::off||busy||previewEditing||IsWindowVisible(hwnd)||!renderer.hasTarget())return;
+ renderer.releaseHidden(release==IdleRelease::surface);
+ if(!renderer.hasTarget())SetPropW(hwnd,L"Daste.IdleReleases",reinterpret_cast<HANDLE>(reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdleReleases"))+1));
 }
 void requestClose(HWND hwnd){
  if(busy||oleDragging||databaseTaskGate.occupied()||transition.closing())return;

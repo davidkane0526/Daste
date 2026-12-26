@@ -45,7 +45,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
  // Two hidden stages share one timer. After 10 s: disposable render caches
  // and a parked preview image. After 60 s: decoded card previews, which the
- // next show() decodes again with its page query.
+ // next show() decodes again with its page query, and the drawing device with
+ // its frames, which it makes again behind the first-frame cloak.
  constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000;
  ULONGLONG idleCacheSince=0;
  bool idlePreviewStage=false,idlePreviewsTrimmed=false;
@@ -61,6 +62,19 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    (void)HeapSetInformation(nullptr,HeapOptimizeResources,&info,sizeof(info));
 #endif
  }
+ // DASTE_IDLE_RELEASE, for comparisons: "off" keeps the device, "all" gives back
+ // the glass as well.
+ enum class IdleRelease { off, surface, all };
+ IdleRelease idleRelease(){
+   static const IdleRelease choice=[]{
+     wchar_t value[8]{};const DWORD n=GetEnvironmentVariableW(L"DASTE_IDLE_RELEASE",value,8);
+     if(n&&n<8&&_wcsicmp(value,L"off")==0)return IdleRelease::off;
+     return n&&n<8&&_wcsicmp(value,L"all")==0?IdleRelease::all:IdleRelease::surface;
+   }();
+   return choice;
+ }
+ // A draft keeps its panel as it is: show() brings it back without a rebuild.
+ void releaseHiddenDrawing(HWND hwnd);
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
    if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=false;return;}
@@ -70,6 +84,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    if(idlePreviewStage){
      idleCacheSince=0;idlePreviewStage=false;
      trimIdlePagePreviews();
+     releaseHiddenDrawing(hwnd);
      optimizeHeapResources();
      auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
      SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
@@ -79,8 +94,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    // Keep idleCacheSince: the preview stage counts from the same hide.
    idlePreviewStage=SetTimer(hwnd,idleCacheTimer,idlePreviewDelayMs-idleCacheDelayMs,nullptr)!=0;
    if(!idlePreviewStage)idleCacheSince=0;
-   // Keep the swap chain, material host, window and page. Only disposable
-   // render caches are released after a genuinely hidden interval.
+   // Keep the swap chain, material host, window and page for a quick reopening.
+   // Only disposable render caches are released at this stage.
    renderer.clearBitmaps();
    // A preview left open behind a hidden panel is always closed by the next
    // show(); its decoded pixels are not needed until then. Drafts never park.
