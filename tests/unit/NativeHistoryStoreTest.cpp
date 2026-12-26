@@ -253,6 +253,13 @@ static void iphoneInboxSave(const std::string& file){
   NativeHistoryRepository repo(file,true);
   const auto rows=repo.queryLayers("? from:iphone",0,10,0).second.rows;
   assert(rows.size()==1&&rows[0].summary=="D-4");
+  // A clip from an Android phone has its own source: found by it, not local.
+  IPhoneInboxItem android;assert(android.payload.add(ClipboardFormatId::unicodeText,{'A',0,'-',0,'1',0,0,0})==ClipboardPayloadStatus::ok);
+  android.source="android:%50%69%78%65%6c";android.capturedAtMs=1002;
+  assert(saveIPhoneInboxItem(store,inbox,std::move(android),true,true).outcome==IPhoneHistoryOutcome::inserted);
+  const auto fromAndroid=repo.queryLayers("? from:android",0,10,0).second.rows;
+  assert(fromAndroid.size()==1&&fromAndroid[0].summary=="A-1"&&fromAndroid[0].ownerExe=="Android · Pixel");
+  assert(repo.queryLayers("? from:local",0,10,0).second.rows.empty()&&repo.queryLayers("? from:iphone",0,10,0).second.rows.size()==1);
   // Paused capture and a text-only policy keep the clip out, as for a local copy.
   IPhoneInboxItem paused;paused.payload=p;paused.source="iphone:%44";paused.remoteEvent="s:n:8";
   assert(saveIPhoneInboxItem(store,inbox,paused,false,true).outcome==IPhoneHistoryOutcome::paused);

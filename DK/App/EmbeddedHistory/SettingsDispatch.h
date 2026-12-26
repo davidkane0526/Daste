@@ -29,6 +29,7 @@ void changeSetting(HWND hwnd,int choice){
  if(choice<0||choice>=settingCount()||busy||nativeSettingReadOnly(choice))return;
  if(settingsPage==mcpPage)mcpSetting(hwnd,choice);
  else if(settingsPage==iphoneSyncPage)iphoneSetting(hwnd,choice);
+ else if(settingsPage==androidSyncPage)androidSetting(hwnd,choice);
  else if(settingsPage==displayPage){
   if(choice==6){
    HMENU menu=CreatePopupMenu();if(!menu)return;
@@ -94,7 +95,7 @@ void changeSetting(HWND hwnd,int choice){
    else if(choice==7)goSettingsPage(hwnd,shortcutsPage);
    else if(choice==4){backgroundColor=-1;dk::panel::PanelProfile::SetProfileLong(L"DasteBackgroundColor",-1);themeMode=0;accentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteAccentColor",0);hoverAccentIndex=0;dk::panel::PanelProfile::SetProfileLong(L"DasteHoverAccent",0);glowPercent=100;dk::panel::PanelProfile::SetProfileLong(L"DasteGlowPercent",100);animationPreference=materialPreference=true;materialMode=defaultMaterial;dk::panel::PanelProfile::SetProfileLong(L"DasteMaterialMode",defaultMaterial);panelWidthPercent=100;cacheMiB=4;acrylicTint=12;systemAcrylicTint=12;systemAcrylicLuminosity=65;dk::LiquidGlass::setPersistentParameters({});resetThemeMaterial();dk::panel::PanelProfile::SetProfileLong(L"DasteAppearance",0);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimations",1);animationSpeedPercent=100;dk::motion::setAnimationSpeed(100);dk::panel::PanelProfile::SetProfileLong(L"DasteAnimationSpeed",100);dk::panel::PanelProfile::SetProfileLong(L"DasteAcrylic",1);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DasteCacheMiB",4);renderer.cacheBudget(4);applyTheme(hwnd);resizePanelWidth(hwnd);}
  }else{
-   if(choice==6)choosePanelDock(hwnd);
+   if(choice==panelPositionSetting)choosePanelDock(hwnd);
    else if(sideDock()&&choice==0)chooseSideWidth(hwnd);
    else if(sideDock()&&choice==1)toggleCardDensity(hwnd);
    else if(choice==0){const int values[]={0,360,386,440,500};panelHeightDip=nextChoice(panelHeightDip,values,5);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",panelHeightDip);resizePanelWidth(hwnd);}
@@ -104,6 +105,17 @@ void changeSetting(HWND hwnd,int choice){
      layout.stackPins=!layout.stackPins;
      dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",layout.stackPins?1:0);
      hovered=std::size_t(-1);cardActionHover=0;resetPinStack(hwnd);layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);
+   }
+   else if(choice==6){
+     HMENU menu=CreatePopupMenu();if(!menu)return;
+     const bool gpu=renderDeviceGpu();
+     AppendMenuW(menu,MF_STRING|(!gpu?MF_CHECKED:0),7270,language?L"自动：省内存（推荐）":L"Automatic: less memory (recommended)");
+     AppendMenuW(menu,MF_STRING|(gpu?MF_CHECKED:0),7271,language?L"显卡：滚动时省处理器":L"Graphics card: less processor use");
+     RECT r{};GetWindowRect(hwnd,&r);busy=true;auto selected=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+120,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
+     if((selected==7270||selected==7271)&&(selected==7271)!=gpu){
+       dk::panel::PanelProfile::SetProfileLong(L"DasteRenderDevice",selected==7271?1:0);
+       dk::display::chooseRenderDevice(selected==7271);renderer.renderDeviceChanged();refreshVisibleMaterial(hwnd);
+     }
    }
    else if(choice==2){panelWidthPercent=100;panelHeightDip=0;cardWidthDip=220;uiScalePercent=100;layout.stackPins=true;dk::panel::PanelProfile::SetProfileLong(L"DastePinnedStack",1);resetPinStack(hwnd);dk::panel::PanelProfile::SetProfileLong(L"DasteUiScale",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelWidth",100);dk::panel::PanelProfile::SetProfileLong(L"DastePanelHeight",0);dk::panel::PanelProfile::SetProfileLong(L"DasteCardWidth",220);sideWidthDip=dk::sideWidthDefault;cardDensity=0;dk::panel::PanelProfile::SetProfileLong(L"DasteSideWidth",sideWidthDip);dk::panel::PanelProfile::SetProfileLong(L"DasteCardDensity",0);applyPanelLayout();renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));resizePanelWidth(hwnd);}
  }
@@ -119,7 +131,6 @@ void selectSettings(HWND hwnd){
 }
 // The side panel lists settings in one column. Its layout page starts with the
 // position picker, which is the last setting everywhere else.
-constexpr int panelPositionSetting=6;
 bool sidePickerPage(){return sideDock()&&settingsPage==layoutPage;}
 int settingSlot(int i){return !sidePickerPage()?i:i==panelPositionSetting?0:i+1;}
 int settingAtSlot(int slot){return !sidePickerPage()?slot:slot==0?panelPositionSetting:slot-1;}
@@ -139,6 +150,7 @@ std::wstring settingValue(int i){
  auto on=[](bool b){return tr(b?L"On":L"Off");};
  if(settingsPage==mcpPage)return mcpSettingValue(i);
  if(settingsPage==iphoneSyncPage)return iphoneSettingValue(i);
+ if(settingsPage==androidSyncPage)return androidSettingValue(i);
  if(settingsPage>=syncPage)return syncSettingValue(i);
  if(settingsPage>=capturePage)return advancedValue(i);
  if(settingsPage==appearancePage){
@@ -163,7 +175,7 @@ std::wstring settingValue(int i){
    if(sideDock()&&i==0)return std::to_wstring(sideWidthDip)+L" DIP";
    if(sideDock()&&i==1)return tr(cardDensity?L"Compact cards":L"Roomy cards");
    if(sideDock()&&i==5)return tr(L"Single-line rows");
-   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(layoutExtent(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");}
+   switch(i){case 0:return panelHeightDip?std::to_wstring(panelHeightDip)+L" DIP":std::wstring(tr(L"Auto: one third of screen"));case 1:return std::to_wstring(cardWidthDip)+L" DIP";case 2:return tr(L"Restore default dimensions");case 3:return std::to_wstring(uiScalePercent)+L"%";case 4:return std::to_wstring(panel?layout.visible(layoutExtent(panel)):0);case 5:return tr(layout.stackPins?L"Depth stack":L"Classic tiles");case 6:return tr(renderDeviceGpu()?L"Graphics card":L"Automatic");}
  }
  return {};
 }

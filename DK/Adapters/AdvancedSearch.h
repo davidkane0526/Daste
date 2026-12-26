@@ -7,7 +7,7 @@ struct AdvancedSearch {
  bool active=false,valid=true,favorite=false,pinned=false;
  int kind=0;
  std::string app;
- // Sync source: "local" (copied on this PC), "iphone", "sync" (any paired
+ // Sync source: "local" (copied on this PC), "iphone", "android", "sync" (any paired
  // PC) or "sync:<device id prefix>" (one paired PC). Empty means any source.
  std::string from;
  std::vector<std::string> terms;
@@ -44,7 +44,7 @@ inline AdvancedSearch parseAdvancedSearch(std::string_view input){
   }else if(!literal&&lower.rfind("from:",0)==0){
    if(!q.from.empty()||token.size()<=5)return fail();
    auto v=lower.substr(5);
-   if(v=="local"||v=="iphone"||v=="sync")q.from=v;
+   if(v=="local"||v=="iphone"||v=="android"||v=="sync")q.from=v;
    else if(v.rfind("sync:",0)==0&&v.size()>5&&v.size()<=5+64){
     for(unsigned char c:v.substr(5))if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'))return fail();
     q.from=v;

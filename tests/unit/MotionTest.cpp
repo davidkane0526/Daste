@@ -1,5 +1,6 @@
 #include "MotionCurves.h"
 #include "CardMotion.h"
+#include "FramePacer.h"
 #include <cassert>
 #include <cmath>
 using namespace dk::motion;
@@ -49,4 +50,17 @@ int main(){
  off.hover(4,0);assert(off.hoverWeight(3)==0.f&&off.hoverWeight(4)==1.f);
  // A long stall (window hidden, debugger) finishes instead of exploding.
  CardMotion stall;stall.displace(1,500.f,0.f,0);stall.advance(10000);stall.advance(20000);assert(stall.offsetX(1)>=0.f&&stall.offsetX(1)<500.f);
+ // Dynamic refresh rate of software drawing. Cheap frames keep the display rate.
+ const double fast=1000./144.;auto painted=[](FramePacer& p,double period,double moved){int n=0;for(int i=0;i<288;++i)n+=p.due(1000.+i*period,period,moved,false);return n;};
+ FramePacer cheap;cheap.cost(3.);assert(painted(cheap,fast,20.)==288);
+ // A frame that costs more than a core at 144 Hz is painted at 72, never below 60.
+ FramePacer dear;dear.cost(19.);assert(dear.divisor(fast)==2&&painted(dear,fast,20.)==144);
+ FramePacer sixty;sixty.cost(19.);assert(sixty.divisor(1000./60.)==1&&painted(sixty,1000./60.,20.)==288);
+ // Movement below a pixel is painted about 30 times a second; other animations are not held back.
+ FramePacer slowScroll;slowScroll.cost(3.);const int calm=painted(slowScroll,1000./60.,.2);assert(calm>=140&&calm<=148);
+ FramePacer hover;hover.cost(3.);assert(painted(hover,1000./60.,-1.)==288);
+ // The final state is always painted, and so is the first frame after a rest.
+ FramePacer last;last.cost(50.);assert(last.due(0.,fast,20.,false)&&!last.due(1.,fast,20.,false)&&last.due(2.,fast,0.,true));assert(last.due(500.,fast,0.,false));
+ // Going back to the full rate needs room to spare.
+ FramePacer edge;edge.cost(8.);assert(edge.divisor(fast)==2);for(int i=0;i<40;++i)edge.cost(6.);assert(edge.divisor(fast)==2);for(int i=0;i<40;++i)edge.cost(5.);assert(edge.divisor(fast)==1);
 }

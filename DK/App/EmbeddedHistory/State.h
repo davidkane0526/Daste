@@ -45,7 +45,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
  constexpr UINT_PTR frameRecoveryTimer=519,idleCacheTimer=520;
  // Two hidden stages share one timer. After 10 s: disposable render caches
  // and a parked preview image. After 60 s: decoded card previews, which the
- // next show() decodes again with its page query.
+ // next show() decodes again with its page query, and the drawing device with
+ // its frames, which it makes again behind the first-frame cloak.
  constexpr UINT idleCacheDelayMs=10000,idlePreviewDelayMs=60000;
  ULONGLONG idleCacheSince=0;
  bool idlePreviewStage=false,idlePreviewsTrimmed=false;
@@ -61,6 +62,16 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    (void)HeapSetInformation(nullptr,HeapOptimizeResources,&info,sizeof(info));
 #endif
  }
+ // DASTE_IDLE_RELEASE=off keeps the device, for comparisons.
+ bool idleReleaseAllowed(){
+   static const bool allowed=[]{
+     wchar_t value[8]{};const DWORD n=GetEnvironmentVariableW(L"DASTE_IDLE_RELEASE",value,8);
+     return !(n&&n<8&&_wcsicmp(value,L"off")==0);
+   }();
+   return allowed;
+ }
+ // A draft keeps its panel as it is: show() brings it back without a rebuild.
+ void releaseHiddenDrawing(HWND hwnd);
  void trimIdleCache(HWND hwnd){
    KillTimer(hwnd,idleCacheTimer);
    if(IsWindowVisible(hwnd)||!idleCacheSince){idleCacheSince=0;idlePreviewStage=false;return;}
@@ -70,6 +81,7 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    if(idlePreviewStage){
      idleCacheSince=0;idlePreviewStage=false;
      trimIdlePagePreviews();
+     releaseHiddenDrawing(hwnd);
      optimizeHeapResources();
      auto trims=reinterpret_cast<UINT_PTR>(GetPropW(hwnd,L"Daste.IdlePreviewTrims"));
      SetPropW(hwnd,L"Daste.IdlePreviewTrims",reinterpret_cast<HANDLE>(trims+1));
@@ -79,8 +91,8 @@ constexpr UINT_PTR animationTimer=501,transitionTimer=502,hoverTimer=503,visualT
    // Keep idleCacheSince: the preview stage counts from the same hide.
    idlePreviewStage=SetTimer(hwnd,idleCacheTimer,idlePreviewDelayMs-idleCacheDelayMs,nullptr)!=0;
    if(!idlePreviewStage)idleCacheSince=0;
-   // Keep the swap chain, material host, window and page. Only disposable
-   // render caches are released after a genuinely hidden interval.
+   // Keep the swap chain, material host, window and page for a quick reopening.
+   // Only disposable render caches are released at this stage.
    renderer.clearBitmaps();
    // A preview left open behind a hidden panel is always closed by the next
    // show(); its decoded pixels are not needed until then. Drafts never park.
@@ -130,10 +142,10 @@ constexpr int defaultMaterial=3; // Windows Desktop Acrylic.
 int materialMode=defaultMaterial;
 long backgroundColor=-1; // RGB, or -1 to follow the current theme.
 // SettingsPage is declared in EmbeddedPanelApi.h.
-const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync"};
+const wchar_t* const settingsTabs[]={L"Appearance",L"Layout",L"History",L"System",L"Capture",L"Paste",L"Shortcuts",L"Statistics",L"Advanced",L"Filters",L"Tools",L"Shortcut behavior",L"Panel behavior",L"Device sync",L"Pairing preparation",L"Sync details",L"Display and HDR",L"AI connection (MCP)",L"iPhone sync",L"Android sync"};
 constexpr int publicSettingsPages[]={appearancePage,layoutPage,historyPage,systemPage,capturePage,pastePage,shortcutsPage,statsPage,enginePage,filtersPage,toolsPage,hotkeyDetailsPage,behaviorPage,syncPage,displayPage,mcpPage};
 constexpr int publicSettingsCount=static_cast<int>(std::size(publicSettingsPages));
-int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage||page==iphoneSyncPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
+int settingsCategoryIndex(int page){if(page==syncDevicesPage||page==syncDetailsPage||page==iphoneSyncPage||page==androidSyncPage)page=syncPage;for(int i=0;i<publicSettingsCount;++i)if(publicSettingsPages[i]==page)return i;return 0;}
 dk::core::SyncSetup syncSetup;
 std::wstring syncLocalName;
 int settingsSelection=0,settingsPage=appearancePage;
@@ -200,7 +212,10 @@ constexpr const wchar_t* accentNames[]={L"Orange",L"Amber",L"Blue",L"Teal",L"Vio
 // 1..6 reuse accentColors. Glow strength scales both card halos.
 int hoverAccentIndex=0,glowPercent=100;
 constexpr const wchar_t* hoverAccentNames[]={L"White",L"Orange",L"Amber",L"Blue",L"Teal",L"Violet",L"Pink"};
-int settingCount(){return settingsPage==layoutPage?7:8;}
+constexpr int panelPositionSetting=7;
+int settingCount(){return 8;}
+// 0 automatic: software drawing for SDR, the GPU for HDR; 1 always the GPU.
+bool renderDeviceGpu(){return dk::panel::PanelProfile::GetProfileLong(L"DasteRenderDevice",0)==1;}
 dk::app::McpSharing mcpState()noexcept{
  const auto* session=dk::panel::boundHost?dk::panel::boundHost->mcpSession():nullptr;
  return session?session->state():dk::app::McpSharing::restricted;
@@ -208,9 +223,11 @@ dk::app::McpSharing mcpState()noexcept{
 bool syncReadOnly(int i);
 bool mcpHttpActive();
 bool iphoneSyncReadOnly(int i);
+bool androidSyncReadOnly(int i);
 bool nativeSettingSupported(int){return true;}
 bool nativeSettingReadOnly(int i){
  if(settingsPage==iphoneSyncPage)return iphoneSyncReadOnly(i);
+ if(settingsPage==androidSyncPage)return androidSyncReadOnly(i);
  if(settingsPage==mcpPage)return (i==6&&mcpHttpActive())||
     ((i==0||i==2||i==3||i==4||i==6)&&mcpState()==dk::app::McpSharing::restricted);
  if(syncReadOnly(i))return true;
@@ -221,7 +238,7 @@ bool nativeSettingReadOnly(int i){
         (settingsPage==systemPage&&i==6&&!dk::panel::services().allowsPersistentNativeSync());
 }
 int settingBank(){return (settingsCategoryIndex(settingsPage)/4)*4;}
-bool privateSyncPage(){return settingsPage==syncDevicesPage||settingsPage==syncDetailsPage||settingsPage==iphoneSyncPage;}
+bool privateSyncPage(){return settingsPage==syncDevicesPage||settingsPage==syncDetailsPage||settingsPage==iphoneSyncPage||settingsPage==androidSyncPage;}
 int settingTabCount(){return privateSyncPage()?1:(std::min)(4,publicSettingsCount-settingBank());}
 int settingTabPage(int i){return privateSyncPage()?settingsPage:publicSettingsPages[settingBank()+i];}
 int activeSettingTab(){return privateSyncPage()?0:settingsCategoryIndex(settingsPage)-settingBank();}

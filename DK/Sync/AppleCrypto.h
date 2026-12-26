@@ -36,6 +36,23 @@ std::optional<Bytes> hkdfSha512(
     std::span<const std::uint8_t> info,
     std::size_t outLen) noexcept;
 
+std::optional<Bytes> hkdfExpandSha256(
+    std::span<const std::uint8_t, 32> prk,
+    std::span<const std::uint8_t> info,
+    std::size_t outLen) noexcept;
+
+// AES-128-GCM (ciphertext || 16-byte tag).
+std::optional<Bytes> aes128GcmEncrypt(
+    std::span<const std::uint8_t, 16> key,
+    std::span<const std::uint8_t, 12> nonce,
+    std::span<const std::uint8_t> aad,
+    std::span<const std::uint8_t> plaintext) noexcept;
+std::optional<Bytes> aes128GcmDecrypt(
+    std::span<const std::uint8_t, 16> key,
+    std::span<const std::uint8_t, 12> nonce,
+    std::span<const std::uint8_t> aad,
+    std::span<const std::uint8_t> ciphertextWithTag) noexcept;
+
 // Raw AES-CBC without PKCS#7 padding (input length must be a non-zero multiple of 16; key 16 or 32 bytes).
 std::optional<Bytes> aesCbcEncrypt(
     std::span<const std::uint8_t> key,
@@ -87,6 +104,32 @@ bool ed25519Verify(
     std::span<const std::uint8_t, 32> publicKey,
     std::span<const std::uint8_t> message,
     std::span<const std::uint8_t, 64> signature) noexcept;
+
+// SPAKE2 over edwards25519 exactly as BoringSSL's SPAKE2_CTX does it, which
+// Android uses for wireless-debugging pairing. One instance per attempt.
+class Spake2Ed25519 {
+public:
+    enum class Role { alice, bob };
+    bool init(Role role, std::span<const std::uint8_t> myName,
+              std::span<const std::uint8_t> theirName,
+              std::span<const std::uint8_t> password,
+              std::span<const std::uint8_t> fixedPrivate64 = {}) noexcept;
+    const std::array<std::uint8_t, 32>& message() const noexcept { return message_; }
+    // The 64-byte key. A wrong password gives another key, not an error.
+    std::optional<std::array<std::uint8_t, 64>> process(
+        std::span<const std::uint8_t> theirMessage) noexcept;
+    ~Spake2Ed25519();
+
+private:
+    Role role_ = Role::alice;
+    Bytes myName_;
+    Bytes theirName_;
+    std::array<std::uint8_t, 32> private_{};
+    std::array<std::uint8_t, 32> passwordScalar_{};
+    std::array<std::uint8_t, 64> passwordHash_{};
+    std::array<std::uint8_t, 32> message_{};
+    bool ready_ = false;
+};
 
 // RFC 5054 3072-bit SRP-6a with SHA-512 matching Apple Pair-Setup wire padding.
 class Srp3072Client {

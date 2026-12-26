@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include "../Services/PanelBackendAccess.h"
 #include "../Services/NativeMcpSession.h"
-namespace dk { namespace win32 { class WindowsIPhoneClipboard; } }
+namespace dk { namespace win32 { class WindowsIPhoneClipboard; class WindowsAndroidClipboard; } }
 namespace dk::panel {
 // Host owns the backend and the native shell capabilities. The
 // owner thread binds once, drains all panel work, then unbinds.
@@ -20,6 +20,12 @@ public:
  virtual bool iphoneIncludePrivacy()const noexcept{return true;}
  virtual void setIPhoneIncludePrivacy(bool)noexcept{}
  virtual void applyIPhoneSyncSettings()noexcept{}
+ virtual win32::WindowsAndroidClipboard* androidSync()const noexcept{return nullptr;}
+ virtual bool androidSyncEnabled()const noexcept{return false;}
+ virtual bool setAndroidSyncEnabled(bool)noexcept{return false;}
+ virtual bool androidIncludePrivacy()const noexcept{return true;}
+ virtual void setAndroidIncludePrivacy(bool)noexcept{}
+ virtual void applyAndroidSyncSettings()noexcept{}
  virtual bool localCaptureSettings(HWND)noexcept{return false;}
  virtual bool resetLocalCaptureFilters(HWND)noexcept{return false;}
  virtual std::wstring localCaptureSummary()noexcept{return {};}

@@ -68,6 +68,7 @@
 - `DasteLiveSaturation` / `DasteLiveSaturationDark` (0..200，默认 `100`)
 - `DasteLiveBrightness` / `DasteLiveBrightnessDark` (0..200，默认 `100`)
 - `DasteHdrPreference` (0 关闭, 1 自动[默认], 2 显式开启)
+- `DasteRenderDevice` (0 自动[默认，SDR 用软件绘制、HDR 用显卡], 1 显卡)
 - `DasteAppearance` (0 跟随系统, 1 浅色, 2 深色)
 - `DasteAnimations` (0/1), `DasteAnimationSpeed` (25..400), `DasteAccentColor` (0..5), `DasteHoverAccent` (0..6), `DasteGlowPercent` (0..200)
 

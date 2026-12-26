@@ -66,38 +66,6 @@ std::wstring phaseLabel(const dk::win32::IPhoneSyncSnapshot& snap) {
     return tx(L"Off", L"已关闭");
 }
 
-bool writeSanitizedDiagClipboard(HWND owner, const std::wstring& text) noexcept {
-    if (!OpenClipboard(owner)) return false;
-    EmptyClipboard();
-    const UINT ignore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
-    if (ignore) {
-        if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD))) {
-            if (void* p = GlobalLock(g)) {
-                *static_cast<DWORD*>(p) = 1;
-                GlobalUnlock(g);
-                if (!SetClipboardData(ignore, g)) GlobalFree(g);
-            } else {
-                GlobalFree(g);
-            }
-        }
-    }
-    bool ok = false;
-    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        if (void* dst = GlobalLock(mem)) {
-            std::memcpy(dst, text.data(), text.size() * sizeof(wchar_t));
-            static_cast<wchar_t*>(dst)[text.size()] = L'\0';
-            GlobalUnlock(mem);
-            if (SetClipboardData(CF_UNICODETEXT, mem)) ok = true;
-            else GlobalFree(mem);
-        } else {
-            GlobalFree(mem);
-        }
-    }
-    CloseClipboard();
-    return ok;
-}
-
 void launchWizard(HWND hwnd, int initialStep) {
     auto* host = dk::panel::boundHost;
     if (!host || !host->allowsPersistentNativeSync()) return;
@@ -130,6 +98,38 @@ void launchWizard(HWND hwnd, int initialStep) {
 }
 
 } // namespace
+
+bool copyDiagnosticText(HWND owner, const std::wstring& text) noexcept {
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    const UINT ignore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+    if (ignore) {
+        if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD))) {
+            if (void* p = GlobalLock(g)) {
+                *static_cast<DWORD*>(p) = 1;
+                GlobalUnlock(g);
+                if (!SetClipboardData(ignore, g)) GlobalFree(g);
+            } else {
+                GlobalFree(g);
+            }
+        }
+    }
+    bool ok = false;
+    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* dst = GlobalLock(mem)) {
+            std::memcpy(dst, text.data(), text.size() * sizeof(wchar_t));
+            static_cast<wchar_t*>(dst)[text.size()] = L'\0';
+            GlobalUnlock(mem);
+            if (SetClipboardData(CF_UNICODETEXT, mem)) ok = true;
+            else GlobalFree(mem);
+        } else {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+    return ok;
+}
 
 bool iphoneSyncReadOnly(int i) {
     if (!dk::panel::boundHost || !dk::panel::boundHost->allowsPersistentNativeSync()) return true;
@@ -419,7 +419,7 @@ void iphoneSetting(HWND hwnd, int choice) {
             for (const auto& ev : snap.recentDiagnostics) {
                 report += safeAsciiToWide(ev) + L"\r\n";
             }
-            if (writeSanitizedDiagClipboard(hwnd, report)) {
+            if (copyDiagnosticText(hwnd, report)) {
                 prompt(hwnd, tx(L"Sanitized diagnostics copied to clipboard (no keys or clip text included).",
                                 L"已复制脱敏诊断信息到剪贴板（不含密钥、设备标识或剪贴板正文）。"),
                        L"Daste", MB_OK | MB_ICONINFORMATION);

@@ -937,7 +937,8 @@ sync::apple::Bytes buildMdnsPtrQuery(std::string_view qname, bool unicastRespons
     return buildMdnsDnsQuery(qname, 12, unicastResponse);
 }
 
-std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint8_t> pkt) {
+std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint8_t> pkt, std::string_view service) {
+    const std::string serviceKey(service), instanceSuffix = "." + serviceKey;
     if (pkt.size() < 12) return {};
     auto readU16 = [&](std::size_t off) -> std::uint16_t {
         return static_cast<std::uint16_t>((static_cast<std::uint16_t>(pkt[off]) << 8) | pkt[off + 1]);
@@ -1008,7 +1009,7 @@ std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint
             std::size_t targetOff = rdataOff;
             std::string ptrTarget;
             if (parseDnsName(pkt.subspan(0, off), targetOff, ptrTarget) &&
-                nameKey == "_remotepairing._tcp.local") {
+                nameKey == serviceKey) {
                 const std::string instKey = asciiLowerTrimDot(ptrTarget);
                 ptrTargets.push_back(ptrTarget);
                 registerInstance(instKey, ptrTarget);
@@ -1019,7 +1020,7 @@ std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint
             std::string targetHost;
             if (port != 0 && parseDnsName(pkt.subspan(0, off), targetOff, targetHost)) {
                 srvMap[nameKey] = SrvEntry{rrName, targetHost, port};
-                if (nameKey.ends_with("._remotepairing._tcp.local")) {
+                if (nameKey.ends_with(instanceSuffix)) {
                     registerInstance(nameKey, rrName);
                 }
             }
@@ -1051,7 +1052,7 @@ std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint
             }
             if (ok && (!txt.identifier.empty() || !txt.authTagB64.empty())) {
                 txtMap[nameKey] = std::move(txt);
-                if (nameKey.ends_with("._remotepairing._tcp.local")) {
+                if (nameKey.ends_with(instanceSuffix)) {
                     registerInstance(nameKey, rrName);
                 }
             }

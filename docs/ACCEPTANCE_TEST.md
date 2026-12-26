@@ -513,5 +513,15 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 | 在侧边面板内编辑并保存、拖到其他程序 | NOT RUN | |
 | 多显示器、运行中切换 DPI、高对比度、屏幕阅读器 | NOT RUN | |
 
+上表在 Alpha 233 源码上执行。合并到 Alpha 236 beta 源码后重跑的项目：
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 单元测试矩阵（100 项）、`standalone_native_package` | PASS | 全部重新编译后通过 |
+| 右侧列表、↑/↓、图片预览 | PASS | 软件绘制，截图检查 |
+| 隐藏约一分钟、绘制设备释放后重新打开 | PASS | 右侧停靠，滑入并停在原位，内容完整 |
+| 布局设置（含“绘制方式”），右侧、左侧、底部切换 | PASS | 显卡绘制，立即生效并写入配置 |
+| 上表其余界面项目 | NOT RUN | 合并后未重跑 |
+
 ## Physical HDR / cross-network follow-up
 Use docs/PHYSICAL_ACCEPTANCE.md and scripts/Collect-DasteAcceptance.ps1 for numeric, privacy-preserving live evidence plus the manual data equality checks. Status remains NOT RUN until actual devices are tested.

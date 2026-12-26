@@ -58,7 +58,10 @@ struct InlineEdit {
     value.resize(static_cast<size_t>(length)+1);
     const int count=GetWindowTextW(hwnd,value.data(),length+1);value.resize(static_cast<size_t>(count));
    }
-   if(value.empty()&&s->kind!=InlineKind::number){hint=true;value=s->chinese?L"\u70b9\u51fb\u8f93\u5165":L"Enter text";}
+   if(value.empty()&&s->kind!=InlineKind::number){
+    wchar_t cue[128]{};
+    hint=true;value=SendMessageW(hwnd,EM_GETCUEBANNER,reinterpret_cast<WPARAM>(cue),128)&&cue[0]?cue:s->chinese?L"\u70b9\u51fb\u8f93\u5165":L"Enter text";
+   }
   }
   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(!hint&&IsWindowEnabled(hwnd)?s->theme.foreground:s->theme.muted));
   RECT text=r;const bool number=s->kind==InlineKind::number;

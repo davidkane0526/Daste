@@ -15,7 +15,7 @@ ctest --test-dir build/core --output-on-failure
 
 | Boundary | Windows today | macOS implementation needed | Android implementation needed |
 |---|---|---|---|
-| Capture/load | CopyThread, Win32 clipboard | NSPasteboard changeCount and native type mapping; opt-in sampling | ClipboardManager within OS-permitted focused UI/IME; no privileged background bypass |
+| Capture/load | CopyThread, Win32 clipboard | NSPasteboard changeCount and native type mapping; opt-in sampling | ClipboardManager within OS-permitted focused UI/IME; no privileged background bypass. This row is about an installed app; the route without an app is described below |
 | History | Ditto SQLite adapter | native SQLite schema adapter and immutable source IDs | app-private SQLite/Room bridge with immutable IDs |
 | Identity/trust | CNG non-exportable key, pinned Schannel | Keychain/Security framework key and certificate; pin DER SHA-256 | Android Keystore identity, platform TLS provider, exact DER pin verification |
 | Transport | Winsock and Schannel | Network.framework or audited TLS transport with verified mutual pinning | platform TLS socket/NDK adapter, verified mutual pinning and lifecycle |
@@ -26,6 +26,10 @@ ctest --test-dir build/core --output-on-failure
 Use identical bounded frame format, exact peer identity, protocol mode, event/object/sequence tuple and durable final Applied ACK semantics. Do not replace mutual TLS authentication with a mere address or shared pairing code. Unknown clipboard owners, unsupported formats or absent consent fail closed. PNG decoding needs a real bounded native decoder; the portable engine delegates it. Trust checks and receipt commits must be atomic with respect to persistent revocation, and received items must not be automatically recaptured. Do not write the system clipboard on receipt. The history port must distinguish definitively missing rows from unavailable/edited rows, and must not acknowledge a failed commit.
 
 Android NDK consumers should set `DASTE_BUILD_CORE_TESTS=OFF` before `add_subdirectory(DK/Core)` and link `Daste::Core` in a separate app adapter target, with a pinned supported NDK, libc++ C++20, arm64-v8a first; use a bundled SQLite or platform bridge, not host FindSQLite3 libraries. A standalone Android toolchain smoke build and real JNI integration are still needed. For macOS, first build the portable test suite on the host, then implement pasteboard and identity/transport adapters and verify real mutually pinned TLS. No new workflow or native mobile app is shipped by this change.
+
+## Android without an app
+
+Separate from the table above, Windows can sync text with one Android 11+ phone through the phone's own wireless debugging (see [ANDROID_WIRELESS.md](ANDROID_WIRELESS.md)). It is not a peer of the device sync protocol and shares none of its trust. Only here a helper runs as the phone's shell user and reads the clipboard in the background, and received text goes to the Windows clipboard, as with the iPhone. It starts only after the user pairs the phone and turns the switch on, checks a per-phone secret in both directions before any text, and can be removed from the phone from the settings page.
 
 ## Acceptance gates
 

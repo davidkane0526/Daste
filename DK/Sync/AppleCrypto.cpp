@@ -1147,6 +1147,96 @@ std::optional<Bytes> hkdfSha512(
     return okm;
 }
 
+std::optional<Bytes> hkdfExpandSha256(
+    std::span<const std::uint8_t, 32> prk,
+    std::span<const std::uint8_t> info,
+    std::size_t outLen) noexcept {
+    if (outLen == 0 || outLen > 255 * 32) return std::nullopt;
+    Bytes okm, input;
+    std::array<std::uint8_t, 32> prev{};
+    for (std::uint8_t counter = 1; okm.size() < outLen; ++counter) {
+        input.clear();
+        if (counter > 1) input.insert(input.end(), prev.begin(), prev.end());
+        input.insert(input.end(), info.begin(), info.end());
+        input.push_back(counter);
+        const auto block = hmacSha256(prk, input);
+        secureZero(input);
+        if (!block) {
+            secureZero(okm);
+            return std::nullopt;
+        }
+        prev = *block;
+        okm.insert(okm.end(), prev.begin(),
+                   prev.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(prev.size(), outLen - okm.size())));
+    }
+    secureZero(prev);
+    return okm;
+}
+
+namespace {
+constexpr std::size_t kGcmTag = 16;
+
+std::optional<Bytes> aes128Gcm(
+    bool encrypt,
+    std::span<const std::uint8_t, 16> key,
+    std::span<const std::uint8_t, 12> nonce,
+    std::span<const std::uint8_t> aad,
+    std::span<const std::uint8_t> input) noexcept {
+    if (!encrypt && input.size() < kGcmTag) return std::nullopt;
+    AlgHandle alg(BCRYPT_AES_ALGORITHM, 0);
+    if (!alg.h) return std::nullopt;
+    if (BCryptSetProperty(alg.h, BCRYPT_CHAINING_MODE,
+                          reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
+                          sizeof(BCRYPT_CHAIN_MODE_GCM), 0) != 0) {
+        return std::nullopt;
+    }
+    KeyHandle hKey;
+    if (BCryptGenerateSymmetricKey(alg.h, &hKey.h, nullptr, 0,
+                                   const_cast<PUCHAR>(key.data()),
+                                   static_cast<ULONG>(key.size()), 0) != 0) {
+        return std::nullopt;
+    }
+    const std::size_t textSize = encrypt ? input.size() : input.size() - kGcmTag;
+    std::array<std::uint8_t, kGcmTag> tag{};
+    if (!encrypt) std::copy(input.end() - kGcmTag, input.end(), tag.begin());
+    BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
+    BCRYPT_INIT_AUTH_MODE_INFO(info);
+    info.pbNonce = const_cast<PUCHAR>(nonce.data());
+    info.cbNonce = static_cast<ULONG>(nonce.size());
+    info.pbAuthData = aad.empty() ? nullptr : const_cast<PUCHAR>(aad.data());
+    info.cbAuthData = static_cast<ULONG>(aad.size());
+    info.pbTag = tag.data();
+    info.cbTag = static_cast<ULONG>(tag.size());
+    Bytes out(encrypt ? textSize + kGcmTag : textSize);
+    ULONG written = 0;
+    const auto crypt = encrypt ? BCryptEncrypt : BCryptDecrypt;
+    if (crypt(hKey.h, const_cast<PUCHAR>(input.data()), static_cast<ULONG>(textSize), &info,
+              nullptr, 0, out.data(), static_cast<ULONG>(textSize), &written, 0) != 0 ||
+        written != textSize) {
+        secureZero(out);
+        return std::nullopt;
+    }
+    if (encrypt) std::copy(tag.begin(), tag.end(), out.end() - kGcmTag);
+    return out;
+}
+} // namespace
+
+std::optional<Bytes> aes128GcmEncrypt(
+    std::span<const std::uint8_t, 16> key,
+    std::span<const std::uint8_t, 12> nonce,
+    std::span<const std::uint8_t> aad,
+    std::span<const std::uint8_t> plaintext) noexcept {
+    return aes128Gcm(true, key, nonce, aad, plaintext);
+}
+
+std::optional<Bytes> aes128GcmDecrypt(
+    std::span<const std::uint8_t, 16> key,
+    std::span<const std::uint8_t, 12> nonce,
+    std::span<const std::uint8_t> aad,
+    std::span<const std::uint8_t> ciphertextWithTag) noexcept {
+    return aes128Gcm(false, key, nonce, aad, ciphertextWithTag);
+}
+
 std::optional<Bytes> aesCbcEncrypt(
     std::span<const std::uint8_t> key,
     std::span<const std::uint8_t, 16> iv,
@@ -1417,6 +1507,129 @@ bool ed25519Verify(
 }
 
 // ---------------- SRP-3072 Client & Server ----------------
+
+namespace {
+// BoringSSL's M and N: SHA-256 of "edwards25519 point generation seed (M)" and
+// "(N)", read as points. RFC 9382 later chose others for this curve. These are
+// not in the prime-order group, which is why the password scalar is adjusted.
+constexpr std::array<std::uint8_t, 32> kSpakeM{
+    0x5a, 0xda, 0x7e, 0x4b, 0xf6, 0xdd, 0xd9, 0xad, 0xb6, 0x62, 0x6d, 0x32, 0x13, 0x1c, 0x6b, 0x5c,
+    0x51, 0xa1, 0xe3, 0x47, 0xa3, 0x47, 0x8f, 0x53, 0xcf, 0xcf, 0x44, 0x1b, 0x88, 0xee, 0xd1, 0x2e};
+constexpr std::array<std::uint8_t, 32> kSpakeN{
+    0x10, 0xe3, 0xdf, 0x0a, 0xe3, 0x7d, 0x8e, 0x7a, 0x99, 0xb5, 0xfe, 0x74, 0xb4, 0x46, 0x72, 0x10,
+    0x3d, 0xbd, 0xdc, 0xbd, 0x06, 0xaf, 0x68, 0x0d, 0x71, 0x32, 0x9a, 0x11, 0x69, 0x3b, 0xc7, 0x78};
+
+void edNegate(EdPoint& p) noexcept {
+    gfSub(p.x, gfZero, p.x);
+    gfSub(p.t, gfZero, p.t);
+}
+
+bool edUnpack(EdPoint& r, const std::uint8_t* p) noexcept {
+    if (!edUnpackNeg(r, p)) return false;
+    edNegate(r);
+    return true;
+}
+} // namespace
+
+bool Spake2Ed25519::init(
+    Role role, std::span<const std::uint8_t> myName, std::span<const std::uint8_t> theirName,
+    std::span<const std::uint8_t> password, std::span<const std::uint8_t> fixedPrivate64) noexcept {
+    ready_ = false;
+    role_ = role;
+    myName_.assign(myName.begin(), myName.end());
+    theirName_.assign(theirName.begin(), theirName.end());
+
+    std::array<std::uint8_t, 64> secret{};
+    if (fixedPrivate64.empty()) {
+        if (!randomBytes(secret)) return false;
+    } else {
+        if (fixedPrivate64.size() != secret.size()) return false;
+        std::copy(fixedPrivate64.begin(), fixedPrivate64.end(), secret.begin());
+    }
+    modL(private_.data(), secret.data());
+    secureZero(secret);
+    // Multiplying by the cofactor removes any small-order part of the reply.
+    unsigned carry = 0;
+    for (auto& b : private_) {
+        const unsigned v = (static_cast<unsigned>(b) << 3) | carry;
+        b = static_cast<std::uint8_t>(v);
+        carry = v >> 8;
+    }
+
+    const auto hash = sha512(password);
+    if (!hash) return false;
+    passwordHash_ = *hash;
+    modL(passwordScalar_.data(), passwordHash_.data());
+    // BoringSSL compatibility: add multiples of the group order until the low
+    // three bits are zero, without branching on the password.
+    std::array<std::uint32_t, 33> multiple{};
+    for (std::size_t i = 0; i < 32; ++i) multiple[i] = static_cast<std::uint32_t>(kEdL[i]);
+    for (unsigned bit = 0; bit < 3; ++bit) {
+        const std::uint32_t mask = 0u - ((passwordScalar_[0] >> bit) & 1u);
+        std::uint32_t c = 0;
+        for (std::size_t i = 0; i < 32; ++i) {
+            c += passwordScalar_[i] + (multiple[i] & mask);
+            passwordScalar_[i] = static_cast<std::uint8_t>(c);
+            c >>= 8;
+        }
+        c = 0;
+        for (std::size_t i = 0; i < 32; ++i) {
+            c += multiple[i] * 2;
+            multiple[i] = c & 0xff;
+            c >>= 8;
+        }
+    }
+
+    EdPoint point{}, base{}, mask{};
+    edScalarMultBase(point, private_.data());
+    if (!edUnpack(base, role == Role::alice ? kSpakeM.data() : kSpakeN.data())) return false;
+    edScalarMult(mask, base, passwordScalar_.data());
+    edAdd(point, mask);
+    edPack(message_.data(), point);
+    ready_ = true;
+    return true;
+}
+
+std::optional<std::array<std::uint8_t, 64>> Spake2Ed25519::process(
+    std::span<const std::uint8_t> theirMessage) noexcept {
+    if (!ready_ || theirMessage.size() != 32) return std::nullopt;
+    ready_ = false;
+    // With -Q* unpacked: -(Q* - w*N) = -Q* + w*N, so the sign is fixed at the end.
+    EdPoint point{}, base{}, mask{}, shared{};
+    if (!edUnpackNeg(point, theirMessage.data())) return std::nullopt;
+    if (!edUnpack(base, role_ == Role::alice ? kSpakeN.data() : kSpakeM.data())) return std::nullopt;
+    edScalarMult(mask, base, passwordScalar_.data());
+    edAdd(point, mask);
+    edScalarMult(shared, point, private_.data());
+    edNegate(shared);
+    std::array<std::uint8_t, 32> sharedBytes{};
+    edPack(sharedBytes.data(), shared);
+
+    Bytes transcript;
+    const auto add = [&](std::span<const std::uint8_t> part) {
+        std::array<std::uint8_t, 8> size{};
+        storeLe64(size.data(), part.size());
+        transcript.insert(transcript.end(), size.begin(), size.end());
+        transcript.insert(transcript.end(), part.begin(), part.end());
+    };
+    const bool alice = role_ == Role::alice;
+    add(alice ? std::span<const std::uint8_t>(myName_) : theirName_);
+    add(alice ? std::span<const std::uint8_t>(theirName_) : myName_);
+    add(alice ? std::span<const std::uint8_t>(message_) : theirMessage);
+    add(alice ? theirMessage : std::span<const std::uint8_t>(message_));
+    add(sharedBytes);
+    add(passwordHash_);
+    const auto key = sha512(transcript);
+    secureZero(transcript);
+    secureZero(sharedBytes);
+    return key;
+}
+
+Spake2Ed25519::~Spake2Ed25519() {
+    secureZero(private_);
+    secureZero(passwordScalar_);
+    secureZero(passwordHash_);
+}
 
 bool Srp3072Client::init(
     std::string_view username, std::string_view password,

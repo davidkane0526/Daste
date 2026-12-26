@@ -116,7 +116,9 @@ bool hasCoreDeviceServices(const sync::apple::RsdHandshakeResult& rsd) noexcept;
 IPhoneEnvironmentCheck probeIPhoneEnvironment() noexcept;
 
 sync::apple::Bytes buildMdnsPtrQuery(std::string_view qname, bool unicastResponse = true);
-std::vector<MdnsParsedService> parseMdnsResponsePacket(std::span<const std::uint8_t> pkt);
+// `service` in lower case, without a final dot. Android phones announce others.
+std::vector<MdnsParsedService> parseMdnsResponsePacket(
+    std::span<const std::uint8_t> pkt, std::string_view service = "_remotepairing._tcp.local");
 
 std::optional<IPhoneEndpoint> parseIPhoneEndpoint(
     std::string_view text, std::uint16_t defaultPort = 49152) noexcept;

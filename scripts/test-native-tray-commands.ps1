@@ -300,7 +300,7 @@ function Select-Tray([int]$command){
  if($owner -eq [IntPtr]::Zero){throw 'Native tray owner missing'}
  $script:trayOwner=$owner
  $serial=[DasteTrayFixture]::GetProp($owner,'Daste.TrayDispatchSerial')
- $order=@(1,2,4,5,11,14,15,8,18,17,9,10,3)
+ $order=@(1,2,4,5,11,14,15,8,18,20,17,9,10,3)
  $index=[Array]::IndexOf($order,$command);if($index -lt 0){throw "Unknown tray command $command"}
  $shell=[DasteTrayFixture]::Window($pidUnderTest,'Daste.NativeHost.Message.1','',0,$false)
  if($shell -eq [IntPtr]::Zero){throw 'Native shell missing'}
@@ -778,7 +778,42 @@ function Acknowledge-Dialog([string]$contains){
  if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
 }
-$aboutVersion='Daste Alpha 233'
+$aboutVersion='Daste Alpha 236'
+# What the user would see, kept with the other results of this run.
+function Save-Picture([IntPtr]$window,[string]$name){
+ Add-Type -AssemblyName System.Drawing
+ if(-not ('DasteWindowRect' -as [type])){
+  Add-Type -TypeDefinition @'
+using System;using System.Runtime.InteropServices;
+public static class DasteWindowRect {
+ [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect r);
+ public static Rect Get(IntPtr h){Rect r;GetWindowRect(h,out r);return r;}
+}
+'@
+ }
+ Start-Sleep -Milliseconds 700 # let animations and the first frame finish
+ $r=[DasteWindowRect]::Get($window)
+ $bitmap=[Drawing.Bitmap]::new([Math]::Max(1,$r.Right-$r.Left),[Math]::Max(1,$r.Bottom-$r.Top))
+ $graphics=[Drawing.Graphics]::FromImage($bitmap)
+ try{
+  $graphics.CopyFromScreen($r.Left,$r.Top,0,0,$bitmap.Size)
+  $bitmap.Save((Join-Path $Output $name),[Drawing.Imaging.ImageFormat]::Png)
+ }finally{$graphics.Dispose();$bitmap.Dispose()}
+}
+function Test-AndroidSettings {
+ $page=Settings-Page 20 'Android settings'
+ Save-Picture $page 'android-settings.png'
+ foreach($key in @(0x27,0x0d)){if(-not [DasteTrayFixture]::Key($page,$key)){throw 'Android settings key failed'}}
+ $dialog=Wait-For {$h=Window '#32770' '' 2970;if($h -ne [IntPtr]::Zero){$h}} 'Android setup window'
+ Save-Picture $dialog 'android-setup.png'
+ if(-not [DasteTrayFixture]::Click($dialog,2970)){throw 'Android code button missing'}
+ # An empty code is refused in the window itself, without looking for a phone.
+ [void](Wait-For {[DasteTrayFixture]::DialogText($dialog) -match 'six digits|6 \u4f4d\u914d'} 'Android code check')
+ if(-not [DasteTrayFixture]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)){throw 'Android setup close failed'}
+ [void](Wait-For {-not [DasteTrayFixture]::IsWindow($dialog)} 'Android setup closed')
+ Note 'Android settings page and setup window opened, checked and closed; no phone involved'
+}
 function Decline-About {
  $h=Wait-For {
   $d=[DasteTrayFixture]::FindDialog($pidUnderTest,'Daste',7,$aboutVersion)
@@ -1003,6 +1038,8 @@ try{
  Test-McpSettings
  Select-Tray 18
  [void](Settings-Page 19 'iPhone settings')
+ Select-Tray 20
+ Test-AndroidSettings
  Select-Tray 9
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.UpdateView') -eq [IntPtr]2){$true}} 'update page')
  [void](Wait-For {$h=Panel;if($h -ne [IntPtr]::Zero -and [DasteTrayFixture]::GetProp($h,'Daste.RemoteManualRequested') -eq [IntPtr]1){$true}} 'manual update request')
