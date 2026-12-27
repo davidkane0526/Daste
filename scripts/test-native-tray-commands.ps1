@@ -778,7 +778,7 @@ function Acknowledge-Dialog([string]$contains){
  if(-not [DasteTrayFixture]::Acknowledge($h)){throw "Acknowledgement failed: $contains"}
  [void](Wait-For { -not [DasteTrayFixture]::IsWindow($h) } "acknowledgement [$contains] closed")
 }
-$aboutVersion='Daste Alpha 239'
+$aboutVersion='Daste Alpha 240'
 # What the user would see, kept with the other results of this run.
 function Save-Picture([IntPtr]$window,[string]$name){
  Add-Type -AssemblyName System.Drawing
