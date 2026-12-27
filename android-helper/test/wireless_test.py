@@ -200,7 +200,7 @@ def run(program, state):
     assert shell("id -u") == "0"
     result = daste.once("enroll", reach(port), state)
     assert result and result[0].startswith("connected ") and len(result) == 1, result
-    folder = shell("ls -d /data/local/tmp/daste-????????")
+    folder = shell("ls -d /data/local/tmp/daste-" + "[0-9a-f]" * 8)
     assert re.fullmatch(r"/data/local/tmp/daste-[0-9a-f]{8}", folder), folder
     shell(f"chown -R 0:0 {folder}")  # what Daste before Alpha 241 left behind
     process, lines = daste.sync(reach(port))
