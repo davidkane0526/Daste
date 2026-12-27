@@ -38,8 +38,9 @@ def shell(command):
     return adb("shell", command, check=False)
 
 
-def tool(name, *arguments):
-    return shell(f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.{name} " + " ".join(arguments))
+def tool(name, *arguments, user=""):
+    command = f"CLASSPATH={TOOLS} app_process /system/bin daste.clip.{name} " + " ".join(arguments)
+    return shell(f"su {user} sh -c '{command}'" if user else command)
 
 
 def show_blocked_copy():
@@ -195,7 +196,26 @@ def run(program, state):
     assert result[0].startswith("paired adb-"), result
     passed("pairs", result[0].split(" ")[1][:4] + "…")
 
-    # From here on as on a phone: adbd is the shell user.
+    # A rooted phone: adbd itself is root, and so is all that Daste writes.
+    assert shell("id -u") == "0"
+    result = daste.once("enroll", reach(port), state)
+    assert result and result[0].startswith("connected ") and len(result) == 1, result
+    folder = shell("ls -d /data/local/tmp/daste-????????")
+    assert re.fullmatch(r"/data/local/tmp/daste-[0-9a-f]{8}", folder), folder
+    shell(f"chown -R 0:0 {folder}")  # what Daste before Alpha 241 left behind
+    process, lines = daste.sync(reach(port))
+    seen = expect(lines, "info uid")
+    assert seen == "info uid 2000", seen
+    tool("OtherProgram", "copy", b"rooted".hex(), user="2000")
+    expect(lines, "clip 0 " + b"rooted".hex())
+    process.stdin.write(b"to a rooted phone".hex() + "\n")
+    assert expect(lines, "stored").endswith(" 0")
+    assert "clip:" + b"to a rooted phone".hex() in tool("OtherProgram", "read", user="2000").splitlines()
+    process.kill()
+    assert shell(f"stat -c %u {folder} {folder}/secret {folder}/daste-clip.jar").split() == ["2000"] * 3
+    passed("adbd running as root, also with files of an older Daste")
+
+    # From here on as on other phones: adbd is the shell user.
     adb("unroot")
     time.sleep(4)
     adb("wait-for-device")

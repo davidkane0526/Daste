@@ -30,6 +30,13 @@ bool valid(const PhoneIdentity& identity) {
     return identity.folder.size() == 8 && identity.folder.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+// On a rooted phone adbd may run as root, and then all we write is root's. The
+// helper gives root up, because the clipboard wants the shell user, and could
+// not read its own secret. Also repairs folders of Daste before Alpha 241.
+std::string shellOwns(const std::string& folder) {
+    return "if [ \"$(id -u)\" = 0 ]; then chown -hR 2000:2000 " + folder + "; fi";
+}
+
 std::string stopCommand(const std::string& folder) {
     // The pid file may be stale, so the process must also carry our name and folder.
     return "p=$(cat " + folder + "/pid 2>/dev/null); case \"$p\" in ''|*[!0-9]*) ;; *) "
@@ -72,7 +79,7 @@ bool AndroidClipSession::enroll(AdbConnection& adb, const PhoneIdentity& identit
     const auto folder = folderOf(identity);
     // Through stdin: other shell programs on the phone can read command lines.
     auto secret = hex(identity.secret);
-    const auto done = adb.shell("umask 077; mkdir -p " + folder + " && chmod 700 " + folder + " && cat >" + folder + "/secret", bytes(secret));
+    const auto done = adb.shell("umask 077; mkdir -p " + folder + " && chmod 700 " + folder + " && cat >" + folder + "/secret && " + shellOwns(folder), bytes(secret));
     std::fill(secret.begin(), secret.end(), '\0');
     return done && done->exitCode == 0;
 }
@@ -192,7 +199,8 @@ std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb,
     };
     // In the background it survives a lost connection. The phone's own command
     // may end before the helper listens.
-    const auto started = adb.shell(stopCommand(folder) + "; cd " + folder + "; CLASSPATH=" + jar + " setsid" + run +
+    const auto prepare = stopCommand(folder) + "; rm -f " + log + "; " + shellOwns(folder);
+    const auto started = adb.shell(prepare + "; cd " + folder + "; CLASSPATH=" + jar + " setsid" + run +
                                    " </dev/null >" + log + " 2>&1 &");
     if (!started) return fail(SessionFailure::connectionLost);
     if (auto session = waitFor({})) return session;
@@ -208,7 +216,7 @@ std::unique_ptr<AndroidClipSession> AndroidClipSession::open(AdbConnection& adb,
     // Some systems end what a finished shell leaves behind, so keep the shell.
     reached = false;
     if (adb.alive()) {
-        const auto stopped = adb.shell(stopCommand(folder));
+        const auto stopped = adb.shell(prepare);
         auto keeper = stopped ? adb.open("shell,v2,raw:cd " + folder + "; export CLASSPATH=" + jar + "; exec" + run + " >" + log + " 2>&1", 8000) : nullptr;
         if (keeper) {
             if (auto session = waitFor(std::move(keeper))) return session;

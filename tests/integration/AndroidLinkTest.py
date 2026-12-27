@@ -186,6 +186,7 @@ class Phone:
                 continue
             out, code = b"", 0
             if "cat >" in command and "/secret" in command:
+                assert "chown -hR 2000:2000 /data/local/tmp/daste-" in command
                 self.enrolled = given.decode() == self.secret.hex()
             elif command.startswith("[ -f "):
                 code = 0 if self.enrolled else 9
@@ -195,6 +196,7 @@ class Phone:
                 out = hashlib.sha256(given).hexdigest().encode() + b"  helper\n"
             elif "app_process" in command:
                 assert " setsid app_process " in command
+                assert command.index("chown -hR 2000:2000") < command.index("app_process")
                 self.running = self.starts == "background"
             elif command.startswith("grep -q 'daste-clip: fatal'"):
                 code = 0 if self.starts == "never" else 1
