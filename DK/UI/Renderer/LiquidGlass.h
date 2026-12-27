@@ -23,10 +23,15 @@ public:
     void attach(HWND hwnd,float blur=0.f,UINT32 rgb=0,int tint=0,bool popup=false,bool mainPanel=false,float cornerRadiusDip=0.f,bool menuSurface=false) noexcept;
     static void setPersistentParameters(PersistentGlassParameters parameters) noexcept;
     static PersistentGlassParameters persistentParameters() noexcept;
-    // Glass thickness for menus and dialogs (never the main panel). Applied to
-    // every live popup glass on this thread and to the ones created later.
+    // Menus and dialogs stand off the desktop with DKMaterial's measured Windows menu
+    // outline and shadow, which follow the theme. Off gives the look before it back.
+    static void setPopupElevation(bool on) noexcept;
+    static bool popupElevation() noexcept;
+    // Width of the outline this surface shows, which the content must leave free; 0 = none.
+    float outlineDip() const noexcept;
+    // Glass thickness for menus and dialogs without elevation (never the main panel).
+    // Applied to every live popup glass on this thread and to the ones created later.
     static void setPopupEdge(PopupGlassEdge edge) noexcept;
-    static PopupGlassEdge popupEdge() noexcept;
     // The current appearance: sets DKMaterial's dark flag on persistent glass (mode 8).
     static void setDarkTheme(bool dark) noexcept;
     // DKMaterial glass style for persistent glass (mode 8, menus and dialogs).

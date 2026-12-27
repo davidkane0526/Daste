@@ -23,6 +23,7 @@ struct LiquidGlass::Scene {
 
     inline static thread_local PersistentGlassParameters parameters{};
     inline static thread_local PopupGlassEdge edge{};
+    inline static thread_local bool elevation = true;
     inline static thread_local bool darkTheme = false;
     inline static thread_local GlassStyleSetting style{};
     inline static thread_local UINT32 styleAccent = 0;
@@ -109,21 +110,39 @@ struct LiquidGlass::Scene {
         writeParameterProperties();
     }
 
-    // Menus and dialogs get the popup glass edge; the main panel and other
-    // surfaces keep DKMaterial's default for their kind (none in mode 8).
+    // Menus and dialogs get the elevation or the popup glass edge; the main panel and
+    // other surfaces keep DKMaterial's default for their kind (none in mode 8).
     bool edgeSurface() const noexcept { return !mainPanel && (popup || menuSurface); }
 
     void applyEdge() noexcept {
         if (!edgeSurface() || !session.active()) return;
         dk::material::GlassEdgeV1 e{};
-        e.thicknessDip = static_cast<float>(edge.thickness);
+        // The lit edge works against the elevation: only one of them is drawn.
+        const int thickness = elevation ? 0 : edge.thickness;
+        e.thicknessDip = static_cast<float>(thickness);
         e.lightAngleDeg = static_cast<float>(edge.light);
         e.intensity = static_cast<float>(edge.intensity);
         if (session.setGlassEdge(e)) {
-            SetPropW(hwnd, L"Daste.PopupEdgeThickness", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(edge.thickness + 1)));
+            SetPropW(hwnd, L"Daste.PopupEdgeThickness", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(thickness + 1)));
         } else {
             RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
         }
+    }
+
+    // DKMaterial picks the menu preset for these roles by itself and follows the theme.
+    void applyElevation() noexcept {
+        if (!edgeSurface()) return;
+        if (elevation) session.resetElevation();
+        else (void)session.setElevation(dk::material::ElevationV1{});
+        if (outlineDip() > 0.f) SetPropW(hwnd, L"Daste.PopupElevation", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
+        else RemovePropW(hwnd, L"Daste.PopupElevation");
+    }
+
+    float outlineDip() const noexcept {
+        if (!edgeSurface() || !session.active() ||
+            (session.paramSpec().supported & dk::material::kParamElevation) == 0u) return 0.f;
+        const auto e = session.elevation();
+        return e.outlineOpacity > 0.f ? e.outlineDip : 0.f;
     }
 
     void applyStyle() noexcept {
@@ -157,6 +176,7 @@ struct LiquidGlass::Scene {
         const auto kind = persistent
             ? dk::material::MaterialKind::PersistentAcrylic
             : dk::material::MaterialKind::LiquidGlass;
+        applyElevation(); // before the first frame
         const bool ok = session.attach(
             reinterpret_cast<std::uintptr_t>(hwnd),
             role,
@@ -175,6 +195,7 @@ struct LiquidGlass::Scene {
             writeParameterProperties();
             link();
         }
+        applyElevation();
         applyEdge();
         applyStyle();
         RemovePropW(hwnd, L"Daste.LensError");
@@ -188,6 +209,7 @@ struct LiquidGlass::Scene {
             RemovePropW(hwnd, L"Daste.PopupSmoothRadius");
             RemovePropW(hwnd, L"Daste.PanelContourRadius");
             RemovePropW(hwnd, L"Daste.PopupEdgeThickness");
+            RemovePropW(hwnd, L"Daste.PopupElevation");
             RemovePropW(hwnd, L"Daste.GlassStyle");
             for (auto key : {
                      L"Daste.LiveBlurAmount",
@@ -262,8 +284,21 @@ void LiquidGlass::setGlassStyle(GlassStyleSetting s, UINT32 accentRgb) noexcept 
     }
 }
 
-PopupGlassEdge LiquidGlass::popupEdge() noexcept {
-    return Scene::edge;
+void LiquidGlass::setPopupElevation(bool on) noexcept {
+    if (on == Scene::elevation) return;
+    Scene::elevation = on;
+    for (auto* scene = Scene::first; scene; scene = scene->next) {
+        scene->applyElevation();
+        scene->applyEdge();
+    }
+}
+
+bool LiquidGlass::popupElevation() noexcept {
+    return Scene::elevation;
+}
+
+float LiquidGlass::outlineDip() const noexcept {
+    return scene_ ? scene_->outlineDip() : 0.f;
 }
 
 void LiquidGlass::attach(HWND hwnd, float blur, UINT32 rgb, int tint, bool popup, bool mainPanel,

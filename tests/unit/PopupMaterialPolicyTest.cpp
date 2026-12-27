@@ -17,6 +17,8 @@ static_assert(popupSystemBackdrop(0)==1&&popupSystemBackdrop(1)==2&&popupSystemB
 static_assert(popupOverlayAlpha(-1)==77&&popupOverlayAlpha(30)==77&&popupOverlayAlpha(50)==128&&popupOverlayAlpha(100)==217);
 // Light menus keep a dense white surface so dark text stays legible.
 static_assert(popupOverlayAlpha(12,false)==194&&popupOverlayAlpha(80,false)==204&&popupOverlayAlpha(100,false)==217&&popupOverlayAlpha(12,true)==77);
+// On the styled glass a menu is only slightly denser than the panel, in both themes.
+static_assert(popupStyledOverlayAlpha>0&&popupStyledOverlayAlpha<popupOverlayAlpha(0,true)&&popupStyledOverlayAlpha<popupOverlayAlpha(0,false));
 int main(){
  PopupGlassEdge edge;edge.thickness=99;edge.light=-45;edge.intensity=-1;edge.normalize();
  if(edge.thickness!=16||edge.light!=315||edge.intensity!=0)return 1;

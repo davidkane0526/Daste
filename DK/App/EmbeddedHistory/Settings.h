@@ -114,23 +114,6 @@ const wchar_t* materialName(int mode){
  const wchar_t* names[]={L"Solid",L"Mica",L"Mica Alt",L"Desktop acrylic",L"Aero glass",L"Gaussian Blur",L"Liquid glass",L"Transparent",L"Persistent acrylic"};
  return tr(names[(std::max)(0,(std::min)(8,mode))]);
 }
-void choosePopupGlassEdge(HWND hwnd){
- const int popupMode=dk::popupMaterialMode(materialPreference,materialMode);
- if(!popupMode)return;
- const auto old=dk::LiquidGlass::popupEdge();
- auto edge=old;const dk::PopupGlassEdge d{};
- dk::MaterialSliderDialog dialog{};
- dialog.title=language==1?L"\u5f39\u7a97\u73bb\u7483\u539a\u5ea6":L"Popup glass thickness";
- dialog.hint=language==1?L"\u53ea\u4f5c\u7528\u4e8e\u83dc\u5355\u548c\u5bf9\u8bdd\u6846\uff0c\u672c\u7a97\u53e3\u5b9e\u65f6\u9884\u89c8":L"Menus and dialogs only, live preview here";
- dialog.rows[0]={language==1?L"\u73bb\u7483\u539a\u5ea6":L"Glass thickness",L"px",0,16,2,d.thickness,&edge.thickness};
- dialog.rows[1]={language==1?L"\u5149\u7167\u65b9\u5411":L"Light direction",L"\u00b0",0,359,15,d.light,&edge.light};
- dialog.rows[2]={language==1?L"\u8fb9\u7f18\u9ad8\u5149":L"Edge highlight",L"%",0,200,10,d.intensity,&edge.intensity};
- dialog.firstRowGates=true; // light and highlight only matter while the edge is drawn
- dialog.owner=hwnd;dialog.chinese=language==1;dialog.dark=darkAppearance;dialog.high=highContrast;dialog.materialMode=popupMode;
- dialog.theme=palette;dialog.preview=[&edge]{dk::LiquidGlass::setPopupEdge(edge);};
- busy=true;const bool ok=dialog.run();busy=false;
- if(ok)savePopupGlassEdge(edge);else dk::LiquidGlass::setPopupEdge(old);
-}
 // The glass is a layer of its own: a new value reaches it without repainting the panel,
 // which would redraw every card on each step of a slider.
 void previewGlassStyle(){glassStyle.normalize();applyGlassStyleSetting();}
@@ -162,15 +145,15 @@ void chooseMaterial(HWND hwnd){
  const auto colorLabel=themedMaterialLabel(tr(L"Background color..."));
  // Only entries that change the current material are listed.
  if(glassStyleDrawn())AppendMenuW(menu,MF_STRING,4212,themedMaterialLabel(glassParameterTitle()+L"...").c_str());
- // Menus and dialogs only; the main panel keeps its own rim.
- if(dk::popupMaterialMode(materialPreference,materialMode))AppendMenuW(menu,MF_STRING,4213,language==1?L"\u5f39\u7a97\u73bb\u7483\u539a\u5ea6...":L"Popup glass thickness...");
+ // Outline and shadow of menus and dialogs, like Windows 11 menus.
+ if(dk::popupMaterialMode(materialPreference,materialMode))AppendMenuW(menu,MF_STRING|(dk::LiquidGlass::popupElevation()?MF_CHECKED:0),4213,language==1?L"\u6d6e\u8d77\u6548\u679c":L"Floating effect");
  if(!glassStyleDrawn()){
   AppendMenuW(menu,MF_STRING,4210,colorLabel.c_str());
   AppendMenuW(menu,MF_STRING|(backgroundColor<0?MF_CHECKED:0),4211,tr(L"Use theme background color"));
  }
  RECT r{};GetWindowRect(hwnd,&r);busy=true;auto id=styledMenu(hwnd,menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,r.left+24,r.top+180,0,hwnd,nullptr);busy=false;DestroyMenu(menu);
  if(id==4212){chooseGlassStyle(hwnd);return;}
- if(id==4213){choosePopupGlassEdge(hwnd);return;}
+ if(id==4213){savePopupElevation(!dk::LiquidGlass::popupElevation());return;}
  if(id==4210||id==4211){
    if(id==4210){
      static COLORREF custom[16]{};

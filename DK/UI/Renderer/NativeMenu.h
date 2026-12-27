@@ -6,6 +6,7 @@
 #pragma comment(lib,"dwmapi.lib")
 #pragma comment(lib,"dwrite.lib")
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 #include <memory>
@@ -106,6 +107,18 @@ class NativeMenu {
    return disabled?theme_.cardMuted:dangerous(item)?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
  }
  RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
+ // The hover plate lies under the icons: the card menu's icons come from the
+ // DIB, and a plate drawn after them would hide the icon of the selected row.
+ void drawHighlight(ID2D1DeviceContext* target,float opacity){
+   if(!enabled(hover_)||hover_>=static_cast<int>(rows_.size()))return;
+   const auto& r=rows_[hover_];if(r.bottom<=r.top)return;
+   // Light surfaces are white, so the plate is a soft shade of the ink.
+   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+   if(FAILED(target->CreateSolidColorBrush(D2D1::ColorF(dark_?theme_.active:theme_.ink,(dark_?.9f:.075f)*opacity),brush.GetAddressOf())))return;
+   const float scale=96.f/static_cast<float>(dpi_),radius=static_cast<float>(highlightRadius_);
+   const auto plate=D2D1::RectF((r.left+px(4))*scale,(r.top+px(2))*scale,(r.right-px(4))*scale,(r.bottom-px(2))*scale);
+   target->FillRoundedRectangle(D2D1::RoundedRect(plate,radius,radius),brush.Get());
+ }
  void drawOverlay(ID2D1DeviceContext* target,float opacity){
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
    if(FAILED(target->CreateSolidColorBrush(D2D1::ColorF(0,0.f),brush.GetAddressOf())))return;
@@ -116,12 +129,6 @@ class NativeMenu {
    for(int i=0;i<static_cast<int>(entries_.size())&&i<static_cast<int>(rows_.size());++i){
      const auto& r=rows_[i];const auto& e=entries_[i];if(r.bottom<=r.top||e.separator)continue;
      const bool disabled=(e.state&(MFS_DISABLED|MFS_GRAYED))!=0;
-     if(i==hover_&&!disabled){
-       // Light surfaces are white, so the plate is a soft shade of the ink.
-       if(dark_)color(theme_.active,.9f);else color(theme_.ink,.075f);
-       const float radius=static_cast<float>(highlightRadius_);
-       target->FillRoundedRectangle(D2D1::RoundedRect(dip(RECT{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)}),radius,radius),brush.Get());
-     }
      color(labelColor(e,disabled),1.f);
      const auto text=visibleLabel(e.label);
      target->DrawText(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),dip(labelRect(e,r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -344,13 +351,21 @@ class NativeMenu {
    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
    auto size=target->GetSize();const float opacity=reveal_.active()?.4f+.6f*reveal_.value(dk::motion::nowMs()):1.f;
    const float corner=(std::min)({static_cast<float>(radius_),size.width*.5f,size.height*.5f});
+   // The elevation outline lies on the outermost pixels of the glass: the tint starts
+   // inside it and the menu's own hairline, which would cover it, is left out.
+   const float outline=std::floor(acrylic_.outlineDip()*dpi_/96.f+.5f)*96.f/dpi_;
+   const float inner=(std::max)(0.f,corner-outline);
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush;
-   if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(theme_.card,(static_cast<float>(overlayAlpha_)/255.f)*opacity),bgBrush.GetAddressOf()))){
-    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.f,0.f,size.width,size.height),corner,corner),bgBrush.Get());
+   const bool styled=acrylic_.glassStyleDrawn()&&!gdiLabels_;
+   const auto veil=styled&&dark_?theme_.bg:theme_.card;
+   const auto veilAlpha=static_cast<float>(styled?popupStyledOverlayAlpha:overlayAlpha_)/255.f;
+   if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(veil,veilAlpha*opacity),bgBrush.GetAddressOf()))){
+    target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(outline,outline,size.width-outline,size.height-outline),inner,inner),bgBrush.Get());
    }
+   if(!gdiLabels_)drawHighlight(target,opacity);
    static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
    if(!gdiLabels_)drawOverlay(target,opacity);
-   if(bgBrush&&corner>0.f){
+   if(bgBrush&&corner>0.f&&outline<=0.f){
     bgBrush->SetColor(D2D1::ColorF(dark_?0xffffffu:0x000000u,(dark_?.12f:.10f)*opacity));
     const float strokeR=(std::max)(0.f,corner-.5f);
     target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(.5f,.5f,size.width-.5f,size.height-.5f),strokeR,strokeR),bgBrush.Get(),1.f);

@@ -207,6 +207,8 @@ public:
  bool ready()const{return lens_.ready()&&(!compositionAcrylicActive()||nativeSession_.ready());}
  // The companion window that carries the glass behind this one, or null.
  HWND backdropWindow()const{return compositionAcrylicActive()?reinterpret_cast<HWND>(nativeSession_.hostHwnd()):lens_.host();}
+ // Outline of a floating menu, see LiquidGlass::outlineDip().
+ float outlineDip()const{return lens_.outlineDip();}
  void syncBackdrop(){lens_.sync();if(nativeSession_.active())nativeSession_.sync();}
  bool backdrop(bool dark,int mode){
   if(!hwnd_)return false;

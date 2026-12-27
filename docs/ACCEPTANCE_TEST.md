@@ -491,7 +491,7 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 | 拖到 Word、浏览器、VS Code、资源管理器、聊天软件 | NOT RUN | 以上均为测试窗口，未在这些软件中验证 |
 | 多显示器、混合 DPI、高权限窗口、RDP | NOT RUN | |
 
-## 纵向侧边面板验收（2026-12-26，本机 Release 构建，未发布）
+## 纵向侧边面板验收（2026-12-26，本机 Release 构建，随 Alpha 237 发布）
 
 运行方式：`--isolated-peer` 独立目录、合成数据、采集白名单为空的真实 `Daste.exe` 窗口，窗口消息驱动，150% 缩放单显示器。为不抢占使用者的前台窗口，界面检查使用的测试副本只关闭了“失去焦点后自动收起”，其余源码相同。
 
@@ -522,6 +522,33 @@ CTest payload_outbox_fixture uses actual v1–v5 SQLite migration scripts and a 
 | 隐藏约一分钟、绘制设备释放后重新打开 | PASS | 右侧停靠，滑入并停在原位，内容完整 |
 | 布局设置（含“绘制方式”），右侧、左侧、底部切换 | PASS | 显卡绘制，立即生效并写入配置 |
 | 上表其余界面项目 | NOT RUN | 合并后未重跑 |
+
+### 菜单透明度（随 Alpha 238 发布，2026-12-27）
+
+测试副本关闭了菜单的失焦收起，便于截图。
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 右键菜单，浅色和深色，白、黑、花色背景 | PASS | 截图对比 237：更通透，文字清楚；浅色菜单压在纯黑背景上偏灰 |
+| 单元测试（97 项） | PASS | `windows_clipboard_data_object`、`daste_hotkey`、`native_backend_composition` 未在本地跑，由发布流程执行 |
+| 子菜单（转换后粘贴），浅色和深色，白、黑、花色背景 | PASS | 发布后截图检查：和右键菜单一样通透，文字清楚 |
+| 托盘菜单，浅色和深色，花色、白色背景和面板 | PASS | 发布后截图检查：通透，文字清楚；没有单独压在纯黑背景上 |
+| 深色菜单选中项的图标 | FAIL（238），PASS（239） | 237 和 238 选中时图标几乎看不见：高亮底板画在图标上面。239 先画底板再画图标，截图检查右键菜单和子菜单，深色和浅色都清楚 |
+| “转换后粘贴”子菜单的中文名称 | PASS（239） | 238 有三项是英文；239 截图检查八项都是中文，并有单元测试 |
+| HDR、高对比度 | NOT RUN | |
+
+### 浮起效果（DKMaterial 1.4.0）、体积和内存（2026-12-27）
+
+测试副本另外关闭了菜单的失焦收起，便于截图。
+
+| 项目 | 状态 | 实际结果 |
+| --- | --- | --- |
+| 单元测试（97 项） | PASS | 同一轮通过；`windows_clipboard_data_object`、`daste_hotkey`、`native_backend_composition` 因使用者的 Daste 正在运行而未跑，由发布流程执行 |
+| 菜单，浅色和深色，开和关 | PASS | 截图检查；开时为描边加阴影且无立体边，关时恢复原样 |
+| 对话框，浅色和深色 | PASS | 截图检查 |
+| 在设置菜单里点选“浮起效果” | NOT RUN | 开关状态通过配置键验证 |
+| 主程序体积 | PASS | 4,811,264 字节（同法构建的 236 为 4,779,008），上限 5,000,000 |
+| 私有内存，打开 / 菜单 / 隐藏 70 秒（MB，一轮） | PASS | 236 底部 69.8 / 79.7 / 50.0；237 底部 71.7 / 82.1 / 44.9；237 右侧 68.3 / 76.2 / 45.2 |
 
 ## Physical HDR / cross-network follow-up
 Use docs/PHYSICAL_ACCEPTANCE.md and scripts/Collect-DasteAcceptance.ps1 for numeric, privacy-preserving live evidence plus the manual data equality checks. Status remains NOT RUN until actual devices are tested.
