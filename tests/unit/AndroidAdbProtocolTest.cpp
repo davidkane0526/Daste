@@ -382,8 +382,16 @@ void testConnection() {
             if (open.name == "OPEN") break;  // OKAYs for the closed stream may come first
         }
         send("CLSE", 0, open.a, {});
-        open = adbRead(read);
-        assert(open.name == "OPEN" && std::string(open.body.begin(), open.body.end() - 1) == "localabstract:x");
+        // Commands that are over before we look: accepted, answered and closed at once.
+        for (int i = 0; i < 200; ++i) {
+            do open = adbRead(read); while (open.name != "OPEN");
+            Bytes all = adbMessage("OKAY", 100 + i, open.a, {});
+            for (const auto& part : {adbMessage("WRTE", 100 + i, open.a, Bytes{3, 1, 0, 0, 0, 9}), adbMessage("CLSE", 100 + i, open.a, {})})
+                all.insert(all.end(), part.begin(), part.end());
+            peer.write(all);
+        }
+        do open = adbRead(read); while (open.name != "OPEN");
+        assert(std::string(open.body.begin(), open.body.end() - 1) == "localabstract:x");
         send("OKAY", 78, open.a, {});
         send("WRTE", 78, open.a, bytes("abc"));
         auto m = adbRead(read);
@@ -395,6 +403,10 @@ void testConnection() {
     const auto out = adb->shell("cat", Bytes(20000, 'x'), 5000);
     assert(out && out->exitCode == 7 && out->text == "hello" && out->errors == "!");
     assert(!adb->open("no:", 5000));
+    for (int i = 0; i < 200; ++i) {
+        const auto quick = adb->shell("exit 9", {}, 5000);
+        assert(quick && quick->exitCode == 9);
+    }
     const auto stream = adb->open("localabstract:x", 5000);
     assert(stream);
     std::array<std::uint8_t, 3> text;

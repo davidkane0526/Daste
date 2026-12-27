@@ -162,9 +162,12 @@ def send_large(process, lines):
 
 
 def run(program, state):
-    adb("root")
-    time.sleep(3)
-    adb("wait-for-device")
+    for _ in range(3):  # adbd of the test before may still be restarting
+        answer = adb("root", check=False)
+        time.sleep(3)
+        adb("wait-for-device")
+        if "unable to connect" not in answer and "closed" not in answer:
+            break
     if shell("id -u") != "0":
         print("NOT RUN  this image has no adb root, which the preparation needs")
         ROWS.append(("wireless debugging", "NOT RUN", "no adb root"))

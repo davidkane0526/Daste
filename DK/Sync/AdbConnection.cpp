@@ -283,7 +283,9 @@ std::unique_ptr<apple::IByteStream> AdbConnection::open(std::string_view service
     if (!send(*core_->link, kOpen, stream->local, 0, name, std::max(left(end), 1))) return {};
     std::unique_lock lock(core_->mutex);
     const bool answered = core_->changed.wait_until(lock, end, [&] { return stream->answered || core_->dead; });
-    const bool usable = answered && !stream->closed && !core_->dead;
+    // A quick command may be accepted, answered and closed before we wake up;
+    // its answer is still to be read. The phone's number is set on acceptance.
+    const bool usable = answered && stream->remote != 0 && (!core_->dead || !stream->blocks.empty());
     lock.unlock();
     if (!usable) return {};
     return out;
