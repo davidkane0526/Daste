@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include "Win32ClipboardFormatMap.h"
 #include "Win32ClipboardGdiMedia.h"
 #include "Win32StructuredStorageMedia.h"
@@ -162,29 +163,50 @@ public:
  HRESULT STDMETHODCALLTYPE DUnadvise(DWORD)override{return OLE_E_ADVISENOTSUPPORTED;}
  HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**)override{return OLE_E_ADVISENOTSUPPORTED;}
 };
+// Validates every format and returns its native write metadata (bytes left
+// empty), or nothing. Nothing is copied or moved until all formats pass, so a
+// rejection leaves the caller's formats untouched.
+inline std::optional<std::vector<NativeLocalFormat>> namedClipboardLayout(const LocalNamedFormats& selected,bool snapshot){
+ if(!validateVirtualFiles(selected))return std::nullopt;
+ std::vector<NativeLocalFormat> native;native.reserve(selected.size());
+ for(const auto& item:selected){
+  const auto id=snapshot?snapshotWriteFormat(item.name):localNamedWriteFormat(item.name);
+  if(!id)return std::nullopt;
+  const bool isStorage=storageWriteFormat(item.name)!=0;
+  const LONG index=virtualIndex(item.name).value_or(-1);
+  for(const auto& previous:native)if(previous.format==id&&previous.index==index)return std::nullopt;
+  const auto n=item.bytes.size();
+  if(isStorage){STGMEDIUM check{};if(!restoreStorageBytes(item.bytes,check))return std::nullopt;ReleaseStgMedium(&check);}
+  if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return std::nullopt;ReleaseStgMedium(&check);}
+  if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return std::nullopt;
+  if(id==CF_LOCALE&&n!=sizeof(LCID))return std::nullopt;
+  if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return std::nullopt;
+  native.push_back({id,{},index,isStorage});
+ }
+ return native;
+}
 inline IDataObject* prepareNamedClipboard(const LocalNamedFormats& formats,bool snapshot=false){
  if(!validLocalNamedFormats(formats))return nullptr;
-   LocalNamedFormats projected;
-   const bool embedded=std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";});
-   if(embedded&&(snapshot||!projectLegacyEmbeddedFiles(formats,projected)))return nullptr;
-   const auto& selected=embedded?projected:formats;
-   if(!validateVirtualFiles(selected))return nullptr;
-   std::vector<NativeLocalFormat> native;
-   for(const auto& item:selected){
-    const auto id=snapshot?snapshotWriteFormat(item.name):localNamedWriteFormat(item.name);
-    if(!id)return nullptr;
-    const bool isStorage=storageWriteFormat(item.name)!=0;
-    const LONG index=virtualIndex(item.name).value_or(-1);
-    for(const auto& previous:native)if(previous.format==id&&previous.index==index)return nullptr;
-    const auto n=item.bytes.size();
-    if(isStorage){STGMEDIUM check{};if(!restoreStorageBytes(item.bytes,check))return nullptr;ReleaseStgMedium(&check);}
-    if(gdiStoredName(id)){STGMEDIUM check{};if(!restoreGdiBytes(id,item.bytes,check))return nullptr;ReleaseStgMedium(&check);}
-    if(id==CF_UNICODETEXT&&(n<2||n%2||item.bytes[n-1]||item.bytes[n-2]))return nullptr;
-    if(id==CF_LOCALE&&n!=sizeof(LCID))return nullptr;
-    if(id==CF_HDROP&&!validNamedFileDrop(item.bytes))return nullptr;
-    native.push_back({id,item.bytes,index,isStorage});
-   }
- return new PayloadDataObject(std::move(native));
+ LocalNamedFormats projected;
+ const bool embedded=std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";});
+ if(embedded&&(snapshot||!projectLegacyEmbeddedFiles(formats,projected)))return nullptr;
+ auto native=namedClipboardLayout(embedded?projected:formats,snapshot);
+ if(!native)return nullptr;
+ // The projection is ours; the caller's formats are only read.
+ for(std::size_t i=0;i<native->size();++i)(*native)[i].bytes=embedded?std::move(projected[i].bytes):formats[i].bytes;
+ return new PayloadDataObject(std::move(*native));
+}
+// Same object, but takes the format bytes instead of copying them. Names stay
+// in place. Used where the caller discards the formats afterwards, so a large
+// image is not held twice while the clipboard object is built.
+inline IDataObject* prepareNamedClipboard(LocalNamedFormats&& formats,bool snapshot=false){
+ if(!validLocalNamedFormats(formats))return nullptr;
+ if(std::any_of(formats.begin(),formats.end(),[](const auto& f){return f.name=="Ditto File Data";}))
+  return prepareNamedClipboard(static_cast<const LocalNamedFormats&>(formats),snapshot);
+ auto native=namedClipboardLayout(formats,snapshot);
+ if(!native)return nullptr;
+ for(std::size_t i=0;i<native->size();++i)(*native)[i].bytes=std::move(formats[i].bytes);
+ return new PayloadDataObject(std::move(*native));
 }
 class Win32ClipboardPayloadWriter final:public IClipboardPayloadWriter{
 public:
@@ -202,6 +224,15 @@ public:
   if(!validLocalNamedFormats(formats))return {S::invalidPayload};
   try{
    auto* prepared=prepareNamedClipboard(formats,false);if(!prepared)return {S::unsupported};
+   return publish(prepared);
+  }catch(...){return {S::failed};}
+ }
+ ClipboardWriteResult consumeLocalNamed(LocalNamedFormats&& formats)noexcept override{
+  using S=ClipboardWriteStatus;
+  if(GetCurrentThreadId()!=owner_||!set_)return {S::unavailable};
+  if(!validLocalNamedFormats(formats))return {S::invalidPayload};
+  try{
+   auto* prepared=prepareNamedClipboard(std::move(formats),false);if(!prepared)return {S::unsupported};
    return publish(prepared);
   }catch(...){return {S::failed};}
  }

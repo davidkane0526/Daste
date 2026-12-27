@@ -22,7 +22,9 @@ inline bool get32(const std::uint8_t* data, std::size_t size,
     for (int i = 0; i < 4; ++i) value = (value << 8) | data[position++];
     return true;
 }
-inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPayload& payload) {
+// Size of encodeClip's result, with the same acceptance checks, without
+// building it. Use it where only "would this encode, and how big" matters.
+inline std::optional<std::size_t> encodedClipSize(const dk::ClipboardPayload& payload) noexcept {
     if (!payload.valid() || payload.empty() || payload.formatCount() > formatLimit) return {};
     std::size_t encodedSize = 8;
     for (const auto& item : payload.formats()) {
@@ -31,6 +33,12 @@ inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPa
             return {};
         encodedSize += 10 + item.bytes.size();
     }
+    return encodedSize;
+}
+inline std::optional<std::vector<std::uint8_t>> encodeClip(const dk::ClipboardPayload& payload) {
+    const auto size = encodedClipSize(payload);
+    if (!size) return {};
+    const std::size_t encodedSize = *size;
     try {
         std::vector<std::uint8_t> out;
         out.reserve(encodedSize);

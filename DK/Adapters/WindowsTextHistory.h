@@ -174,7 +174,7 @@ inline std::optional<ClipboardPayload> selectedText(sqlite3* history,std::int64_
    // an existing pending text event between protocols.
    if(rc!=SQLITE_DONE||payload.empty()||(payload.formatCount()==1&&payload.contains(ClipboardFormatId::unicodeText))||
       !safeHistoryPayload(payload,decodeHistoryPng))return {};
-   const auto envelope=encodeClip(payload);if(!envelope||envelope->size()>wire::maxPayload)return {};
+   const auto envelope=encodedClipSize(payload);if(!envelope||*envelope>wire::maxPayload)return {};
    return payload;
   }
   auto q=prepare(history,"SELECT d.ooData FROM Main m JOIN Data d ON d.lParentID=m.lID WHERE m.lID=?1 AND m.CRC=?2 AND m.bIsGroup=0 AND d.strClipBoardFormat='CF_UNICODETEXT' AND typeof(d.ooData)='blob' AND length(d.ooData) BETWEEN 4 AND 1048576 AND (SELECT count(*) FROM Data WHERE lParentID=m.lID)=1");

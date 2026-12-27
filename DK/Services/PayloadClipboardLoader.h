@@ -83,7 +83,7 @@ class PayloadClipboardLoader final:public IClipboardLoadPort{
    }
    if(request.mode==PasteMode::Original){
     auto named=source_.readPasteFormats(request.ids.front());
-    if(named){if(!validLocalNamedFormats(*named))return {L::unsupported};return translate(writer_.writeLocalNamed(*named).status);}
+    if(named){if(!validLocalNamedFormats(*named))return {L::unsupported};return translate(writer_.consumeLocalNamed(std::move(*named)).status);}
    }
    auto read=request.mode==PasteMode::PlainText?source_.readPlainPayload(request.ids.front()):source_.readPayload(request.ids.front());
    if(read.status!=L::loaded)return {read.status};
