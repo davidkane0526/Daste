@@ -107,6 +107,18 @@ class NativeMenu {
    return disabled?theme_.cardMuted:dangerous(item)?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
  }
  RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
+ // The hover plate lies under the icons: the card menu's icons come from the
+ // DIB, and a plate drawn after them would hide the icon of the selected row.
+ void drawHighlight(ID2D1DeviceContext* target,float opacity){
+   if(!enabled(hover_)||hover_>=static_cast<int>(rows_.size()))return;
+   const auto& r=rows_[hover_];if(r.bottom<=r.top)return;
+   // Light surfaces are white, so the plate is a soft shade of the ink.
+   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+   if(FAILED(target->CreateSolidColorBrush(D2D1::ColorF(dark_?theme_.active:theme_.ink,(dark_?.9f:.075f)*opacity),brush.GetAddressOf())))return;
+   const float scale=96.f/static_cast<float>(dpi_),radius=static_cast<float>(highlightRadius_);
+   const auto plate=D2D1::RectF((r.left+px(4))*scale,(r.top+px(2))*scale,(r.right-px(4))*scale,(r.bottom-px(2))*scale);
+   target->FillRoundedRectangle(D2D1::RoundedRect(plate,radius,radius),brush.Get());
+ }
  void drawOverlay(ID2D1DeviceContext* target,float opacity){
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
    if(FAILED(target->CreateSolidColorBrush(D2D1::ColorF(0,0.f),brush.GetAddressOf())))return;
@@ -117,12 +129,6 @@ class NativeMenu {
    for(int i=0;i<static_cast<int>(entries_.size())&&i<static_cast<int>(rows_.size());++i){
      const auto& r=rows_[i];const auto& e=entries_[i];if(r.bottom<=r.top||e.separator)continue;
      const bool disabled=(e.state&(MFS_DISABLED|MFS_GRAYED))!=0;
-     if(i==hover_&&!disabled){
-       // Light surfaces are white, so the plate is a soft shade of the ink.
-       if(dark_)color(theme_.active,.9f);else color(theme_.ink,.075f);
-       const float radius=static_cast<float>(highlightRadius_);
-       target->FillRoundedRectangle(D2D1::RoundedRect(dip(RECT{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)}),radius,radius),brush.Get());
-     }
      color(labelColor(e,disabled),1.f);
      const auto text=visibleLabel(e.label);
      target->DrawText(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),dip(labelRect(e,r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -356,6 +362,7 @@ class NativeMenu {
    if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(veil,veilAlpha*opacity),bgBrush.GetAddressOf()))){
     target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(outline,outline,size.width-outline,size.height-outline),inner,inner),bgBrush.Get());
    }
+   if(!gdiLabels_)drawHighlight(target,opacity);
    static_cast<ID2D1RenderTarget*>(target)->DrawBitmap(image.Get(),D2D1::RectF(0,0,size.width,size.height),opacity,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
    if(!gdiLabels_)drawOverlay(target,opacity);
    if(bgBrush&&corner>0.f&&outline<=0.f){
