@@ -1419,7 +1419,7 @@ int selfTest(bool acrylic=false){
    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(child),L"Transform");
    RECT bounds{};GetWindowRect(dk_native::panel,&bounds);
    dk::NativeMenu menu;bool ok=false;
-   if(menu.prepare(dk_native::panel,root,dk_native::palette,false,13,32,6,4,false,dk_native::darkAppearance,3,77,false,dk_native::uiScalePercent)){
+   if(menu.prepare(dk_native::panel,root,dk_native::palette,false,13,32,6,4,false,dk_native::darkAppearance,3,77,false,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100)))){
     dk_native::busy=true;dk_native::activeMenu=&menu;
     ok=menu.hierarchySelfTest(dk_native::panel,bounds.left+30,bounds.top+30,7401);
     dk_native::activeMenu=nullptr;dk_native::busy=false;
