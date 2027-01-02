@@ -49,14 +49,14 @@ struct NameDialog {
    auto* self=reinterpret_cast<NameDialog*>(GetWindowLongPtrW(hwnd,DWLP_USER));
    if(msg==WM_INITDIALOG){
      self=reinterpret_cast<NameDialog*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(self));
-     SetWindowTextW(hwnd,self->title);auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
+     SetWindowTextW(hwnd,self->title);const UINT realDpi=GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96;const UINT dpi=dialogChrome::effectiveDpi(hwnd);
      auto px=[&](int v){return MulDiv(v,dpi,96);};
      self->font=dialogChrome::font(dpi);
      self->bg=CreateSolidBrush(rgb(self->theme.bg));self->edit=CreateSolidBrush(dialogChrome::editTone(self->theme));
      dialogChrome::frame(hwnd,self->dark,self->high,self->materialMode);
      // Explicit DIP sizing avoids the enormous dialog-unit scaling on high DPI.
      const int header=px(dialogChrome::headerHeight(self->high));
-     RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)+header};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+     RECT outer{0,0,px(self->multiline?660:368),px(self->multiline?420:170)+header};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),realDpi);
      RECT before{};GetWindowRect(hwnd,&before);auto ww=outer.right-outer.left,hh=outer.bottom-outer.top;
      SetWindowPos(hwnd,nullptr,(before.left+before.right-ww)/2,(before.top+before.bottom-hh)/2,ww,hh,SWP_NOZORDER|SWP_NOACTIVATE);
      RECT rc{};GetClientRect(hwnd,&rc);
@@ -64,7 +64,11 @@ struct NameDialog {
        auto c=CreateWindowExW(ex,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
        if(c&&self->font)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(self->font),FALSE);return c;
      };
-     int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonWidth=px(100),buttonY=height-px(48);
+     int width=static_cast<int>(rc.right),height=static_cast<int>(rc.bottom),margin=px(20),buttonY=height-px(48);
+     // Equal pair sized by the widest candidate label's measured ink.
+     const int buttonDip=(std::min)(dialogChrome::buttonWidthDip({self->ok,self->cancel},100),
+                                    (self->multiline?660:368)-48);
+     const int buttonWidth=px(buttonDip);
      auto label=child(L"STATIC",self->label,SS_LEFT|SS_CENTERIMAGE,0,labelId,margin,header+px(16),width-2*margin-(self->numeric?px(94):0),px(25));
      auto input=child(L"EDIT",self->value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL|(self->numeric?ES_NUMBER|ES_RIGHT:0)|(self->password?ES_PASSWORD:0)|(self->multiline?ES_MULTILINE|ES_WANTRETURN|WS_VSCROLL|WS_HSCROLL:0),0,inputId,self->numeric?width-margin-px(94):margin+px(2),header+px(self->numeric?16:44),self->numeric?px(58):width-2*margin-px(4),self->multiline?height-header-px(144):px(25));
      if(self->numeric){

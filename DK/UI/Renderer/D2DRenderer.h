@@ -18,6 +18,7 @@
 #include "WindowsDisplayCapability.h"
 #include "../Layout/VisualMetrics.h"
 #include "../Layout/UiStyle.h"
+#include "../Layout/ButtonSpacing.h"
 namespace dk {
 class D2DRenderer {
     using Factory=Microsoft::WRL::ComPtr<ID2D1Factory>;
@@ -36,7 +37,9 @@ class D2DRenderer {
     Microsoft::WRL::ComPtr<IDWriteTextFormat> text_,label_,heading_,code_,medium_,caption_;
     struct ActionIcon {
         Microsoft::WRL::ComPtr<ID2D1PathGeometry> shape;
+        InkBounds ink{};bool inkKnown=false;
     };
+    InkBounds warningInk{};bool warningInkKnown=false;
     ActionIcon actionIcons_[2];
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> warningIcon_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> roundStroke_;
@@ -50,6 +53,13 @@ class D2DRenderer {
     static constexpr std::size_t headerBudget_=128;
     UINT_PTR headerHits_=0,headerMisses_=0;
     struct BodyLayout {std::wstring text;float width,height;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;};
+    // Measured-ink layouts for buttons/badges/pills/tabs/labels. The ink
+    // rectangle comes from DirectWrite overhang metrics of the real text
+    // (plus the line baseline), never from a representative glyph.
+    enum class TextRole {label,medium,caption,heading};
+    struct InkLayout {TextRole role;std::wstring text;float width,height,baseline;InkBounds ink;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;};
+    std::deque<InkLayout> inkLayouts_;
+    static constexpr std::size_t inkBudget_=128;
     std::deque<BodyLayout> bodyLayouts_;
     static constexpr std::size_t bodyBudget_=64;
     UINT_PTR bodyHits_=0,bodyMisses_=0;
@@ -75,7 +85,7 @@ public:
         if(!make(static_cast<float>(style.bodyFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,body)||!make(static_cast<float>(style.labelFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,label)||!make(static_cast<float>(style.headingFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,heading)||!make(static_cast<float>(style.mediumFont),DWRITE_FONT_WEIGHT_SEMI_BOLD,medium))return false;
         if(!make(11.f,DWRITE_FONT_WEIGHT_SEMI_BOLD,caption))return false;
         caption->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        caption->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        caption->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); // ink layer centres
         body->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,static_cast<float>(style.bodyFont+(chinese?9:7)),static_cast<float>(style.bodyFont+(chinese?3:2)));
         if(FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(style.codeFont),L"en-US",code.GetAddressOf())))code=body;
         for(auto* format:{label.Get(),heading.Get(),medium.Get()}){
@@ -84,11 +94,11 @@ public:
           Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
           if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(format,sign.GetAddressOf())))format->SetTrimming(&trim,sign.Get());
         }
-        headerLayouts_.clear();bodyLayouts_.clear();
+        headerLayouts_.clear();bodyLayouts_.clear();inkLayouts_.clear();
         text_=std::move(body);label_=std::move(label);heading_=std::move(heading);medium_=std::move(medium);code_=std::move(code);caption_=std::move(caption);
         return true;
     }
-    void clearBitmaps(){halos_.clear();bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();acrylic_.clearHdrImage();}
+    void clearBitmaps(){halos_.clear();bitmaps_.clear();bitmapBytes_=0;headerLayouts_.clear();bodyLayouts_.clear();inkLayouts_.clear();acrylic_.clearHdrImage();}
     UINT_PTR headerCacheHits()const noexcept{return headerHits_;}
     UINT_PTR headerCacheMisses()const noexcept{return headerMisses_;}
     std::size_t headerCacheSize()const noexcept{return headerLayouts_.size();}
@@ -310,7 +320,7 @@ public:
     }
     void pushClip(D2D1_RECT_F rect){target_->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);}
     void popClip(){target_->PopAxisAlignedClip();}
-    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0,int channel=0) {
+    bool thumbnail(const Thumbnail& image,D2D1_RECT_F rect,std::int64_t key=0,int channel=0,bool trimAlpha=false) {
         if(!image.width||!image.height||image.bgra.size()!=std::size_t(image.width)*image.height*4)return false;
         Microsoft::WRL::ComPtr<ID2D1Bitmap> bmp;
         if(key){
@@ -326,9 +336,21 @@ public:
             try{bitmaps_.push_back({key,channel,bytes,bmp});bitmapBytes_+=bytes;}catch(...){/* Rendering is still valid without caching. */}
           }
         }
-        auto fit=aspectFit({rect.left,rect.top,rect.right,rect.bottom},image.width,image.height);
+        // Source-app/brand icons: fit the alpha-trimmed ink, not the
+        // transparent border the icon resource happened to carry. Card
+        // images keep the full frame (trimAlpha=false).
+        InkBounds ink{0.f,0.f,float(image.width),float(image.height)};
+        if(trimAlpha){
+          const auto trimmed=alphaInkBounds(int(image.width),int(image.height),[&](int x,int y){
+            return int(image.bgra[(std::size_t(y)*image.width+x)*4+3]);});
+          if(!trimmed.empty())ink=trimmed;
+        }
+        auto fit=aspectFit({rect.left,rect.top,rect.right,rect.bottom},
+                           unsigned((std::max)(1.f,ink.width())),unsigned((std::max)(1.f,ink.height())));
         if(fit.right<=fit.left||fit.bottom<=fit.top)return false;
-        target_->DrawBitmap(bmp.Get(),D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        const auto source=D2D1::RectF(ink.left,ink.top,ink.right,ink.bottom);
+        target_->DrawBitmap(bmp.Get(),D2D1::RectF(fit.left,fit.top,fit.right,fit.bottom),1.f,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,&source);
         return true;
     }
     // Fully visible non-overlapping card/detail images can be drawn after SDR conversion.
@@ -389,15 +411,75 @@ public:
     }
     void line(float x,float y,float x2,float y2,UINT32 rgb,float stroke=1.f){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(x2,y2),brush_.Get(),stroke);}
     void chevron(float x,float y,bool down,UINT32 rgb){const float dy=down?3.f:-3.f;line(x-5,y-dy,x,y+dy,rgb,1.7f);line(x,y+dy,x+5,y-dy,rgb,1.7f);}
+    // --- Measured-ink text -------------------------------------------------
+    // One correction, applied here and nowhere else: the layout is created
+    // leading/near, its real ink rectangle is read from overhang metrics
+    // (ink left = -overhang.left, ink top = -overhang.top, ink right =
+    // layout width + overhang.right, ink bottom = layout height +
+    // overhang.bottom; the line baseline is recorded with it), and the
+    // origin is shifted so the ink -- not the line box -- is centred /
+    // edge-aligned in the plate, then snapped once to the physical pixel
+    // grid at the target's effective DPI (window DPI x UI scale).
+    IDWriteTextFormat* textFormat(TextRole role){
+      switch(role){case TextRole::medium:return medium_.Get();case TextRole::caption:return caption_.Get();
+                   case TextRole::heading:return heading_.Get();default:return label_.Get();}
+    }
+    const InkLayout* measureInk(TextRole role,std::wstring_view value,float width,float height){
+      if(!write_||value.empty()||width<=0.f||height<=0.f)return nullptr;
+      for(const auto& entry:inkLayouts_)
+        if(entry.role==role&&entry.width==width&&entry.height==height&&std::wstring_view(entry.text)==value)
+          return &entry;
+      InkLayout entry{role,std::wstring(value),width,height,0.f,{},{}};
+      auto* format=textFormat(role);if(!format)return nullptr;
+      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),format,
+          width,height,entry.layout.GetAddressOf())))return nullptr;
+      entry.layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+      entry.layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+      DWRITE_OVERHANG_METRICS overhang{};
+      if(FAILED(entry.layout->GetOverhangMetrics(&overhang)))return nullptr;
+      entry.ink={-overhang.left,-overhang.top,width+overhang.right,height+overhang.bottom};
+      DWRITE_LINE_METRICS line{};UINT32 lineCount=0;
+      if(SUCCEEDED(entry.layout->GetLineMetrics(&line,1,&lineCount))&&lineCount)entry.baseline=line.baseline;
+      if(value.size()>256){ // measure-only, never cache long/user text
+        inkLayouts_.push_back(std::move(entry));return &inkLayouts_.back();
+      }
+      if(inkLayouts_.size()>=inkBudget_)inkLayouts_.pop_front();
+      inkLayouts_.push_back(std::move(entry));
+      return &inkLayouts_.back();
+    }
+    void drawInk(TextRole role,std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,int alignX,int alignY){
+      if(value.empty()||rect.right<=rect.left||rect.bottom<=rect.top)return;
+      const float w=rect.right-rect.left,h=rect.bottom-rect.top;
+      const InkLayout* measured=measureInk(role,value,w,h);
+      brush_->SetColor(D2D1::ColorF(rgb));
+      if(!measured){ // fall back to line-box drawing, never to a model
+        target_->DrawText(value.data(),static_cast<UINT32>(value.size()),textFormat(role),rect,
+                          brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);return;
+      }
+      const auto origin=inkOrigin(w,h,measured->ink,alignX,alignY);
+      float dx=96.f,dy=96.f;target_->GetDpi(&dx,&dy);
+      const float scale=(dx>0.f?dx:96.f)/96.f;
+      const float x=snapToPixelGrid(rect.left+origin.x,scale);
+      const float y=snapToPixelGrid(rect.top+origin.y,scale);
+      pushClip(rect);
+      target_->DrawTextLayout(D2D1::Point2F(x,y),measured->layout.Get(),brush_.Get(),
+                              D2D1_DRAW_TEXT_OPTIONS_CLIP);
+      popClip();
+    }
+    float inkWidth(TextRole role,std::wstring_view value){
+      const InkLayout* measured=measureInk(role,value,4096.f,64.f);
+      return measured?measured->ink.width():0.f;
+    }
     void centered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){
-      auto* fmt=heading?heading_.Get():label_.Get();auto a=fmt->GetTextAlignment();auto p=fmt->GetParagraphAlignment();
-      fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),fmt,rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-      fmt->SetTextAlignment(a);fmt->SetParagraphAlignment(p);
+      drawInk(heading?TextRole::heading:TextRole::label,value,rect,rgb,0,0);
     }
     float mediumFontSize()const{return medium_?medium_->GetFontSize():0.f;}
-    float mediumWidth(std::wstring_view value){Microsoft::WRL::ComPtr<IDWriteTextLayout> l;DWRITE_TEXT_METRICS metrics{};if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),2048.f,64.f,l.GetAddressOf()))||FAILED(l->GetMetrics(&metrics)))return 0;return metrics.widthIncludingTrailingWhitespace;}
-    void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=medium_->GetTextAlignment();auto p=medium_->GetParagraphAlignment();medium_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetTextAlignment(a);medium_->SetParagraphAlignment(p);}
+    float labelFontSize()const{return label_?label_->GetFontSize():0.f;}
+    float mediumWidth(std::wstring_view value){return inkWidth(TextRole::medium,value);}
+    float labelWidth(std::wstring_view value){return inkWidth(TextRole::label,value);}
+    void mediumCentered(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){
+      drawInk(TextRole::medium,value,rect,rgb,0,0);
+    }
     void cardHeaderText(std::wstring_view value,D2D1_RECT_F bounds,UINT32 rgb,bool bottom){
         if(value.empty()||bounds.right<=bounds.left)return;
         constexpr float layoutHeight=64.f;
@@ -427,26 +509,21 @@ public:
         }
     }
     float mediumInkTop(std::wstring_view value,D2D1_RECT_F bounds,bool centered){
-      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-      DWRITE_OVERHANG_METRICS ink{};
-      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),
-          bounds.right-bounds.left,bounds.bottom-bounds.top,layout.GetAddressOf())))return bounds.top;
-      layout->SetParagraphAlignment(centered?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-      return SUCCEEDED(layout->GetOverhangMetrics(&ink))?bounds.top-ink.top:bounds.top;
+      const InkLayout* measured=measureInk(TextRole::medium,value,
+          bounds.right-bounds.left,bounds.bottom-bounds.top);
+      if(!measured)return bounds.top;
+      const auto origin=inkOrigin(bounds.right-bounds.left,bounds.bottom-bounds.top,
+                                  measured->ink,-1,centered?0:-1);
+      return bounds.top+origin.y+measured->ink.top;
     }
-    float captionWidth(std::wstring_view value){
-      Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-      DWRITE_TEXT_METRICS metrics{};
-      if(FAILED(write_->CreateTextLayout(value.data(),static_cast<UINT32>(value.size()),caption_.Get(),200.f,24.f,layout.GetAddressOf()))||
-         FAILED(layout->GetMetrics(&metrics)))return 0.f;
-      return metrics.width;
+    float captionWidth(std::wstring_view value){return inkWidth(TextRole::caption,value);}
+    // alignX: -1 leading, 0 centred in the badge/pill plate, +1 trailing.
+    void caption(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,int alignX=0){
+      drawInk(TextRole::caption,value,rect,rgb,alignX,0);
     }
-    void caption(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool trailing=false){
-      caption_->SetTextAlignment(trailing?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
-      brush_->SetColor(D2D1::ColorF(rgb));
-      target_->DrawText(value.data(),static_cast<UINT32>(value.size()),caption_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){
+      drawInk(TextRole::medium,value,rect,rgb,-1,0);
     }
-    void middle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto p=medium_->GetParagraphAlignment();medium_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);medium(value,rect,rgb);medium_->SetParagraphAlignment(p);}
     void medium(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),medium_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     // Compact vector pictograms: history, grid, star, filter, settings, search, close, text, image, link, file, rich, code, clipboard.
     void actionGlyph(int type,float x,float y,float size,UINT32 ink,bool filled,bool monochrome){
@@ -488,9 +565,24 @@ public:
       }
       // No rotation, gradients, facets or shadows. State changes only the
       // outline/fill color; the caller provides neutral gray when inactive.
-      D2D1::Matrix3x2F old;target_->GetTransform(&old);
-      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x,y)*old);
       constexpr float stroke=1.45f;
+      // Centre the measured ink (widened path bounds incl. stroke, plus
+      // the pin stem) in the caller's box, once.
+      if(!icon.inkKnown){
+        D2D1_RECT_F bounds{};
+        if(SUCCEEDED(icon.shape->GetWidenedBounds(stroke,nullptr,D2D1::IdentityMatrix(),&bounds))){
+          icon.ink={bounds.left,bounds.top,bounds.right,bounds.bottom};
+          if(!star){icon.ink.left=(std::min)(icon.ink.left,12.f-stroke/2);
+                    icon.ink.right=(std::max)(icon.ink.right,12.f+stroke/2);
+                    icon.ink.bottom=(std::max)(icon.ink.bottom,23.f);}
+          icon.inkKnown=true;
+        }
+      }
+      float shiftX=0.f,shiftY=0.f;
+      if(icon.inkKnown){shiftX=size/2-(icon.ink.left+icon.ink.right)/2*size/24;
+                        shiftY=size/2-(icon.ink.top+icon.ink.bottom)/2*size/24;}
+      D2D1::Matrix3x2F old;target_->GetTransform(&old);
+      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24,size/24)*D2D1::Matrix3x2F::Translation(x+shiftX,y+shiftY)*old);
       if(!star){
         brush_->SetColor(D2D1::ColorF(ink));
         target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(12-stroke/2,17.2f,12+stroke/2,23.f),stroke/2,stroke/2),brush_.Get());
@@ -527,16 +619,58 @@ public:
         }
       }
       if(!warningIcon_){glyph(0,x,y,size,rgb);return;}
-      D2D1::Matrix3x2F old{};target_->GetTransform(&old);
-      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24.f,size/24.f)*D2D1::Matrix3x2F::Translation(x,y)*old);
       constexpr float stroke=1.9f;
+      if(!warningInkKnown){
+        D2D1_RECT_F bounds{};
+        if(SUCCEEDED(warningIcon_->GetWidenedBounds(stroke,roundStroke_.Get(),D2D1::IdentityMatrix(),&bounds))){
+          warningInk={bounds.left,bounds.top,bounds.right,bounds.bottom};warningInkKnown=true;
+        }
+      }
+      float shiftX=0.f,shiftY=0.f;
+      if(warningInkKnown){shiftX=size/2-(warningInk.left+warningInk.right)/2*size/24;
+                           shiftY=size/2-(warningInk.top+warningInk.bottom)/2*size/24;}
+      D2D1::Matrix3x2F old{};target_->GetTransform(&old);
+      target_->SetTransform(D2D1::Matrix3x2F::Scale(size/24.f,size/24.f)*D2D1::Matrix3x2F::Translation(x+shiftX,y+shiftY)*old);
       brush_->SetColor(D2D1::ColorF(rgb));
       target_->DrawGeometry(warningIcon_.Get(),brush_.Get(),stroke,roundStroke_.Get());
       target_->DrawLine(D2D1::Point2F(12.f,9.2f),D2D1::Point2F(12.f,13.8f),brush_.Get(),stroke,roundStroke_.Get());
       target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(12.f,16.9f),1.05f,1.05f),brush_.Get());
       target_->SetTransform(old);
     }
+    // Exact ink bounds of the hand-drawn 24-grid pictograms: the min/max
+    // of the path coordinates drawn below, widened by half the stroke.
+    // Exposed so icon+text layout can measure the icon ink instead of
+    // assuming the full box is ink.
+    InkBounds glyphInkBounds(int type,float size)const{
+      InkBounds geometry{4,4,20,20};
+      switch(type){
+       case 0:geometry={4,4,20,20};break;
+       case 1:geometry={4,4,20,20};break;
+       case 2:geometry={3,3,21,20.5f};break;
+       case 3:geometry={4,6,20,18};break;
+       case 4:geometry={1,1,23,23};break;
+       case 5:geometry={4,4,20,20};break;
+       case 6:geometry={6,6,18,18};break;
+       case 7:geometry={5,6,19,19};break;
+       case 8:geometry={3,4,21,20};break;
+       case 9:geometry={5,5,19,19};break;
+       case 10:geometry={5,3,19,21};break;
+       case 11:geometry={4,3,20,21};break;
+       case 12:geometry={3,4,21,20};break;
+       case 13:geometry={5,2,19,21};break;
+       case 14:geometry={6,4,18,22};break;
+       default:break;
+      }
+      const float strokeGrid=(std::max)(1.f,size/15)*24.f/(size>0.f?size:24.f);
+      const auto widened=widenInkBounds(geometry,strokeGrid);
+      const float scale=size/24.f;
+      return {widened.left*scale,widened.top*scale,widened.right*scale,widened.bottom*scale};
+    }
     void glyph(int type,float x,float y,float size,UINT32 rgb){
+      // Centre the measured ink in the caller's box, once; callers keep
+      // positioning boxes, not ink.
+      const auto ink=glyphInkBounds(type,size);
+      x+=size/2-(ink.left+ink.right)/2;y+=size/2-(ink.top+ink.bottom)/2;
       auto X=[&](float v){return x+v*size/24;};auto Y=[&](float v){return y+v*size/24;};float stroke=(std::max)(1.f,size/15);
       auto seg=[&](float a,float b,float c,float d){line(X(a),Y(b),X(c),Y(d),rgb,stroke);};
       auto box=[&](float a,float b,float c,float d){outline(D2D1::RectF(X(a),Y(b),X(c),Y(d)),2*size/24,rgb,stroke);};
@@ -559,8 +693,8 @@ public:
        case 14:seg(8,4,16,4);seg(9,4,9,10);seg(15,4,15,10);seg(9,10,6,14);seg(15,10,18,14);seg(6,14,18,14);seg(12,14,12,22);break;
       }
     }
-    void labelRight(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto a=label_->GetTextAlignment();auto p=label_->GetParagraphAlignment();label_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetTextAlignment(a);label_->SetParagraphAlignment(p);}
-    void labelMiddle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){auto old=label_->GetParagraphAlignment();label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);label(value,rect,rgb);label_->SetParagraphAlignment(old);}
+    void labelRight(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){drawInk(TextRole::label,value,rect,rgb,1,0);}
+    void labelMiddle(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb){drawInk(TextRole::label,value,rect,rgb,-1,0);}
     void label(std::wstring_view value,D2D1_RECT_F rect,UINT32 rgb,bool heading=false){brush_->SetColor(D2D1::ColorF(rgb));target_->DrawText(value.data(),static_cast<UINT32>(value.size()),heading?heading_.Get():label_.Get(),rect,brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
     void code(std::wstring_view value,D2D1_RECT_F rect,UINT32 ink){
         if(value.empty())return;

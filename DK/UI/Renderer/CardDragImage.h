@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include "../../Models/HistoryPresentation.h"
+#include "../Layout/ButtonSpacing.h"
 #pragma comment(lib,"d2d1.lib")
 #pragma comment(lib,"dwrite.lib")
 namespace dk {
@@ -34,9 +35,16 @@ class CardDragImage{
   Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
   const auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,p.premultiplied?D2D1_ALPHA_MODE_PREMULTIPLIED:D2D1_ALPHA_MODE_IGNORE));
   if(FAILED(rt->CreateBitmap(D2D1::SizeU(p.width,p.height),p.bgra.data(),p.width*4,props,bitmap.GetAddressOf())))return;
-  const float scale=(std::min)((box.right-box.left)/p.width,(box.bottom-box.top)/p.height);
-  const float w=p.width*scale,h=p.height*scale,x=(box.left+box.right-w)/2,y=(box.top+box.bottom-h)/2;
-  rt->DrawBitmap(bitmap.Get(),D2D1::RectF(x,y,x+w,y+h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+  InkBounds ink{0.f,0.f,float(p.width),float(p.height)};
+  if(!v.photo){ // source-app/file icon: fit alpha-trimmed ink, not border
+   const auto trimmed=alphaInkBounds(int(p.width),int(p.height),[&](int x,int y){
+     return int(p.bgra[(std::size_t(y)*p.width+x)*4+3]);});
+   if(!trimmed.empty())ink=trimmed;
+  }
+  const float scale=(std::min)((box.right-box.left)/ink.width(),(box.bottom-box.top)/ink.height());
+  const float w=ink.width()*scale,h=ink.height()*scale,x=(box.left+box.right-w)/2,y=(box.top+box.bottom-h)/2;
+  const auto source=D2D1::RectF(ink.left,ink.top,ink.right,ink.bottom);
+  rt->DrawBitmap(bitmap.Get(),D2D1::RectF(x,y,x+w,y+h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,&source);
  }
  // Generic page when neither an application nor a file icon is known.
  static void page(ID2D1RenderTarget* rt,ID2D1SolidColorBrush* brush,D2D1_RECT_F box,std::uint32_t accent){
@@ -49,11 +57,31 @@ class CardDragImage{
   if(s.empty())return S_OK;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> format;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;Microsoft::WRL::ComPtr<IDWriteInlineObject> dots;
   HRESULT hr=write->CreateTextFormat(L"Microsoft YaHei UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"zh-CN",format.GetAddressOf());if(FAILED(hr))return hr;
-  format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
   if(SUCCEEDED(write->CreateEllipsisTrimmingSign(format.Get(),dots.GetAddressOf())))format->SetTrimming(&trim,dots.Get());
-  hr=write->CreateTextLayout(s.data(),static_cast<UINT32>(s.size()),format.Get(),box.right-box.left,box.bottom-box.top,layout.GetAddressOf());if(FAILED(hr))return hr;
-  rt->DrawTextLayout(D2D1::Point2F(box.left,box.top),layout.Get(),brush,D2D1_DRAW_TEXT_OPTIONS_CLIP);return S_OK;
+  const float w=box.right-box.left,h=box.bottom-box.top;
+  hr=write->CreateTextLayout(s.data(),static_cast<UINT32>(s.size()),format.Get(),w,h,layout.GetAddressOf());if(FAILED(hr))return hr;
+  // Centre the measured ink in the pill/bubble, once (overhang metrics).
+  DWRITE_OVERHANG_METRICS overhang{};float ox=0.f,oy=0.f;
+  if(SUCCEEDED(layout->GetOverhangMetrics(&overhang))){
+   const InkBounds ink{-overhang.left,-overhang.top,w+overhang.right,h+overhang.bottom};
+   const auto origin=inkOrigin(w,h,ink,0,0);ox=origin.x;oy=origin.y;
+  }
+  rt->PushAxisAlignedClip(box,D2D1_ANTIALIAS_MODE_ALIASED);
+  rt->DrawTextLayout(D2D1::Point2F(box.left+ox,box.top+oy),layout.Get(),brush,D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  rt->PopAxisAlignedClip();return S_OK;
+ }
+ static float inkWidth(IDWriteFactory* write,const std::wstring& s,float size,DWRITE_FONT_WEIGHT weight){
+  Microsoft::WRL::ComPtr<IDWriteTextFormat> format;Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+  if(FAILED(write->CreateTextFormat(L"Microsoft YaHei UI",nullptr,weight,DWRITE_FONT_STYLE_NORMAL,
+      DWRITE_FONT_STRETCH_NORMAL,size,L"zh-CN",format.GetAddressOf())))return 0.f;
+  format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  if(FAILED(write->CreateTextLayout(s.data(),static_cast<UINT32>(s.size()),format.Get(),4096.f,64.f,
+      layout.GetAddressOf())))return 0.f;
+  DWRITE_OVERHANG_METRICS overhang{};
+  if(FAILED(layout->GetOverhangMetrics(&overhang)))return 0.f;
+  return 4096.f+overhang.right+overhang.left;
  }
  static HRESULT draw(HDC dc,int width,int height,UINT dpi,const CardDragVisual& v){
   using Microsoft::WRL::ComPtr;
@@ -74,7 +102,9 @@ class CardDragImage{
   const auto icon=v.photo?D2D1::RectF(l+10,t+9,r-10,t+63):D2D1::RectF(center-26,t+9,center+26,t+61);
   if(v.picture.width)picture(rt.Get(),v,icon);else page(rt.Get(),brush.Get(),icon,v.accent);
   if(!v.badge.empty()){
-   const float half=(std::max)(15.f,v.badge.size()*3.9f+7.f);
+   const float pillWidth=contentButtonWidth(inkWidth(write.Get(),v.badge,10.f,DWRITE_FONT_WEIGHT_SEMI_BOLD),
+                                             10.f,ButtonDensity::compact,30.f);
+   const float half=pillWidth/2;
    const auto pill=D2D1::RoundedRect(D2D1::RectF(center-half,t+53,center+half,t+70),5,5);
    brush->SetColor(rgb(0,.18f));rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(center-half-.5f,t+53.5f,center+half+.5f,t+71.5f),5.5f,5.5f),brush.Get());
    brush->SetColor(rgb(0xffffff));rt->FillRoundedRectangle(pill,brush.Get());

@@ -10,12 +10,18 @@ dk::PanelRect visibleSearch(dk::PanelRect r){return sideDock()?r:dk::searchBound
 // rather than the smaller metadata label font.
 void drawToolbarText(const dk::PanelRect& r,int icon,std::wstring_view text,std::uint32_t glyphColor){
  const auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);
- constexpr float iconSize=16.f,gap=8.f;
+ constexpr float iconSize=16.f;
+ // Icon+text group centred by measured ink: icon ink width from its path
+ // bounds, text ink width from DirectWrite, gap derived from font size.
+ const float font=renderer.mediumFontSize()>0.f?renderer.mediumFontSize():14.f;
+ const float gap=dk::buttonSpacing(font,dk::ButtonDensity::regular).iconGap;
+ const auto iconInk=renderer.glyphInkBounds(icon,iconSize);
  if(r.right-r.left<78.f){renderer.mediumCentered(text,rect,palette.foreground);return;}
  const float tw=(std::min)(renderer.mediumWidth(text),r.right-r.left-36.f);
- const float start=(r.left+r.right-iconSize-gap-tw)/2.f;
+ const float inkLeft=(r.left+r.right-iconInk.width()-gap-tw)/2.f;
+ const float start=inkLeft-iconInk.left;
  renderer.glyph(icon,start,(r.top+r.bottom-iconSize)/2.f,iconSize,glyphColor);
- renderer.middle(text,D2D1::RectF(start+iconSize+gap,r.top,r.right-5.f,r.bottom),palette.foreground);
+ renderer.middle(text,D2D1::RectF(inkLeft+iconInk.width()+gap,r.top,r.right-5.f,r.bottom),palette.foreground);
 }
 void drawSearch(const dk::PanelRect& full){
  const bool focused=GetFocus()==searchBox;
@@ -42,14 +48,14 @@ void drawSearch(const dk::PanelRect& full){
  }
  renderer.glyph(5,r.left+8,(r.top+r.bottom-16.f)/2.f,16,darkAppearance&&!highContrast?0xffffff:palette.muted);
  if(GetWindowTextLengthW(searchBox)>0)renderer.glyph(6,r.right-23,r.top+10,15,palette.muted);
- else if(!searchImeActive&&!composing(searchBox)&&searchColorKey)renderer.middle(tr(L"Search clipboard history"),D2D1::RectF(r.left+29,r.top,r.right-28,r.bottom),palette.muted);
+ else if(!searchImeActive&&!composing(searchBox)&&searchColorKey)renderer.middle(tr(L"Search clipboard history"),D2D1::RectF(r.left+8+renderer.glyphInkBounds(5,16).right+dk::buttonSpacing(14.f,dk::ButtonDensity::regular).iconGap,r.top,r.right-28,r.bottom),palette.muted);
 }
 void drawNavigation(float w,float h){
      if(sideDock()){drawSideNavigation(geometry(panel));return;}
      const dk::PanelGeometry g(w,h);
      if(panel)SetPropW(panel,L"Daste.ToolbarFontDip",reinterpret_cast<HANDLE>(INT_PTR(renderer.mediumFontSize())));
      if(!brandIcon.width){auto icon=dk::panel::services().ownedBrandIcon();if(!icon)icon=dk::executableIcon(GetCurrentProcessId());auto pixels=dk::renderOwnedIcon(icon);if(!pixels.empty())brandIcon=dk::sharedOwnerIcon(pixels.data(),pixels.size());}
-     if(!renderer.thumbnail(brandIcon,D2D1::RectF(16,15,42,41),-1,9))renderer.glyph(13,20,19,18,palette.foreground);
+     if(!renderer.thumbnail(brandIcon,D2D1::RectF(16,15,42,41),-1,9,true))renderer.glyph(13,20,19,18,palette.foreground);
      renderer.middle(L"Daste",D2D1::RectF(49,12,106,46),palette.foreground);
      if(!boardsOpen&&!settingsOpen&&!previewing)drawSearch(g.search);
      const int primary=settingsOpen?4:(boardsOpen||board)?1:favorites?2:0;
@@ -83,7 +89,7 @@ void drawNavigation(float w,float h){
      
 }
 void drawUpdate(float w,float h){
- const dk::UpdateGeometry g(w,h,sideDock());
+ const auto g=updateGeometry(w,h);
  const auto left=g.left,right=g.right;
  renderer.labelMiddle(tr(L"Software update"),D2D1::RectF(left+2,g.top,g.action(6).left-8,g.top+g.header),palette.foreground);
  auto card=D2D1::RectF(left,g.cardTop,right,g.cardBottom);
@@ -149,7 +155,7 @@ void drawSettings(float w,float h){
    bool active=i==activeSettingTab(),hot=i==settingTabHover;
    if(active||hot){renderer.rounded(rect,8,active?(darkAppearance?palette.active:palette.card):dk::blendRgb(palette.bg,palette.toolbar,.35f+.35f*hoverStrength));if(active&&!darkAppearance&&!highContrast)renderer.insetOutline(rect,8,palette.line,.75f);}
    if(active){renderer.rounded(D2D1::RectF(r.left+3,r.top+9,r.left+6,r.bottom-9),1.5f,palette.selection);}
-   if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(settingsTabs[settingTabPage(i)]),D2D1::RectF(r.left+42,r.top,r.right-8,r.bottom),palette.foreground);}
+   if(sg.sidebar){renderer.glyph(icons[i],r.left+15,(r.top+r.bottom-16)/2,16,active?palette.selection:muted);renderer.middle(tr(settingsTabs[settingTabPage(i)]),D2D1::RectF(r.left+15+renderer.glyphInkBounds(icons[i],16).right+dk::buttonSpacing(14.f,dk::ButtonDensity::regular).iconGap,r.top,r.right-8,r.bottom),palette.foreground);}
    else renderer.centered(tr(settingsTabs[settingTabPage(i)]),rect,palette.foreground);
  }
  for(int col=0;col<sg.groups();++col){auto r=sg.group(col);auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);renderer.rounded(rect,12,highContrast?palette.card:dk::blendRgb(palette.bg,palette.card,.75f+.25f*reveal));if(highContrast)renderer.insetOutline(rect,12,palette.line,1);}
@@ -192,7 +198,7 @@ void drawSettings(float w,float h){
    const float dividerY=(std::min)(h-38.f,(std::max)(textTop,sg.tab(3).bottom+5.f));
    const float left=sg.edge+4,right=sg.edge+156,top=dividerY+7.f,bottom=top+22.f;
    const auto version=L"ALPHA "+std::to_wstring(dk::programVersion);
-   const float badgeWidth=std::ceil(renderer.captionWidth(version))+16.f;
+   const float badgeWidth=std::ceil(dk::contentButtonWidth(renderer.captionWidth(version),11.f,dk::ButtonDensity::compact,0.f));
    const auto badge=D2D1::RectF(left,top,left+badgeWidth,bottom);
    const UINT32 divider=highContrast?palette.line:dk::blendRgb(palette.bg,palette.line,.42f);
    const UINT32 bg=highContrast?palette.card:darkAppearance?0x2b3037:palette.toolbar;
@@ -201,8 +207,8 @@ void drawSettings(float w,float h){
    renderer.line(left,dividerY,right,dividerY,divider,96.f/uiDpi(panel));
    renderer.rounded(badge,5,bg);
    if(highContrast)renderer.insetOutline(badge,5,palette.line,1);
-   renderer.caption(version,D2D1::RectF(left+8,top,badge.right-8,bottom),ink);
-   renderer.caption(L"DASTE",D2D1::RectF(badge.right+8,top,right,bottom),brand,true);
+   renderer.caption(version,badge,ink);
+   renderer.caption(L"DASTE",D2D1::RectF(badge.right+dk::buttonSpacing(11.f,dk::ButtonDensity::compact).iconGap,top,right,bottom),brand,1);
  }
 }
 void applyVisualSearch(HWND hwnd,int command,std::string value={}){

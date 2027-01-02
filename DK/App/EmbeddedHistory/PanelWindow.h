@@ -48,13 +48,16 @@ constexpr int searchId=100;
 dk::NativeMenu* activeMenu=nullptr;
 bool cardMotionAllowed();
 UINT styledMenu(HWND hwnd,HMENU menu,UINT flags,int x,int y,int,HWND,void*){
+ dk::dialogChrome::setUiScalePercent(uiScalePercent);
  if(activeMenu||highContrast){dk::NativeMenu::recordSystemFallback();return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);}
  RemovePropW(hwnd,L"Daste.MenuPainted");
- try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance,materialMode,acrylicTint,renderer.hdrRequested())){style.entranceMotion(cardMotionAllowed());activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
+ try{dk::NativeMenu style;if(style.prepare(hwnd,menu,palette,language==1,uiStyle.menuFont,uiStyle.menuRow,uiStyle.menuRadius,uiStyle.menuHighlightRadius,materialPreference,darkAppearance,materialMode,acrylicTint,renderer.hdrRequested(),uiScalePercent)){style.entranceMotion(cardMotionAllowed());activeMenu=&style;auto result=style.track(hwnd,flags,x,y);activeMenu=nullptr;return result;}}catch(...){activeMenu=nullptr;}
  dk::NativeMenu::recordSystemFallback();return TrackPopupMenu(menu,flags,x,y,0,hwnd,nullptr);
 }
 int prompt(HWND hwnd,const wchar_t* message,const wchar_t* title,UINT flags){
  struct ModalGuard{ModalGuard(){++modalDepth;}~ModalGuard(){--modalDepth;}} guard;
+ dk::dialogChrome::setUiScalePercent(panel?uiScalePercent:
+   (std::max)(80,(std::min)(125,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100)))));
  if(!panel){
   const bool zh=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1;
   const int appearance=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));

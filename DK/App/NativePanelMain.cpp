@@ -1052,7 +1052,7 @@ public:
    const bool accessible=(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))||(SystemParametersInfoW(SPI_GETSCREENREADER,0,&screenReader,0)&&screenReader);
    if(!accessible&&!dk_native::activeMenu){
     try{dk_native::loadPersistentGlassParameters(dark);dk::display::chooseRenderDevice(backend_->settings().integer(u"DasteRenderDevice",0)==1);const auto& style=dk_native::uiStyle;dk::NativeMenu menu;
-     if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity,dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1)!=0)){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
+     if(menu.prepare(owner_,popup,dark?style.dark:style.light,chinese,style.menuFont,style.menuRow,style.menuRadius,style.menuHighlightRadius,material,dark,mode,opacity,dk::panel::PanelProfile::GetProfileLong(L"DasteHdrPreference",1)!=0,static_cast<int>(backend_->settings().integer(u"DasteUiScale",100)))){dk_native::activeMenu=&menu;shown=menu.trackTray(owner_,pt.x,pt.y,cmd);dk_native::activeMenu=nullptr;}
     }catch(...){dk_native::activeMenu=nullptr;}
    }
    if(!shown){dk::NativeMenu::recordSystemFallback();cmd=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner_,nullptr);}
@@ -1419,7 +1419,7 @@ int selfTest(bool acrylic=false){
    AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(child),L"Transform");
    RECT bounds{};GetWindowRect(dk_native::panel,&bounds);
    dk::NativeMenu menu;bool ok=false;
-   if(menu.prepare(dk_native::panel,root,dk_native::palette,false,13,32,6,4,false,dk_native::darkAppearance)){
+   if(menu.prepare(dk_native::panel,root,dk_native::palette,false,13,32,6,4,false,dk_native::darkAppearance,3,77,false,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100)))){
     dk_native::busy=true;dk_native::activeMenu=&menu;
     ok=menu.hierarchySelfTest(dk_native::panel,bounds.left+30,bounds.top+30,7401);
     dk_native::activeMenu=nullptr;dk_native::busy=false;

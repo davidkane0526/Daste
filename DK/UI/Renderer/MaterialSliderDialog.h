@@ -37,9 +37,9 @@ struct MaterialSliderDialog {
   if(m==WM_INITDIALOG){
    s=reinterpret_cast<MaterialSliderDialog*>(lp);SetWindowLongPtrW(h,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
    SetWindowTextW(h,s->title);
-   UINT dpi=GetDpiForWindow(h);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
+   const UINT realDpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;const UINT dpi=dialogChrome::effectiveDpi(h);auto px=[&](int n){return MulDiv(n,int(dpi),96);};
    const int header=dialogChrome::headerHeight(s->high);
-   RECT r{0,0,px(408),px(247+header)};AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE)),dpi);
+   RECT r{0,0,px(408),px(247+header)};AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE)),realDpi);
    RECT before{};GetWindowRect(h,&before);int w=r.right-r.left,ht=r.bottom-r.top;
    SetWindowPos(h,nullptr,(before.left+before.right-w)/2,(before.top+before.bottom-ht)/2,w,ht,SWP_NOZORDER|SWP_NOACTIVATE);
    s->font=dialogChrome::font(dpi);
@@ -62,9 +62,12 @@ struct MaterialSliderDialog {
     if(!dialogChrome::styleSlider(s->sliders[i],s->theme,s->high)){EndDialog(h,IDCANCEL);return TRUE;}
    }
    const int footer=203;
-   child(L"BUTTON",s->label(L"Reset",L"\u6062\u590d\u9ed8\u8ba4"),WS_TABSTOP|BS_OWNERDRAW,140,20,footer,98,30);
-   child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,207,footer,86,30);
-   child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,302,footer,86,30);
+   const int resetW=dialogChrome::buttonWidthDip({L"Reset",L"\u6062\u590d\u9ed8\u8ba4"},98);
+   const int cancelW=dialogChrome::buttonWidthDip({L"Cancel",L"\u53d6\u6d88"},86);
+   const int applyW=dialogChrome::buttonWidthDip({L"Apply",L"\u5e94\u7528"},86);
+   child(L"BUTTON",s->label(L"Reset",L"\u6062\u590d\u9ed8\u8ba4"),WS_TABSTOP|BS_OWNERDRAW,140,20,footer,resetW,30);
+   child(L"BUTTON",s->label(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,388-applyW-9-cancelW,footer,cancelW,30);
+   child(L"BUTTON",s->label(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,388-applyW,footer,applyW,30);
    if(!dialogChrome::header(h,s->theme,s->high)){EndDialog(h,IDCANCEL);return TRUE;}
    dialogChrome::styleButtons(h);SendMessageW(h,DM_SETDEFID,IDOK,0);s->sync(true);
    SetFocus(GetDlgItem(h,IDOK));return FALSE;

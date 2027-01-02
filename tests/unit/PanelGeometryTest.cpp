@@ -21,7 +21,7 @@ int main(){
   for(std::size_t i=0;i<g.tabs.size();++i){auto r=g.tabs[i];assert(r.right<=w&&r.right>r.left&&r.bottom<g.cardTop);assert(g.tabAt((r.left+r.right)/2,(r.top+r.bottom)/2)==int(i));assert(!g.search.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}
  }
  for(float h:{386.f,440.f,500.f}){dk::PanelGeometry g(720,h);assert(g.cardBottom==h-52&&g.footerTop==h-36&&g.cardTop==104);assert((g.prev.top+g.prev.bottom)/2==(g.cardBottom+6+h)/2);assert(g.footerStatus.top==g.prev.top&&g.footerStatus.bottom==g.prev.bottom);}
- for(float w:{360.f,983.f,1920.f,2560.f}){dk::SettingsGeometry g(w);assert(g.usable==w-32&&g.edge==16);assert(g.columns==2);assert(g.sidebar==(w>=930&&g.usable>=820));for(int i=0;i<6;++i){auto r=g.tile(i);assert(r.right>r.left&&r.left>=g.edge&&r.right<=w-g.edge&&r.bottom<345);assert(r.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}for(int i=0;i<4;++i){auto r=g.tab(i);assert(r.left>=g.edge&&r.right<=w-g.edge);if(g.sidebar)assert(r.right<g.contentLeft);else assert(r.bottom<g.top);}}
+ for(float w:{360.f,983.f,1920.f,2560.f}){dk::SettingsGeometry g(w);assert(g.usable==(w-32<1800.f?w-32:1800.f));assert(g.edge==(w-g.usable)/2);assert(g.rowGap==19.f);assert(g.columns==2);assert(g.sidebar==(w>=930&&g.usable>=820));for(int i=0;i<6;++i){auto r=g.tile(i);assert(r.right>r.left&&r.left>=g.edge&&r.right<=w-g.edge&&r.bottom<345);assert(r.contains((r.left+r.right)/2,(r.top+r.bottom)/2));}for(int i=0;i<4;++i){auto r=g.tab(i);assert(r.left>=g.edge&&r.right<=w-g.edge);if(g.sidebar)assert(r.right<g.contentLeft);else assert(r.bottom<g.top);}}
  // Update page: every action stays inside the panel and none overlap; wide panels put 1 and 2 in the card.
  for(float w:{360.f,631.f,632.f,929.f,930.f,1920.f})for(float h:{300.f,360.f,440.f,600.f}){
   dk::UpdateGeometry g(w,h);assert(g.wide==(w>=632));assert(g.cardBottom-g.cardTop>=44&&g.textRight-g.left-g.pad>=200);
@@ -56,6 +56,22 @@ int main(){
    assert(s.group(s.groups()-1).bottom==s.tile(7).bottom);
   }
  }
+ // Content-measured widths: update actions and preview toolbar keep the
+ // measured width (surplus distributed flush), shrink proportionally
+ // when the row cannot fit them.
+ {dk::UpdateGeometry g(1280,440,false,{90,170,190,220,200,210,140});
+  assert(g.action(0).right-g.action(0).left==90);
+  assert(g.action(6).right-g.action(6).left==140&&g.action(6).right<g.action(0).left);
+  assert(g.action(1).right-g.action(1).left==170&&g.action(2).right-g.action(2).left==190);
+  assert(g.action(1).right<g.action(2).left&&g.action(2).right==g.right-16);
+  assert(g.action(3).left==g.left&&g.action(5).right>g.right-.01f&&g.action(5).right<g.right+.01f);
+  assert(g.action(3).right-g.action(3).left>=220);}
+ {dk::UpdateGeometry g(360,440,false,{90,300,300,300,300,300,200});
+  for(int i=0;i<7;++i){auto r=g.action(i);assert(r.right<=g.right+.01f&&r.left>=g.left-.01f);}}
+ {dk::PreviewToolbar t(900,false,true,{150,80,0,0,115});
+  assert(t.actions[0].right-t.actions[0].left==150);
+  assert(t.actions[1].right-t.actions[1].left==80&&t.actions[4].right-t.actions[4].left==115);
+  assert(t.actions[4].right<t.actions[1].left&&t.title.right<t.actions[4].left);}
  // Attached to its own edge and widened inwards, never beyond the work area.
  const dk::PixelRect area{-1920,0,0,1032};
  auto right=dk::sidePanelBounds(area,96,380,0,false),leftDock=dk::sidePanelBounds(area,96,380,0,true);

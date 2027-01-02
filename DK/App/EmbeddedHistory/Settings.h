@@ -191,7 +191,7 @@ void previewCardWidth(HWND hwnd,int value){
 }
 void previewUiScale(HWND hwnd,int value){
  if(uiScalePercent==value)return;
- uiScalePercent=value;renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
+ uiScalePercent=value;dk::dialogChrome::setUiScalePercent(value);renderer.dpi(static_cast<float>(uiDpi(hwnd)));rebuildEditFont(hwnd,GetDpiForWindow(hwnd));
  if(sideDock())placePanel(hwnd);
  placeSearch(hwnd);placePreview(hwnd);layout.normalize(layoutExtent(hwnd));resetMotion(hwnd);refreshAccess(hwnd);
  InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);

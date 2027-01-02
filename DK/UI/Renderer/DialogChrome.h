@@ -16,6 +16,8 @@
 #include "LowPowerDevice.h"
 #pragma comment(lib,"comctl32.lib")
 #include "PanelTheme.h"
+#include "../Layout/ButtonSpacing.h"
+#include <initializer_list>
 #include "PopupMaterialPolicy.h"
 #pragma comment(lib,"advapi32.lib")
 #pragma comment(lib,"dwmapi.lib")
@@ -32,7 +34,21 @@ inline COLORREF mix(COLORREF a,COLORREF b,float t){
  const auto v=[&](int x,int y){return BYTE(x+(y-x)*t+.5f);};
  return RGB(v(GetRValue(a),GetRValue(b)),v(GetGValue(a),GetGValue(b)),v(GetBValue(a),GetBValue(b)));
 }
-inline int px(HWND hwnd,int value){const auto dpi=GetDpiForWindow(hwnd);return MulDiv(value,dpi?dpi:96,96);}
+// UI scale (80-125%), shared with the panel: menus and dialogs used to
+// ignore it and sized only by window DPI, so they disagreed with the
+// panel. The panel sets this on its UI thread whenever the setting is
+// loaded or changed; modal dialogs/menus run on that same thread.
+// Effective DPI = window DPI x UI scale, exactly like the panel renderer.
+inline int& uiScaleSlot() noexcept {static thread_local int percent=100;return percent;}
+inline void setUiScalePercent(int percent) noexcept {
+ uiScaleSlot()=(std::max)(80,(std::min)(125,percent));
+}
+inline int uiScalePercent() noexcept {return uiScaleSlot();}
+inline UINT effectiveDpi(HWND hwnd) noexcept {
+ const auto dpi=GetDpiForWindow(hwnd);
+ return static_cast<UINT>((std::max)(1,MulDiv(int(dpi?dpi:96),uiScaleSlot(),100)));
+}
+inline int px(HWND hwnd,int value){return MulDiv(value,int(effectiveDpi(hwnd)),96);}
 inline int headerHeight(bool high){return high?0:40;}
 inline void rounded(HDC dc,RECT r,int radius,COLORREF color){
  SetDCBrushColor(dc,color);auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
@@ -85,9 +101,14 @@ inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float di
  const float actualDpi=float(dpi?dpi:96u);
  Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
  if(FAILED(cache.dwrite->CreateTextFormat(cache.family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,dipSize,L"zh-CN",fmt.GetAddressOf())))return false;
- fmt->SetWordWrapping((dtFlags&DT_WORDBREAK)&&!(dtFlags&DT_SINGLELINE)?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
- fmt->SetTextAlignment((dtFlags&DT_CENTER)?DWRITE_TEXT_ALIGNMENT_CENTER:(dtFlags&DT_RIGHT)?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
- fmt->SetParagraphAlignment((dtFlags&DT_VCENTER)?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:(dtFlags&DT_BOTTOM)?DWRITE_PARAGRAPH_ALIGNMENT_FAR:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+ const bool singleLine=(dtFlags&DT_SINGLELINE)||!(dtFlags&DT_WORDBREAK);
+ fmt->SetWordWrapping(singleLine?DWRITE_WORD_WRAPPING_NO_WRAP:DWRITE_WORD_WRAPPING_WRAP);
+ // Single-line text (buttons, centred labels) is aligned by measured ink
+ // below; only wrapped body text keeps line-box paragraph alignment.
+ fmt->SetTextAlignment(singleLine?DWRITE_TEXT_ALIGNMENT_LEADING:
+   (dtFlags&DT_CENTER)?DWRITE_TEXT_ALIGNMENT_CENTER:(dtFlags&DT_RIGHT)?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+ fmt->SetParagraphAlignment(singleLine?DWRITE_PARAGRAPH_ALIGNMENT_NEAR:
+   (dtFlags&DT_VCENTER)?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:(dtFlags&DT_BOTTOM)?DWRITE_PARAGRAPH_ALIGNMENT_FAR:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
  if(dtFlags&DT_END_ELLIPSIS){
   DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
   Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
@@ -101,10 +122,61 @@ inline bool drawTextDW(HDC dc,const RECT& r,const wchar_t* text,int len,float di
  const float wDip=float(r.right-r.left)*96.f/actualDpi;
  const float hDip=float(r.bottom-r.top)*96.f/actualDpi;
  cache.target->BeginDraw();
+ if(singleLine){
+  // One ink correction: overhang metrics of the real text, origin shifted
+  // so ink (not line box) is centred/edge-aligned, snapped once to the
+  // physical pixel grid at the effective DPI.
+  Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+  if(SUCCEEDED(cache.dwrite->CreateTextLayout(text,static_cast<UINT32>(len),fmt.Get(),wDip,hDip,layout.GetAddressOf()))){
+   DWRITE_OVERHANG_METRICS overhang{};
+   float ox=0.f,oy=0.f;
+   if(SUCCEEDED(layout->GetOverhangMetrics(&overhang))){
+    const InkBounds ink{-overhang.left,-overhang.top,wDip+overhang.right,hDip+overhang.bottom};
+    const int alignX=(dtFlags&DT_CENTER)?0:(dtFlags&DT_RIGHT)?1:-1;
+    const int alignY=(dtFlags&DT_VCENTER)?0:(dtFlags&DT_BOTTOM)?1:-1;
+    const auto origin=inkOrigin(wDip,hDip,ink,alignX,alignY);
+    const float scale=actualDpi/96.f;
+    ox=snapToPixelGrid(origin.x,scale);oy=snapToPixelGrid(origin.y,scale);
+   }
+   cache.target->PushAxisAlignedClip(D2D1::RectF(0.f,0.f,wDip,hDip),D2D1_ANTIALIAS_MODE_ALIASED);
+   cache.target->DrawTextLayout(D2D1::Point2F(ox,oy),layout.Get(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+   cache.target->PopAxisAlignedClip();
+   const HRESULT hr=cache.target->EndDraw();
+   if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
+   return SUCCEEDED(hr);
+  }
+ }
  cache.target->DrawText(text,static_cast<UINT32>(len),fmt.Get(),D2D1::RectF(0.f,0.f,wDip,hDip),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
  const HRESULT hr=cache.target->EndDraw();
  if(hr==D2DERR_RECREATE_TARGET)cache.target.Reset();
  return SUCCEEDED(hr);
+}
+// Measured ink width in DIP of a dialog label (zh/en alike), from the
+// same DirectWrite layout that draws it. 0 when unavailable; callers keep
+// their design base width then.
+inline float measureTextDip(const wchar_t* text,float dipSize=13.f,
+                            DWRITE_FONT_WEIGHT weight=DWRITE_FONT_WEIGHT_NORMAL) noexcept {
+ if(!text||!*text)return 0.f;
+ auto& cache=dwCache();
+ if(!cache.ensure())return 0.f;
+ Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
+ if(FAILED(cache.dwrite->CreateTextFormat(cache.family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,
+     DWRITE_FONT_STRETCH_NORMAL,dipSize,L"zh-CN",fmt.GetAddressOf())))return 0.f;
+ fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+ Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+ if(FAILED(cache.dwrite->CreateTextLayout(text,static_cast<UINT32>(lstrlenW(text)),fmt.Get(),
+     4096.f,64.f,layout.GetAddressOf())))return 0.f;
+ DWRITE_OVERHANG_METRICS overhang{};
+ if(FAILED(layout->GetOverhangMetrics(&overhang)))return 0.f;
+ return 4096.f+overhang.right+overhang.left;
+}
+// Content-sized dialog button width in DIP: widest candidate label's ink
+// plus derived padding, never below the design base width.
+inline int buttonWidthDip(std::initializer_list<const wchar_t*> candidates,int baseDip,
+                          ButtonDensity density=ButtonDensity::regular,float dipSize=13.f) noexcept {
+ float widest=0.f;
+ for(auto* candidate:candidates)widest=(std::max)(widest,measureTextDip(candidate,dipSize));
+ return static_cast<int>(std::ceil(contentButtonWidth(widest,dipSize,density,float(baseDip))));
 }
 inline bool roundedD2D(HDC dc,const RECT& r,int diameter,COLORREF color) noexcept {
  if(!dc||r.right<=r.left||r.bottom<=r.top)return false;
@@ -186,7 +258,7 @@ struct KeyedGlass {
   if(msg==WM_WINDOWPOSCHANGED||msg==WM_ACTIVATE||msg==WM_ACTIVATEAPP){
    self->scene.visible(IsWindowVisible(hwnd)&&!IsIconic(hwnd));self->scene.sync();
   }
-  if(msg==WM_SIZE&&LOWORD(lp)&&HIWORD(lp))self->scene.resize(LOWORD(lp),HIWORD(lp),float(GetDpiForWindow(hwnd)));
+  if(msg==WM_SIZE&&LOWORD(lp)&&HIWORD(lp))self->scene.resize(LOWORD(lp),HIWORD(lp),float(effectiveDpi(hwnd)));
   return DefSubclassProc(hwnd,msg,wp,lp);
  }
 };
@@ -295,7 +367,7 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
  const bool disabled=(d->itemState&ODS_DISABLED)!=0,pressed=(d->itemState&ODS_SELECTED)!=0;
  HDC dc=d->hDC;RECT r=d->rcItem;
  const int saved=SaveDC(dc);if(!saved)return false;
- const auto dpi=GetDpiForWindow(d->hwndItem);const int corner=MulDiv(12,dpi?dpi:96,96);
+ const auto dpi=effectiveDpi(d->hwndItem);const int corner=MulDiv(12,int(dpi),96);
  const auto* glass=keyed(GetParent(d->hwndItem));
  const COLORREF bg=high?GetSysColor(COLOR_BTNFACE):glass?glass->key:rgb(t.bg);
  POINT cursor{};GetCursorPos(&cursor);ScreenToClient(d->hwndItem,&cursor);
@@ -308,7 +380,7 @@ inline bool button(DRAWITEMSTRUCT* d,HFONT font,const PanelTheme& t,bool primary
  RECT body=r;InflateRect(&body,-1,-1);
  roundedControl(d->hwndItem,dc,body,corner,surface,high);
  wchar_t label[256]{};GetWindowTextW(d->hwndItem,label,256);
- if(high||!drawTextDW(dc,r,label,-1,13.f,DWRITE_FONT_WEIGHT_NORMAL,ink,dpi?dpi:96u,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS)){
+ if(high||!drawTextDW(dc,r,label,-1,13.f,DWRITE_FONT_WEIGHT_NORMAL,ink,dpi,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS)){
   if(font)SelectObject(dc,font);
   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
  }
@@ -409,9 +481,9 @@ struct LabelState {
       if(typ==SS_CENTER)dtFlags|=DT_CENTER;
       else if(typ==SS_RIGHT)dtFlags|=DT_RIGHT;
       if(st&SS_NOPREFIX)dtFlags|=DT_NOPREFIX;
-      const UINT dpi=GetDpiForWindow(hwnd);
+      const UINT dpi=effectiveDpi(hwnd);
       const COLORREF ink=rgb(self->inkRgb);
-      if(!drawTextDW(dc,r,text.c_str(),actual,self->dipSize,self->weight,ink,dpi?dpi:96u,dtFlags)){
+      if(!drawTextDW(dc,r,text.c_str(),actual,self->dipSize,self->weight,ink,dpi,dtFlags)){
        const int saved=SaveDC(dc);
        if(auto f=reinterpret_cast<HFONT>(SendMessageW(hwnd,WM_GETFONT,0,0)))SelectObject(dc,f);
        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
@@ -453,7 +525,7 @@ inline bool header(HWND hwnd,const PanelTheme& t,bool high){
  // Keep the native caption and controls in accessibility fallback mode.
  if(high)return true;
  auto state=std::make_unique<HeaderState>();state->theme=t;
- state->titleFont=font(GetDpiForWindow(hwnd),14,FW_SEMIBOLD);
+ state->titleFont=font(effectiveDpi(hwnd),14,FW_SEMIBOLD);
  if(!state->titleFont)return false;
  RECT r{};GetClientRect(hwnd,&r);wchar_t title[256]{};GetWindowTextW(hwnd,title,256);
  auto label=CreateWindowExW(0,L"STATIC",title,WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX|SS_CENTERIMAGE,px(hwnd,20),px(hwnd,8),(std::max)(1,int(r.right)-px(hwnd,68)),px(hwnd,24),hwnd,reinterpret_cast<HMENU>(INT_PTR(titleId)),GetModuleHandleW(nullptr),nullptr);

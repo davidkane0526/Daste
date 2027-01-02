@@ -158,7 +158,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      systemAcrylicLuminosity=(std::max)(0,(std::min)(100,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSystemAcrylicLuminosity",dk::defaultAcrylicLuminosity(false)))));
      layout.stackPins=dk::panel::PanelProfile::GetProfileLong(L"DastePinnedStack",1)!=0;
      dk::display::chooseRenderDevice(renderDeviceGpu());
-     themeMode=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAnimations",1)!=0;animationSpeedPercent=dk::motion::ScaledClock::clampPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAnimationSpeed",100)));dk::motion::setAnimationSpeed(animationSpeedPercent);materialPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0;materialMode=(std::max)(1,(std::min)(8,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12)));accentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0));if(accentIndex<0||accentIndex>5)accentIndex=0;hoverAccentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteHoverAccent",0));if(hoverAccentIndex<0||hoverAccentIndex>6)hoverAccentIndex=0;glowPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteGlowPercent",100));if(glowPercent<0||glowPercent>200)glowPercent=100;language=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1?1:0;panelWidthPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelWidth",100));if(panelWidthPercent<72||panelWidthPercent>100)panelWidthPercent=100;panelHeightDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelHeight",0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100))));cardWidthDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCardWidth",220));if(cardWidthDip<184||cardWidthDip>268)cardWidthDip=220;
+     themeMode=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));if(themeMode<0||themeMode>2)themeMode=0;animationPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAnimations",1)!=0;animationSpeedPercent=dk::motion::ScaledClock::clampPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAnimationSpeed",100)));dk::motion::setAnimationSpeed(animationSpeedPercent);materialPreference=dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylic",1)!=0;materialMode=(std::max)(1,(std::min)(8,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteMaterialMode",defaultMaterial))));acrylicTint=dk::tintPercent(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAcrylicTint",12)));accentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAccentColor",0));if(accentIndex<0||accentIndex>5)accentIndex=0;hoverAccentIndex=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteHoverAccent",0));if(hoverAccentIndex<0||hoverAccentIndex>6)hoverAccentIndex=0;glowPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteGlowPercent",100));if(glowPercent<0||glowPercent>200)glowPercent=100;language=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1?1:0;panelWidthPercent=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelWidth",100));if(panelWidthPercent<72||panelWidthPercent>100)panelWidthPercent=100;panelHeightDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelHeight",0));if(panelHeightDip!=0&&(panelHeightDip<240||panelHeightDip>1200))panelHeightDip=0;uiScalePercent=(std::max)(80,(std::min)(125,static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100))));dk::dialogChrome::setUiScalePercent(uiScalePercent);cardWidthDip=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteCardWidth",220));if(cardWidthDip<184||cardWidthDip>268)cardWidthDip=220;
      panelDock=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DastePanelDock",0));if(panelDock<0||panelDock>2)panelDock=0;
      sideWidthDip=(std::clamp)(static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteSideWidth",dk::sideWidthDefault)),dk::sideWidthMin,dk::sideWidthMax);
      cardDensity=dk::panel::PanelProfile::GetProfileLong(L"DasteCardDensity",0)==1?1:0;applyPanelLayout();
@@ -497,7 +497,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    auto scale=96.f/uiDpi(hwnd);float x=GET_X_LPARAM(lp)*scale,y=GET_Y_LPARAM(lp)*scale;
    if(previewing){
      const auto pane=previewPane(hwnd);
-     const int next=dk::PreviewToolbar(pane.right-pane.left,previewEditing,previewEdit!=nullptr).at(x-pane.left,y);
+     const int next=previewToolbar(pane.right-pane.left).at(x-pane.left,y);
      if(next!=previewHover){previewHover=next;InvalidateRect(hwnd,nullptr,FALSE);}
      TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);return 0;
    }
@@ -587,7 +587,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
    }
    if(settingsOpen){if(msg==WM_LBUTTONDOWN){for(int i=0;i<settingTabCount();++i)if(settingTab(clientWidth(hwnd),i).contains(x,y)){goSettingsPage(hwnd,settingTabPage(i));return 0;}for(int i=0;i<settingCount();++i)if(settingRect(clientWidth(hwnd),i).contains(x,y)){settingsSelection=i;if(sidePickerPage()&&i==panelPositionSetting){for(int d=0;d<3;++d)if(dockChoice(settingRect(clientWidth(hwnd),i),d).contains(x,y)){setPanelDock(hwnd,d);break;}InvalidateRect(hwnd,nullptr,FALSE);}else changeSetting(hwnd,i);break;}}return 0;}
    if(previewing){
-     const auto pane=previewPane(hwnd);const auto toolbar=dk::PreviewToolbar(pane.right-pane.left,previewEditing,previewEdit!=nullptr);
+     const auto pane=previewPane(hwnd);const auto toolbar=previewToolbar(pane.right-pane.left);
      const int command=toolbar.at(x-pane.left,y);
      if(command>=0){if(msg==WM_LBUTTONDOWN)previewAction(hwnd,command);return 0;}
      if(previewEdit){
@@ -651,7 +651,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      if(settingsOpen){drawSettings(w,h);auto hr=presentPanel(hwnd);EndPaint(hwnd,&ps);return 0;}
      if(previewing){
        const auto pane=previewPane(hwnd);const float px=pane.left,pr=pane.right;
-       const dk::PreviewToolbar toolbar(pane.right-pane.left,previewEditing,previewEdit!=nullptr);
+       const auto toolbar=previewToolbar(pane.right-pane.left);
        auto bounds=[px](dk::PanelRect r){return D2D1::RectF(px+r.left,r.top,px+r.right,r.bottom);};
        renderer.middle(std::wstring(tr(L"Preview"))+L"  /  "+tr(kinds[(std::max)(1,(std::min)(previewKind,6))]),bounds(toolbar.title),palette.foreground);
        
@@ -716,7 +716,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
        }
        auto iconBg=highContrast?palette.card:darkAppearance?0x394354:0xeef2f9;
        const auto iconRect=D2D1::RectF(x+12,cardTop+12,x+44,cardTop+44);
-       if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){renderer.rounded(iconRect,8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
+       if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1,true)){renderer.rounded(iconRect,8,iconBg);renderer.glyph(6+k,x+18,cardTop+18,20,accent);}
        const bool showActions=i==hovered||selection.contains(i);
        const float titleRight=right-(showActions||row.favorite?67.f:pinned?37.f:10.f);
        const auto ownerTitle=_wcsicmp(row.ownerExe.c_str(),L"explorer.exe")==0?std::wstring(language?L"文件资源管理器":L"File Explorer"):row.ownerExe.empty()?std::wstring(tr(kinds[k])):!row.ownerLabel.empty()?row.ownerLabel:dk::displayOwner(row.ownerExe);
@@ -839,7 +839,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
      const auto footerText=drag.active()?tr(L"Drop into any input, before / after a card, Favorites or Pinboards | Esc cancels"):(pickedOrder.id?tr(L"Card picked up: change page and right-click destination | Esc cancels"):(selection.size()>1?std::to_wstring(selection.size())+tr(L" selected | ")+status:status));
      const bool hasHidden=page.pinned>fixed;auto overflow=pinOverflowRect(g);
      renderer.labelMiddle(footerText,D2D1::RectF(g.footerStatus.left,g.footerStatus.top,hasHidden?(std::max)(g.footerStatus.left,overflow.left-8):g.footerStatus.right,g.footerStatus.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
-     if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+29,r.top,r.right-5,r.bottom),palette.foreground);}
+     if(hasHidden){auto r=D2D1::RectF(overflow.left,overflow.top,overflow.right,overflow.bottom);renderer.rounded(r,7,palette.toolbar);renderer.glyph(14,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);renderer.labelMiddle(L"+"+std::to_wstring(page.pinned-fixed)+(page.pinsMore?L"+":L""),D2D1::RectF(r.left+8+renderer.glyphInkBounds(14,16).right+dk::buttonSpacing(12.f,dk::ButtonDensity::regular).iconGap,r.top,r.right-5,r.bottom),palette.foreground);}
      
      if(g.showTarget)renderer.labelRight(tr(pasteTargetPort.validTarget()?L"Paste target bound":L"Copy only"),D2D1::RectF(g.footerTarget.left,g.footerTarget.top,g.footerTarget.right,g.footerTarget.bottom),darkAppearance&&!highContrast?0xffffff:palette.muted);
      for(int i=0;i<2;++i){auto r=i?g.next:g.prev;auto rect=D2D1::RectF(r.left,r.top,r.right,r.bottom);bool enabled=i?page.more:cursors.size()>1;

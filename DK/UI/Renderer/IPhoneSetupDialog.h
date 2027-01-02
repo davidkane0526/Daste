@@ -356,9 +356,10 @@ struct IPhoneSetupDialog {
 
     bool initialize(HWND h) {
         SetWindowTextW(h, tx(L"Connect iPhone (CoreDevice Wireless Sync)", L"连接 iPhone（无线剪贴板设置向导）"));
-        const auto dpi = GetDpiForWindow(h);
-        auto px = [&](int v) { return MulDiv(v, dpi ? dpi : 96, 96); };
-        font = dialogChrome::font(dpi ? dpi : 96);
+        const UINT realDpi = GetDpiForWindow(h) ? GetDpiForWindow(h) : 96;
+        const UINT dpi = dialogChrome::effectiveDpi(h);
+        auto px = [&](int v) { return MulDiv(v, int(dpi), 96); };
+        font = dialogChrome::font(dpi);
         bg = CreateSolidBrush(dialogChrome::rgb(theme.bg));
         if (!font || !bg) return false;
         dialogChrome::frame(h, dark, high, materialMode);
@@ -369,7 +370,7 @@ struct IPhoneSetupDialog {
         if (!GetMonitorInfoW(MonitorFromWindow(owner ? owner : h, MONITOR_DEFAULTTONEAREST), &mi)) return false;
         RECT frame{0, 0, px(580), px(top + 360)};
         if (!AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(h, GWL_STYLE)), FALSE,
-                                      DWORD(GetWindowLongPtrW(h, GWL_EXSTYLE)), dpi ? dpi : 96)) {
+                                      DWORD(GetWindowLongPtrW(h, GWL_EXSTYLE)), realDpi)) {
             return false;
         }
         const int w = frame.right - frame.left;
@@ -397,12 +398,31 @@ struct IPhoneSetupDialog {
         make(guideText, L"", 18, 48, 544, 108, false);
         make(statusText, L"", 18, 162, 544, 102, false);
 
-        make(btnPrimary, L"", 18, 274, 174, 32, true);
-        make(btnSecondary, L"", 200, 274, 174, 32, true);
-        make(btnTertiary, L"", 382, 274, 180, 32, true);
+        // Action buttons sized by every label they can show across all
+        // steps, in both languages; wizard tabs above stay an equal
+        // segmented row (design intent).
+        const int primaryW = dialogChrome::buttonWidthDip(
+            {L"Re-check", L"Pair via USB", L"Prepare & Install DDI", L"Verify Wireless & Enable",
+             L"\u91cd\u65b0\u68c0\u6d4b", L"\u901a\u8fc7 USB \u914d\u5bf9",
+             L"\u51c6\u5907\u5e76\u5b89\u88c5\u5f00\u53d1\u8005\u670d\u52a1",
+             L"\u9a8c\u8bc1\u65e0\u7ebf\u8fde\u63a5\u5e76\u542f\u7528"}, 174);
+        const int secondaryW = dialogChrome::buttonWidthDip(
+            {L"Install Apple Devices", L"Probe USB",
+             L"\u5b89\u88c5 Apple \u7ec4\u4ef6", L"USB \u8bca\u65ad"}, 174);
+        const int tertiaryW = dialogChrome::buttonWidthDip(
+            {L"Start AMDS (Admin)", L"\u542f\u52a8\u670d\u52a1\uff08\u7ba1\u7406\u5458\uff09"}, 180);
+        make(btnPrimary, L"", 18, 274, primaryW, 32, true);
+        make(btnSecondary, L"", 18 + primaryW + 8, 274, secondaryW, 32, true);
+        make(btnTertiary, L"", 18 + primaryW + 8 + secondaryW + 8, 274, tertiaryW, 32, true);
 
-        make(btnNext, L"", 290, 316, 152, 32, true);
-        make(IDCANCEL, tx(L"Close", L"完成 / 关闭"), 450, 316, 112, 32, true);
+        const int nextW = dialogChrome::buttonWidthDip(
+            {L"Next: Pair ->", L"Next: DDI ->", L"Next: Wireless ->",
+             L"\u4e0b\u4e00\u6b65\uff1a\u914d\u5bf9 \u2192",
+             L"\u4e0b\u4e00\u6b65\uff1a\u5f00\u53d1\u8005\u670d\u52a1 \u2192",
+             L"\u4e0b\u4e00\u6b65\uff1a\u65e0\u7ebf\u9a8c\u8bc1 \u2192"}, 152);
+        const int closeW = dialogChrome::buttonWidthDip({L"Close", L"\u5b8c\u6210 / \u5173\u95ed"}, 112);
+        make(btnNext, L"", 562 - closeW - 8 - nextW, 316, nextW, 32, true);
+        make(IDCANCEL, tx(L"Close", L"\u5b8c\u6210 / \u5173\u95ed"), 562 - closeW, 316, closeW, 32, true);
 
         if (!valid || !dialogChrome::header(h, theme, high)) return false;
         dialogChrome::styleButtons(h);

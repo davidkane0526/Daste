@@ -200,6 +200,31 @@ const wchar_t* previewLabel(int action,bool compact=false){
  default:return L"";
  }
 }
+// Content-measured preview toolbar: candidate labels in both languages
+// (compact variants included), ink + derived padding, design base floor.
+// Paint, hit testing and accessibility share this geometry.
+dk::PreviewToolbar previewToolbar(float width){
+ const bool compact=width<(previewEditing&&previewEdit?760.f:640.f);
+ const float font=renderer.labelFontSize()>0.f?renderer.labelFontSize():12.f;
+ auto widthOf=[&](std::initializer_list<const wchar_t*> candidates,float base){
+  float widest=0.f;
+  for(auto* c:candidates)widest=(std::max)(widest,renderer.labelWidth(c));
+  return dk::contentButtonWidth(widest,font,dk::ButtonDensity::regular,base);
+ };
+ std::array<float,5> widths{};
+ if(!compact){
+  const float medium=renderer.mediumFontSize()>0.f?renderer.mediumFontSize():14.f;
+  const float backInk=(std::max)(renderer.mediumWidth(L"Back to history"),
+                                 renderer.mediumWidth(L"\u8fd4\u56de\u5386\u53f2"));
+  // Chevron ink (~7 DIP) + derived icon gap + label ink + side padding.
+  widths[0]=dk::contentButtonWidth(backInk,medium,dk::ButtonDensity::regular,142.f,7.f);
+ }
+ widths[1]=widthOf({L"Edit",L"\u7f16\u8f91"},72.f);
+ widths[2]=widthOf({L"Save as new",L"Save new",L"\u53e6\u5b58\u4e3a\u65b0"},72.f);
+ widths[3]=widthOf({L"Overwrite",L"\u8986\u76d6\u539f\u6761\u76ee",L"\u8986\u76d6"},72.f);
+ widths[4]=widthOf({L"Copy selection",L"Copy",L"\u590d\u5236\u9009\u4e2d",L"\u590d\u5236"},72.f);
+ return dk::PreviewToolbar(width,previewEditing,previewEdit!=nullptr,widths);
+}
 struct PreviewRtfOutput {std::string data;};
 DWORD CALLBACK writePreviewRtf(DWORD_PTR cookie,LPBYTE buffer,LONG count,LONG* written){
  auto& out=*reinterpret_cast<PreviewRtfOutput*>(cookie);
