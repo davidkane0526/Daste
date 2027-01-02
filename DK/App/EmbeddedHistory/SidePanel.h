@@ -62,7 +62,7 @@ void drawSideSearch(const dk::PanelRect& r){
  if(focused)renderer.outline(rect,radius,palette.selection,1.25f);else renderer.insetOutline(rect,radius,palette.line,.75f);
  if(panel){SetPropW(panel,L"Daste.SearchFocused",reinterpret_cast<HANDLE>(INT_PTR(focused?1:0)));SetPropW(panel,L"Daste.SearchWidth",reinterpret_cast<HANDLE>(INT_PTR(r.right-r.left)));}
  renderer.glyph(5,r.left+8,(r.top+r.bottom-16)/2,16,palette.muted);
- const auto text=searchText();const auto bounds=D2D1::RectF(r.left+31,r.top,r.right-28,r.bottom);
+ const auto text=searchText();const auto bounds=D2D1::RectF(r.left+8+renderer.glyphInkBounds(5,16).right+dk::buttonSpacing(14.f,dk::ButtonDensity::regular).iconGap,r.top,r.right-28,r.bottom);
  if(focused){
   if(!text.empty())renderer.glyph(6,r.right-23,(r.top+r.bottom-15)/2,15,palette.muted);
   else if(!searchImeActive&&!composing(searchBox)&&searchColorKey)renderer.middle(tr(L"Search clipboard history"),bounds,palette.muted);
@@ -118,7 +118,7 @@ void drawSideCard(HWND hwnd,std::size_t i,dk::PanelRect r,float focusReveal,std:
  // Icon
  const float iconSize=pinned?24.f:tall?28.f:30.f,iconTop=tall?r.top+8.f:middle-iconSize/2;
  const auto iconRect=D2D1::RectF(r.left+10,iconTop,r.left+10+iconSize,iconTop+iconSize);
- if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1)){
+ if(!row.appIcon||!renderer.thumbnail(*row.appIcon,iconRect,static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(row.appIcon.get())),1,true)){
   renderer.rounded(iconRect,7,highContrast?palette.card:darkAppearance?0x394354:0xeef2f9);
   renderer.glyph(6+k,iconRect.left+(iconSize-18)/2,iconRect.top+(iconSize-18)/2,18,darkAppearance&&!highContrast?dk::blendRgb(accent,0xffffff,.35f):accent);
  }
@@ -153,7 +153,7 @@ void drawSideCard(HWND hwnd,std::size_t i,dk::PanelRect r,float focusReveal,std:
   const float shift=area.right-fit.right;fit.left+=shift;fit.right+=shift;
   renderer.hdrPreview(row.preview,d2dRect(fit),row.id,nativeSafe);return fit.left;
  };
- const float textLeft=iconRect.right+(pinned?10.f:9.f);
+ const float textLeft=iconRect.right+dk::buttonSpacing(14.f,dk::ButtonDensity::regular).iconGap;
  if(tall){
   const float room=(std::max)(0.f,buttonsLeft-textLeft-4);
   const float name=(std::min)(renderer.mediumWidth(owner)+2.f,room*.55f);

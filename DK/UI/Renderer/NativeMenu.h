@@ -18,6 +18,7 @@
 #include "FirstFrame.h"
 #include "WindowsDisplayCapability.h"
 #include "../Motion/FrameClock.h"
+#include "../Layout/ButtonSpacing.h"
 namespace dk {
 // System-managed menu loop, focus, scrolling and command IDs. Owner drawing only.
 // Original string menu remains available for high contrast and construction failures.
@@ -72,10 +73,16 @@ class NativeMenu {
    if(iconFormat_)return true;
    const auto* family=iconFamily();
    if(!family||FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(iconSize_),L"",iconFormat_.GetAddressOf())))return false;
-   iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);return true;
+   iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);return true;
  }
  static constexpr int iconSize_=14;
  RECT iconRect(const RECT& r)const{return {r.left+px(8),r.top,r.left+px(28),r.bottom};}
+ // Derived from the spacing layer: label ink starts one icon gap after
+ // the icon column, right visual padding is the compact padX.
+ int labelLeftDip()const{return 28+static_cast<int>(std::ceil(
+   buttonSpacing(static_cast<float>(fontSize_),ButtonDensity::compact).iconGap));}
+ int rightPadDip()const{return static_cast<int>(std::ceil(
+   buttonSpacing(static_cast<float>(fontSize_),ButtonDensity::compact).padX));}
  // A checked row shows the check mark in place of its icon, like the card menu.
  static wchar_t iconGlyph(const Entry& item){return (item.state&MFS_CHECKED)?wchar_t(0xE73E):static_cast<wchar_t>(item.style&0xffff);}
  UINT32 iconColor(const Entry& item,bool disabled)const{
@@ -91,7 +98,7 @@ class NativeMenu {
    if(SUCCEEDED(write_->GetSystemFontCollection(fonts.GetAddressOf()))){UINT32 index=0;BOOL exists=FALSE;if(FAILED(fonts->FindFamilyName(family,&index,&exists))||!exists)family=L"Microsoft YaHei UI";}
    if(FAILED(write_->CreateTextFormat(family,nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(fontSize_),L"zh-CN",labelFormat_.GetAddressOf())))return false;
    labelFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-   labelFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+   labelFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); // ink layer centres
    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};Microsoft::WRL::ComPtr<IDWriteInlineObject> sign;
    if(SUCCEEDED(write_->CreateEllipsisTrimmingSign(labelFormat_.Get(),sign.GetAddressOf())))labelFormat_->SetTrimming(&trim,sign.Get());
    return true;
@@ -106,7 +113,7 @@ class NativeMenu {
  UINT32 labelColor(const Entry& item,bool disabled)const{
    return disabled?theme_.cardMuted:dangerous(item)?(theme_.card==darkPanel.card?0xffb347:theme_.card==lightPanel.card?0xa34400:theme_.selection):theme_.ink;
  }
- RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(38),r.top,r.right-px(14),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
+ RECT labelRect(const Entry& item,const RECT& r)const{RECT label{r.left+px(labelLeftDip()),r.top,r.right-px(rightPadDip()),r.bottom};if(!item.children.empty())label.right-=px(16);return label;}
  // The hover plate lies under the icons: the card menu's icons come from the
  // DIB, and a plate drawn after them would hide the icon of the selected row.
  void drawHighlight(ID2D1DeviceContext* target,float opacity){
@@ -118,6 +125,19 @@ class NativeMenu {
    const float scale=96.f/static_cast<float>(dpi_),radius=static_cast<float>(highlightRadius_);
    const auto plate=D2D1::RectF((r.left+px(4))*scale,(r.top+px(2))*scale,(r.right-px(4))*scale,(r.bottom-px(2))*scale);
    target->FillRoundedRectangle(D2D1::RoundedRect(plate,radius,radius),brush.Get());
+ }
+ // Measured ink of a menu string/glyph in DIP, relative to a layout box
+ // of w x h DIP created leading/near. False when DirectWrite is absent.
+ bool inkLayout(IDWriteTextFormat* format,const std::wstring& text,float w,float h,
+                InkBounds& ink,Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout){
+   if(!format||FAILED(write_->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),
+       format,w,h,layout.GetAddressOf())))return false;
+   layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+   layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+   DWRITE_OVERHANG_METRICS overhang{};
+   if(FAILED(layout->GetOverhangMetrics(&overhang)))return false;
+   ink={-overhang.left,-overhang.top,w+overhang.right,h+overhang.bottom};
+   return true;
  }
  void drawOverlay(ID2D1DeviceContext* target,float opacity){
    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
@@ -131,20 +151,44 @@ class NativeMenu {
      const bool disabled=(e.state&(MFS_DISABLED|MFS_GRAYED))!=0;
      color(labelColor(e,disabled),1.f);
      const auto text=visibleLabel(e.label);
-     target->DrawText(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),dip(labelRect(e,r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+     // One ink correction per element: label ink left-aligned and
+     // vertically centred in the row, Segoe glyph ink centred in its
+     // column, submenu arrow ink centred in its box. Origins snapped
+     // once to the physical pixel grid at the effective DPI.
+     auto drawInk=[&](IDWriteTextFormat* format,const std::wstring& value,RECT box,int alignX){
+       const auto rect=dip(box);const float w=rect.right-rect.left,h=rect.bottom-rect.top;
+       InkBounds ink{};Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+       if(!inkLayout(format,value,w,h,ink,layout)){
+         target->DrawText(value.c_str(),static_cast<UINT32>(value.size()),format,rect,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);return;
+       }
+       const auto origin=inkOrigin(w,h,ink,alignX,0);
+       const float scale=static_cast<float>(dpi_)/96.f;
+       target->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+       target->DrawTextLayout(D2D1::Point2F(snapToPixelGrid(rect.left+origin.x,scale),
+                                            snapToPixelGrid(rect.top+origin.y,scale)),
+                              layout.Get(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+       target->PopAxisAlignedClip();
+     };
+     drawInk(labelFormat_.Get(),text,labelRect(e,r),-1);
      if(const wchar_t glyph=e.style?iconGlyph(e):0;glyph&&iconFormat()){
        color(iconColor(e,disabled),1.f);
-       target->DrawText(&glyph,1,iconFormat_.Get(),dip(iconRect(r)),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+       drawInk(iconFormat_.Get(),std::wstring(1,glyph),iconRect(r),0);
      }
-     if(!e.children.empty()){color(theme_.ink,1.f);RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};target->DrawText(L"\u203a",1,labelFormat_.Get(),dip(arrow),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);}
+     if(!e.children.empty()){color(theme_.ink,1.f);RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};drawInk(labelFormat_.Get(),L"\u203a",arrow,0);}
    }
    if(scrollable_){
      color(theme_.cardMuted,1.f);
      RECT up{0,0,popupWidth_,px(20)},down{0,popupHeight_-px(20),popupWidth_,popupHeight_};
-     labelFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-     if(first_>0)target->DrawText(L"\u25b2",1,labelFormat_.Get(),dip(up),brush.Get());
-     if(!rows_.empty()&&rows_.back().bottom<=rows_.back().top)target->DrawText(L"\u25bc",1,labelFormat_.Get(),dip(down),brush.Get());
-     labelFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+     auto arrow=[&](const wchar_t* glyph,RECT box){
+       const auto rect=dip(box);const float w=rect.right-rect.left,h=rect.bottom-rect.top;
+       InkBounds ink{};Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+       if(inkLayout(labelFormat_.Get(),glyph,w,h,ink,layout)){
+         const auto origin=inkOrigin(w,h,ink,0,0);
+         target->DrawTextLayout(D2D1::Point2F(rect.left+origin.x,rect.top+origin.y),layout.Get(),brush.Get());
+       }
+     };
+     if(first_>0)arrow(L"\u25b2",up);
+     if(!rows_.empty()&&rows_.back().bottom<=rows_.back().top)arrow(L"\u25bc",down);
    }
  }
  static COLORREF rgb(UINT32 v){return RGB((v>>16)&255,(v>>8)&255,v&255);}
@@ -474,11 +518,16 @@ public:
  void entranceMotion(bool on)noexcept{entrance_=on;}
  NativeMenu()=default;NativeMenu(const NativeMenu&)=delete;NativeMenu& operator=(const NativeMenu&)=delete;
  ~NativeMenu(){child_.reset();FirstFrame::vanish(popup_,glassWindow());acrylic_.reset();if(popup_&&IsWindow(popup_))DestroyWindow(popup_);if(menu_)DestroyMenu(menu_);if(font_)DeleteObject(font_);if(background_)DeleteObject(background_);}
- bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=8,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false){
+ bool prepare(HWND owner,HMENU original,const PanelTheme& theme,bool chinese=false,int fontSize=13,int rowHeight=32,int radius=8,int highlightRadius=4,bool material=false,bool dark=false,int mode=3,int opacity=77,bool hdrRequested=false,int uiScalePercent=100){
    original_=original;hdrRequested_=hdrRequested;
    materialMode_=popupMaterialMode(material,mode);wantsMaterial_=materialMode_!=0;dark_=dark;overlayAlpha_=popupOverlayAlpha(opacity,dark);
    fontSize_=fontSize;rowHeight_=rowHeight;radius_=radius;highlightRadius_=highlightRadius;
-   theme_=theme;dpi_=GetDpiForWindow(owner);if(!dpi_)dpi_=96;
+   theme_=theme;
+   // Effective DPI = window DPI x UI scale, like the panel; menus used
+   // to ignore the 80-125% UI scale and disagreed with it.
+   const UINT windowDpi=GetDpiForWindow(owner);
+   dpi_=static_cast<UINT>((std::max)(1,MulDiv(int(windowDpi?windowDpi:96),
+     (std::max)(80,(std::min)(125,uiScalePercent)),100)));
    MONITORINFO mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))
      maxWidth_=(std::max)(px(160),(std::min)(px(410),int(mi.rcWork.right-mi.rcWork.left)-px(16)));
    else maxWidth_=px(320);
@@ -566,14 +615,23 @@ public:
    if(!labelFormat())return 0;
    const auto text=visibleLabel(item.label);Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;DWRITE_TEXT_METRICS metrics{};
    if(FAILED(write_->CreateTextLayout(text.c_str(),static_cast<UINT32>(text.size()),labelFormat_.Get(),4096.f,64.f,layout.GetAddressOf()))||FAILED(layout->GetMetrics(&metrics)))return 0;
-   return static_cast<int>(metrics.widthIncludingTrailingWhitespace*static_cast<float>(dpi_)/96.f+.999f);
+   DWRITE_OVERHANG_METRICS overhang{};
+   const float ink=SUCCEEDED(layout->GetOverhangMetrics(&overhang))
+     ?4096.f+overhang.right+overhang.left:metrics.widthIncludingTrailingWhitespace;
+   return static_cast<int>((std::max)(ink,metrics.width)*static_cast<float>(dpi_)/96.f+.999f);
  }
  bool measure(HWND owner,MEASUREITEMSTRUCT* m){
    if(!m||m->CtlType!=ODT_MENU)return false;auto* item=entry(m->itemData);if(!item)return false;
    m->itemHeight=px(item->separator?9:rowHeight_);m->itemWidth=fitLabels_?0:px(210);
    if(!item->separator){
      HDC dc=GetDC(owner);if(dc){auto old=SelectObject(dc,font_);SIZE size{};GetTextExtentPoint32W(dc,item->label.c_str(),static_cast<int>(item->label.size()),&size);if(old)SelectObject(dc,old);ReleaseDC(owner,dc);
-       m->itemWidth=(std::min)(maxWidth_,fitLabels_?(std::max)(static_cast<int>(size.cx),layoutWidth(*item))+px(54):(std::max)(px(200),static_cast<int>(size.cx)+px(66)));}
+       // GDI and DirectWrite measure the same label differently; take the
+       // wider of the two so neither path truncates. Extra width is the
+       // derived geometry: row margins + label-left inset + right pad
+       // (+ submenu arrow room), not a magic constant.
+       const int textWidth=(std::max)(static_cast<int>(size.cx),layoutWidth(*item));
+       const int extra=px(12+labelLeftDip()+rightPadDip()+(item->children.empty()?0:16));
+       m->itemWidth=(std::min)(maxWidth_,fitLabels_?textWidth+extra:(std::max)(px(200),textWidth+extra));}
    }
    return true;
  }
@@ -586,18 +644,32 @@ public:
      bool disabled=(d->itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
      bool selected=(d->itemState&ODS_SELECTED)!=0&&!disabled;
      if(selected&&gdiLabels_){RECT hl{r.left+px(4),r.top+px(2),r.right-px(4),r.bottom-px(2)};SetDCBrushColor(dc,rgb(theme_.active));SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hl.left,hl.top,hl.right,hl.bottom,px(2*highlightRadius_),px(2*highlightRadius_));}
+     // GDI fallback: shift the DrawText box by the same measured-ink
+     // correction the DirectWrite path applies, so both paths centre the
+     // ink, not the line box. Falls back to DT_VCENTER without DW.
+     auto inkShift=[&](IDWriteTextFormat* format,const std::wstring& value,RECT box,int alignX){
+       const float scale=96.f/static_cast<float>(dpi_);
+       const float w=(box.right-box.left)*scale,h=(box.bottom-box.top)*scale;
+       InkBounds ink{};Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+       if(!format||!inkLayout(format,value,w,h,ink,layout))return box;
+       const auto origin=inkOrigin(w,h,ink,alignX,0);
+       const int dx=static_cast<int>(std::lround(origin.x/scale));
+       const int dy=static_cast<int>(std::lround(origin.y/scale));
+       return RECT{box.left+dx,box.top+dy,box.right+dx,box.bottom+dy};
+     };
      if(gdiLabels_){
       SelectObject(dc,font_);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,rgb(labelColor(*item,disabled)));
-      RECT label=labelRect(*item,r);
-      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-      if(!item->children.empty()){RECT arrow{r.right-px(26),r.top,r.right-px(8),r.bottom};DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
+      RECT label=inkShift(labelFormat() ? labelFormat_.Get() : nullptr,visibleLabel(item->label),labelRect(*item,r),-1);
+      DrawTextW(dc,item->label.c_str(),static_cast<int>(item->label.size()),&label,DT_SINGLELINE|DT_TOP|DT_END_ELLIPSIS);
+      if(!item->children.empty()){RECT arrow=inkShift(labelFormat_.Get(),L"\u203a",RECT{r.right-px(26),r.top,r.right-px(8),r.bottom},0);DrawTextW(dc,L"›",1,&arrow,DT_SINGLELINE|DT_TOP);}
      }
      if(item->style){
       const wchar_t glyph=iconGlyph(*item);
       // On the material path drawOverlay() draws the icon with the label.
       if(const auto* family=gdiLabels_&&glyph?iconFamily():nullptr)if(HFONT icons=CreateFontW(-px(iconSize_),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,family)){
-       auto previous=SelectObject(dc,icons);SetTextColor(dc,rgb(iconColor(*item,disabled)));RECT box=iconRect(r);
-       DrawTextW(dc,&glyph,1,&box,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_NOPREFIX);SelectObject(dc,previous);DeleteObject(icons);
+       auto previous=SelectObject(dc,icons);SetTextColor(dc,rgb(iconColor(*item,disabled)));
+       RECT box=inkShift(iconFormat()?iconFormat_.Get():nullptr,std::wstring(1,glyph),iconRect(r),0);
+       DrawTextW(dc,&glyph,1,&box,DT_SINGLELINE|DT_TOP|DT_NOPREFIX);SelectObject(dc,previous);DeleteObject(icons);
       }
      }else if((d->itemState&ODS_CHECKED)||(item->state&MFS_CHECKED)){
        SetDCPenColor(dc,rgb(theme_.selection));SelectObject(dc,GetStockObject(DC_PEN));int y=(r.top+r.bottom)/2;MoveToEx(dc,r.left+px(12),y,nullptr);LineTo(dc,r.left+px(16),y+px(4));LineTo(dc,r.left+px(23),y-px(5));

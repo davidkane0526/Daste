@@ -65,18 +65,33 @@ struct PreviewToolbar {
  bool compact=false,editing=false,hasEditor=false;
  PanelRect title{};
  std::array<PanelRect,5> actions{};
- PreviewToolbar(float width,bool edit,bool editor) noexcept:editing(edit),hasEditor(editor){
+ // `widths` are content-measured button widths (ink + derived padding,
+ // floored at the design base) for actions 0..4; zero keeps the legacy
+ // equal split. When the measured widths do not fit, they shrink
+ // proportionally and the labels trim, as before.
+ PreviewToolbar(float width,bool edit,bool editor,
+                std::array<float,5> widths={}) noexcept:editing(edit),hasEditor(editor){
   width=(std::max)(0.f,width);
   compact=width<(editing&&hasEditor?760.f:640.f);
-  const float edge=12.f,gap=6.f,backWidth=compact?34.f:142.f;
+  const float edge=12.f,gap=6.f,backWidth=compact?34.f:(widths[0]>0.f?widths[0]:142.f);
   const float backRight=(std::min)(width-edge,edge+backWidth);
   actions[0]={edge,12.f,(std::max)(edge,backRight),44.f};
   float right=(std::max)(edge,width-edge);
   if(hasEditor){
    const int count=editing?3:2;
    const float available=(std::max)(0.f,right-backRight-gap*count);
-   const float buttonWidth=(std::min)(108.f,available/count);
-   auto place=[&](int action){actions[action]={right-buttonWidth,12.f,right,44.f};right-=buttonWidth+gap;};
+   const int order[3]={editing?2:1,3,4};
+   float desired[3]={},total=0.f;
+   for(int i=0;i<count;++i){
+    const int action=i==0?order[0]:i==1?(editing?3:4):4;
+    desired[i]=widths[action]>0.f?widths[action]:108.f;total+=desired[i];
+   }
+   const float shrink=total>available&&total>0.f?available/total:1.f;
+   int placed=0;
+   auto place=[&](int action){
+    const float buttonWidth=desired[placed++]*shrink;
+    actions[action]={right-buttonWidth,12.f,right,44.f};right-=buttonWidth+gap;
+   };
    place(editing?2:1);if(editing)place(3);place(4);
   }
   title=compact?PanelRect{edge,46.f,(std::max)(edge,width-edge),66.f}:
@@ -111,12 +126,16 @@ inline PanelRect sideCardButton(PanelRect card,int button,bool tall)noexcept{
 inline PanelRect searchBounds(PanelRect full,float progress)noexcept{auto width=full.right-full.left;auto collapsed=(std::min)(width,92.f);full.left=full.right-collapsed-(width-collapsed)*(std::max)(0.f,(std::min)(1.f,progress));return full;}
 // Shared settings paint/hit-test geometry, flush to the same left inset as history.
 struct SettingsGeometry{
- float edge,usable,rowHeight,rowGap,top,contentLeft,contentWidth,tabStep;int columns=2;bool sidebar;int rows=3;float lead=0;
+ float usable,edge,rowHeight,rowGap,top,contentLeft,contentWidth,tabStep;int columns=2;bool sidebar;int rows=3;float lead=0;
  explicit SettingsGeometry(float w,float maxWidth=1800,float height=58,float gap=19,float panelHeight=386,int rowCount=3,bool single=false,float leadHeight=0)noexcept:
-  edge(16.f),usable((std::max)(0.f,w-2*edge)),
-  rowHeight(w<930?(std::min)(height,48.f):height),rowGap((std::min)(gap,5.f)),top(w<930?142.f:77.f),
+  // settings.maxWidth caps the usable width (centred when capped) and
+  // settings.rowGap is honoured as written; both used to be silently
+  // ignored/clamped to 5, so the UI style token lied about the layout.
+  usable((std::max)(0.f,(std::min)(w-32.f,maxWidth>0.f?maxWidth:w))),
+  edge((std::max)(16.f,(w-usable)/2)),
+  rowHeight(w<930?(std::min)(height,48.f):height),rowGap((std::max)(0.f,gap)),top(w<930?142.f:77.f),
   contentLeft(edge),contentWidth(usable),tabStep((std::clamp)((panelHeight-top-48.f)/4.f,28.f,46.f)),sidebar(w>=930&&usable>=820),rows((std::max)(1,rowCount)){
-  (void)maxWidth;rowHeight=(std::min)(rowHeight,(std::max)(24.f,(panelHeight-top-20-(rows-1)*rowGap)/rows));
+  rowHeight=(std::min)(rowHeight,(std::max)(24.f,(panelHeight-top-20-(rows-1)*rowGap)/rows));
   if(sidebar){contentLeft+=180;contentWidth-=180;}
   if(single){
    // One column for the docked side panel; lead is the taller first tile.

@@ -329,8 +329,8 @@ function Get-SettingsWidth([IntPtr]$hwnd){
 }
 function Click-Setting([IntPtr]$hwnd,[int]$index){
  $width=Get-SettingsWidth $hwnd
- $edge=16
- $usable=$width-2*$edge
+ $usable=[math]::Min($width-32,1800)
+ $edge=($width-$usable)/2
  $sidebar=$width -ge 930 -and $usable -ge 820
  $left=if($sidebar){$edge+180}else{$edge}
  $space=if($sidebar){$usable-180}else{$usable}
@@ -340,8 +340,8 @@ function Click-Setting([IntPtr]$hwnd,[int]$index){
  $sz=New-Object DasteCapture+RECT
  [void][DasteCapture]::GetClientRect($hwnd,[ref]$sz)
  $height=$sz.Bottom*96.0/[DasteCapture]::GetDpiForWindow($hwnd)
- $rowHeight=[math]::Min($rowHeight,[math]::Max(24,($height-$top-30)/4))
- Click-Dip $hwnd ($left+($index%2)*($step+16)+$step/2) ($top+[math]::Floor($index/2)*($rowHeight+5)+$rowHeight/2)
+ $rowHeight=[math]::Min($rowHeight,[math]::Max(24,($height-$top-20-3*19)/4))
+ Click-Dip $hwnd ($left+($index%2)*($step+16)+$step/2) ($top+[math]::Floor($index/2)*($rowHeight+19)+$rowHeight/2)
 }
 function Click-SettingsTab([IntPtr]$hwnd,[int]$index){
  $width=Get-SettingsWidth $hwnd

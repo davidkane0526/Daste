@@ -16,9 +16,9 @@ struct HotkeyEditor{
   if(msg==WM_INITDIALOG){
    s=reinterpret_cast<HotkeyEditor*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
    SetWindowTextW(hwnd,s->tr(L"Edit shortcut",L"\u7f16\u8f91\u5feb\u6377\u952e"));
-   UINT dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;auto px=[&](int n){return MulDiv(n,dpi,96);};
+   const UINT realDpi=GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96;const UINT dpi=dialogChrome::effectiveDpi(hwnd);auto px=[&](int n){return MulDiv(n,int(dpi),96);};
    const int header=dialogChrome::headerHeight(s->high);
-   RECT outer{0,0,px(390),px(190+header)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi);
+   RECT outer{0,0,px(390),px(190+header)};AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),realDpi);
    RECT r{};GetWindowRect(hwnd,&r);int w=outer.right-outer.left,h=outer.bottom-outer.top;SetWindowPos(hwnd,nullptr,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
    s->font=dialogChrome::font(dpi);
    s->bg=CreateSolidBrush(rgb(s->theme.bg));dialogChrome::frame(hwnd,s->dark,s->high,s->materialMode);
@@ -27,9 +27,12 @@ struct HotkeyEditor{
    child(L"STATIC",s->tr(L"Press the desired shortcut.",L"\u6309\u4e0b\u6240\u9700\u7684\u5feb\u6377\u952e\u3002"),SS_LEFT,100,20,18,350,24);
    auto edit=child(HOTKEY_CLASSW,L"",WS_TABSTOP|(s->high?WS_BORDER:0),2310,20,48,350,28);
    auto win=child(L"BUTTON",L"Windows (Win)",WS_TABSTOP|BS_AUTOCHECKBOX,2311,20,86,200,24);
-   child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP|BS_OWNERDRAW,2312,20,139,96,30);
-   child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,168,139,96,30);
-   child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,274,139,96,30);
+   const int disableW=dialogChrome::buttonWidthDip({L"Disable",L"\u7981\u7528"},96);
+   const int applyW=dialogChrome::buttonWidthDip({L"Apply",L"\u5e94\u7528"},96);
+   const int cancelW=dialogChrome::buttonWidthDip({L"Cancel",L"\u53d6\u6d88"},96);
+   child(L"BUTTON",s->tr(L"Disable",L"\u7981\u7528"),WS_TABSTOP|BS_OWNERDRAW,2312,20,139,disableW,30);
+   child(L"BUTTON",s->tr(L"Apply",L"\u5e94\u7528"),WS_TABSTOP|BS_OWNERDRAW,IDOK,370-cancelW-10-applyW,139,applyW,30);
+   child(L"BUTTON",s->tr(L"Cancel",L"\u53d6\u6d88"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,370-cancelW,139,cancelW,30);
    if(!edit||!win){EndDialog(hwnd,IDCANCEL);return TRUE;}
    if(!dialogChrome::header(hwnd,s->theme,s->high)){EndDialog(hwnd,IDCANCEL);return TRUE;}
    dialogChrome::styleButtons(hwnd);

@@ -45,15 +45,15 @@ struct McpSetupDialog {
  }
  bool initialize(HWND h){
   SetWindowTextW(h,zh?L"连接 AI (MCP)":L"Connect AI (MCP)");
-  const auto dpi=GetDpiForWindow(h);auto px=[&](int v){return MulDiv(v,dpi?dpi:96,96);};
-  font=dialogChrome::font(dpi?dpi:96);bg=CreateSolidBrush(dialogChrome::rgb(theme.bg));
+  const UINT realDpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;const UINT dpi=dialogChrome::effectiveDpi(h);auto px=[&](int v){return MulDiv(v,int(dpi),96);};
+  font=dialogChrome::font(dpi);bg=CreateSolidBrush(dialogChrome::rgb(theme.bg));
   if(!font||!bg)return false;
   dialogChrome::frame(h,dark,high,materialMode);
   const int top=dialogChrome::headerHeight(high);
   auto owner=GetWindow(h,GW_OWNER);MONITORINFO mi{sizeof(mi)};
   if(!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))return false;
   RECT frame{0,0,px(548),px(top+392)};
-  if(!AdjustWindowRectExForDpi(&frame,DWORD(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(h,GWL_EXSTYLE)),dpi?dpi:96))return false;
+  if(!AdjustWindowRectExForDpi(&frame,DWORD(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(h,GWL_EXSTYLE)),realDpi))return false;
   auto w=frame.right-frame.left,height=frame.bottom-frame.top;
   auto area=mi.rcWork;
   if(w>area.right-area.left||height>area.bottom-area.top)return false;
@@ -67,14 +67,22 @@ struct McpSetupDialog {
   make(httpTab,zh?L"Streamable HTTP（推荐）":L"Streamable HTTP (preferred)",18,6,250,32,true);
   make(stdioTab,zh?L"STDIO（本机）":L"STDIO (local)",278,6,252,32,true);
   make(help,L"",18,47,512,40);
-  make(field1,L"",18,89,364,30,false,true);make(copy1,L"",388,89,142,30,true);
-  make(field2,L"",18,125,364,30,false,true);make(copy2,L"",388,125,142,30,true);
+  // Copy buttons sized by every label they can show (both tabs, both
+  // languages); the field takes the remaining width.
+  const int copyW=dialogChrome::buttonWidthDip(
+    {L"Copy URL",L"Copy command",L"Copy token",L"Copy argument",
+     L"\u590d\u5236\u5730\u5740",L"\u590d\u5236\u547d\u4ee4",L"\u590d\u5236 Token",L"\u590d\u5236\u53c2\u6570"},142);
+  const int fieldW=512-6-copyW;
+  make(field1,L"",18,89,fieldW,30,false,true);make(copy1,L"",18+fieldW+6,89,copyW,30,true);
+  make(field2,L"",18,125,fieldW,30,false,true);make(copy2,L"",18+fieldW+6,125,copyW,30,true);
   make(info,L"",18,164,512,35);
   make(copyJson,zh?L"复制 JSON 配置":L"Copy mcpServers JSON",18,201,250,32,true);
   make(copyToml,zh?L"复制 Codex TOML":L"Copy Codex TOML",278,201,252,32,true);
   make(usage,L"",18,243,512,37);
-  make(status,L"",18,285,350,42);make(copyTest,zh?L"复制测试指令":L"Copy test prompt",374,282,156,32,true);
-  make(feedback,L"",18,335,380,50);make(IDCANCEL,zh?L"完成":L"Done",412,335,118,32,true);
+  const int testW=dialogChrome::buttonWidthDip({L"Copy test prompt",L"\u590d\u5236\u6d4b\u8bd5\u6307\u4ee4"},156);
+  const int doneW=dialogChrome::buttonWidthDip({L"Done",L"\u5b8c\u6210"},118);
+  make(status,L"",18,285,530-18-testW-6,42);make(copyTest,zh?L"复制测试指令":L"Copy test prompt",530-testW,282,testW,32,true);
+  make(feedback,L"",18,335,530-18-doneW-6,50);make(IDCANCEL,zh?L"完成":L"Done",530-doneW,335,doneW,32,true);
   if(!valid||!dialogChrome::header(h,theme,high))return false;
   dialogChrome::styleButtons(h);dialogChrome::styleLabels(h,theme,high);show(h);
   // DialogBox owns this modal loop, so the host's thread timer cannot

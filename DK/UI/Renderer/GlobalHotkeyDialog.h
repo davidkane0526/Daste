@@ -17,11 +17,11 @@ struct GlobalHotkeyDialog {
   if(msg==WM_INITDIALOG){
    s=reinterpret_cast<GlobalHotkeyDialog*>(lp);SetWindowLongPtrW(h,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
    SetWindowTextW(h,s->tr(L"Global hotkeys",L"\u5168\u5c40\u70ed\u952e"));
-   const int header=dialogChrome::headerHeight(s->high);UINT dpi=GetDpiForWindow(h);if(!dpi)dpi=96;
-   auto px=[&](int n){return MulDiv(n,dpi,96);};
+   const int header=dialogChrome::headerHeight(s->high);const UINT realDpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;const UINT dpi=dialogChrome::effectiveDpi(h);
+   auto px=[&](int n){return MulDiv(n,int(dpi),96);};
    const int body=(std::min)(360,(std::max)(132,static_cast<int>(s->rows.size())*30+16));
    RECT r{0,0,px(540),px(header+body+90)};
-   AdjustWindowRectExForDpi(&r,DWORD(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(h,GWL_EXSTYLE)),dpi);
+   AdjustWindowRectExForDpi(&r,DWORD(GetWindowLongPtrW(h,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(h,GWL_EXSTYLE)),realDpi);
    RECT old{};GetWindowRect(h,&old);const int w=r.right-r.left,ht=r.bottom-r.top;
    SetWindowPos(h,nullptr,(old.left+old.right-w)/2,(old.top+old.bottom-ht)/2,w,ht,SWP_NOZORDER|SWP_NOACTIVATE);
    s->font=dialogChrome::font(dpi);s->bg=CreateSolidBrush(dialogChrome::rgb(s->theme.bg));
@@ -33,7 +33,8 @@ struct GlobalHotkeyDialog {
    child(L"STATIC",s->tr(L"Shortcut",L"\u70ed\u952e"),SS_CENTERIMAGE,2393,270,5,140,28);
    child(L"STATIC",s->tr(L"Registered",L"\u6ce8\u518c"),SS_CENTERIMAGE,2394,414,5,102,28);
    s->list=child(L"LISTBOX",L"",WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,listId,20,35,500,body);
-   auto close=child(L"BUTTON",s->tr(L"Close",L"\u5173\u95ed"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,414,body+48,106,30);
+   const int closeW=dialogChrome::buttonWidthDip({L"Close",L"\u5173\u95ed"},106);
+   auto close=child(L"BUTTON",s->tr(L"Close",L"\u5173\u95ed"),WS_TABSTOP|BS_OWNERDRAW,IDCANCEL,520-closeW,body+48,closeW,30);
    if(!s->list||!close||!s->font||!s->bg||!dialogChrome::header(h,s->theme,s->high)){EndDialog(h,0);return TRUE;}
    SendMessageW(s->list,LB_SETITEMHEIGHT,0,px(30));
    for(const auto& row:s->rows){const auto accessible=row.description+L"  "+row.chord+L"  "+row.status;SendMessageW(s->list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(accessible.c_str()));}

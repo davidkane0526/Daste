@@ -215,7 +215,8 @@ struct AndroidSetupDialog {
 
     bool initialize(HWND h) {
         SetWindowTextW(h, tx(L"Connect an Android phone", L"连接安卓手机"));
-        const UINT dpi = GetDpiForWindow(h) ? GetDpiForWindow(h) : 96;
+        const UINT realDpi = GetDpiForWindow(h) ? GetDpiForWindow(h) : 96;
+        const UINT dpi = dialogChrome::effectiveDpi(h);
         const auto px = [&](int v) { return MulDiv(v, static_cast<int>(dpi), 96); };
         font = dialogChrome::font(dpi);
         bg = CreateSolidBrush(dialogChrome::rgb(theme.bg));
@@ -249,7 +250,7 @@ struct AndroidSetupDialog {
         const int tall = statusAt + statusTall + 14;
         RECT frame{0, 0, px(620), px(top + tall)};
         if (!AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE)), FALSE,
-                                      static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE)), dpi)) return false;
+                                      static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE)), realDpi)) return false;
         const int w = frame.right - frame.left, height = frame.bottom - frame.top;
         SetWindowPos(h, nullptr, (monitor.rcWork.left + monitor.rcWork.right - w) / 2, (monitor.rcWork.top + monitor.rcWork.bottom - height) / 2,
                      w, height, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -266,9 +267,11 @@ struct AndroidSetupDialog {
         const HWND digits = child(L"EDIT", codeEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 20, fieldsAt, 96, 28);
         const HWND first = child(L"EDIT", pairAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 124, fieldsAt, 170, 28);
         const HWND second = child(L"EDIT", connectAddressEdit, L"", WS_TABSTOP | ES_AUTOHSCROLL, 302, fieldsAt, 170, 28);
-        child(L"BUTTON", codeButton, tx(L"Use code", L"用配对码连接"), WS_TABSTOP | BS_OWNERDRAW, 482, fieldsAt - 2, 118, 32);
+        const int codeW = dialogChrome::buttonWidthDip({L"Use code", L"\u7528\u914d\u5bf9\u7801\u8fde\u63a5"}, 118);
+        child(L"BUTTON", codeButton, tx(L"Use code", L"\u7528\u914d\u5bf9\u7801\u8fde\u63a5"), WS_TABSTOP | BS_OWNERDRAW, 600 - codeW, fieldsAt - 2, codeW, 32);
         child(L"STATIC", statusText, tx(L"Waiting for the phone to scan the code.", L"等待手机扫码。"), SS_LEFT | SS_NOPREFIX, 20, statusAt, 460, statusTall);
-        child(L"BUTTON", IDCANCEL, tx(L"Close", L"关闭"), WS_TABSTOP | BS_OWNERDRAW, 488, tall - 46, 112, 32);
+        const int closeW = dialogChrome::buttonWidthDip({L"Close", L"\u5173\u95ed"}, 112);
+        child(L"BUTTON", IDCANCEL, tx(L"Close", L"\u5173\u95ed"), WS_TABSTOP | BS_OWNERDRAW, 600 - closeW, tall - 46, closeW, 32);
         if (!valid || !dialogChrome::header(h, theme, high)) return false;
         dialogChrome::styleButtons(h);
         dialogChrome::styleLabels(h, theme, high);

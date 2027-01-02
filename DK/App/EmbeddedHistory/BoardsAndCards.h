@@ -68,7 +68,7 @@ void drawBoards(float w,float h){
      if(!highContrast)renderer.shadow(row,12,darkAppearance);
      renderer.rounded(row,12,palette.card);renderer.insetOutline(row,12,i==boardSelection?palette.selection:palette.line,i==boardSelection?uiStyle.selectionStroke/10.f:.75f);
      renderer.glyph(i?1:0,r.left+16,middle-10,20,palette.selection);
-     renderer.middle(boardTitle(i),D2D1::RectF(r.left+50,r.top,r.right-(current?96.f:14.f),r.bottom),palette.ink);
+     renderer.middle(boardTitle(i),D2D1::RectF(r.left+16+renderer.glyphInkBounds(i?1:0,20).right+dk::buttonSpacing(14.f,dk::ButtonDensity::regular).iconGap,r.top,r.right-(current?96.f:14.f),r.bottom),palette.ink);
      if(current)renderer.labelRight(tr(L"Current board"),D2D1::RectF(r.right-96,r.top,r.right-14,r.bottom),palette.cardMuted);
      continue;
    }
@@ -76,7 +76,7 @@ void drawBoards(float w,float h){
    if(!highContrast)renderer.shadow(rect,12,darkAppearance);
    renderer.rounded(rect,12,palette.card);
    renderer.insetOutline(rect,12,palette.line,.75f);renderer.glyph(i?1:0,r.left+12,r.top+8,20,palette.selection);
-   renderer.labelMiddle(i?tr(L"PINBOARD"):tr(L"HISTORY"),D2D1::RectF(r.left+40,r.top+8,r.right-12,r.top+28),palette.cardMuted);
+   renderer.labelMiddle(i?tr(L"PINBOARD"):tr(L"HISTORY"),D2D1::RectF(r.left+12+renderer.glyphInkBounds(i?1:0,20).right+dk::buttonSpacing(12.f,dk::ButtonDensity::regular).iconGap,r.top+8,r.right-12,r.top+28),palette.cardMuted);
    renderer.mediumCentered(boardTitle(i),D2D1::RectF(r.left+12,r.top+30,r.right-12,r.bottom-22),palette.ink);
    renderer.centered(i&&page.boards[i-1].id==board?tr(L"Current board"):tr(L"Double-click to open"),D2D1::RectF(r.left+12,r.bottom-25,r.right-12,r.bottom-5),palette.cardMuted);
    if(i==boardSelection)renderer.insetOutline(rect,12,palette.selection,uiStyle.selectionStroke/10.f);
@@ -402,7 +402,7 @@ dk::AccessibleSnapshot accessSnapshot(HWND hwnd){
    }
    for(auto& item:quick)result.items.push_back(std::move(item));
  }else {
-   const auto pane=previewPane(hwnd);const dk::PreviewToolbar toolbar(pane.right-pane.left,previewEditing,previewEdit!=nullptr);
+   const auto pane=previewPane(hwnd);const auto toolbar=previewToolbar(pane.right-pane.left);
    for(int i=0;i<5;++i)if(toolbar.visible(i)){auto r=toolbar.actions[i];r.left+=pane.left;r.right+=pane.left;add(-110-i,ROLE_SYSTEM_PUSHBUTTON,STATE_SYSTEM_FOCUSABLE|(previewEnabled(i)?0:STATE_SYSTEM_UNAVAILABLE),r,previewLabel(i));}
  }
  return result;

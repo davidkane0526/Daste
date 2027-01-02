@@ -258,7 +258,31 @@ const wchar_t* updateActionName(int i){
  if(i==6)return tr(updateChannel==dk::UpdateChannel::beta?L"Channel: Beta":L"Channel: Stable");
  const wchar_t* names[]={L"Back",L"Check updates",L"Download and install",L"Automatic UI updates",L"Restore previous UI",L"Open GitHub Releases"};return tr(names[i]);
 }
-dk::PanelRect updateActionRect(float w,float h,int i){return dk::UpdateGeometry(w,h,sideDock()).action(i);}
+// Content-measured update buttons: every label the button can show, in
+// both languages, measured as ink; width = widest ink + derived padding,
+// floored at the design base. Paint, hit testing and accessibility all
+// share this geometry.
+dk::UpdateGeometry updateGeometry(float w,float h){
+ const float font=renderer.labelFontSize()>0.f?renderer.labelFontSize():12.f;
+ auto width=[&](std::initializer_list<const wchar_t*> candidates,float base){
+  float widest=0.f;
+  for(auto* c:candidates)widest=(std::max)(widest,renderer.labelWidth(c));
+  return dk::contentButtonWidth(widest,font,dk::ButtonDensity::regular,base);
+ };
+ std::array<float,7> widths{
+  width({L"Back",L"\u8fd4\u56de"},76.f),
+  width({L"Check updates",L"\u68c0\u67e5\u66f4\u65b0"},148.f),
+  width({L"Download and install",L"\u4e0b\u8f7d\u5e76\u5b89\u88c5"},148.f),
+  width({L"Automatic UI updates: On",L"Automatic UI updates: Off",
+         L"\u81ea\u52a8\u754c\u9762\u66f4\u65b0\uff1a\u5f00\u542f",
+         L"\u81ea\u52a8\u754c\u9762\u66f4\u65b0\uff1a\u5173\u95ed"},0.f),
+  width({L"Restore previous UI",L"\u6062\u590d\u4e0a\u4e00\u754c\u9762"},0.f),
+  width({L"Open GitHub Releases",L"\u6253\u5f00 GitHub \u53d1\u884c\u9875"},0.f),
+  width({L"Channel: Stable",L"Channel: Beta",
+         L"\u901a\u9053\uff1a\u7a33\u5b9a\u7248",L"\u901a\u9053\uff1a\u6d4b\u8bd5\u7248"},120.f)};
+ return dk::UpdateGeometry(w,h,sideDock(),widths);
+}
+dk::PanelRect updateActionRect(float w,float h,int i){return updateGeometry(w,h).action(i);}
 void updateCenter(HWND hwnd){updateView=true;updateKeyboard=false;updateSelection=nativeAvailable>dk::programVersion?2:1;refreshAccess(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}
 void updateAction(HWND hwnd,int i){
  if(i<0||i>=updateActionCount)return;

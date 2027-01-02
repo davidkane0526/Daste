@@ -83,7 +83,7 @@ struct Modal {
    const unsigned a=rgb==theme.bg?210u:255u;
    for(unsigned k=0;k<3;++k)x[k]=static_cast<std::uint8_t>((unsigned(x[k])*a+127)/255);x[3]=static_cast<std::uint8_t>(a);
   }
-  Microsoft::WRL::ComPtr<ID2D1Bitmap> image;const auto dpi=static_cast<float>(GetDpiForWindow(hwnd));
+  Microsoft::WRL::ComPtr<ID2D1Bitmap> image;const auto dpi=static_cast<float>(dialogChrome::effectiveDpi(hwnd));
   auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi?dpi:96.f,dpi?dpi:96.f);
   auto hr=static_cast<ID2D1RenderTarget*>(target)->CreateBitmap(D2D1::SizeU(w,h),raw,w*4,props,image.GetAddressOf());
   SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);if(FAILED(hr))return false;
@@ -106,7 +106,7 @@ struct Modal {
   const auto white=display::calibratedWhite(display::query(hdrMonitor).capability);
   RECT r{};if(!white||!GetClientRect(hwnd,&r)||r.right<=0||r.bottom<=0)return false;
   hdrTransition=true;dialogChrome::clearKeyed(hwnd);
-  bool ok=hdrSurface.start(hwnd,r.right,r.bottom,float(GetDpiForWindow(hwnd)),dark,8,true,false,white);
+  bool ok=hdrSurface.start(hwnd,r.right,r.bottom,float(dialogChrome::effectiveDpi(hwnd)),dark,8,true,false,white);
   ok=ok&&hdrSurface.hdrActive()&&paintHdr(hwnd);
   hdrTransition=false;
   if(!ok)stopHdr(hwnd,true);return ok;
@@ -126,15 +126,19 @@ struct Modal {
   auto* s=reinterpret_cast<Modal*>(GetWindowLongPtrW(hwnd,DWLP_USER));
   if(msg==WM_INITDIALOG){
    s=reinterpret_cast<Modal*>(lp);SetWindowLongPtrW(hwnd,DWLP_USER,reinterpret_cast<LONG_PTR>(s));
-   auto dpi=GetDpiForWindow(hwnd);if(!dpi)dpi=96;
-   auto px=[&](int n){return MulDiv(n,dpi,96);};
+   const UINT realDpi=GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96;const UINT dpi=dialogChrome::effectiveDpi(hwnd);
+   auto px=[&](int n){return MulDiv(n,int(dpi),96);};
    MONITORINFO mi{};mi.cbSize=sizeof(mi);
    HWND owner=GetWindow(hwnd,GW_OWNER);
    if(!GetMonitorInfoW(MonitorFromWindow(owner?owner:hwnd,MONITOR_DEFAULTTONEAREST),&mi)){EndDialog(hwnd,creationFailed);return TRUE;}
    s->font=dialogChrome::font(dpi);s->bg=CreateSolidBrush(dialogChrome::rgb(s->theme.bg));
    if(!s->font||!s->bg){EndDialog(hwnd,creationFailed);return TRUE;}
-   const int width=(std::min)(px(460),int(mi.rcWork.right-mi.rcWork.left)-px(48));
-   if(width<px(350)){EndDialog(hwnd,creationFailed);return TRUE;}
+   // Equal pair/triple sized by the widest candidate label's ink; the
+   // dialog widens (within the work area) rather than truncating.
+   const int buttonDip=dialogChrome::buttonWidthDip({s->yes,s->no,s->ok,s->cancel},86);
+   const int neededDip=40+int(s->policy.count)*buttonDip+int(s->policy.count-1)*8;
+   const int width=(std::min)(px((std::max)(460,neededDip)),int(mi.rcWork.right-mi.rcWork.left)-px(48));
+   if(width<px(350)||width<px(neededDip)){EndDialog(hwnd,creationFailed);return TRUE;}
    const int margin=px(20),textWidth=width-2*margin;
    HDC dc=GetDC(hwnd);if(!dc){EndDialog(hwnd,creationFailed);return TRUE;}
    auto previous=SelectObject(dc,s->font);RECT bounds{0,0,textWidth,0};
@@ -145,7 +149,7 @@ struct Modal {
    const int header=px(dialogChrome::headerHeight(false));
    const int height=header+margin+textHeight+px(66);
    RECT outer{0,0,width,height};
-   if(!AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi)||
+   if(!AdjustWindowRectExForDpi(&outer,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),realDpi)||
       bounds.right>textWidth||outer.bottom-outer.top>mi.rcWork.bottom-mi.rcWork.top-px(32)||outer.right-outer.left>mi.rcWork.right-mi.rcWork.left){EndDialog(hwnd,creationFailed);return TRUE;}
    const int ww=outer.right-outer.left,hh=outer.bottom-outer.top;
    RECT anchor=mi.rcWork;
@@ -160,7 +164,7 @@ struct Modal {
     return c;
    };
    if(!child(L"STATIC",s->message,SS_LEFT|SS_NOPREFIX,2390,margin,margin+header,textWidth,textHeight)){EndDialog(hwnd,creationFailed);return TRUE;}
-   const int gap=px(8),bw=(std::min)(px(116),(textWidth-gap*int(s->policy.count-1))/int(s->policy.count));
+   const int gap=px(8),bw=px(buttonDip);
    int bx=width-margin-int(s->policy.count)*bw-int(s->policy.count-1)*gap;
    for(unsigned i=0;i<s->policy.count;++i){
     const int id=s->policy.ids[i];

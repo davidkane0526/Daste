@@ -100,6 +100,8 @@ bool show(HWND owner,bool toggle=true) {
 bool showGlobalHotkeys(HWND owner){
  wchar_t mode[4]{};if(GetEnvironmentVariableW(L"DASTE_NATIVE_PANEL",mode,4)==1&&mode[0]==L'0')return false;
  if(busy)return true;
+ dk::dialogChrome::setUiScalePercent((std::max)(80,(std::min)(125,
+   static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteUiScale",100)))));
  dk::GlobalHotkeyDialog d;
  d.chinese=dk::panel::PanelProfile::GetProfileLong(L"DasteLanguage",1)==1;
  const int appearance=static_cast<int>(dk::panel::PanelProfile::GetProfileLong(L"DasteAppearance",0));
